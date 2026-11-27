@@ -246,11 +246,70 @@ export function PluginsSettingsTab({ plugins, onPluginsChange }: PluginsSettings
               >
                 <option value="builtin:github">GitHub (builtin:github)</option>
                 <option value="builtin:azure-devops">Azure DevOps (builtin:azure-devops)</option>
+                <option value="builtin:cli-agent">Desktop CLI Agent (builtin:cli-agent)</option>
                 <option value="MCP">MCP</option>
                 <option value="Plugin">Plugin</option>
               </select>
             </div>
           </div>
+
+          {form.kind === 'builtin:cli-agent' && (
+            <div className="grid gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:grid-cols-3">
+              <div>
+                <label htmlFor="cli-cmd" className="block text-xs font-medium text-slate-700">
+                  CLI Tool
+                </label>
+                <select
+                  id="cli-cmd"
+                  value={form.endpointOrCommand || 'claude'}
+                  onChange={(e) => setForm((f) => ({ ...f, endpointOrCommand: e.target.value }))}
+                  className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
+                >
+                  <option value="claude">claude (Claude Code)</option>
+                  <option value="agy">agy (Antigravity)</option>
+                  <option value="codex">codex (Codex CLI)</option>
+                  <option value="gh">gh (GitHub CLI)</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="cli-workspaces" className="block text-xs font-medium text-slate-700">
+                  Allowed Workspaces (;-separated)
+                </label>
+                <input
+                  id="cli-workspaces"
+                  type="text"
+                  value={parseConfigMap(form.configJson).allowedWorkspaces ?? ''}
+                  onChange={(e) =>
+                    setForm((f) => ({
+                      ...f,
+                      configJson: updateConfigKey(f.configJson, 'allowedWorkspaces', e.target.value),
+                    }))
+                  }
+                  placeholder="D:\Git\MyProject"
+                  className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
+                />
+              </div>
+              <div>
+                <label htmlFor="cli-timeout" className="block text-xs font-medium text-slate-700">
+                  Timeout (seconds)
+                </label>
+                <input
+                  id="cli-timeout"
+                  type="number"
+                  min={5}
+                  max={600}
+                  value={parseConfigMap(form.configJson).timeoutSeconds ?? '120'}
+                  onChange={(e) =>
+                    setForm((f) => ({
+                      ...f,
+                      configJson: updateConfigKey(f.configJson, 'timeoutSeconds', e.target.value),
+                    }))
+                  }
+                  className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
+                />
+              </div>
+            </div>
+          )}
 
           {form.kind === 'builtin:github' && (
             <div className="grid gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:grid-cols-3">
