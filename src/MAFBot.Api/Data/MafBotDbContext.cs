@@ -1,0 +1,98 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+
+namespace MAFBot.Api.Data;
+
+/// <summary>
+/// EF Core SQLite database context for MAFBot runtime configuration, chat history, and HITL approvals.
+/// </summary>
+public class MafBotDbContext(DbContextOptions<MafBotDbContext> options) : DbContext(options)
+{
+    public DbSet<LlmEndpoint> LlmEndpoints => Set<LlmEndpoint>();
+    public DbSet<BotDefinition> Bots => Set<BotDefinition>();
+    public DbSet<ChatRoom> ChatRooms => Set<ChatRoom>();
+    public DbSet<RoomBot> RoomBots => Set<RoomBot>();
+    public DbSet<ChatMessage> ChatMessages => Set<ChatMessage>();
+    public DbSet<PendingApproval> PendingApprovals => Set<PendingApproval>();
+    public DbSet<PluginRegistryEntry> PluginRegistryEntries => Set<PluginRegistryEntry>();
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        // SQLite cannot natively ORDER BY DateTimeOffset; binary encoding preserves chronological ordering.
+        configurationBuilder.Properties<DateTimeOffset>()
+            .HaveConversion<DateTimeOffsetToBinaryConverter>();
+    }
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<LlmEndpoint>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.HasIndex(e => e.Name).IsUnique();
+        });
+
+        modelBuilder.Entity<BotDefinition>(entity =>
+        {
+            entity.HasKey(b => b.Id);
+            entity.HasIndex(b => b.Name).IsUnique();
+            entity.Property(b => b.ApprovalPolicy).HasConversion<string>();
+            entity.HasOne(b => b.LlmEndpoint)
+                .WithMany(e => e.Bots)
+                .HasForeignKey(b => b.LlmEndpointId)
+                .OnDelete(DeleteBehavior.SetNull);
+        });
+
+        modelBuilder.Entity<ChatRoom>(entity =>
+        {
+            entity.HasKey(r => r.Id);
+            entity.HasIndex(r => r.Name);
+        });
+
+        modelBuilder.Entity<RoomBot>(entity =>
+        {
+            entity.HasKey(rb => new { rb.ChatRoomId, rb.BotDefinitionId });
+            entity.HasOne(rb => rb.ChatRoom)
+                .WithMany(r => r.RoomBots)
+                .HasForeignKey(rb => rb.ChatRoomId)
+                .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(rb => rb.BotDefinition)
+                .WithMany(b => b.RoomBots)
+                .HasForeignKey(rb => rb.BotDefinitionId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<ChatMessage>(entity =>
+        {
+            entity.HasKey(m => m.Id);
+            entity.HasIndex(m => new { m.ChatRoomId, m.CreatedAt });
+            entity.HasOne(m => m.ChatRoom)
+                .WithMany(r => r.Messages)
+                .HasForeignKey(m => m.ChatRoomId)
+                .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(m => m.BotDefinition)
+                .WithMany()
+                .HasForeignKey(m => m.BotDefinitionId)
+                .OnDelete(DeleteBehavior.SetNull);
+        });
+
+        modelBuilder.Entity<PendingApproval>(entity =>
+        {
+            entity.HasKey(a => a.Id);
+            entity.HasIndex(a => new { a.ChatRoomId, a.Status });
+            entity.HasOne(a => a.ChatRoom)
+                .WithMany(r => r.PendingApprovals)
+                .HasForeignKey(a => a.ChatRoomId)
+                .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(a => a.BotDefinition)
+                .WithMany()
+                .HasForeignKey(a => a.BotDefinitionId)
+                .OnDelete(DeleteBehavior.SetNull);
+        });
+
+        modelBuilder.Entity<PluginRegistryEntry>(entity =>
+        {
+            entity.HasKey(p => p.Id);
+            entity.HasIndex(p => p.Name).IsUnique();
+        });
+    }
+}
