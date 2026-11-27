@@ -96,7 +96,10 @@ public static partial class BotsEndpoints
             }
             bot.LlmEndpointId = request.LlmEndpointId;
             bot.BaseUrlOverride = NormalizeOptional(request.BaseUrlOverride);
-            bot.ApiKeyOverride = NormalizeOptional(request.ApiKeyOverride);
+            if (request.ApiKeyOverride is not null)
+            {
+                bot.ApiKeyOverride = NormalizeOptional(request.ApiKeyOverride);
+            }
             bot.ModelIdOverride = NormalizeOptional(request.ModelIdOverride);
             if (request.ApprovalPolicy.HasValue)
             {
@@ -186,7 +189,7 @@ public static partial class BotsEndpoints
         bot.AvatarColor,
         bot.LlmEndpointId,
         bot.BaseUrlOverride,
-        bot.ApiKeyOverride,
+        !string.IsNullOrWhiteSpace(bot.ApiKeyOverride),
         bot.ModelIdOverride,
         bot.ApprovalPolicy,
         bot.PluginBindingsJson,
@@ -218,7 +221,7 @@ public static partial class BotsEndpoints
         string AvatarColor,
         Guid? LlmEndpointId,
         string? BaseUrlOverride,
-        string? ApiKeyOverride,
+        bool HasApiKeyOverride,
         string? ModelIdOverride,
         ApprovalPolicy ApprovalPolicy,
         string PluginBindingsJson,
