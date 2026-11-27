@@ -114,6 +114,42 @@ public static class DbSeeder
                     EndpointOrCommand = "claude",
                     IsEnabled = false,
                     ConfigJson = "{\"allowedWorkspaces\":\"\",\"timeoutSeconds\":\"120\"}"
+                },
+                new PluginRegistryEntry
+                {
+                    Id = Guid.NewGuid(),
+                    Name = "WebSearch",
+                    Kind = "builtin:web-search",
+                    EndpointOrCommand = "https://api.duckduckgo.com",
+                    IsEnabled = false,
+                    ConfigJson = "{\"provider\":\"duckduckgo\",\"apiKey\":\"\"}"
+                },
+                new PluginRegistryEntry
+                {
+                    Id = Guid.NewGuid(),
+                    Name = "Jira",
+                    Kind = "builtin:jira",
+                    EndpointOrCommand = "",
+                    IsEnabled = false,
+                    ConfigJson = "{\"projectKey\":\"\",\"email\":\"\",\"token\":\"\"}"
+                },
+                new PluginRegistryEntry
+                {
+                    Id = Guid.NewGuid(),
+                    Name = "SqlReadOnly",
+                    Kind = "builtin:sql-readonly",
+                    EndpointOrCommand = "Data Source=mafbot.db",
+                    IsEnabled = false,
+                    ConfigJson = "{\"maxRows\":\"50\"}"
+                },
+                new PluginRegistryEntry
+                {
+                    Id = Guid.NewGuid(),
+                    Name = "Notifier",
+                    Kind = "builtin:notifier",
+                    EndpointOrCommand = "",
+                    IsEnabled = false,
+                    ConfigJson = "{}"
                 });
             await db.SaveChangesAsync(cancellationToken);
         }
