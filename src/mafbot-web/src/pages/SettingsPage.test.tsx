@@ -1,0 +1,337 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { SettingsPage } from './SettingsPage'
+
+const BOT_1_ID = '22222222-2222-2222-2222-222222222222'
+const ENDPOINT_1_ID = '55555555-5555-5555-5555-555555555555'
+const PLUGIN_1_ID = '66666666-6666-6666-6666-666666666666'
+
+const initialBots = [
+  {
+    id: BOT_1_ID,
+    name: 'Researcher',
+    roleDescription: 'Investigates topics and gathers evidence.',
+    systemPrompt: 'You are Researcher.',
+    isEnabled: true,
+    avatarIcon: 'Search',
+    avatarColor: '#6366f1',
+    llmEndpointId: ENDPOINT_1_ID,
+    baseUrlOverride: null,
+    hasApiKeyOverride: false,
+    modelIdOverride: null,
+    approvalPolicy: 'CriticalOnly',
+    pluginBindingsJson: '[]',
+    mcpServerIdsJson: '[]',
+    createdAt: '2026-11-27T10:00:00Z',
+  },
+]
+
+const initialEndpoints = [
+  {
+    id: ENDPOINT_1_ID,
+    name: 'freellmapi',
+    baseUrl: 'https://freellmapi.example.com/v1',
+    hasApiKey: true,
+    modelId: 'gpt-4o-mini',
+    isDefault: true,
+    createdAt: '2026-11-27T10:00:00Z',
+  },
+]
+
+const initialPlugins = [
+  {
+    id: PLUGIN_1_ID,
+    name: 'filesystem-mcp',
+    kind: 'MCP',
+    endpointOrCommand: 'npx @modelcontextprotocol/server-filesystem /workspace',
+    isEnabled: true,
+    configJson: '{}',
+    createdAt: '2026-11-27T10:00:00Z',
+  },
+]
+
+function jsonResponse(data: unknown, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
+function setupFetchMock() {
+  let bots = structuredClone(initialBots)
+  let endpoints = structuredClone(initialEndpoints)
+  let plugins = structuredClone(initialPlugins)
+
+  const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const url = typeof input === 'string' ? input : input.toString()
+    const method = (init?.method ?? 'GET').toUpperCase()
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined
+
+    if (url.endsWith('/api/bots') && method === 'GET') {
+      return jsonResponse(bots)
+    }
+    if (url.endsWith('/api/bots') && method === 'POST') {
+      const created = {
+        id: '22222222-2222-2222-2222-999999999999',
+        name: body.name,
+        roleDescription: body.roleDescription ?? '',
+        systemPrompt: body.systemPrompt ?? '',
+        isEnabled: body.isEnabled ?? true,
+        avatarIcon: body.avatarIcon ?? 'Bot',
+        avatarColor: body.avatarColor ?? '#6366f1',
+        llmEndpointId: body.llmEndpointId ?? null,
+        baseUrlOverride: body.baseUrlOverride ?? null,
+        hasApiKeyOverride: Boolean(body.apiKeyOverride),
+        modelIdOverride: body.modelIdOverride ?? null,
+        approvalPolicy: body.approvalPolicy ?? 'CriticalOnly',
+        pluginBindingsJson: body.pluginBindingsJson ?? '[]',
+        mcpServerIdsJson: body.mcpServerIdsJson ?? '[]',
+        createdAt: '2026-11-27T11:00:00Z',
+      }
+      bots = [...bots, created]
+      return jsonResponse(created, 201)
+    }
+    if (url.includes('/api/bots/') && method === 'PUT') {
+      const id = url.split('/').pop()!
+      bots = bots.map((b) =>
+        b.id === id
+          ? {
+              ...b,
+              ...body,
+              hasApiKeyOverride: body.apiKeyOverride ? true : b.hasApiKeyOverride,
+            }
+          : b,
+      )
+      return jsonResponse(bots.find((b) => b.id === id))
+    }
+    if (url.includes('/api/bots/') && method === 'DELETE') {
+      const id = url.split('/').pop()!
+      bots = bots.filter((b) => b.id !== id)
+      return new Response(null, { status: 204 })
+    }
+
+    if (url.endsWith('/api/endpoints') && method === 'GET') {
+      return jsonResponse(endpoints)
+    }
+    if (url.endsWith('/api/endpoints') && method === 'POST') {
+      const created = {
+        id: '55555555-5555-5555-5555-999999999999',
+        name: body.name,
+        baseUrl: body.baseUrl,
+        hasApiKey: Boolean(body.apiKey),
+        modelId: body.modelId || 'default',
+        isDefault: Boolean(body.isDefault),
+        createdAt: '2026-11-27T11:00:00Z',
+      }
+      endpoints = [...endpoints, created]
+      return jsonResponse(created, 201)
+    }
+    if (url.endsWith('/discover-models') && method === 'POST') {
+      return jsonResponse({ models: ['gpt-4o-mini', 'llama-3.3-70b-versatile', 'qwen-2.5-coder'] })
+    }
+    if (url.includes('/api/endpoints/') && method === 'PUT') {
+      const id = url.split('/').pop()!
+      endpoints = endpoints.map((e) =>
+        e.id === id
+          ? {
+              ...e,
+              name: body.name,
+              baseUrl: body.baseUrl,
+              hasApiKey: body.apiKey ? true : e.hasApiKey,
+              modelId: body.modelId ?? e.modelId,
+              isDefault: body.isDefault ?? e.isDefault,
+            }
+          : e,
+      )
+      return jsonResponse(endpoints.find((e) => e.id === id))
+    }
+    if (url.includes('/api/endpoints/') && method === 'DELETE') {
+      const id = url.split('/').pop()!
+      endpoints = endpoints.filter((e) => e.id !== id)
+      return new Response(null, { status: 204 })
+    }
+
+    if (url.endsWith('/api/plugins') && method === 'GET') {
+      return jsonResponse(plugins)
+    }
+    if (url.endsWith('/api/plugins') && method === 'POST') {
+      const created = {
+        id: '66666666-6666-6666-6666-999999999999',
+        name: body.name,
+        kind: body.kind ?? 'MCP',
+        endpointOrCommand: body.endpointOrCommand ?? '',
+        isEnabled: body.isEnabled ?? true,
+        configJson: body.configJson ?? '{}',
+        createdAt: '2026-11-27T11:00:00Z',
+      }
+      plugins = [...plugins, created]
+      return jsonResponse(created, 201)
+    }
+    if (url.includes('/api/plugins/') && method === 'PUT') {
+      const id = url.split('/').pop()!
+      plugins = plugins.map((p) => (p.id === id ? { ...p, ...body } : p))
+      return jsonResponse(plugins.find((p) => p.id === id))
+    }
+    if (url.includes('/api/plugins/') && method === 'DELETE') {
+      const id = url.split('/').pop()!
+      plugins = plugins.filter((p) => p.id !== id)
+      return new Response(null, { status: 204 })
+    }
+
+    return new Response('Not Found', { status: 404 })
+  })
+
+  return spy
+}
+
+describe('SettingsPage', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('creates a new bot via the Bots tab form', async () => {
+    const fetchSpy = setupFetchMock()
+
+    render(
+      <MemoryRouter>
+        <SettingsPage />
+      </MemoryRouter>,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByText('Researcher')).toBeInTheDocument()
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /new bot/i }))
+
+    fireEvent.change(screen.getByLabelText(/bot name/i), { target: { value: 'Planner' } })
+    fireEvent.change(screen.getByLabelText(/role description/i), {
+      target: { value: 'Breaks work into steps.' },
+    })
+    fireEvent.change(screen.getByLabelText(/system prompt/i), {
+      target: { value: 'You are Planner.' },
+    })
+    fireEvent.change(screen.getByLabelText(/approval policy/i), {
+      target: { value: 'Always' },
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /create bot/i }))
+
+    await waitFor(() => {
+      expect(screen.getByText('Planner')).toBeInTheDocument()
+    })
+
+    expect(fetchSpy).toHaveBeenCalledWith(
+      expect.stringContaining('/api/bots'),
+      expect.objectContaining({ method: 'POST' }),
+    )
+  })
+
+  it('updates freellmapi endpoint BaseUrl and discovers models', async () => {
+    const fetchSpy = setupFetchMock()
+
+    render(
+      <MemoryRouter>
+        <SettingsPage />
+      </MemoryRouter>,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByText('Researcher')).toBeInTheDocument()
+    })
+
+    fireEvent.click(screen.getByRole('tab', { name: /llm endpoints/i }))
+
+    await waitFor(() => {
+      expect(screen.getByText('freellmapi')).toBeInTheDocument()
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /edit freellmapi/i }))
+
+    const baseUrlInput = screen.getByLabelText(/base url/i)
+    fireEvent.change(baseUrlInput, {
+      target: { value: 'https://updated-freellmapi.example.com/v1' },
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /save endpoint/i }))
+
+    await waitFor(() => {
+      expect(screen.getByText('https://updated-freellmapi.example.com/v1')).toBeInTheDocument()
+    })
+
+    const putCall = fetchSpy.mock.calls.find(
+      ([url, init]) =>
+        typeof url === 'string' &&
+        url.includes(`/api/endpoints/${ENDPOINT_1_ID}`) &&
+        init?.method === 'PUT',
+    )
+    expect(putCall).toBeDefined()
+    const putPayload = JSON.parse(String(putCall![1]?.body))
+    expect(putPayload.baseUrl).toBe('https://updated-freellmapi.example.com/v1')
+    expect(putPayload.apiKey).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: /discover models/i }))
+
+    await waitFor(() => {
+      expect(screen.getByText('llama-3.3-70b-versatile')).toBeInTheDocument()
+    })
+  })
+
+  it('adds and toggles an entry in the Plugins & MCP tab', async () => {
+    const fetchSpy = setupFetchMock()
+
+    render(
+      <MemoryRouter>
+        <SettingsPage />
+      </MemoryRouter>,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByText('Researcher')).toBeInTheDocument()
+    })
+
+    fireEvent.click(screen.getByRole('tab', { name: /plugins & mcp/i }))
+
+    await waitFor(() => {
+      expect(screen.getByText('filesystem-mcp')).toBeInTheDocument()
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /add plugin/i }))
+
+    fireEvent.change(screen.getByLabelText(/plugin name/i), {
+      target: { value: 'github-mcp' },
+    })
+    fireEvent.change(screen.getByLabelText(/kind/i), {
+      target: { value: 'MCP' },
+    })
+    fireEvent.change(screen.getByLabelText(/endpoint or command/i), {
+      target: { value: 'https://mcp.github.example.com' },
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /create plugin/i }))
+
+    await waitFor(() => {
+      expect(screen.getByText('github-mcp')).toBeInTheDocument()
+    })
+
+    const toggleCheckbox = screen.getByRole('checkbox', { name: /toggle filesystem-mcp/i })
+    fireEvent.click(toggleCheckbox)
+
+    await waitFor(() => {
+      const putCall = fetchSpy.mock.calls.find(
+        ([url, init]) =>
+          typeof url === 'string' &&
+          url.includes(`/api/plugins/${PLUGIN_1_ID}`) &&
+          init?.method === 'PUT',
+      )
+      expect(putCall).toBeDefined()
+      const payload = JSON.parse(String(putCall![1]?.body))
+      expect(payload.isEnabled).toBe(false)
+    })
+  })
+})
