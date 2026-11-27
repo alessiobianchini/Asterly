@@ -1,4 +1,6 @@
+using System.Text.Json;
 using MAFBot.Api.Data;
+using MAFBot.Api.Plugins;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 
@@ -7,9 +9,14 @@ namespace MAFBot.Api.Agents;
 /// <summary>
 /// Constructs runtime <see cref="ChatClientAgent"/> instances with per-bot overrides and approval-gated tools.
 /// </summary>
-public sealed class RuntimeAgentFactory(ILlmClientFactory clientFactory) : IRuntimeAgentFactory
+public sealed class RuntimeAgentFactory(
+    ILlmClientFactory clientFactory,
+    IEnumerable<IBotPluginProvider>? pluginProviders = null) : IRuntimeAgentFactory
 {
-    public AIAgent CreateAgent(BotDefinition bot, LlmEndpoint endpoint)
+    public AIAgent CreateAgent(
+        BotDefinition bot,
+        LlmEndpoint endpoint,
+        IReadOnlyList<PluginRegistryEntry>? enabledPlugins = null)
     {
         ArgumentNullException.ThrowIfNull(bot);
         ArgumentNullException.ThrowIfNull(endpoint);
@@ -30,6 +37,34 @@ public sealed class RuntimeAgentFactory(ILlmClientFactory clientFactory) : IRunt
         if (bot.ApprovalPolicy != ApprovalPolicy.None)
         {
             tools.Add(CriticalDecisionTools.CreateProposeCriticalDecisionTool());
+        }
+
+        if (enabledPlugins is { Count: > 0 } && pluginProviders is not null)
+        {
+            var boundKeys = ParsePluginBindings(bot.PluginBindingsJson);
+            if (boundKeys.Count > 0)
+            {
+                var providerList = pluginProviders.ToList();
+                foreach (var plugin in enabledPlugins)
+                {
+                    if (!plugin.IsEnabled)
+                    {
+                        continue;
+                    }
+
+                    if (!boundKeys.Contains(plugin.Id.ToString()) && !boundKeys.Contains(plugin.Name))
+                    {
+                        continue;
+                    }
+
+                    var provider = providerList.FirstOrDefault(p =>
+                        string.Equals(p.Kind, plugin.Kind, StringComparison.OrdinalIgnoreCase));
+                    if (provider is not null)
+                    {
+                        tools.AddRange(provider.CreateTools(plugin, bot));
+                    }
+                }
+            }
         }
 
         var options = new ChatClientAgentOptions
@@ -59,5 +94,41 @@ public sealed class RuntimeAgentFactory(ILlmClientFactory clientFactory) : IRunt
         }
 
         return $"Role: {bot.RoleDescription}\n\n{bot.SystemPrompt}";
+    }
+
+    private static HashSet<string> ParsePluginBindings(string? pluginBindingsJson)
+    {
+        var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(pluginBindingsJson))
+        {
+            return keys;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(pluginBindingsJson);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array)
+            {
+                return keys;
+            }
+
+            foreach (var item in doc.RootElement.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.String)
+                {
+                    var val = item.GetString();
+                    if (!string.IsNullOrWhiteSpace(val))
+                    {
+                        keys.Add(val.Trim());
+                    }
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            // Ignore malformed JSON; endpoints validate on write.
+        }
+
+        return keys;
     }
 }

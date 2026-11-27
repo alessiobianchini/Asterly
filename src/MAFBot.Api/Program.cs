@@ -3,6 +3,7 @@ using MAFBot.Api.Agents;
 using MAFBot.Api.Data;
 using MAFBot.Api.Endpoints;
 using MAFBot.Api.Orchestration;
+using MAFBot.Api.Plugins;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -16,6 +17,8 @@ builder.Services.AddProblemDetails();
 builder.Services.AddDbContext<MafBotDbContext>(options =>
     options.UseSqlite(connectionString));
 builder.Services.AddHttpClient();
+builder.Services.AddSingleton<IBotPluginProvider, GitHubPluginProvider>();
+builder.Services.AddSingleton<IBotPluginProvider, AzureDevOpsPluginProvider>();
 builder.Services.AddSingleton<ILlmClientFactory, OpenAiCompatibleClientFactory>();
 builder.Services.AddSingleton<IRuntimeAgentFactory, RuntimeAgentFactory>();
 builder.Services.AddSingleton<InMemoryRunRegistry>();

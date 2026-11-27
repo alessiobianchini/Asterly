@@ -1,5 +1,6 @@
 using System.Text.Json;
 using MAFBot.Api.Data;
+using MAFBot.Api.Plugins;
 using Microsoft.EntityFrameworkCore;
 
 namespace MAFBot.Api.Endpoints;
@@ -82,11 +83,37 @@ public static class PluginsEndpoints
             }
             if (request.ConfigJson is not null)
             {
-                plugin.ConfigJson = string.IsNullOrWhiteSpace(request.ConfigJson) ? "{}" : request.ConfigJson;
+                plugin.ConfigJson = PluginConfigHelper.MergeConfigJson(
+                    plugin.ConfigJson,
+                    string.IsNullOrWhiteSpace(request.ConfigJson) ? "{}" : request.ConfigJson);
             }
 
             await db.SaveChangesAsync(ct);
             return Results.Ok(ToResponse(plugin));
+        });
+
+        group.MapPost("/{id:guid}/test", async (
+            Guid id,
+            MafBotDbContext db,
+            IEnumerable<IBotPluginProvider> providers,
+            CancellationToken ct) =>
+        {
+            var plugin = await db.PluginRegistryEntries.AsNoTracking().FirstOrDefaultAsync(p => p.Id == id, ct);
+            if (plugin is null)
+            {
+                return Results.NotFound();
+            }
+
+            var provider = providers.FirstOrDefault(p =>
+                string.Equals(p.Kind, plugin.Kind, StringComparison.OrdinalIgnoreCase));
+
+            if (provider is null)
+            {
+                return Results.Ok(new PluginTestResult(false, $"No live connection tester registered for kind '{plugin.Kind}'."));
+            }
+
+            var result = await provider.TestConnectionAsync(plugin, ct);
+            return Results.Ok(result);
         });
 
         group.MapDelete("/{id:guid}", async (Guid id, MafBotDbContext db, CancellationToken ct) =>
@@ -147,7 +174,7 @@ public static class PluginsEndpoints
         plugin.Kind,
         plugin.EndpointOrCommand,
         plugin.IsEnabled,
-        plugin.ConfigJson,
+        PluginConfigHelper.RedactConfigJson(plugin.ConfigJson),
         plugin.CreatedAt);
 
     public sealed record PluginUpsertRequest(

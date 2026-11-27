@@ -170,6 +170,12 @@ export function deletePlugin(pluginId: string): Promise<void> {
   })
 }
 
+export function testPlugin(pluginId: string): Promise<{ ok: boolean; message: string }> {
+  return requestJson<{ ok: boolean; message: string }>(`/api/plugins/${pluginId}/test`, {
+    method: 'POST',
+  })
+}
+
 export function stopRoomRun(roomId: string): Promise<{ cancelled: boolean }> {
   return requestJson<{ cancelled: boolean }>(`/api/rooms/${roomId}/stop`, {
     method: 'POST',

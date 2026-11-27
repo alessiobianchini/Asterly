@@ -84,5 +84,29 @@ public static class DbSeeder
 
             await db.SaveChangesAsync(cancellationToken);
         }
+
+        if (!await db.PluginRegistryEntries.AnyAsync(cancellationToken))
+        {
+            db.PluginRegistryEntries.AddRange(
+                new PluginRegistryEntry
+                {
+                    Id = Guid.NewGuid(),
+                    Name = "GitHub",
+                    Kind = "builtin:github",
+                    EndpointOrCommand = "https://api.github.com",
+                    IsEnabled = false,
+                    ConfigJson = "{\"owner\":\"\",\"repo\":\"\",\"token\":\"\"}"
+                },
+                new PluginRegistryEntry
+                {
+                    Id = Guid.NewGuid(),
+                    Name = "AzureDevOps",
+                    Kind = "builtin:azure-devops",
+                    EndpointOrCommand = "https://dev.azure.com",
+                    IsEnabled = false,
+                    ConfigJson = "{\"organization\":\"\",\"project\":\"\",\"pat\":\"\"}"
+                });
+            await db.SaveChangesAsync(cancellationToken);
+        }
     }
 }
