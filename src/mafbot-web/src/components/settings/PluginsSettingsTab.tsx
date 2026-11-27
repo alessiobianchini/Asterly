@@ -247,7 +247,11 @@ export function PluginsSettingsTab({ plugins, onPluginsChange }: PluginsSettings
                 <option value="builtin:github">GitHub (builtin:github)</option>
                 <option value="builtin:azure-devops">Azure DevOps (builtin:azure-devops)</option>
                 <option value="builtin:cli-agent">Desktop CLI Agent (builtin:cli-agent)</option>
-                <option value="MCP">MCP</option>
+                <option value="builtin:web-search">Web Search &amp; Fetch (builtin:web-search)</option>
+                <option value="builtin:jira">Jira (builtin:jira)</option>
+                <option value="builtin:sql-readonly">SQL Read-Only (builtin:sql-readonly)</option>
+                <option value="builtin:notifier">Webhook Notifier (builtin:notifier)</option>
+                <option value="MCP">MCP (stdio / HTTP-SSE)</option>
                 <option value="Plugin">Plugin</option>
               </select>
             </div>

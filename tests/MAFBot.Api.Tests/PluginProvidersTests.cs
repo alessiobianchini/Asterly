@@ -121,6 +121,32 @@ public class PluginProvidersTests
     }
 
     [Fact]
+    public void RecommendedPlugins_EnforceSecurityGuardsAndApprovalGates()
+    {
+        Assert.True(WebSearchPluginProvider.IsPrivateOrLoopbackHost(new Uri("http://127.0.0.1:8080")));
+        Assert.True(WebSearchPluginProvider.IsPrivateOrLoopbackHost(new Uri("http://192.168.1.10/api")));
+        Assert.False(WebSearchPluginProvider.IsPrivateOrLoopbackHost(new Uri("https://learn.microsoft.com")));
+
+        Assert.True(SqlReadOnlyPluginProvider.IsReadOnlySelect("SELECT id, name FROM Bots", out _));
+        Assert.False(SqlReadOnlyPluginProvider.IsReadOnlySelect("DROP TABLE Bots", out _));
+        Assert.False(SqlReadOnlyPluginProvider.IsReadOnlySelect("SELECT 1; DELETE FROM Bots", out _));
+        Assert.False(SqlReadOnlyPluginProvider.IsReadOnlySelect("PRAGMA table_info(Bots)", out _));
+
+        var httpFactory = new StubHttpClientFactory(_ => new HttpResponseMessage(HttpStatusCode.OK));
+        var bot = new BotDefinition { Id = Guid.NewGuid(), Name = "PM", ApprovalPolicy = ApprovalPolicy.CriticalOnly };
+
+        var jiraTools = new JiraPluginProvider(httpFactory).CreateTools(
+            new PluginRegistryEntry { Name = "Jira", Kind = JiraPluginProvider.PluginKind, EndpointOrCommand = "https://acme.atlassian.net" },
+            bot);
+        Assert.IsType<ApprovalRequiredAIFunction>(jiraTools.First(t => t.Name == "jira_create_issue"));
+
+        var notifierTools = new NotifierPluginProvider(httpFactory).CreateTools(
+            new PluginRegistryEntry { Name = "Notifier", Kind = NotifierPluginProvider.PluginKind, EndpointOrCommand = "https://hooks.slack.com/services/x" },
+            bot);
+        Assert.IsType<ApprovalRequiredAIFunction>(Assert.Single(notifierTools));
+    }
+
+    [Fact]
     public async Task PluginsApi_RedactsSecretsAndTestsConnection()
     {
         var dbPath = Path.Combine(Path.GetTempPath(), $"mafbot-plugins-{Guid.NewGuid():N}.db");

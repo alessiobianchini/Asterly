@@ -1,0 +1,126 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using MAFBot.Api.Data;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.AI;
+
+namespace MAFBot.Api.Plugins;
+
+/// <summary>
+/// Built-in read-only SQLite query plugin enforcing strict SELECT-only queries and row limits.
+/// </summary>
+public sealed partial class SqlReadOnlyPluginProvider : IBotPluginProvider
+{
+    public const string PluginKind = "builtin:sql-readonly";
+
+    [GeneratedRegex(@"\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE|TRUNCATE|PRAGMA|ATTACH|DETACH|VACUUM|REINDEX|EXEC|EXECUTE)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex MutatingKeywordRegex();
+
+    public string Kind => PluginKind;
+
+    public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, BotDefinition bot)
+    {
+        var config = PluginConfigHelper.ReadStringMap(entry.ConfigJson);
+        var connString = string.IsNullOrWhiteSpace(entry.EndpointOrCommand)
+            ? config.GetValueOrDefault("connectionString", "Data Source=mafbot.db")
+            : entry.EndpointOrCommand.Trim();
+        var maxRows = int.TryParse(config.GetValueOrDefault("maxRows", "50"), out var parsed) && parsed > 0
+            ? Math.Min(parsed, 500)
+            : 50;
+
+        var queryTool = AIFunctionFactory.Create(
+            async (string sql, CancellationToken ct) =>
+            {
+                if (!IsReadOnlySelect(sql, out var reason))
+                {
+                    return $"Rejected query: {reason}";
+                }
+
+                await using var conn = new SqliteConnection(EnsureReadOnlyConnectionString(connString));
+                await conn.OpenAsync(ct);
+
+                await using var cmd = conn.CreateCommand();
+                cmd.CommandText = sql;
+                cmd.CommandTimeout = 10;
+
+                var rows = new List<Dictionary<string, object?>>();
+                await using var reader = await cmd.ExecuteReaderAsync(ct);
+                while (rows.Count < maxRows && await reader.ReadAsync(ct))
+                {
+                    var row = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+                    for (var i = 0; i < reader.FieldCount; i++)
+                    {
+                        row[reader.GetName(i)] = await reader.IsDBNullAsync(i, ct) ? null : reader.GetValue(i);
+                    }
+                    rows.Add(row);
+                }
+
+                return JsonSerializer.Serialize(new { rowCount = rows.Count, rows });
+            },
+            name: "sql_query_readonly",
+            description: "Executes a read-only SELECT query against the configured SQLite database.");
+
+        return [queryTool];
+    }
+
+    public async Task<PluginTestResult> TestConnectionAsync(PluginRegistryEntry entry, CancellationToken ct)
+    {
+        var connString = string.IsNullOrWhiteSpace(entry.EndpointOrCommand)
+            ? "Data Source=mafbot.db"
+            : entry.EndpointOrCommand.Trim();
+        try
+        {
+            await using var conn = new SqliteConnection(EnsureReadOnlyConnectionString(connString));
+            await conn.OpenAsync(ct);
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT 1";
+            await cmd.ExecuteScalarAsync(ct);
+            return new PluginTestResult(true, "SQLite read-only connection succeeded.");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return new PluginTestResult(false, $"SQLite connection failed: {ex.Message}");
+        }
+    }
+
+    public static bool IsReadOnlySelect(string? sql, out string reason)
+    {
+        if (string.IsNullOrWhiteSpace(sql))
+        {
+            reason = "SQL cannot be empty.";
+            return false;
+        }
+
+        var trimmed = sql.Trim().TrimEnd(';').Trim();
+        if (trimmed.Contains(';'))
+        {
+            reason = "Multiple SQL statements are not allowed.";
+            return false;
+        }
+
+        if (!trimmed.StartsWith("SELECT", StringComparison.OrdinalIgnoreCase) &&
+            !trimmed.StartsWith("WITH", StringComparison.OrdinalIgnoreCase))
+        {
+            reason = "Only SELECT or WITH queries are permitted.";
+            return false;
+        }
+
+        if (MutatingKeywordRegex().IsMatch(trimmed))
+        {
+            reason = "Mutating or administrative SQL keywords are not allowed.";
+            return false;
+        }
+
+        reason = string.Empty;
+        return true;
+    }
+
+    private static string EnsureReadOnlyConnectionString(string raw)
+    {
+        var builder = new SqliteConnectionStringBuilder(raw)
+        {
+            Mode = SqliteOpenMode.ReadOnly
+        };
+        return builder.ConnectionString;
+    }
+}
