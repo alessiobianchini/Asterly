@@ -15,8 +15,7 @@ namespace MAFBot.Api.Orchestration;
 /// SQLite persistence, and Human-in-the-Loop (HITL) approval pauses.
 /// </summary>
 public sealed class GroupChatOrchestrator(
-    MafBotDbContext db,
-    IRuntimeAgentFactory agentFactory,
+    IServiceScopeFactory scopeFactory,
     SpeakerSelector speakerSelector,
     InMemoryRunRegistry runRegistry) : IGroupChatOrchestrator
 {
@@ -31,11 +30,28 @@ public sealed class GroupChatOrchestrator(
             SingleWriter = true
         });
 
-        var executionTask = ExecuteRunAsync(roomId, userMessage, channel.Writer, ct);
+        var executionTask = ExecuteRunAsync(roomId, userMessage, channel.Writer);
 
-        await foreach (var evt in channel.Reader.ReadAllAsync(ct))
+        await using var enumerator = channel.Reader.ReadAllAsync(ct).GetAsyncEnumerator(ct);
+        while (true)
         {
-            yield return evt;
+            bool hasNext;
+            try
+            {
+                hasNext = await enumerator.MoveNextAsync();
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                // HTTP client disconnected (e.g. browser refresh); let executionTask continue in the background.
+                yield break;
+            }
+
+            if (!hasNext)
+            {
+                break;
+            }
+
+            yield return enumerator.Current;
         }
 
         await executionTask;
@@ -44,37 +60,44 @@ public sealed class GroupChatOrchestrator(
     private async Task ExecuteRunAsync(
         Guid roomId,
         string userMessage,
-        ChannelWriter<OrchestratorEvent> writer,
-        CancellationToken ct)
+        ChannelWriter<OrchestratorEvent> writer)
     {
         CancellationTokenSource? runCts = null;
         var turnsCompleted = 0;
 
         try
         {
+            await using var scope = scopeFactory.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<MafBotDbContext>();
+            var agentFactory = scope.ServiceProvider.GetRequiredService<IRuntimeAgentFactory>();
+            _ = scope.ServiceProvider.GetRequiredService<ILlmClientFactory>();
+
+            runCts = runRegistry.RegisterRun(roomId);
+            var runCt = runCts.Token;
+
             var room = await db.ChatRooms
                 .Include(r => r.RoomBots)
                     .ThenInclude(rb => rb.BotDefinition)
                         .ThenInclude(b => b.LlmEndpoint)
-                .FirstOrDefaultAsync(r => r.Id == roomId, ct);
+                .FirstOrDefaultAsync(r => r.Id == roomId, runCt);
 
             if (room is null)
             {
                 await writer.WriteAsync(
                     new RunErrorEvent(roomId, $"Room '{roomId}' was not found.", DateTimeOffset.UtcNow),
-                    ct);
+                    runCt);
                 return;
             }
 
             var defaultEndpoint = await db.LlmEndpoints
                 .OrderByDescending(e => e.IsDefault)
-                .FirstOrDefaultAsync(ct);
+                .FirstOrDefaultAsync(runCt);
 
             if (defaultEndpoint is null)
             {
                 await writer.WriteAsync(
                     new RunErrorEvent(roomId, "No LLM endpoint is configured.", DateTimeOffset.UtcNow),
-                    ct);
+                    runCt);
                 return;
             }
 
@@ -83,9 +106,6 @@ public sealed class GroupChatOrchestrator(
                 .Select(rb => rb.BotDefinition)
                 .Where(b => b.IsEnabled)
                 .ToList();
-
-            runCts = runRegistry.RegisterRun(roomId, ct);
-            var runCt = runCts.Token;
 
             var userMsg = new DataChatMessage
             {
@@ -205,6 +225,7 @@ public sealed class GroupChatOrchestrator(
                     {
                         var (title, rationale, impact) = ExtractApprovalDetails(request, nextBot.Name);
                         var resolution = await RequestAndWaitForApprovalAsync(
+                            db,
                             roomId,
                             nextBot,
                             title,
@@ -252,6 +273,7 @@ public sealed class GroupChatOrchestrator(
                 {
                     var draftContent = contentBuilder.ToString();
                     var resolution = await RequestAndWaitForApprovalAsync(
+                        db,
                         roomId,
                         nextBot,
                         $"Approve {nextBot.Name} response",
@@ -312,11 +334,11 @@ public sealed class GroupChatOrchestrator(
                 new RunFinishedEvent(roomId, "Max consecutive turns reached", turnsCompleted, DateTimeOffset.UtcNow),
                 runCt);
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        catch (OperationCanceledException)
         {
             await writer.WriteAsync(
                 new RunFinishedEvent(roomId, "Cancelled", turnsCompleted, DateTimeOffset.UtcNow),
-                ct);
+                CancellationToken.None);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -336,6 +358,7 @@ public sealed class GroupChatOrchestrator(
     }
 
     private async Task<ApprovalResolution> RequestAndWaitForApprovalAsync(
+        MafBotDbContext db,
         Guid roomId,
         BotDefinition bot,
         string title,
@@ -390,6 +413,9 @@ public sealed class GroupChatOrchestrator(
         string? comment,
         CancellationToken ct = default)
     {
+        await using var scope = scopeFactory.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<MafBotDbContext>();
+
         var approval = await db.PendingApprovals.FirstOrDefaultAsync(a => a.Id == approvalId, ct);
         if (approval is null ||
             !string.Equals(approval.Status, "Pending", StringComparison.OrdinalIgnoreCase) ||

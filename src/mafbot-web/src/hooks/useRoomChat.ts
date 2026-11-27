@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   fetchRoomApprovals,
   fetchRoomMessages,
+  fetchRoomRunStatus,
   openRoomChatStream,
   resolveApproval,
   stopRoomRun,
@@ -35,38 +36,53 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
   const [isStreaming, setIsStreaming] = useState(false)
   const [orchestratorStatus, setOrchestratorStatus] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const abortControllerRef = useRef<AbortController | null>(null)
+  const activeRoomIdRef = useRef<string | null>(roomId)
+  const historyAbortRef = useRef<AbortController | null>(null)
+  const streamAbortRef = useRef<AbortController | null>(null)
+
+  activeRoomIdRef.current = roomId
 
   useEffect(() => {
     if (!roomId) {
+      historyAbortRef.current?.abort()
+      historyAbortRef.current = null
+      streamAbortRef.current?.abort()
+      streamAbortRef.current = null
+      setMessages([])
+      setApprovals([])
+      setIsLoading(false)
+      setIsStreaming(false)
+      setOrchestratorStatus(null)
+      setError(null)
       return
     }
 
+    const targetRoomId = roomId
     let cancelled = false
     const controller = new AbortController()
-    abortControllerRef.current = controller
+    historyAbortRef.current = controller
 
     Promise.resolve()
       .then(() => {
-        if (cancelled) return
+        if (cancelled || activeRoomIdRef.current !== targetRoomId) return
         setIsLoading(true)
         setIsStreaming(false)
         setOrchestratorStatus(null)
         setError(null)
-        return Promise.all([fetchRoomMessages(roomId), fetchRoomApprovals(roomId)])
+        return Promise.all([fetchRoomMessages(targetRoomId), fetchRoomApprovals(targetRoomId)])
       })
       .then((result) => {
-        if (cancelled || !result) return
+        if (cancelled || activeRoomIdRef.current !== targetRoomId || !result) return
         const [loadedMessages, loadedApprovals] = result
         setMessages(loadedMessages)
         setApprovals(loadedApprovals)
       })
       .catch((err: unknown) => {
-        if (cancelled) return
+        if (cancelled || activeRoomIdRef.current !== targetRoomId) return
         setError(err instanceof Error ? err.message : 'Failed to load room history.')
       })
       .finally(() => {
-        if (!cancelled) {
+        if (!cancelled && activeRoomIdRef.current === targetRoomId) {
           setIsLoading(false)
         }
       })
@@ -74,13 +90,19 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
     return () => {
       cancelled = true
       controller.abort()
-      if (abortControllerRef.current === controller) {
-        abortControllerRef.current = null
+      if (historyAbortRef.current === controller) {
+        historyAbortRef.current = null
       }
+      streamAbortRef.current?.abort()
+      streamAbortRef.current = null
     }
   }, [roomId])
 
-  const handleAguiEvent = useCallback((event: AguiEvent) => {
+  const handleAguiEvent = useCallback((event: AguiEvent, targetRoomId: string) => {
+    if (activeRoomIdRef.current !== targetRoomId) {
+      return
+    }
+
     switch (event.type) {
       case 'RUN_STARTED':
         setOrchestratorStatus('Starting turn...')
@@ -96,7 +118,7 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
             ...prev,
             {
               id: event.messageId,
-              chatRoomId: roomId ?? '',
+              chatRoomId: targetRoomId,
               role: 'assistant',
               botDefinitionId: event.botId,
               senderName: event.botName,
@@ -165,12 +187,13 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
         setIsStreaming(false)
         break
     }
-  }, [roomId])
+  }, [])
 
   const sendMessage = useCallback(
     async (content: string) => {
+      const targetRoomId = roomId
       const trimmed = content.trim()
-      if (!roomId || !trimmed || isStreaming) {
+      if (!targetRoomId || !trimmed || isStreaming) {
         return
       }
 
@@ -180,7 +203,7 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
 
       const optimisticUserMessage: ChatMessageResponse = {
         id: `local-${crypto.randomUUID()}`,
-        chatRoomId: roomId,
+        chatRoomId: targetRoomId,
         role: 'user',
         botDefinitionId: null,
         senderName: 'User',
@@ -190,10 +213,10 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
       setMessages((prev) => [...prev, optimisticUserMessage])
 
       const controller = new AbortController()
-      abortControllerRef.current = controller
+      streamAbortRef.current = controller
 
       try {
-        const response = await openRoomChatStream(roomId, trimmed, controller.signal)
+        const response = await openRoomChatStream(targetRoomId, trimmed, controller.signal)
         if (!response.body) {
           throw new Error('Streaming response body is empty.')
         }
@@ -205,6 +228,10 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
         while (true) {
           const { done, value } = await reader.read()
           if (done) {
+            break
+          }
+
+          if (activeRoomIdRef.current !== targetRoomId) {
             break
           }
 
@@ -228,32 +255,54 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
             }
 
             const parsed = JSON.parse(rawJson) as AguiEvent
-            handleAguiEvent(parsed)
+            handleAguiEvent(parsed, targetRoomId)
           }
         }
       } catch (err: unknown) {
+        if (activeRoomIdRef.current !== targetRoomId) {
+          return
+        }
         if (err instanceof DOMException && err.name === 'AbortError') {
           setOrchestratorStatus('Stopped')
         } else {
           setError(err instanceof Error ? err.message : 'Chat stream failed.')
         }
       } finally {
-        abortControllerRef.current = null
-        setIsStreaming(false)
-        setOrchestratorStatus(null)
+        if (streamAbortRef.current === controller) {
+          streamAbortRef.current = null
+        }
+        if (activeRoomIdRef.current === targetRoomId) {
+          setIsStreaming(false)
+          setOrchestratorStatus(null)
+        }
       }
     },
     [roomId, isStreaming, handleAguiEvent],
   )
 
   const stopRun = useCallback(async () => {
-    if (!roomId) return
-    abortControllerRef.current?.abort()
+    const targetRoomId = roomId
+    if (!targetRoomId) return
+
     try {
-      await stopRoomRun(roomId)
+      await stopRoomRun(targetRoomId)
     } catch {
       // Ignore stop errors if the run already finished.
-    } finally {
+    }
+
+    streamAbortRef.current?.abort()
+    streamAbortRef.current = null
+
+    try {
+      const updatedApprovals = await fetchRoomApprovals(targetRoomId)
+      if (activeRoomIdRef.current === targetRoomId) {
+        setApprovals(updatedApprovals)
+      }
+    } catch {
+      // Ignore approval refresh errors.
+    }
+
+    if (activeRoomIdRef.current === targetRoomId) {
       setIsStreaming(false)
       setOrchestratorStatus(null)
     }
@@ -261,7 +310,12 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
 
   const resolveApprovalItem = useCallback(
     async (approvalId: string, approved: boolean, comment: string | null) => {
+      const targetRoomId = roomId
       await resolveApproval(approvalId, { approved, comment })
+      if (targetRoomId && activeRoomIdRef.current !== targetRoomId) {
+        return
+      }
+
       setApprovals((prev) =>
         prev.map((a) =>
           a.id === approvalId
@@ -274,8 +328,47 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
             : a,
         ),
       )
+
+      // If no active SSE stream is connected (e.g. after browser refresh),
+      // re-fetch room messages/approvals and poll briefly if the run is still finishing.
+      if (!targetRoomId || streamAbortRef.current !== null) {
+        return
+      }
+
+      try {
+        const [refreshedMessages, refreshedApprovals] = await Promise.all([
+          fetchRoomMessages(targetRoomId),
+          fetchRoomApprovals(targetRoomId),
+        ])
+        if (activeRoomIdRef.current !== targetRoomId) {
+          return
+        }
+        setMessages(refreshedMessages)
+        setApprovals(refreshedApprovals)
+
+        let running = (await fetchRoomRunStatus(targetRoomId)).isRunning
+        for (let attempt = 0; running && attempt < 15; attempt++) {
+          await new Promise((resolve) => setTimeout(resolve, 250))
+          if (activeRoomIdRef.current !== targetRoomId) {
+            return
+          }
+          running = (await fetchRoomRunStatus(targetRoomId)).isRunning
+        }
+
+        const [finalMessages, finalApprovals] = await Promise.all([
+          fetchRoomMessages(targetRoomId),
+          fetchRoomApprovals(targetRoomId),
+        ])
+        if (activeRoomIdRef.current !== targetRoomId) {
+          return
+        }
+        setMessages(finalMessages)
+        setApprovals(finalApprovals)
+      } catch {
+        // Ignore refresh/status errors after approval resolution succeeded.
+      }
     },
-    [],
+    [roomId],
   )
 
   return {

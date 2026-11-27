@@ -28,6 +28,13 @@ public static class ChatAguiEndpoints
             return Results.Ok(new StopRunResponse(cancelled));
         });
 
+        routes.MapGet("/api/rooms/{roomId:guid}/status", (
+            Guid roomId,
+            InMemoryRunRegistry runRegistry) =>
+        {
+            return Results.Ok(new RoomRunStatusResponse(runRegistry.IsRunActive(roomId)));
+        });
+
         routes.MapPost("/api/approvals/{approvalId:guid}/resolve", async (
             Guid approvalId,
             ResolveApprovalRequest request,
@@ -186,6 +193,7 @@ public static class ChatAguiEndpoints
 
     public sealed record ChatTurnRequest(string Message);
     public sealed record StopRunResponse(bool Cancelled);
+    public sealed record RoomRunStatusResponse(bool IsRunning);
     public sealed record ResolveApprovalRequest(bool Approved, string? Comment);
     public sealed record ResolveApprovalResponse(Guid ApprovalId, bool Approved, bool Resolved);
 }

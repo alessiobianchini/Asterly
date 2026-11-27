@@ -176,6 +176,10 @@ export function stopRoomRun(roomId: string): Promise<{ cancelled: boolean }> {
   })
 }
 
+export function fetchRoomRunStatus(roomId: string): Promise<{ isRunning: boolean }> {
+  return requestJson<{ isRunning: boolean }>(`/api/rooms/${roomId}/status`)
+}
+
 export function resolveApproval(
   approvalId: string,
   request: ResolveApprovalRequest,
