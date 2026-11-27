@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using MAFBot.Api.Data;
 using Microsoft.EntityFrameworkCore;
@@ -173,7 +174,47 @@ public static partial class BotsEndpoints
             }
         }
 
+        if (!string.IsNullOrWhiteSpace(request.BaseUrlOverride))
+        {
+            if (!Uri.TryCreate(request.BaseUrlOverride.Trim(), UriKind.Absolute, out var uri) ||
+                (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            {
+                return Results.BadRequest(new
+                {
+                    error = "BaseUrlOverride must be a valid http or https URL."
+                });
+            }
+        }
+
+        if (!IsValidJsonOrBlank(request.PluginBindingsJson))
+        {
+            return Results.BadRequest(new { error = "PluginBindingsJson must be valid JSON." });
+        }
+
+        if (!IsValidJsonOrBlank(request.McpServerIdsJson))
+        {
+            return Results.BadRequest(new { error = "McpServerIdsJson must be valid JSON." });
+        }
+
         return null;
+    }
+
+    private static bool IsValidJsonOrBlank(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return true;
+        }
+
+        try
+        {
+            using var _ = JsonDocument.Parse(value);
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     private static string? NormalizeOptional(string? value)

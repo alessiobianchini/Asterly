@@ -1,3 +1,4 @@
+using System.Text.Json;
 using MAFBot.Api.Data;
 using Microsoft.EntityFrameworkCore;
 
@@ -123,6 +124,18 @@ public static class PluginsEndpoints
         if (duplicateExists)
         {
             return Results.Conflict(new { error = $"A plugin named '{request.Name.Trim()}' already exists." });
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.ConfigJson))
+        {
+            try
+            {
+                using var _ = JsonDocument.Parse(request.ConfigJson);
+            }
+            catch (JsonException)
+            {
+                return Results.BadRequest(new { error = "ConfigJson must be valid JSON." });
+            }
         }
 
         return null;

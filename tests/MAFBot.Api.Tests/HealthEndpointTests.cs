@@ -25,5 +25,19 @@ public class HealthEndpointTests : IClassFixture<WebApplicationFactory<Program>>
         Assert.Equal("ok", body.Status);
     }
 
+    [Fact]
+    public async Task GetHealthReady_ReturnsOkWithConnectedDatabase()
+    {
+        var client = _factory.CreateClient();
+        var response = await client.GetAsync("/api/health/ready");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var body = await response.Content.ReadFromJsonAsync<ReadyResponse>();
+        Assert.NotNull(body);
+        Assert.Equal("ready", body.Status);
+        Assert.Equal("connected", body.Database);
+    }
+
     private sealed record HealthResponse(string Status);
+    private sealed record ReadyResponse(string Status, string Database);
 }
