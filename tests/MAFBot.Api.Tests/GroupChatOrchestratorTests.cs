@@ -294,6 +294,7 @@ public class GroupChatOrchestratorTests
 
         await resolveTask;
 
+        Assert.Empty(events.OfType<RunErrorEvent>());
         var updatedApproval = await db.PendingApprovals.SingleAsync(a => a.Id == approvalEvent.ApprovalId);
         Assert.Equal("Approved", updatedApproval.Status);
         Assert.Equal("LGTM", updatedApproval.Comment);
@@ -366,6 +367,7 @@ public class GroupChatOrchestratorTests
 
         await resolveTask;
 
+        Assert.Empty(events.OfType<RunErrorEvent>());
         var updatedApproval = await db.PendingApprovals.SingleAsync(a => a.Id == approvalEvent.ApprovalId);
         Assert.Equal("Rejected", updatedApproval.Status);
         Assert.Equal("Too risky", updatedApproval.Comment);
@@ -405,6 +407,223 @@ public class GroupChatOrchestratorTests
 
         await runTask.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.True(fakeClient.WasCancelled);
+    }
+
+    [Fact]
+    public async Task RunRoomTurnAsync_CriticalDecisionToolCall_ResumesAndPersistsWhenApproved()
+    {
+        var (db, conn) = await CreateSqliteDbAsync();
+        await using var _ = conn;
+        await using var __ = db;
+
+        var endpoint = CreateDefaultEndpoint();
+        var architect = CreateBot("Architect", endpoint, policy: ApprovalPolicy.CriticalOnly);
+        var room = await SeedRoomAsync(db, endpoint, 6, architect);
+
+        var toolCallContent = new FunctionCallContent(
+            callId: "call-1",
+            name: CriticalDecisionTools.ProposeCriticalDecisionToolName,
+            arguments: new Dictionary<string, object?>
+            {
+                ["title"] = "Migrate to Postgres",
+                ["rationale"] = "Better concurrency",
+                ["impact"] = "Requires downtime"
+            });
+
+        var fakeClient = new ScriptedChatClient(
+            selectorResponses: ["Architect", "DONE"],
+            botResponses: new Dictionary<string, Queue<string>>
+            {
+                ["Architect"] = new(["Migration plan approved and finalized."])
+            },
+            botToolCalls: new Dictionary<string, Queue<FunctionCallContent>>
+            {
+                ["Architect"] = new([toolCallContent])
+            });
+
+        var orchestrator = CreateOrchestrator(db, fakeClient);
+        var events = new List<OrchestratorEvent>();
+
+        await using var enumerator = orchestrator.RunRoomTurnAsync(room.Id, "Should we migrate?").GetAsyncEnumerator();
+        ApprovalRequiredEvent? approvalEvent = null;
+
+        while (await enumerator.MoveNextAsync())
+        {
+            events.Add(enumerator.Current);
+            if (enumerator.Current is ApprovalRequiredEvent req)
+            {
+                approvalEvent = req;
+                break;
+            }
+        }
+
+        Assert.NotNull(approvalEvent);
+
+        var resolveTask = Task.Run(async () =>
+        {
+            await Task.Delay(50);
+            var resolved = await orchestrator.ResolveApprovalAsync(approvalEvent.ApprovalId, true, "Proceed");
+            Assert.True(resolved);
+        });
+
+        while (await enumerator.MoveNextAsync())
+        {
+            events.Add(enumerator.Current);
+        }
+
+        await resolveTask;
+
+        Assert.Empty(events.OfType<RunErrorEvent>());
+        var updatedApproval = await db.PendingApprovals.SingleAsync(a => a.Id == approvalEvent.ApprovalId);
+        Assert.Equal("Approved", updatedApproval.Status);
+
+        var endEvent = Assert.Single(events.OfType<BotMessageEndEvent>());
+        Assert.Equal("Migration plan approved and finalized.", endEvent.Content);
+
+        var finished = Assert.Single(events.OfType<RunFinishedEvent>());
+        Assert.Equal(1, finished.TurnsCompleted);
+    }
+
+    [Fact]
+    public void ExtractMentionedBot_MultipleMentions_SelectsEarliestMentionInMessage()
+    {
+        var endpoint = CreateDefaultEndpoint();
+        var architect = CreateBot("Architect", endpoint);
+        var bob = CreateBot("Bob", endpoint);
+        var selector = new SpeakerSelector(new StubLlmClientFactory(new ScriptedChatClient([])));
+
+        var selected = selector.ExtractMentionedBot("Hey @Bob, ask @Architect", [architect, bob]);
+
+        Assert.NotNull(selected);
+        Assert.Equal("Bob", selected.Name);
+    }
+
+    [Fact]
+    public async Task RunRoomTurnAsync_CancelledWhileWaitingForApproval_MarksPendingApprovalCancelled()
+    {
+        var (db, conn) = await CreateSqliteDbAsync();
+        await using var _ = conn;
+        await using var __ = db;
+
+        var endpoint = CreateDefaultEndpoint();
+        var deployer = CreateBot("Deployer", endpoint, policy: ApprovalPolicy.Always);
+        var room = await SeedRoomAsync(db, endpoint, 6, deployer);
+
+        var fakeClient = new ScriptedChatClient(
+            selectorResponses: ["Deployer"],
+            botResponses: new Dictionary<string, Queue<string>>
+            {
+                ["Deployer"] = new(["Ready to deploy."])
+            });
+
+        var orchestrator = CreateOrchestrator(db, fakeClient);
+        var events = new List<OrchestratorEvent>();
+
+        await using var enumerator = orchestrator.RunRoomTurnAsync(room.Id, "Deploy").GetAsyncEnumerator();
+        ApprovalRequiredEvent? approvalEvent = null;
+
+        while (await enumerator.MoveNextAsync())
+        {
+            events.Add(enumerator.Current);
+            if (enumerator.Current is ApprovalRequiredEvent req)
+            {
+                approvalEvent = req;
+                break;
+            }
+        }
+
+        Assert.NotNull(approvalEvent);
+        Assert.True(orchestrator.CancelRoomRun(room.Id));
+
+        while (await enumerator.MoveNextAsync())
+        {
+            events.Add(enumerator.Current);
+        }
+
+        var approvalInDb = await db.PendingApprovals.SingleAsync(a => a.Id == approvalEvent.ApprovalId);
+        Assert.Equal("Cancelled", approvalInDb.Status);
+        Assert.NotNull(approvalInDb.ResolvedAt);
+
+        Assert.False(await orchestrator.ResolveApprovalAsync(approvalEvent.ApprovalId, true, "Too late"));
+        var finished = Assert.Single(events.OfType<RunFinishedEvent>());
+        Assert.Equal("Cancelled", finished.Reason);
+    }
+
+    [Fact]
+    public async Task RunRoomTurnAsync_ApprovalPolicyAlways_RejectedStillEmitsBotMessageEndEvent()
+    {
+        var (db, conn) = await CreateSqliteDbAsync();
+        await using var _ = conn;
+        await using var __ = db;
+
+        var endpoint = CreateDefaultEndpoint();
+        var deployer = CreateBot("Deployer", endpoint, policy: ApprovalPolicy.Always);
+        var room = await SeedRoomAsync(db, endpoint, 6, deployer);
+
+        var fakeClient = new ScriptedChatClient(
+            selectorResponses: ["Deployer"],
+            botResponses: new Dictionary<string, Queue<string>>
+            {
+                ["Deployer"] = new(["Draft response."])
+            });
+
+        var orchestrator = CreateOrchestrator(db, fakeClient);
+        var events = new List<OrchestratorEvent>();
+
+        await using var enumerator = orchestrator.RunRoomTurnAsync(room.Id, "Deploy").GetAsyncEnumerator();
+        ApprovalRequiredEvent? approvalEvent = null;
+
+        while (await enumerator.MoveNextAsync())
+        {
+            events.Add(enumerator.Current);
+            if (enumerator.Current is ApprovalRequiredEvent req)
+            {
+                approvalEvent = req;
+                break;
+            }
+        }
+
+        Assert.NotNull(approvalEvent);
+        var resolveTask = Task.Run(async () =>
+        {
+            await Task.Delay(50);
+            Assert.True(await orchestrator.ResolveApprovalAsync(approvalEvent.ApprovalId, false, "No"));
+        });
+
+        while (await enumerator.MoveNextAsync())
+        {
+            events.Add(enumerator.Current);
+        }
+
+        await resolveTask;
+
+        Assert.Single(events.OfType<BotMessageStartEvent>());
+        Assert.Single(events.OfType<BotMessageEndEvent>());
+        var finished = Assert.Single(events.OfType<RunFinishedEvent>());
+        Assert.Equal("Approval rejected", finished.Reason);
+    }
+
+    [Fact]
+    public async Task RunRoomTurnAsync_UnhandledLlmException_EmitsRunErrorEvent()
+    {
+        var (db, conn) = await CreateSqliteDbAsync();
+        await using var _ = conn;
+        await using var __ = db;
+
+        var endpoint = CreateDefaultEndpoint();
+        var botA = CreateBot("BotA", endpoint);
+        var room = await SeedRoomAsync(db, endpoint, 6, botA);
+
+        var orchestrator = CreateOrchestrator(db, new ThrowingChatClient());
+        var events = new List<OrchestratorEvent>();
+
+        await foreach (var evt in orchestrator.RunRoomTurnAsync(room.Id, "@BotA hi"))
+        {
+            events.Add(evt);
+        }
+
+        var error = Assert.Single(events.OfType<RunErrorEvent>());
+        Assert.Contains("LLM failure", error.Error);
     }
 
     private sealed class StubLlmClientFactory(IChatClient chatClient) : ILlmClientFactory
@@ -507,6 +726,24 @@ public class GroupChatOrchestratorTests
 
             yield return new ChatResponseUpdate(ChatRole.Assistant, "never reached");
         }
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+        public void Dispose() { }
+    }
+
+    private sealed class ThrowingChatClient : IChatClient
+    {
+        public Task<ChatResponse> GetResponseAsync(
+            IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages,
+            ChatOptions? options = null,
+            CancellationToken cancellationToken = default)
+            => throw new InvalidOperationException("LLM failure");
+
+        public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages,
+            ChatOptions? options = null,
+            CancellationToken cancellationToken = default)
+            => throw new InvalidOperationException("LLM failure");
 
         public object? GetService(Type serviceType, object? serviceKey = null) => null;
         public void Dispose() { }

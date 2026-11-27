@@ -12,7 +12,8 @@ public sealed record ApprovalResolution(bool Approved, string? Comment);
 /// </summary>
 public sealed class InMemoryRunRegistry
 {
-    private readonly ConcurrentDictionary<Guid, CancellationTokenSource> _activeRuns = new();
+    private readonly Lock _runLock = new();
+    private readonly Dictionary<Guid, CancellationTokenSource> _activeRuns = new();
     private readonly ConcurrentDictionary<Guid, TaskCompletionSource<ApprovalResolution>> _pendingApprovals = new();
 
     /// <summary>
@@ -21,13 +22,25 @@ public sealed class InMemoryRunRegistry
     public CancellationTokenSource RegisterRun(Guid roomId, CancellationToken externalCt)
     {
         var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(externalCt);
+        CancellationTokenSource? previous;
 
-        if (_activeRuns.TryGetValue(roomId, out var previous))
+        lock (_runLock)
         {
-            previous.Cancel();
+            _activeRuns.TryGetValue(roomId, out previous);
+            _activeRuns[roomId] = linkedCts;
         }
 
-        _activeRuns[roomId] = linkedCts;
+        if (previous is not null)
+        {
+            try
+            {
+                previous.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+
         return linkedCts;
     }
 
@@ -36,13 +49,23 @@ public sealed class InMemoryRunRegistry
     /// </summary>
     public bool CancelRun(Guid roomId)
     {
-        if (_activeRuns.TryGetValue(roomId, out var cts))
+        lock (_runLock)
         {
-            cts.Cancel();
-            return true;
-        }
+            if (_activeRuns.TryGetValue(roomId, out var cts))
+            {
+                try
+                {
+                    cts.Cancel();
+                    return true;
+                }
+                catch (ObjectDisposedException)
+                {
+                    return false;
+                }
+            }
 
-        return false;
+            return false;
+        }
     }
 
     /// <summary>
@@ -50,8 +73,15 @@ public sealed class InMemoryRunRegistry
     /// </summary>
     public void CompleteRun(Guid roomId, CancellationTokenSource cts)
     {
-        _activeRuns.TryRemove(new KeyValuePair<Guid, CancellationTokenSource>(roomId, cts));
-        cts.Dispose();
+        lock (_runLock)
+        {
+            if (_activeRuns.TryGetValue(roomId, out var current) && ReferenceEquals(current, cts))
+            {
+                _activeRuns.Remove(roomId);
+            }
+
+            cts.Dispose();
+        }
     }
 
     /// <summary>
@@ -63,6 +93,11 @@ public sealed class InMemoryRunRegistry
         _pendingApprovals[approvalId] = tcs;
         return tcs;
     }
+
+    /// <summary>
+    /// Returns true if an active waiter is registered for <paramref name="approvalId"/>.
+    /// </summary>
+    public bool HasPendingApproval(Guid approvalId) => _pendingApprovals.ContainsKey(approvalId);
 
     /// <summary>
     /// Resolves a pending HITL approval waiter if it is currently active in memory.

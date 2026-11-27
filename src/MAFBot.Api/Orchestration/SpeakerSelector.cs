@@ -15,7 +15,7 @@ public sealed class SpeakerSelector(ILlmClientFactory clientFactory)
     private const string DoneToken = "DONE";
 
     /// <summary>
-    /// Extracts the first @mentioned bot from a user message (case-insensitive), or returns null if none match.
+    /// Extracts the earliest @mentioned bot from a user message (case-insensitive), or returns null if none match.
     /// </summary>
     public BotDefinition? ExtractMentionedBot(string userMessage, IReadOnlyList<BotDefinition> bots)
     {
@@ -24,13 +24,16 @@ public sealed class SpeakerSelector(ILlmClientFactory clientFactory)
             return null;
         }
 
-        // Check longest names first so "@DataAnalyst" wins over "@Data".
-        var orderedBots = bots
-            .Where(b => !string.IsNullOrWhiteSpace(b.Name))
-            .OrderByDescending(b => b.Name.Length);
+        BotDefinition? bestBot = null;
+        var bestIndex = int.MaxValue;
 
-        foreach (var bot in orderedBots)
+        foreach (var bot in bots)
         {
+            if (string.IsNullOrWhiteSpace(bot.Name))
+            {
+                continue;
+            }
+
             var token = "@" + bot.Name;
             var index = 0;
             while ((index = userMessage.IndexOf(token, index, StringComparison.OrdinalIgnoreCase)) >= 0)
@@ -40,14 +43,19 @@ public sealed class SpeakerSelector(ILlmClientFactory clientFactory)
                 var afterOk = afterIndex >= userMessage.Length || !char.IsLetterOrDigit(userMessage[afterIndex]);
                 if (beforeOk && afterOk)
                 {
-                    return bot;
+                    if (index < bestIndex || (index == bestIndex && bot.Name.Length > (bestBot?.Name.Length ?? 0)))
+                    {
+                        bestIndex = index;
+                        bestBot = bot;
+                    }
+                    break;
                 }
 
                 index += token.Length;
             }
         }
 
-        return null;
+        return bestBot;
     }
 
     /// <summary>
