@@ -217,10 +217,18 @@ export function BotsSettingsTab({
     try {
       const updated = await updateBot(bot.id, {
         name: bot.name,
+        roleDescription: bot.roleDescription,
+        systemPrompt: bot.systemPrompt,
         isEnabled: !bot.isEnabled,
+        avatarIcon: bot.avatarIcon,
+        avatarColor: bot.avatarColor,
         llmEndpointId: bot.llmEndpointId,
         baseUrlOverride: bot.baseUrlOverride,
+        apiKeyOverride: null,
         modelIdOverride: bot.modelIdOverride,
+        approvalPolicy: bot.approvalPolicy,
+        pluginBindingsJson: bot.pluginBindingsJson,
+        mcpServerIdsJson: bot.mcpServerIdsJson,
       })
       onBotsChange(bots.map((b) => (b.id === bot.id ? updated : b)))
     } catch (err) {
