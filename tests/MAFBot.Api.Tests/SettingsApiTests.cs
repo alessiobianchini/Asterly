@@ -6,7 +6,6 @@ using System.Text.Json;
 using MAFBot.Api.Data;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -30,7 +29,7 @@ public class SettingsApiTests
         Assert.NotNull(initial);
         Assert.Equal(2, initial.Count);
 
-        // Create bot
+        // Create bot with secret override
         var createResp = await client.PostAsJsonAsync("/api/bots", new
         {
             name = "Architect_01",
@@ -39,22 +38,28 @@ public class SettingsApiTests
             isEnabled = true,
             avatarIcon = "Compass",
             avatarColor = "#10b981",
+            apiKeyOverride = "bot-secret-key",
             approvalPolicy = "Always",
             pluginBindingsJson = "[\"github-mcp\"]",
             mcpServerIdsJson = "[\"server-1\"]"
         });
         Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
 
-        var created = await createResp.Content.ReadFromJsonAsync<BotDto>(JsonOptions);
+        var createdRawJson = await createResp.Content.ReadAsStringAsync();
+        Assert.DoesNotContain("bot-secret-key", createdRawJson);
+        Assert.DoesNotContain("\"apiKeyOverride\"", createdRawJson);
+
+        var created = JsonSerializer.Deserialize<BotDto>(createdRawJson, JsonOptions);
         Assert.NotNull(created);
         Assert.Equal("Architect_01", created.Name);
         Assert.Equal("Compass", created.AvatarIcon);
         Assert.Equal("#10b981", created.AvatarColor);
+        Assert.True(created.HasApiKeyOverride);
         Assert.Equal("Always", created.ApprovalPolicy);
         Assert.Equal("[\"github-mcp\"]", created.PluginBindingsJson);
         Assert.Equal("[\"server-1\"]", created.McpServerIdsJson);
 
-        // Update bot
+        // Update bot omitting apiKeyOverride preserves HasApiKeyOverride
         var updateResp = await client.PutAsJsonAsync($"/api/bots/{created.Id}", new
         {
             name = "Architect_02",
@@ -75,7 +80,19 @@ public class SettingsApiTests
         Assert.False(updated.IsEnabled);
         Assert.Equal("Cpu", updated.AvatarIcon);
         Assert.Equal("#ec4899", updated.AvatarColor);
+        Assert.True(updated.HasApiKeyOverride);
         Assert.Equal("None", updated.ApprovalPolicy);
+
+        // Clearing apiKeyOverride with empty string resets HasApiKeyOverride
+        var clearKeyResp = await client.PutAsJsonAsync($"/api/bots/{created.Id}", new
+        {
+            name = "Architect_02",
+            apiKeyOverride = ""
+        });
+        Assert.Equal(HttpStatusCode.OK, clearKeyResp.StatusCode);
+        var cleared = await clearKeyResp.Content.ReadFromJsonAsync<BotDto>(JsonOptions);
+        Assert.NotNull(cleared);
+        Assert.False(cleared.HasApiKeyOverride);
 
         // Delete bot
         var deleteResp = await client.DeleteAsync($"/api/bots/{created.Id}");
@@ -315,8 +332,13 @@ public class SettingsApiTests
             isDefault = false
         });
         Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
-        var endpoint = await createResp.Content.ReadFromJsonAsync<LlmEndpointDto>(JsonOptions);
+        var createRawJson = await createResp.Content.ReadAsStringAsync();
+        Assert.DoesNotContain("secret-token", createRawJson);
+        Assert.DoesNotContain("\"apiKey\"", createRawJson);
+
+        var endpoint = JsonSerializer.Deserialize<LlmEndpointDto>(createRawJson, JsonOptions);
         Assert.NotNull(endpoint);
+        Assert.True(endpoint.HasApiKey);
 
         // Update endpoint (without trailing slash)
         var updateResp = await client.PutAsJsonAsync($"/api/endpoints/{endpoint.Id}", new
@@ -373,8 +395,12 @@ public class SettingsApiTests
             isDefault = false
         });
         Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
-        var endpoint = await createResp.Content.ReadFromJsonAsync<LlmEndpointDto>(JsonOptions);
+        var noKeyRawJson = await createResp.Content.ReadAsStringAsync();
+        Assert.DoesNotContain("\"apiKey\"", noKeyRawJson);
+
+        var endpoint = JsonSerializer.Deserialize<LlmEndpointDto>(noKeyRawJson, JsonOptions);
         Assert.NotNull(endpoint);
+        Assert.False(endpoint.HasApiKey);
 
         // First call succeeds without Authorization header
         var okResp = await client.PostAsync($"/api/endpoints/{endpoint.Id}/discover-models", null);
@@ -388,6 +414,50 @@ public class SettingsApiTests
         Assert.Equal(HttpStatusCode.BadGateway, errResp.StatusCode);
     }
 
+    [Fact]
+    public async Task Endpoints_DiscoverModels_Returns502OnUpstreamTimeout_AndPropagatesCallerCancellation()
+    {
+        var simulateTimeout = true;
+        using var callerCts = new CancellationTokenSource();
+
+        var handler = new AsyncStubHttpMessageHandler((_, ct) =>
+        {
+            if (simulateTimeout)
+            {
+                // Simulated HttpClient timeout: TaskCanceledException while request ct is NOT cancelled
+                throw new TaskCanceledException("The request timed out.");
+            }
+
+            callerCts.Cancel();
+            ct.ThrowIfCancellationRequested();
+            throw new TaskCanceledException("Cancelled", null, ct);
+        });
+
+        await using var fixture = CreateFixture(handler);
+        using var client = fixture.CreateClient();
+
+        var createResp = await client.PostAsJsonAsync("/api/endpoints", new
+        {
+            name = "timeout-local",
+            baseUrl = "http://localhost:8002/v1",
+            apiKey = "",
+            modelId = "local-model",
+            isDefault = false
+        });
+        Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
+        var endpoint = await createResp.Content.ReadFromJsonAsync<LlmEndpointDto>(JsonOptions);
+        Assert.NotNull(endpoint);
+
+        // Upstream timeout -> 502 BadGateway
+        var timeoutResp = await client.PostAsync($"/api/endpoints/{endpoint.Id}/discover-models", null);
+        Assert.Equal(HttpStatusCode.BadGateway, timeoutResp.StatusCode);
+
+        // Caller cancellation -> propagates OperationCanceledException (not converted to 502)
+        simulateTimeout = false;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => client.PostAsync($"/api/endpoints/{endpoint.Id}/discover-models", null, callerCts.Token));
+    }
+
     private sealed class TestApiFixture : IAsyncDisposable
     {
         private readonly string _dbPath;
@@ -399,13 +469,7 @@ public class SettingsApiTests
             _factory = new WebApplicationFactory<Program>()
                 .WithWebHostBuilder(builder =>
                 {
-                    builder.ConfigureAppConfiguration((_, config) =>
-                    {
-                        config.AddInMemoryCollection(new Dictionary<string, string?>
-                        {
-                            ["ConnectionStrings:DefaultConnection"] = $"Data Source={_dbPath}"
-                        });
-                    });
+                    builder.UseSetting("ConnectionStrings:DefaultConnection", $"Data Source={_dbPath}");
 
                     if (httpHandler is not null)
                     {
@@ -449,6 +513,13 @@ public class SettingsApiTests
         }
     }
 
+    private sealed class AsyncStubHttpMessageHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> responder)
+        : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => responder(request, cancellationToken);
+    }
+
     private sealed record BotDto(
         Guid Id,
         string Name,
@@ -459,7 +530,7 @@ public class SettingsApiTests
         string AvatarColor,
         Guid? LlmEndpointId,
         string? BaseUrlOverride,
-        string? ApiKeyOverride,
+        bool HasApiKeyOverride,
         string? ModelIdOverride,
         string ApprovalPolicy,
         string PluginBindingsJson,
@@ -470,7 +541,7 @@ public class SettingsApiTests
         Guid Id,
         string Name,
         string BaseUrl,
-        string ApiKey,
+        bool HasApiKey,
         string ModelId,
         bool IsDefault,
         DateTimeOffset CreatedAt);

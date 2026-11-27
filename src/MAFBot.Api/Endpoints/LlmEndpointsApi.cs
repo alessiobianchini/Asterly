@@ -144,7 +144,7 @@ public static class LlmEndpointsApi
                 var client = httpClientFactory.CreateClient();
                 response = await client.SendAsync(request, ct);
             }
-            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+            catch (Exception ex) when (ex is HttpRequestException || (ex is TaskCanceledException && !ct.IsCancellationRequested))
             {
                 return Results.Problem(
                     title: "Model discovery failed",
@@ -234,7 +234,7 @@ public static class LlmEndpointsApi
         endpoint.Id,
         endpoint.Name,
         endpoint.BaseUrl,
-        endpoint.ApiKey,
+        !string.IsNullOrWhiteSpace(endpoint.ApiKey),
         endpoint.ModelId,
         endpoint.IsDefault,
         endpoint.CreatedAt);
@@ -250,7 +250,7 @@ public static class LlmEndpointsApi
         Guid Id,
         string Name,
         string BaseUrl,
-        string ApiKey,
+        bool HasApiKey,
         string ModelId,
         bool IsDefault,
         DateTimeOffset CreatedAt);
