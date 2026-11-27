@@ -232,6 +232,38 @@ describe('SettingsPage', () => {
     )
   })
 
+  it('preserves llmEndpointId and avatarColor when toggling bot isEnabled', async () => {
+    const fetchSpy = setupFetchMock()
+
+    render(
+      <MemoryRouter>
+        <SettingsPage />
+      </MemoryRouter>,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByText('Researcher')).toBeInTheDocument()
+    })
+
+    const toggleCheckbox = screen.getByRole('checkbox', { name: /toggle researcher/i })
+    fireEvent.click(toggleCheckbox)
+
+    await waitFor(() => {
+      const putCall = fetchSpy.mock.calls.find(
+        ([url, init]) =>
+          typeof url === 'string' &&
+          url.includes(`/api/bots/${BOT_1_ID}`) &&
+          init?.method === 'PUT',
+      )
+      expect(putCall).toBeDefined()
+      const payload = JSON.parse(String(putCall![1]?.body))
+      expect(payload.isEnabled).toBe(false)
+      expect(payload.llmEndpointId).toBe(ENDPOINT_1_ID)
+      expect(payload.avatarColor).toBe('#6366f1')
+      expect(payload.apiKeyOverride).toBeNull()
+    })
+  })
+
   it('updates freellmapi endpoint BaseUrl and discovers models', async () => {
     const fetchSpy = setupFetchMock()
 
