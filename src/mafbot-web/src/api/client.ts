@@ -1,0 +1,130 @@
+import type {
+  BotResponse,
+  ChatMessageResponse,
+  PendingApprovalResponse,
+  ResolveApprovalRequest,
+  ResolveApprovalResponse,
+  RoomResponse,
+  RoomUpsertRequest,
+} from '../types/api'
+
+const API_BASE = import.meta.env.VITE_API_BASE_URL ?? ''
+
+async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(init?.headers ?? {}),
+    },
+  })
+
+  if (!response.ok) {
+    let errorMessage = `HTTP ${response.status}`
+    try {
+      const data = (await response.json()) as { error?: string; detail?: string; title?: string }
+      errorMessage = data.error ?? data.detail ?? data.title ?? errorMessage
+    } catch {
+      // Ignore JSON parse failures on non-JSON error responses.
+    }
+    throw new Error(errorMessage)
+  }
+
+  if (response.status === 204) {
+    return undefined as T
+  }
+
+  return (await response.json()) as T
+}
+
+export function fetchRooms(): Promise<RoomResponse[]> {
+  return requestJson<RoomResponse[]>('/api/rooms')
+}
+
+export function createRoom(request: RoomUpsertRequest): Promise<RoomResponse> {
+  return requestJson<RoomResponse>('/api/rooms', {
+    method: 'POST',
+    body: JSON.stringify(request),
+  })
+}
+
+export function updateRoom(roomId: string, request: RoomUpsertRequest): Promise<RoomResponse> {
+  return requestJson<RoomResponse>(`/api/rooms/${roomId}`, {
+    method: 'PUT',
+    body: JSON.stringify(request),
+  })
+}
+
+export function deleteRoom(roomId: string): Promise<void> {
+  return requestJson<void>(`/api/rooms/${roomId}`, {
+    method: 'DELETE',
+  })
+}
+
+export function updateRoomBots(roomId: string, botIds: string[]): Promise<RoomResponse> {
+  return requestJson<RoomResponse>(`/api/rooms/${roomId}/bots`, {
+    method: 'PUT',
+    body: JSON.stringify({ botIds }),
+  })
+}
+
+export function fetchRoomMessages(roomId: string): Promise<ChatMessageResponse[]> {
+  return requestJson<ChatMessageResponse[]>(`/api/rooms/${roomId}/messages`)
+}
+
+export function fetchRoomApprovals(
+  roomId: string,
+  status?: string,
+): Promise<PendingApprovalResponse[]> {
+  const query = status ? `?status=${encodeURIComponent(status)}` : ''
+  return requestJson<PendingApprovalResponse[]>(`/api/rooms/${roomId}/approvals${query}`)
+}
+
+export function fetchBots(): Promise<BotResponse[]> {
+  return requestJson<BotResponse[]>('/api/bots')
+}
+
+export function stopRoomRun(roomId: string): Promise<{ cancelled: boolean }> {
+  return requestJson<{ cancelled: boolean }>(`/api/rooms/${roomId}/stop`, {
+    method: 'POST',
+  })
+}
+
+export function resolveApproval(
+  approvalId: string,
+  request: ResolveApprovalRequest,
+): Promise<ResolveApprovalResponse> {
+  return requestJson<ResolveApprovalResponse>(`/api/approvals/${approvalId}/resolve`, {
+    method: 'POST',
+    body: JSON.stringify(request),
+  })
+}
+
+export async function openRoomChatStream(
+  roomId: string,
+  message: string,
+  signal: AbortSignal,
+): Promise<Response> {
+  const response = await fetch(`${API_BASE}/api/rooms/${roomId}/chat`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+    },
+    body: JSON.stringify({ message }),
+    signal,
+  })
+
+  if (!response.ok) {
+    let errorMessage = `HTTP ${response.status}`
+    try {
+      const data = (await response.json()) as { error?: string }
+      errorMessage = data.error ?? errorMessage
+    } catch {
+      // Ignore JSON parse failures.
+    }
+    throw new Error(errorMessage)
+  }
+
+  return response
+}
