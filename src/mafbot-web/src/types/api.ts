@@ -1,0 +1,149 @@
+export type ApprovalPolicy = 'None' | 'CriticalOnly' | 'Always'
+
+export interface BotResponse {
+  id: string
+  name: string
+  roleDescription: string
+  systemPrompt: string
+  isEnabled: boolean
+  avatarIcon: string
+  avatarColor: string
+  llmEndpointId: string | null
+  baseUrlOverride: string | null
+  hasApiKeyOverride: boolean
+  modelIdOverride: string | null
+  approvalPolicy: ApprovalPolicy
+  pluginBindingsJson: string
+  mcpServerIdsJson: string
+  createdAt: string
+}
+
+export interface RoomBotSummary {
+  id: string
+  name: string
+  roleDescription: string
+  avatarIcon: string
+  avatarColor: string
+  isEnabled: boolean
+  displayOrder: number
+}
+
+export interface RoomResponse {
+  id: string
+  name: string
+  maxConsecutiveTurns: number
+  createdAt: string
+  bots: RoomBotSummary[]
+}
+
+export interface RoomUpsertRequest {
+  name: string
+  maxConsecutiveTurns?: number
+  botIds?: string[]
+}
+
+export interface ChatMessageResponse {
+  id: string
+  chatRoomId: string
+  role: 'user' | 'assistant' | string
+  botDefinitionId: string | null
+  senderName: string
+  content: string
+  createdAt: string
+  avatarIcon?: string
+  avatarColor?: string
+  isStreaming?: boolean
+}
+
+export interface PendingApprovalResponse {
+  id: string
+  chatRoomId: string
+  botDefinitionId: string | null
+  botName: string
+  title: string
+  rationale: string
+  impact: string
+  status: 'Pending' | 'Approved' | 'Rejected' | string
+  comment: string | null
+  createdAt: string
+  resolvedAt: string | null
+}
+
+export interface ResolveApprovalRequest {
+  approved: boolean
+  comment: string | null
+}
+
+export interface ResolveApprovalResponse {
+  approvalId: string
+  approved: boolean
+  resolved: boolean
+}
+
+export type AguiEvent =
+  | {
+      type: 'RUN_STARTED'
+      threadId: string
+      runId: string
+      timestamp: string
+    }
+  | {
+      type: 'TEXT_MESSAGE_START'
+      messageId: string
+      role: string
+      botId: string
+      botName: string
+      avatarIcon: string
+      avatarColor: string
+      timestamp: string
+    }
+  | {
+      type: 'TEXT_MESSAGE_CONTENT'
+      messageId: string
+      delta: string
+      timestamp: string
+    }
+  | {
+      type: 'TEXT_MESSAGE_END'
+      messageId: string
+      botId: string
+      botName: string
+      timestamp: string
+    }
+  | {
+      type: 'CUSTOM'
+      name: 'ORCHESTRATOR_STATUS'
+      value: {
+        status: string
+        detail?: string
+      }
+      timestamp: string
+    }
+  | {
+      type: 'CUSTOM'
+      name: 'APPROVAL_REQUIRED'
+      value: {
+        approvalId: string
+        roomId: string
+        botId: string
+        botName: string
+        title: string
+        rationale: string
+        impact: string
+      }
+      timestamp: string
+    }
+  | {
+      type: 'RUN_FINISHED'
+      threadId: string
+      runId: string
+      reason: string
+      turnsCompleted: number
+      timestamp: string
+    }
+  | {
+      type: 'RUN_ERROR'
+      message: string
+      threadId: string
+      timestamp: string
+    }
