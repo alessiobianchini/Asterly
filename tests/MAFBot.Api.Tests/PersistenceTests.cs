@@ -1,0 +1,261 @@
+using MAFBot.Api.Data;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace MAFBot.Api.Tests;
+
+public class PersistenceTests
+{
+    private static async Task<(SqliteConnection Connection, DbContextOptions<MafBotDbContext> Options)> CreateInMemorySqliteAsync()
+    {
+        var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+
+        var options = new DbContextOptionsBuilder<MafBotDbContext>()
+            .UseSqlite(connection)
+            .Options;
+
+        await using var db = new MafBotDbContext(options);
+        await db.Database.EnsureCreatedAsync();
+
+        return (connection, options);
+    }
+
+    [Fact]
+    public async Task SeedAsync_CreatesDefaultEndpointRoomAndStarterBots()
+    {
+        var (connection, options) = await CreateInMemorySqliteAsync();
+        await using var _ = connection;
+
+        await using (var db = new MafBotDbContext(options))
+        {
+            await DbSeeder.SeedAsync(db);
+        }
+
+        await using (var verifyDb = new MafBotDbContext(options))
+        {
+            var endpoint = await verifyDb.LlmEndpoints.SingleAsync();
+            Assert.Equal("freellmapi", endpoint.Name);
+            Assert.True(endpoint.IsDefault);
+            Assert.False(string.IsNullOrWhiteSpace(endpoint.BaseUrl));
+            Assert.False(string.IsNullOrWhiteSpace(endpoint.ModelId));
+
+            var room = await verifyDb.ChatRooms
+                .Include(r => r.RoomBots)
+                .ThenInclude(rb => rb.BotDefinition)
+                .SingleAsync();
+            Assert.Equal("#generale", room.Name);
+            Assert.Equal(6, room.MaxConsecutiveTurns);
+
+            var botNames = room.RoomBots
+                .OrderBy(rb => rb.DisplayOrder)
+                .Select(rb => rb.BotDefinition.Name)
+                .ToList();
+            Assert.Equal(["Researcher", "Critic"], botNames);
+
+            foreach (var rb in room.RoomBots)
+            {
+                Assert.True(rb.BotDefinition.IsEnabled);
+                Assert.False(string.IsNullOrWhiteSpace(rb.BotDefinition.AvatarIcon));
+                Assert.False(string.IsNullOrWhiteSpace(rb.BotDefinition.AvatarColor));
+                Assert.Equal(endpoint.Id, rb.BotDefinition.LlmEndpointId);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task SeedAsync_IsIdempotentOnSecondCall()
+    {
+        var (connection, options) = await CreateInMemorySqliteAsync();
+        await using var _ = connection;
+
+        await using (var db = new MafBotDbContext(options))
+        {
+            await DbSeeder.SeedAsync(db);
+            await DbSeeder.SeedAsync(db);
+        }
+
+        await using (var verifyDb = new MafBotDbContext(options))
+        {
+            Assert.Equal(1, await verifyDb.LlmEndpoints.CountAsync());
+            Assert.Equal(1, await verifyDb.ChatRooms.CountAsync());
+            Assert.Equal(2, await verifyDb.Bots.CountAsync());
+            Assert.Equal(2, await verifyDb.RoomBots.CountAsync());
+        }
+    }
+
+    [Fact]
+    public async Task PendingApproval_PersistsLinkedToChatRoomAndBot()
+    {
+        var (connection, options) = await CreateInMemorySqliteAsync();
+        await using var _ = connection;
+
+        Guid roomId;
+        Guid botId;
+        Guid approvalId = Guid.NewGuid();
+
+        await using (var db = new MafBotDbContext(options))
+        {
+            await DbSeeder.SeedAsync(db);
+            var room = await db.ChatRooms.SingleAsync(r => r.Name == "#generale");
+            var critic = await db.Bots.SingleAsync(b => b.Name == "Critic");
+            roomId = room.Id;
+            botId = critic.Id;
+
+            db.PendingApprovals.Add(new PendingApproval
+            {
+                Id = approvalId,
+                ChatRoomId = roomId,
+                BotDefinitionId = botId,
+                BotName = critic.Name,
+                Title = "Deploy database migration",
+                Rationale = "Schema change requires supervisor review",
+                Impact = "Alters production users table",
+                Status = "Pending"
+            });
+            await db.SaveChangesAsync();
+        }
+
+        await using (var verifyDb = new MafBotDbContext(options))
+        {
+            var saved = await verifyDb.PendingApprovals
+                .Include(a => a.ChatRoom)
+                .Include(a => a.BotDefinition)
+                .SingleAsync(a => a.Id == approvalId);
+
+            Assert.Equal(roomId, saved.ChatRoomId);
+            Assert.Equal("#generale", saved.ChatRoom.Name);
+            Assert.Equal(botId, saved.BotDefinitionId);
+            Assert.Equal("Critic", saved.BotName);
+            Assert.Equal("Deploy database migration", saved.Title);
+            Assert.Equal("Schema change requires supervisor review", saved.Rationale);
+            Assert.Equal("Alters production users table", saved.Impact);
+            Assert.Equal("Pending", saved.Status);
+            Assert.Null(saved.Comment);
+            Assert.Null(saved.ResolvedAt);
+        }
+    }
+
+    [Fact]
+    public async Task Entities_PersistBotCustomizationPluginsAndOrderedMessages()
+    {
+        var (connection, options) = await CreateInMemorySqliteAsync();
+        await using var _ = connection;
+
+        var now = DateTimeOffset.UtcNow;
+
+        await using (var db = new MafBotDbContext(options))
+        {
+            await DbSeeder.SeedAsync(db);
+            var room = await db.ChatRooms.SingleAsync();
+
+            var customBot = new BotDefinition
+            {
+                Id = Guid.NewGuid(),
+                Name = "Architect",
+                RoleDescription = "Designs system architecture",
+                SystemPrompt = "You design clean architectures.",
+                IsEnabled = true,
+                AvatarIcon = "Compass",
+                AvatarColor = "#10b981",
+                ApprovalPolicy = ApprovalPolicy.Always,
+                PluginBindingsJson = "[\"github-mcp\"]",
+                McpServerIdsJson = "[\"11111111-1111-1111-1111-111111111111\"]"
+            };
+            db.Bots.Add(customBot);
+
+            db.PluginRegistryEntries.Add(new PluginRegistryEntry
+            {
+                Id = Guid.NewGuid(),
+                Name = "github-mcp",
+                Kind = "mcp",
+                EndpointOrCommand = "npx @modelcontextprotocol/server-github",
+                IsEnabled = true,
+                ConfigJson = "{\"readOnly\":true}"
+            });
+
+            db.ChatMessages.AddRange(
+                new ChatMessage
+                {
+                    Id = Guid.NewGuid(),
+                    ChatRoomId = room.Id,
+                    Role = "assistant",
+                    BotDefinitionId = customBot.Id,
+                    SenderName = customBot.Name,
+                    Content = "Second message",
+                    CreatedAt = now.AddSeconds(5)
+                },
+                new ChatMessage
+                {
+                    Id = Guid.NewGuid(),
+                    ChatRoomId = room.Id,
+                    Role = "user",
+                    SenderName = "User",
+                    Content = "First message",
+                    CreatedAt = now
+                });
+
+            await db.SaveChangesAsync();
+        }
+
+        await using (var verifyDb = new MafBotDbContext(options))
+        {
+            var bot = await verifyDb.Bots.SingleAsync(b => b.Name == "Architect");
+            Assert.Equal("Compass", bot.AvatarIcon);
+            Assert.Equal("#10b981", bot.AvatarColor);
+            Assert.Equal(ApprovalPolicy.Always, bot.ApprovalPolicy);
+            Assert.Equal("[\"github-mcp\"]", bot.PluginBindingsJson);
+            Assert.Equal("[\"11111111-1111-1111-1111-111111111111\"]", bot.McpServerIdsJson);
+
+            var plugin = await verifyDb.PluginRegistryEntries.SingleAsync(p => p.Name == "github-mcp");
+            Assert.Equal("mcp", plugin.Kind);
+            Assert.True(plugin.IsEnabled);
+            Assert.Equal("{\"readOnly\":true}", plugin.ConfigJson);
+
+            var orderedMessages = await verifyDb.ChatMessages
+                .OrderBy(m => m.CreatedAt)
+                .Select(m => m.Content)
+                .ToListAsync();
+            Assert.Equal(["First message", "Second message"], orderedMessages);
+        }
+    }
+
+    [Fact]
+    public async Task AppStartup_RegistersSqliteAndSeedsDefaultData()
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), $"mafbot-test-{Guid.NewGuid():N}.db");
+        try
+        {
+            await using var factory = new WebApplicationFactory<Program>()
+                .WithWebHostBuilder(builder =>
+                {
+                    builder.ConfigureAppConfiguration((_, config) =>
+                    {
+                        config.AddInMemoryCollection(new Dictionary<string, string?>
+                        {
+                            ["ConnectionStrings:DefaultConnection"] = $"Data Source={dbPath}"
+                        });
+                    });
+                });
+
+            using var client = factory.CreateClient();
+            using var scope = factory.Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<MafBotDbContext>();
+
+            Assert.True(await db.LlmEndpoints.AnyAsync(e => e.Name == "freellmapi"));
+            Assert.True(await db.ChatRooms.AnyAsync(r => r.Name == "#generale"));
+            Assert.Equal(2, await db.Bots.CountAsync());
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            if (File.Exists(dbPath))
+            {
+                File.Delete(dbPath);
+            }
+        }
+    }
+}
