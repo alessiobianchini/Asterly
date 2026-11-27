@@ -2,6 +2,7 @@ using System.Text.Json.Serialization;
 using MAFBot.Api.Agents;
 using MAFBot.Api.Data;
 using MAFBot.Api.Endpoints;
+using MAFBot.Api.Orchestration;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -13,6 +14,9 @@ builder.Services.AddDbContext<MafBotDbContext>(options =>
 builder.Services.AddHttpClient();
 builder.Services.AddSingleton<ILlmClientFactory, OpenAiCompatibleClientFactory>();
 builder.Services.AddSingleton<IRuntimeAgentFactory, RuntimeAgentFactory>();
+builder.Services.AddSingleton<InMemoryRunRegistry>();
+builder.Services.AddSingleton<SpeakerSelector>();
+builder.Services.AddScoped<IGroupChatOrchestrator, GroupChatOrchestrator>();
 builder.Services.ConfigureHttpJsonOptions(options =>
     options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 
