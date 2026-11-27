@@ -1,0 +1,183 @@
+using System.Runtime.CompilerServices;
+using MAFBot.Api.Agents;
+using MAFBot.Api.Data;
+using Microsoft.Agents.AI;
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace MAFBot.Api.Tests;
+
+public class RuntimeAgentFactoryTests
+{
+    private static LlmEndpoint CreateEndpoint(
+        string baseUrl = "http://localhost:8080/v1",
+        string apiKey = "test-key",
+        string modelId = "gpt-4o-mini") => new()
+    {
+        Id = Guid.NewGuid(),
+        Name = "freellmapi",
+        BaseUrl = baseUrl,
+        ApiKey = apiKey,
+        ModelId = modelId,
+        IsDefault = true
+    };
+
+    private static BotDefinition CreateBot(
+        ApprovalPolicy policy = ApprovalPolicy.CriticalOnly,
+        string? baseUrlOverride = null,
+        string? apiKeyOverride = null,
+        string? modelIdOverride = null) => new()
+    {
+        Id = Guid.NewGuid(),
+        Name = "Researcher",
+        RoleDescription = "Researches technical topics",
+        SystemPrompt = "You are a thorough researcher.",
+        IsEnabled = true,
+        ApprovalPolicy = policy,
+        BaseUrlOverride = baseUrlOverride,
+        ApiKeyOverride = apiKeyOverride,
+        ModelIdOverride = modelIdOverride
+    };
+
+    [Fact]
+    public void OpenAiCompatibleClientFactory_ConfiguresCustomBaseUrlAndModelId()
+    {
+        var factory = new OpenAiCompatibleClientFactory();
+        var endpoint = CreateEndpoint(
+            baseUrl: "http://localhost:11434/v1",
+            apiKey: "",
+            modelId: "llama3.2:latest");
+
+        using var chatClient = factory.CreateClient(endpoint);
+        Assert.NotNull(chatClient);
+
+        var metadata = chatClient.GetService<ChatClientMetadata>();
+        Assert.NotNull(metadata);
+        Assert.Equal(new Uri("http://localhost:11434/v1"), metadata.ProviderUri);
+        Assert.Equal("llama3.2:latest", metadata.DefaultModelId);
+    }
+
+    [Theory]
+    [InlineData(ApprovalPolicy.CriticalOnly)]
+    [InlineData(ApprovalPolicy.Always)]
+    public async Task RuntimeAgentFactory_AttachesApprovalRequiredCriticalDecisionTool_WhenPolicyIsNotNone(ApprovalPolicy policy)
+    {
+        var fakeChatClient = new FakeChatClient();
+        var clientFactory = new StubLlmClientFactory(fakeChatClient);
+        var agentFactory = new RuntimeAgentFactory(clientFactory);
+        var endpoint = CreateEndpoint();
+        var bot = CreateBot(policy: policy);
+
+        var agent = agentFactory.CreateAgent(bot, endpoint);
+        var chatAgent = Assert.IsType<ChatClientAgent>(agent);
+
+        Assert.Equal(bot.Name, chatAgent.Name);
+        Assert.Equal(bot.RoleDescription, chatAgent.Description);
+        Assert.Contains(bot.SystemPrompt, chatAgent.Instructions);
+
+        await agent.RunAsync("Propose an architecture change.");
+
+        Assert.NotNull(fakeChatClient.LastOptions);
+        Assert.NotNull(fakeChatClient.LastOptions.Tools);
+
+        var tool = Assert.Single(fakeChatClient.LastOptions.Tools, t => t.Name == "propose_critical_decision");
+        Assert.IsType<ApprovalRequiredAIFunction>(tool);
+    }
+
+    [Fact]
+    public async Task RuntimeAgentFactory_OmitsCriticalDecisionTool_WhenPolicyIsNone()
+    {
+        var fakeChatClient = new FakeChatClient();
+        var clientFactory = new StubLlmClientFactory(fakeChatClient);
+        var agentFactory = new RuntimeAgentFactory(clientFactory);
+        var endpoint = CreateEndpoint();
+        var bot = CreateBot(policy: ApprovalPolicy.None);
+
+        var agent = agentFactory.CreateAgent(bot, endpoint);
+        await agent.RunAsync("Summarize this topic.");
+
+        var tools = fakeChatClient.LastOptions?.Tools ?? [];
+        Assert.DoesNotContain(tools, t => t.Name == "propose_critical_decision");
+    }
+
+    [Fact]
+    public void RuntimeAgentFactory_AppliesBotOverridesOverEndpointDefaults()
+    {
+        var capturingFactory = new CapturingLlmClientFactory();
+        var agentFactory = new RuntimeAgentFactory(capturingFactory);
+        var endpoint = CreateEndpoint(
+            baseUrl: "http://localhost:8080/v1",
+            apiKey: "endpoint-key",
+            modelId: "default-model");
+        var bot = CreateBot(
+            baseUrlOverride: "https://custom.llm.local/v1",
+            apiKeyOverride: "override-key",
+            modelIdOverride: "override-model");
+
+        var agent = agentFactory.CreateAgent(bot, endpoint);
+
+        Assert.NotNull(agent);
+        Assert.NotNull(capturingFactory.CapturedEndpoint);
+        Assert.Equal("https://custom.llm.local/v1", capturingFactory.CapturedEndpoint.BaseUrl);
+        Assert.Equal("override-key", capturingFactory.CapturedEndpoint.ApiKey);
+        Assert.Equal("override-model", capturingFactory.CapturedEndpoint.ModelId);
+    }
+
+    [Fact]
+    public void DiContainer_ResolvesClientAndAgentFactories()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<ILlmClientFactory, OpenAiCompatibleClientFactory>();
+        services.AddSingleton<IRuntimeAgentFactory, RuntimeAgentFactory>();
+
+        using var provider = services.BuildServiceProvider();
+        Assert.IsType<OpenAiCompatibleClientFactory>(provider.GetRequiredService<ILlmClientFactory>());
+        Assert.IsType<RuntimeAgentFactory>(provider.GetRequiredService<IRuntimeAgentFactory>());
+    }
+
+    private sealed class CapturingLlmClientFactory : ILlmClientFactory
+    {
+        public LlmEndpoint? CapturedEndpoint { get; private set; }
+
+        public IChatClient CreateClient(LlmEndpoint endpoint)
+        {
+            CapturedEndpoint = endpoint;
+            return new OpenAiCompatibleClientFactory().CreateClient(endpoint);
+        }
+    }
+
+    private sealed class StubLlmClientFactory(IChatClient chatClient) : ILlmClientFactory
+    {
+        public IChatClient CreateClient(LlmEndpoint endpoint) => chatClient;
+    }
+
+    private sealed class FakeChatClient : IChatClient
+    {
+        public ChatOptions? LastOptions { get; private set; }
+
+        public Task<ChatResponse> GetResponseAsync(
+            IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages,
+            ChatOptions? options = null,
+            CancellationToken cancellationToken = default)
+        {
+            LastOptions = options;
+            return Task.FromResult(new ChatResponse(new Microsoft.Extensions.AI.ChatMessage(ChatRole.Assistant, "ok")));
+        }
+
+        public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages,
+            ChatOptions? options = null,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            LastOptions = options;
+            yield return new ChatResponseUpdate(ChatRole.Assistant, "ok");
+            await Task.CompletedTask;
+        }
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+
+        public void Dispose()
+        {
+        }
+    }
+}
