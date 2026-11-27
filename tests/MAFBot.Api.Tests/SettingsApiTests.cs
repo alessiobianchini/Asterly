@@ -1,0 +1,519 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using MAFBot.Api.Data;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+namespace MAFBot.Api.Tests;
+
+public class SettingsApiTests
+{
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+    private static TestApiFixture CreateFixture(HttpMessageHandler? httpHandler = null)
+        => new(httpHandler);
+
+    [Fact]
+    public async Task Bots_Crud_WorksAndPersistsCustomFields()
+    {
+        await using var fixture = CreateFixture();
+        using var client = fixture.CreateClient();
+
+        // Seeded bots should be returned on GET
+        var initial = await client.GetFromJsonAsync<List<BotDto>>("/api/bots", JsonOptions);
+        Assert.NotNull(initial);
+        Assert.Equal(2, initial.Count);
+
+        // Create bot
+        var createResp = await client.PostAsJsonAsync("/api/bots", new
+        {
+            name = "Architect_01",
+            roleDescription = "Designs systems",
+            systemPrompt = "You are Architect.",
+            isEnabled = true,
+            avatarIcon = "Compass",
+            avatarColor = "#10b981",
+            approvalPolicy = "Always",
+            pluginBindingsJson = "[\"github-mcp\"]",
+            mcpServerIdsJson = "[\"server-1\"]"
+        });
+        Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
+
+        var created = await createResp.Content.ReadFromJsonAsync<BotDto>(JsonOptions);
+        Assert.NotNull(created);
+        Assert.Equal("Architect_01", created.Name);
+        Assert.Equal("Compass", created.AvatarIcon);
+        Assert.Equal("#10b981", created.AvatarColor);
+        Assert.Equal("Always", created.ApprovalPolicy);
+        Assert.Equal("[\"github-mcp\"]", created.PluginBindingsJson);
+        Assert.Equal("[\"server-1\"]", created.McpServerIdsJson);
+
+        // Update bot
+        var updateResp = await client.PutAsJsonAsync($"/api/bots/{created.Id}", new
+        {
+            name = "Architect_02",
+            roleDescription = "Designs distributed systems",
+            systemPrompt = "Updated prompt.",
+            isEnabled = false,
+            avatarIcon = "Cpu",
+            avatarColor = "#ec4899",
+            approvalPolicy = "None",
+            pluginBindingsJson = "[]",
+            mcpServerIdsJson = "[]"
+        });
+        Assert.Equal(HttpStatusCode.OK, updateResp.StatusCode);
+
+        var updated = await updateResp.Content.ReadFromJsonAsync<BotDto>(JsonOptions);
+        Assert.NotNull(updated);
+        Assert.Equal("Architect_02", updated.Name);
+        Assert.False(updated.IsEnabled);
+        Assert.Equal("Cpu", updated.AvatarIcon);
+        Assert.Equal("#ec4899", updated.AvatarColor);
+        Assert.Equal("None", updated.ApprovalPolicy);
+
+        // Delete bot
+        var deleteResp = await client.DeleteAsync($"/api/bots/{created.Id}");
+        Assert.Equal(HttpStatusCode.NoContent, deleteResp.StatusCode);
+
+        var afterDelete = await client.GetAsync($"/api/bots/{created.Id}");
+        Assert.Equal(HttpStatusCode.NotFound, afterDelete.StatusCode);
+    }
+
+    [Fact]
+    public async Task Bots_DuplicateNameCaseInsensitive_Returns409Conflict()
+    {
+        await using var fixture = CreateFixture();
+        using var client = fixture.CreateClient();
+
+        // Seeded bot is "Researcher"; creating "researcher" must return 409 Conflict
+        var response = await client.PostAsJsonAsync("/api/bots", new
+        {
+            name = "researcher",
+            roleDescription = "Duplicate",
+            systemPrompt = "Duplicate"
+        });
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("a")]
+    [InlineData("invalid name")]
+    [InlineData("bot@name")]
+    [InlineData("this_bot_name_is_far_too_long_over_32")]
+    public async Task Bots_InvalidName_Returns400BadRequest(string invalidName)
+    {
+        await using var fixture = CreateFixture();
+        using var client = fixture.CreateClient();
+
+        var response = await client.PostAsJsonAsync("/api/bots", new
+        {
+            name = invalidName,
+            roleDescription = "Test",
+            systemPrompt = "Test"
+        });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Rooms_CrudAndBotAssignmentMessagesApprovals_Work()
+    {
+        await using var fixture = CreateFixture();
+        using var client = fixture.CreateClient();
+
+        var bots = await client.GetFromJsonAsync<List<BotDto>>("/api/bots", JsonOptions);
+        Assert.NotNull(bots);
+        Assert.True(bots.Count >= 2);
+
+        // Create room
+        var createResp = await client.PostAsJsonAsync("/api/rooms", new
+        {
+            name = "#architecture",
+            maxConsecutiveTurns = 4
+        });
+        Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
+
+        var room = await createResp.Content.ReadFromJsonAsync<RoomDto>(JsonOptions);
+        Assert.NotNull(room);
+        Assert.Equal("#architecture", room.Name);
+        Assert.Equal(4, room.MaxConsecutiveTurns);
+
+        // Update room
+        var updateResp = await client.PutAsJsonAsync($"/api/rooms/{room.Id}", new
+        {
+            name = "#platform",
+            maxConsecutiveTurns = 8
+        });
+        Assert.Equal(HttpStatusCode.OK, updateResp.StatusCode);
+        var updatedRoom = await updateResp.Content.ReadFromJsonAsync<RoomDto>(JsonOptions);
+        Assert.NotNull(updatedRoom);
+        Assert.Equal("#platform", updatedRoom.Name);
+        Assert.Equal(8, updatedRoom.MaxConsecutiveTurns);
+
+        // Assign bots via PUT /api/rooms/{id}/bots
+        var assignedBotIds = new[] { bots[1].Id, bots[0].Id };
+        var assignResp = await client.PutAsJsonAsync($"/api/rooms/{room.Id}/bots", new
+        {
+            botIds = assignedBotIds
+        });
+        Assert.Equal(HttpStatusCode.OK, assignResp.StatusCode);
+        var roomWithBots = await assignResp.Content.ReadFromJsonAsync<RoomDto>(JsonOptions);
+        Assert.NotNull(roomWithBots);
+        Assert.Equal(assignedBotIds, roomWithBots.Bots.Select(b => b.Id).ToArray());
+
+        // Re-order and subset bots on a second PUT /api/rooms/{id}/bots call
+        var reorderedBotIds = new[] { bots[0].Id };
+        var reorderResp = await client.PutAsJsonAsync($"/api/rooms/{room.Id}/bots", new
+        {
+            botIds = reorderedBotIds
+        });
+        Assert.Equal(HttpStatusCode.OK, reorderResp.StatusCode);
+        var reorderedRoom = await reorderResp.Content.ReadFromJsonAsync<RoomDto>(JsonOptions);
+        Assert.NotNull(reorderedRoom);
+        Assert.Equal(reorderedBotIds, reorderedRoom.Bots.Select(b => b.Id).ToArray());
+
+        // Unknown bot ID returns 400 BadRequest
+        var badAssignResp = await client.PutAsJsonAsync($"/api/rooms/{room.Id}/bots", new
+        {
+            botIds = new[] { Guid.NewGuid() }
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, badAssignResp.StatusCode);
+
+        // Seed a message and an approval directly to verify GET messages & approvals endpoints
+        using (var scope = fixture.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<MafBotDbContext>();
+            db.ChatMessages.Add(new ChatMessage
+            {
+                Id = Guid.NewGuid(),
+                ChatRoomId = room.Id,
+                Role = "user",
+                SenderName = "User",
+                Content = "Hello room"
+            });
+            db.PendingApprovals.Add(new PendingApproval
+            {
+                Id = Guid.NewGuid(),
+                ChatRoomId = room.Id,
+                BotDefinitionId = bots[0].Id,
+                BotName = bots[0].Name,
+                Title = "Run migration",
+                Rationale = "Need schema update",
+                Impact = "Tables altered",
+                Status = "Pending"
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var messages = await client.GetFromJsonAsync<List<ChatMessageDto>>($"/api/rooms/{room.Id}/messages", JsonOptions);
+        Assert.NotNull(messages);
+        Assert.Single(messages);
+        Assert.Equal("Hello room", messages[0].Content);
+
+        var approvals = await client.GetFromJsonAsync<List<PendingApprovalDto>>($"/api/rooms/{room.Id}/approvals", JsonOptions);
+        Assert.NotNull(approvals);
+        Assert.Single(approvals);
+        Assert.Equal("Run migration", approvals[0].Title);
+        Assert.Equal("Pending", approvals[0].Status);
+
+        // Delete room
+        var deleteResp = await client.DeleteAsync($"/api/rooms/{room.Id}");
+        Assert.Equal(HttpStatusCode.NoContent, deleteResp.StatusCode);
+    }
+
+    [Fact]
+    public async Task Plugins_Crud_Works()
+    {
+        await using var fixture = CreateFixture();
+        using var client = fixture.CreateClient();
+
+        // Create plugin
+        var createResp = await client.PostAsJsonAsync("/api/plugins", new
+        {
+            name = "github-mcp",
+            kind = "mcp",
+            endpointOrCommand = "npx @modelcontextprotocol/server-github",
+            isEnabled = true,
+            configJson = "{\"readOnly\":true}"
+        });
+        Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
+
+        var created = await createResp.Content.ReadFromJsonAsync<PluginDto>(JsonOptions);
+        Assert.NotNull(created);
+        Assert.Equal("github-mcp", created.Name);
+        Assert.Equal("mcp", created.Kind);
+        Assert.True(created.IsEnabled);
+
+        // List plugins
+        var list = await client.GetFromJsonAsync<List<PluginDto>>("/api/plugins", JsonOptions);
+        Assert.NotNull(list);
+        Assert.Contains(list, p => p.Id == created.Id);
+
+        // Update plugin
+        var updateResp = await client.PutAsJsonAsync($"/api/plugins/{created.Id}", new
+        {
+            name = "github-mcp",
+            kind = "mcp",
+            endpointOrCommand = "npx @modelcontextprotocol/server-github --readonly",
+            isEnabled = false,
+            configJson = "{\"readOnly\":false}"
+        });
+        Assert.Equal(HttpStatusCode.OK, updateResp.StatusCode);
+        var updated = await updateResp.Content.ReadFromJsonAsync<PluginDto>(JsonOptions);
+        Assert.NotNull(updated);
+        Assert.False(updated.IsEnabled);
+        Assert.Equal("{\"readOnly\":false}", updated.ConfigJson);
+
+        // Delete plugin
+        var deleteResp = await client.DeleteAsync($"/api/plugins/{created.Id}");
+        Assert.Equal(HttpStatusCode.NoContent, deleteResp.StatusCode);
+
+        var afterDelete = await client.GetFromJsonAsync<List<PluginDto>>("/api/plugins", JsonOptions);
+        Assert.NotNull(afterDelete);
+        Assert.DoesNotContain(afterDelete, p => p.Id == created.Id);
+    }
+
+    [Fact]
+    public async Task Endpoints_CrudAndDiscoverModels_NormalizesUrlAndSendsBearerAuth()
+    {
+        var handler = new StubHttpMessageHandler(_ =>
+            new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    """
+                    {
+                      "object": "list",
+                      "data": [
+                        { "id": "llama-3.3-70b", "object": "model" },
+                        { "id": "qwen-2.5-coder", "object": "model" }
+                      ]
+                    }
+                    """,
+                    Encoding.UTF8,
+                    "application/json")
+            });
+
+        await using var fixture = CreateFixture(handler);
+        using var client = fixture.CreateClient();
+
+        // Create endpoint with trailing slash and API key
+        var createResp = await client.PostAsJsonAsync("/api/endpoints", new
+        {
+            name = "custom-local",
+            baseUrl = "http://localhost:8000/v1/",
+            apiKey = "secret-token",
+            modelId = "llama-3.3-70b",
+            isDefault = false
+        });
+        Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
+        var endpoint = await createResp.Content.ReadFromJsonAsync<LlmEndpointDto>(JsonOptions);
+        Assert.NotNull(endpoint);
+
+        // Update endpoint (without trailing slash)
+        var updateResp = await client.PutAsJsonAsync($"/api/endpoints/{endpoint.Id}", new
+        {
+            name = "custom-local",
+            baseUrl = "http://localhost:8000/v1",
+            apiKey = "updated-token",
+            modelId = "qwen-2.5-coder",
+            isDefault = true
+        });
+        Assert.Equal(HttpStatusCode.OK, updateResp.StatusCode);
+
+        // Discover models
+        var discoverResp = await client.PostAsync($"/api/endpoints/{endpoint.Id}/discover-models", null);
+        Assert.Equal(HttpStatusCode.OK, discoverResp.StatusCode);
+
+        var discovered = await discoverResp.Content.ReadFromJsonAsync<DiscoverModelsDto>(JsonOptions);
+        Assert.NotNull(discovered);
+        Assert.Equal(["llama-3.3-70b", "qwen-2.5-coder"], discovered.Models);
+
+        Assert.NotNull(handler.LastRequest);
+        Assert.Equal("http://localhost:8000/v1/models", handler.LastRequest.RequestUri?.ToString());
+        Assert.Equal(new AuthenticationHeaderValue("Bearer", "updated-token"), handler.LastRequest.Headers.Authorization);
+
+        // Delete endpoint
+        var deleteResp = await client.DeleteAsync($"/api/endpoints/{endpoint.Id}");
+        Assert.Equal(HttpStatusCode.NoContent, deleteResp.StatusCode);
+    }
+
+    [Fact]
+    public async Task Endpoints_DiscoverModels_OmitsAuthHeaderWhenApiKeyEmpty_AndReturns502OnUpstreamFailure()
+    {
+        var callCount = 0;
+        var handler = new StubHttpMessageHandler(_ =>
+        {
+            callCount++;
+            return callCount == 1
+                ? new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"data":[{"id":"local-model"}]}""", Encoding.UTF8, "application/json")
+                }
+                : new HttpResponseMessage(HttpStatusCode.InternalServerError);
+        });
+
+        await using var fixture = CreateFixture(handler);
+        using var client = fixture.CreateClient();
+
+        var createResp = await client.PostAsJsonAsync("/api/endpoints", new
+        {
+            name = "no-key-local",
+            baseUrl = "http://localhost:8001/v1",
+            apiKey = "",
+            modelId = "local-model",
+            isDefault = false
+        });
+        Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
+        var endpoint = await createResp.Content.ReadFromJsonAsync<LlmEndpointDto>(JsonOptions);
+        Assert.NotNull(endpoint);
+
+        // First call succeeds without Authorization header
+        var okResp = await client.PostAsync($"/api/endpoints/{endpoint.Id}/discover-models", null);
+        Assert.Equal(HttpStatusCode.OK, okResp.StatusCode);
+        Assert.NotNull(handler.LastRequest);
+        Assert.Null(handler.LastRequest.Headers.Authorization);
+        Assert.Equal("http://localhost:8001/v1/models", handler.LastRequest.RequestUri?.ToString());
+
+        // Second call returns 502 BadGateway on upstream 500
+        var errResp = await client.PostAsync($"/api/endpoints/{endpoint.Id}/discover-models", null);
+        Assert.Equal(HttpStatusCode.BadGateway, errResp.StatusCode);
+    }
+
+    private sealed class TestApiFixture : IAsyncDisposable
+    {
+        private readonly string _dbPath;
+        private readonly WebApplicationFactory<Program> _factory;
+
+        public TestApiFixture(HttpMessageHandler? httpHandler = null)
+        {
+            _dbPath = Path.Combine(Path.GetTempPath(), $"mafbot-settings-test-{Guid.NewGuid():N}.db");
+            _factory = new WebApplicationFactory<Program>()
+                .WithWebHostBuilder(builder =>
+                {
+                    builder.ConfigureAppConfiguration((_, config) =>
+                    {
+                        config.AddInMemoryCollection(new Dictionary<string, string?>
+                        {
+                            ["ConnectionStrings:DefaultConnection"] = $"Data Source={_dbPath}"
+                        });
+                    });
+
+                    if (httpHandler is not null)
+                    {
+                        builder.ConfigureServices(services =>
+                        {
+                            services.RemoveAll<IHttpClientFactory>();
+                            services.AddSingleton<IHttpClientFactory>(new StubHttpClientFactory(httpHandler));
+                        });
+                    }
+                });
+        }
+
+        public IServiceProvider Services => _factory.Services;
+
+        public HttpClient CreateClient() => _factory.CreateClient();
+
+        public async ValueTask DisposeAsync()
+        {
+            await _factory.DisposeAsync();
+            SqliteConnection.ClearAllPools();
+            if (File.Exists(_dbPath))
+            {
+                File.Delete(_dbPath);
+            }
+        }
+    }
+
+    private sealed class StubHttpClientFactory(HttpMessageHandler handler) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(handler, disposeHandler: false);
+    }
+
+    private sealed class StubHttpMessageHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
+    {
+        public HttpRequestMessage? LastRequest { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            LastRequest = request;
+            return Task.FromResult(responder(request));
+        }
+    }
+
+    private sealed record BotDto(
+        Guid Id,
+        string Name,
+        string RoleDescription,
+        string SystemPrompt,
+        bool IsEnabled,
+        string AvatarIcon,
+        string AvatarColor,
+        Guid? LlmEndpointId,
+        string? BaseUrlOverride,
+        string? ApiKeyOverride,
+        string? ModelIdOverride,
+        string ApprovalPolicy,
+        string PluginBindingsJson,
+        string McpServerIdsJson,
+        DateTimeOffset CreatedAt);
+
+    private sealed record LlmEndpointDto(
+        Guid Id,
+        string Name,
+        string BaseUrl,
+        string ApiKey,
+        string ModelId,
+        bool IsDefault,
+        DateTimeOffset CreatedAt);
+
+    private sealed record DiscoverModelsDto(IReadOnlyList<string> Models);
+
+    private sealed record RoomBotSummaryDto(Guid Id, string Name, int DisplayOrder);
+
+    private sealed record RoomDto(
+        Guid Id,
+        string Name,
+        int MaxConsecutiveTurns,
+        DateTimeOffset CreatedAt,
+        IReadOnlyList<RoomBotSummaryDto> Bots);
+
+    private sealed record ChatMessageDto(
+        Guid Id,
+        Guid ChatRoomId,
+        string Role,
+        Guid? BotDefinitionId,
+        string SenderName,
+        string Content,
+        DateTimeOffset CreatedAt);
+
+    private sealed record PendingApprovalDto(
+        Guid Id,
+        Guid ChatRoomId,
+        Guid? BotDefinitionId,
+        string BotName,
+        string Title,
+        string Rationale,
+        string Impact,
+        string Status,
+        string? Comment,
+        DateTimeOffset CreatedAt,
+        DateTimeOffset? ResolvedAt);
+
+    private sealed record PluginDto(
+        Guid Id,
+        string Name,
+        string Kind,
+        string EndpointOrCommand,
+        bool IsEnabled,
+        string ConfigJson,
+        DateTimeOffset CreatedAt);
+}

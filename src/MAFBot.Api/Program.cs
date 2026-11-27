@@ -1,4 +1,6 @@
+using System.Text.Json.Serialization;
 using MAFBot.Api.Data;
+using MAFBot.Api.Endpoints;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -7,6 +9,9 @@ var connectionString = builder.Configuration.GetConnectionString("DefaultConnect
     ?? "Data Source=mafbot.db";
 builder.Services.AddDbContext<MafBotDbContext>(options =>
     options.UseSqlite(connectionString));
+builder.Services.AddHttpClient();
+builder.Services.ConfigureHttpJsonOptions(options =>
+    options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 
 var app = builder.Build();
 
@@ -18,6 +23,10 @@ using (var scope = app.Services.CreateScope())
 }
 
 app.MapGet("/api/health", () => Results.Ok(new { status = "ok" }));
+app.MapBotsEndpoints();
+app.MapLlmEndpoints();
+app.MapRoomsEndpoints();
+app.MapPluginsEndpoints();
 
 app.Run();
 

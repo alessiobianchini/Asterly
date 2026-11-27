@@ -1,0 +1,227 @@
+using System.Text.RegularExpressions;
+using MAFBot.Api.Data;
+using Microsoft.EntityFrameworkCore;
+
+namespace MAFBot.Api.Endpoints;
+
+/// <summary>
+/// Minimal API endpoints for runtime CRUD management of dynamic bots.
+/// </summary>
+public static partial class BotsEndpoints
+{
+    [GeneratedRegex("^[a-zA-Z0-9_-]{2,32}$")]
+    private static partial Regex BotNameRegex();
+
+    public static IEndpointRouteBuilder MapBotsEndpoints(this IEndpointRouteBuilder routes)
+    {
+        var group = routes.MapGroup("/api/bots");
+
+        group.MapGet("/", async (MafBotDbContext db, CancellationToken ct) =>
+        {
+            var bots = await db.Bots
+                .AsNoTracking()
+                .OrderBy(b => b.CreatedAt)
+                .ThenBy(b => b.Name)
+                .ToListAsync(ct);
+
+            return Results.Ok(bots.Select(ToResponse).ToList());
+        });
+
+        group.MapGet("/{id:guid}", async (Guid id, MafBotDbContext db, CancellationToken ct) =>
+        {
+            var bot = await db.Bots.AsNoTracking().FirstOrDefaultAsync(b => b.Id == id, ct);
+            return bot is null ? Results.NotFound() : Results.Ok(ToResponse(bot));
+        });
+
+        group.MapPost("/", async (BotUpsertRequest request, MafBotDbContext db, CancellationToken ct) =>
+        {
+            var validationError = await ValidateBotRequestAsync(db, request, existingId: null, ct);
+            if (validationError is not null)
+            {
+                return validationError;
+            }
+
+            var bot = new BotDefinition
+            {
+                Id = Guid.NewGuid(),
+                Name = request.Name,
+                RoleDescription = request.RoleDescription ?? string.Empty,
+                SystemPrompt = request.SystemPrompt ?? string.Empty,
+                IsEnabled = request.IsEnabled ?? true,
+                AvatarIcon = string.IsNullOrWhiteSpace(request.AvatarIcon) ? "Bot" : request.AvatarIcon.Trim(),
+                AvatarColor = string.IsNullOrWhiteSpace(request.AvatarColor) ? "#6366f1" : request.AvatarColor.Trim(),
+                LlmEndpointId = request.LlmEndpointId,
+                BaseUrlOverride = NormalizeOptional(request.BaseUrlOverride),
+                ApiKeyOverride = NormalizeOptional(request.ApiKeyOverride),
+                ModelIdOverride = NormalizeOptional(request.ModelIdOverride),
+                ApprovalPolicy = request.ApprovalPolicy ?? ApprovalPolicy.CriticalOnly,
+                PluginBindingsJson = string.IsNullOrWhiteSpace(request.PluginBindingsJson) ? "[]" : request.PluginBindingsJson,
+                McpServerIdsJson = string.IsNullOrWhiteSpace(request.McpServerIdsJson) ? "[]" : request.McpServerIdsJson
+            };
+
+            db.Bots.Add(bot);
+            await db.SaveChangesAsync(ct);
+
+            return Results.Created($"/api/bots/{bot.Id}", ToResponse(bot));
+        });
+
+        group.MapPut("/{id:guid}", async (Guid id, BotUpsertRequest request, MafBotDbContext db, CancellationToken ct) =>
+        {
+            var bot = await db.Bots.FirstOrDefaultAsync(b => b.Id == id, ct);
+            if (bot is null)
+            {
+                return Results.NotFound();
+            }
+
+            var validationError = await ValidateBotRequestAsync(db, request, existingId: id, ct);
+            if (validationError is not null)
+            {
+                return validationError;
+            }
+
+            bot.Name = request.Name;
+            bot.RoleDescription = request.RoleDescription ?? bot.RoleDescription;
+            bot.SystemPrompt = request.SystemPrompt ?? bot.SystemPrompt;
+            if (request.IsEnabled.HasValue)
+            {
+                bot.IsEnabled = request.IsEnabled.Value;
+            }
+            if (!string.IsNullOrWhiteSpace(request.AvatarIcon))
+            {
+                bot.AvatarIcon = request.AvatarIcon.Trim();
+            }
+            if (!string.IsNullOrWhiteSpace(request.AvatarColor))
+            {
+                bot.AvatarColor = request.AvatarColor.Trim();
+            }
+            bot.LlmEndpointId = request.LlmEndpointId;
+            bot.BaseUrlOverride = NormalizeOptional(request.BaseUrlOverride);
+            bot.ApiKeyOverride = NormalizeOptional(request.ApiKeyOverride);
+            bot.ModelIdOverride = NormalizeOptional(request.ModelIdOverride);
+            if (request.ApprovalPolicy.HasValue)
+            {
+                bot.ApprovalPolicy = request.ApprovalPolicy.Value;
+            }
+            if (request.PluginBindingsJson is not null)
+            {
+                bot.PluginBindingsJson = string.IsNullOrWhiteSpace(request.PluginBindingsJson) ? "[]" : request.PluginBindingsJson;
+            }
+            if (request.McpServerIdsJson is not null)
+            {
+                bot.McpServerIdsJson = string.IsNullOrWhiteSpace(request.McpServerIdsJson) ? "[]" : request.McpServerIdsJson;
+            }
+
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(ToResponse(bot));
+        });
+
+        group.MapDelete("/{id:guid}", async (Guid id, MafBotDbContext db, CancellationToken ct) =>
+        {
+            var bot = await db.Bots.FirstOrDefaultAsync(b => b.Id == id, ct);
+            if (bot is null)
+            {
+                return Results.NotFound();
+            }
+
+            db.Bots.Remove(bot);
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        });
+
+        return routes;
+    }
+
+    private static async Task<IResult?> ValidateBotRequestAsync(
+        MafBotDbContext db,
+        BotUpsertRequest request,
+        Guid? existingId,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(request.Name) || !BotNameRegex().IsMatch(request.Name))
+        {
+            return Results.BadRequest(new
+            {
+                error = "Bot name must be 2-32 characters using only letters, digits, underscores, or hyphens."
+            });
+        }
+
+        var normalizedName = request.Name.ToLowerInvariant();
+        var duplicateExists = await db.Bots.AnyAsync(
+            b => (existingId == null || b.Id != existingId.Value) && b.Name.ToLower() == normalizedName,
+            ct);
+
+        if (duplicateExists)
+        {
+            return Results.Conflict(new
+            {
+                error = $"A bot named '{request.Name}' already exists."
+            });
+        }
+
+        if (request.LlmEndpointId.HasValue)
+        {
+            var endpointExists = await db.LlmEndpoints.AnyAsync(e => e.Id == request.LlmEndpointId.Value, ct);
+            if (!endpointExists)
+            {
+                return Results.BadRequest(new
+                {
+                    error = $"LLM endpoint '{request.LlmEndpointId.Value}' does not exist."
+                });
+            }
+        }
+
+        return null;
+    }
+
+    private static string? NormalizeOptional(string? value)
+        => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static BotResponse ToResponse(BotDefinition bot) => new(
+        bot.Id,
+        bot.Name,
+        bot.RoleDescription,
+        bot.SystemPrompt,
+        bot.IsEnabled,
+        bot.AvatarIcon,
+        bot.AvatarColor,
+        bot.LlmEndpointId,
+        bot.BaseUrlOverride,
+        bot.ApiKeyOverride,
+        bot.ModelIdOverride,
+        bot.ApprovalPolicy,
+        bot.PluginBindingsJson,
+        bot.McpServerIdsJson,
+        bot.CreatedAt);
+
+    public sealed record BotUpsertRequest(
+        string Name,
+        string? RoleDescription,
+        string? SystemPrompt,
+        bool? IsEnabled,
+        string? AvatarIcon,
+        string? AvatarColor,
+        Guid? LlmEndpointId,
+        string? BaseUrlOverride,
+        string? ApiKeyOverride,
+        string? ModelIdOverride,
+        ApprovalPolicy? ApprovalPolicy,
+        string? PluginBindingsJson,
+        string? McpServerIdsJson);
+
+    public sealed record BotResponse(
+        Guid Id,
+        string Name,
+        string RoleDescription,
+        string SystemPrompt,
+        bool IsEnabled,
+        string AvatarIcon,
+        string AvatarColor,
+        Guid? LlmEndpointId,
+        string? BaseUrlOverride,
+        string? ApiKeyOverride,
+        string? ModelIdOverride,
+        ApprovalPolicy ApprovalPolicy,
+        string PluginBindingsJson,
+        string McpServerIdsJson,
+        DateTimeOffset CreatedAt);
+}
