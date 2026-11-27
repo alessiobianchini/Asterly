@@ -158,41 +158,79 @@ export function ChatPage() {
     }
   }
 
+  async function runRoomAction(action: () => Promise<void>, fallbackMessage: string) {
+    setPageError(null)
+    try {
+      await action()
+    } catch (err: unknown) {
+      setPageError(err instanceof Error ? err.message : fallbackMessage)
+    }
+  }
+
   async function handleCreateRoom(name: string) {
-    const created = await createRoom({
-      name,
-      botIds: allBots.filter((b) => b.isEnabled).map((b) => b.id),
-    })
-    setRooms((prev) => [...prev, created])
-    setActiveRoomId(created.id)
+    await runRoomAction(async () => {
+      const created = await createRoom({
+        name,
+        botIds: allBots.filter((b) => b.isEnabled).map((b) => b.id),
+      })
+      setRooms((prev) => [...prev, created])
+      setActiveRoomId(created.id)
+    }, 'Failed to create room.')
   }
 
   async function handleRenameRoom(roomId: string, name: string) {
-    const updated = await updateRoom(roomId, { name })
-    setRooms((prev) => prev.map((r) => (r.id === roomId ? updated : r)))
+    await runRoomAction(async () => {
+      const updated = await updateRoom(roomId, { name })
+      setRooms((prev) => prev.map((r) => (r.id === roomId ? updated : r)))
+    }, 'Failed to rename room.')
   }
 
   async function handleDeleteRoom(roomId: string) {
-    await deleteRoom(roomId)
-    setRooms((prev) => {
-      const remaining = prev.filter((r) => r.id !== roomId)
-      if (activeRoomId === roomId) {
-        setActiveRoomId(remaining[0]?.id ?? null)
-      }
-      return remaining
-    })
+    await runRoomAction(async () => {
+      await deleteRoom(roomId)
+      setRooms((prev) => {
+        const remaining = prev.filter((r) => r.id !== roomId)
+        if (activeRoomId === roomId) {
+          setActiveRoomId(remaining[0]?.id ?? null)
+        }
+        return remaining
+      })
+    }, 'Failed to delete room.')
   }
 
   async function handleToggleRoomBot(roomId: string, botId: string) {
     const room = rooms.find((r) => r.id === roomId)
     if (!room) return
-    const currentIds = room.bots.map((b) => b.id)
-    const nextIds = currentIds.includes(botId)
-      ? currentIds.filter((id) => id !== botId)
-      : [...currentIds, botId]
-    const updated = await updateRoomBots(roomId, nextIds)
-    setRooms((prev) => prev.map((r) => (r.id === roomId ? updated : r)))
+    await runRoomAction(async () => {
+      const currentIds = room.bots.map((b) => b.id)
+      const nextIds = currentIds.includes(botId)
+        ? currentIds.filter((id) => id !== botId)
+        : [...currentIds, botId]
+      const updated = await updateRoomBots(roomId, nextIds)
+      setRooms((prev) => prev.map((r) => (r.id === roomId ? updated : r)))
+    }, 'Failed to update room bots.')
   }
+
+  const timeline = useMemo(() => {
+    const items = [
+      ...messages.map((msg, idx) => ({
+        kind: 'message' as const,
+        key: `msg-${msg.id}`,
+        timestamp: Date.parse(msg.createdAt) || 0,
+        order: idx,
+        msg,
+      })),
+      ...approvals.map((approval, idx) => ({
+        kind: 'approval' as const,
+        key: `approval-${approval.id}`,
+        timestamp: Date.parse(approval.createdAt) || 0,
+        order: messages.length + idx,
+        approval,
+      })),
+    ]
+    items.sort((a, b) => (a.timestamp !== b.timestamp ? a.timestamp - b.timestamp : a.order - b.order))
+    return items
+  }, [messages, approvals])
 
   const combinedError = pageError ?? chatError
 
@@ -261,7 +299,24 @@ export function ChatPage() {
             </div>
           )}
 
-          {messages.map((msg) => {
+          {timeline.map((item) => {
+            if (item.kind === 'approval') {
+              const { approval } = item
+              const meta = approval.botDefinitionId
+                ? botLookup.get(approval.botDefinitionId)
+                : undefined
+              return (
+                <ApprovalCard
+                  key={item.key}
+                  approval={approval}
+                  avatarIcon={meta?.avatarIcon}
+                  avatarColor={meta?.avatarColor}
+                  onResolve={resolveApprovalItem}
+                />
+              )
+            }
+
+            const { msg } = item
             const isUser = msg.role === 'user'
             const meta = msg.botDefinitionId ? botLookup.get(msg.botDefinitionId) : undefined
             const avatarIcon = msg.avatarIcon ?? meta?.avatarIcon
@@ -269,7 +324,7 @@ export function ChatPage() {
 
             return (
               <div
-                key={msg.id}
+                key={item.key}
                 className={`flex gap-3 ${isUser ? 'justify-end' : 'justify-start'}`}
               >
                 {!isUser && (
@@ -297,21 +352,6 @@ export function ChatPage() {
                   </div>
                 </div>
               </div>
-            )
-          })}
-
-          {approvals.map((approval) => {
-            const meta = approval.botDefinitionId
-              ? botLookup.get(approval.botDefinitionId)
-              : undefined
-            return (
-              <ApprovalCard
-                key={approval.id}
-                approval={approval}
-                avatarIcon={meta?.avatarIcon}
-                avatarColor={meta?.avatarColor}
-                onResolve={resolveApprovalItem}
-              />
             )
           })}
 
