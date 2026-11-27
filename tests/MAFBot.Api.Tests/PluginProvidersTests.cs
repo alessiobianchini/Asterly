@@ -87,6 +87,40 @@ public class PluginProvidersTests
     }
 
     [Fact]
+    public void CliAgentPluginProvider_EnforcesAllowlistWorkspaceSandboxAndApprovalGate()
+    {
+        Assert.True(CliAgentPluginProvider.IsAllowedCommand("claude"));
+        Assert.True(CliAgentPluginProvider.IsAllowedCommand("agy"));
+        Assert.False(CliAgentPluginProvider.IsAllowedCommand("powershell"));
+
+        var allowed = CliAgentPluginProvider.ParseAllowedWorkspaces(@"D:\Git\Ale\MAFBot");
+        Assert.True(CliAgentPluginProvider.IsPathWithinAllowedRoots(@"D:\Git\Ale\MAFBot\src", allowed));
+        Assert.False(CliAgentPluginProvider.IsPathWithinAllowedRoots(@"C:\Windows\System32", allowed));
+
+        var provider = new CliAgentPluginProvider();
+        var entry = new PluginRegistryEntry
+        {
+            Id = Guid.NewGuid(),
+            Name = "CliAgent",
+            Kind = CliAgentPluginProvider.PluginKind,
+            EndpointOrCommand = "agy",
+            IsEnabled = true,
+            ConfigJson = """{"allowedWorkspaces":"D:\\Git\\Ale\\MAFBot","timeoutSeconds":"60"}"""
+        };
+        var bot = new BotDefinition
+        {
+            Id = Guid.NewGuid(),
+            Name = "Coder",
+            ApprovalPolicy = ApprovalPolicy.CriticalOnly
+        };
+
+        var tools = provider.CreateTools(entry, bot);
+        var cliTool = Assert.Single(tools);
+        Assert.Equal("cli_run_agent", cliTool.Name);
+        Assert.IsType<ApprovalRequiredAIFunction>(cliTool);
+    }
+
+    [Fact]
     public async Task PluginsApi_RedactsSecretsAndTestsConnection()
     {
         var dbPath = Path.Combine(Path.GetTempPath(), $"mafbot-plugins-{Guid.NewGuid():N}.db");

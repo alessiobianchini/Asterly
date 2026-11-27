@@ -19,6 +19,7 @@ builder.Services.AddDbContext<MafBotDbContext>(options =>
 builder.Services.AddHttpClient();
 builder.Services.AddSingleton<IBotPluginProvider, GitHubPluginProvider>();
 builder.Services.AddSingleton<IBotPluginProvider, AzureDevOpsPluginProvider>();
+builder.Services.AddSingleton<IBotPluginProvider, CliAgentPluginProvider>();
 builder.Services.AddSingleton<ILlmClientFactory, OpenAiCompatibleClientFactory>();
 builder.Services.AddSingleton<IRuntimeAgentFactory, RuntimeAgentFactory>();
 builder.Services.AddSingleton<InMemoryRunRegistry>();
