@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using MAFBot.Api.Agents;
 using MAFBot.Api.Data;
 using MAFBot.Api.Endpoints;
 using Microsoft.EntityFrameworkCore;
@@ -10,6 +11,8 @@ var connectionString = builder.Configuration.GetConnectionString("DefaultConnect
 builder.Services.AddDbContext<MafBotDbContext>(options =>
     options.UseSqlite(connectionString));
 builder.Services.AddHttpClient();
+builder.Services.AddSingleton<ILlmClientFactory, OpenAiCompatibleClientFactory>();
+builder.Services.AddSingleton<IRuntimeAgentFactory, RuntimeAgentFactory>();
 builder.Services.ConfigureHttpJsonOptions(options =>
     options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 
