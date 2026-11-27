@@ -294,6 +294,11 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
     streamAbortRef.current = null
 
     try {
+      for (let attempt = 0; attempt < 8; attempt += 1) {
+        const status = await fetchRoomRunStatus(targetRoomId)
+        if (!status.isRunning) break
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      }
       const updatedApprovals = await fetchRoomApprovals(targetRoomId)
       if (activeRoomIdRef.current === targetRoomId) {
         setApprovals(updatedApprovals)
