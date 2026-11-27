@@ -251,6 +251,97 @@ public class ChatAguiEndpointsTests
         Assert.Equal("Orchestrator finished", runFinished.GetProperty("reason").GetString());
     }
 
+    [Fact]
+    public async Task PostChat_ClientDisconnectDuringPendingApproval_PreservesPendingAndResumesOnResolve()
+    {
+        var chatClient = new ScriptedChatClient(
+            selectorResponses: ["DONE"],
+            botResponses: new Dictionary<string, Queue<string>>
+            {
+                ["Researcher"] = new(["Proposed critical plan after refresh."])
+            });
+
+        await using var fixture = new AguiTestFixture(chatClient);
+        using var client = fixture.CreateClient();
+
+        var rooms = await client.GetFromJsonAsync<List<RoomDto>>("/api/rooms", JsonOptions);
+        Assert.NotNull(rooms);
+        var room = Assert.Single(rooms);
+        var researcher = Assert.Single(room.Bots, b => b.Name == "Researcher");
+
+        var updateBotResp = await client.PutAsJsonAsync($"/api/bots/{researcher.Id}", new
+        {
+            name = "Researcher",
+            approvalPolicy = "Always"
+        });
+        Assert.Equal(HttpStatusCode.OK, updateBotResp.StatusCode);
+
+        using var sseCts = new CancellationTokenSource();
+        Guid? approvalId = null;
+
+        using (var chatRequest = new HttpRequestMessage(HttpMethod.Post, $"/api/rooms/{room.Id}/chat")
+        {
+            Content = JsonContent.Create(new { message = "@Researcher draft plan" })
+        })
+        using (var chatResponse = await client.SendAsync(chatRequest, HttpCompletionOption.ResponseHeadersRead, sseCts.Token))
+        {
+            Assert.Equal(HttpStatusCode.OK, chatResponse.StatusCode);
+
+            await using var stream = await chatResponse.Content.ReadAsStreamAsync(sseCts.Token);
+            using var reader = new StreamReader(stream, Encoding.UTF8);
+
+            while (await ReadNextSseEventAsync(reader) is { } evt)
+            {
+                if (evt.GetProperty("type").GetString() == "CUSTOM" &&
+                    evt.GetProperty("name").GetString() == "APPROVAL_REQUIRED")
+                {
+                    approvalId = evt.GetProperty("value").GetProperty("approvalId").GetGuid();
+                    break;
+                }
+            }
+
+            // Simulate browser refresh / SSE HTTP disconnect while approval is pending.
+            sseCts.Cancel();
+        }
+
+        Assert.NotNull(approvalId);
+        await Task.Delay(100);
+
+        var approvalsBeforeResolve = await client.GetFromJsonAsync<List<ApprovalDto>>(
+            $"/api/rooms/{room.Id}/approvals",
+            JsonOptions);
+        Assert.NotNull(approvalsBeforeResolve);
+        var pending = Assert.Single(approvalsBeforeResolve, a => a.Id == approvalId.Value);
+        Assert.Equal("Pending", pending.Status);
+
+        var resolveResp = await client.PostAsJsonAsync($"/api/approvals/{approvalId}/resolve", new
+        {
+            approved = true,
+            comment = "Approved after browser refresh"
+        });
+        Assert.Equal(HttpStatusCode.OK, resolveResp.StatusCode);
+
+        List<ChatMessageDto>? messages = null;
+        for (var i = 0; i < 40; i++)
+        {
+            messages = await client.GetFromJsonAsync<List<ChatMessageDto>>(
+                $"/api/rooms/{room.Id}/messages",
+                JsonOptions);
+            if (messages?.Any(m => m.Role == "assistant" && m.Content == "Proposed critical plan after refresh.") == true)
+            {
+                break;
+            }
+
+            await Task.Delay(50);
+        }
+
+        Assert.NotNull(messages);
+        Assert.Contains(messages, m =>
+            m.Role == "assistant" &&
+            m.SenderName == "Researcher" &&
+            m.Content == "Proposed critical plan after refresh.");
+    }
+
     private static async Task<List<JsonElement>> ReadAllSseEventsAsync(HttpResponseMessage response)
     {
         await using var stream = await response.Content.ReadAsStreamAsync();
@@ -446,4 +537,6 @@ public class ChatAguiEndpointsTests
     private sealed record RoomBotSummaryDto(Guid Id, string Name, int DisplayOrder);
     private sealed record RoomDto(Guid Id, string Name, int MaxConsecutiveTurns, IReadOnlyList<RoomBotSummaryDto> Bots);
     private sealed record StopResponseDto(bool Cancelled);
+    private sealed record ApprovalDto(Guid Id, string Status);
+    private sealed record ChatMessageDto(Guid Id, string Role, string SenderName, string Content);
 }

@@ -19,15 +19,15 @@ public sealed class InMemoryRunRegistry
     /// <summary>
     /// Registers a new active run for <paramref name="roomId"/>, cancelling any prior active run for that room.
     /// </summary>
-    public CancellationTokenSource RegisterRun(Guid roomId, CancellationToken externalCt)
+    public CancellationTokenSource RegisterRun(Guid roomId)
     {
-        var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(externalCt);
+        var cts = new CancellationTokenSource();
         CancellationTokenSource? previous;
 
         lock (_runLock)
         {
             _activeRuns.TryGetValue(roomId, out previous);
-            _activeRuns[roomId] = linkedCts;
+            _activeRuns[roomId] = cts;
         }
 
         if (previous is not null)
@@ -41,7 +41,18 @@ public sealed class InMemoryRunRegistry
             }
         }
 
-        return linkedCts;
+        return cts;
+    }
+
+    /// <summary>
+    /// Returns true if an active orchestration run is currently executing for <paramref name="roomId"/>.
+    /// </summary>
+    public bool IsRunActive(Guid roomId)
+    {
+        lock (_runLock)
+        {
+            return _activeRuns.ContainsKey(roomId);
+        }
     }
 
     /// <summary>
