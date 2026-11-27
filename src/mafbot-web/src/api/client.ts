@@ -1,7 +1,13 @@
 import type {
   BotResponse,
+  BotUpsertRequest,
   ChatMessageResponse,
+  DiscoverModelsResponse,
+  LlmEndpointResponse,
+  LlmEndpointUpsertRequest,
   PendingApprovalResponse,
+  PluginResponse,
+  PluginUpsertRequest,
   ResolveApprovalRequest,
   ResolveApprovalResponse,
   RoomResponse,
@@ -82,6 +88,86 @@ export function fetchRoomApprovals(
 
 export function fetchBots(): Promise<BotResponse[]> {
   return requestJson<BotResponse[]>('/api/bots')
+}
+
+export function createBot(request: BotUpsertRequest): Promise<BotResponse> {
+  return requestJson<BotResponse>('/api/bots', {
+    method: 'POST',
+    body: JSON.stringify(request),
+  })
+}
+
+export function updateBot(botId: string, request: BotUpsertRequest): Promise<BotResponse> {
+  return requestJson<BotResponse>(`/api/bots/${botId}`, {
+    method: 'PUT',
+    body: JSON.stringify(request),
+  })
+}
+
+export function deleteBot(botId: string): Promise<void> {
+  return requestJson<void>(`/api/bots/${botId}`, {
+    method: 'DELETE',
+  })
+}
+
+export function fetchEndpoints(): Promise<LlmEndpointResponse[]> {
+  return requestJson<LlmEndpointResponse[]>('/api/endpoints')
+}
+
+export function createEndpoint(request: LlmEndpointUpsertRequest): Promise<LlmEndpointResponse> {
+  return requestJson<LlmEndpointResponse>('/api/endpoints', {
+    method: 'POST',
+    body: JSON.stringify(request),
+  })
+}
+
+export function updateEndpoint(
+  endpointId: string,
+  request: LlmEndpointUpsertRequest,
+): Promise<LlmEndpointResponse> {
+  return requestJson<LlmEndpointResponse>(`/api/endpoints/${endpointId}`, {
+    method: 'PUT',
+    body: JSON.stringify(request),
+  })
+}
+
+export function deleteEndpoint(endpointId: string): Promise<void> {
+  return requestJson<void>(`/api/endpoints/${endpointId}`, {
+    method: 'DELETE',
+  })
+}
+
+export function discoverEndpointModels(endpointId: string): Promise<DiscoverModelsResponse> {
+  return requestJson<DiscoverModelsResponse>(`/api/endpoints/${endpointId}/discover-models`, {
+    method: 'POST',
+  })
+}
+
+export function fetchPlugins(): Promise<PluginResponse[]> {
+  return requestJson<PluginResponse[]>('/api/plugins')
+}
+
+export function createPlugin(request: PluginUpsertRequest): Promise<PluginResponse> {
+  return requestJson<PluginResponse>('/api/plugins', {
+    method: 'POST',
+    body: JSON.stringify(request),
+  })
+}
+
+export function updatePlugin(
+  pluginId: string,
+  request: PluginUpsertRequest,
+): Promise<PluginResponse> {
+  return requestJson<PluginResponse>(`/api/plugins/${pluginId}`, {
+    method: 'PUT',
+    body: JSON.stringify(request),
+  })
+}
+
+export function deletePlugin(pluginId: string): Promise<void> {
+  return requestJson<void>(`/api/plugins/${pluginId}`, {
+    method: 'DELETE',
+  })
 }
 
 export function stopRoomRun(roomId: string): Promise<{ cancelled: boolean }> {

@@ -18,6 +18,62 @@ export interface BotResponse {
   createdAt: string
 }
 
+export interface BotUpsertRequest {
+  name: string
+  roleDescription?: string | null
+  systemPrompt?: string | null
+  isEnabled?: boolean | null
+  avatarIcon?: string | null
+  avatarColor?: string | null
+  llmEndpointId?: string | null
+  baseUrlOverride?: string | null
+  apiKeyOverride?: string | null
+  modelIdOverride?: string | null
+  approvalPolicy?: ApprovalPolicy | null
+  pluginBindingsJson?: string | null
+  mcpServerIdsJson?: string | null
+}
+
+export interface LlmEndpointResponse {
+  id: string
+  name: string
+  baseUrl: string
+  hasApiKey: boolean
+  modelId: string
+  isDefault: boolean
+  createdAt: string
+}
+
+export interface LlmEndpointUpsertRequest {
+  name: string
+  baseUrl: string
+  apiKey?: string | null
+  modelId?: string | null
+  isDefault?: boolean | null
+}
+
+export interface DiscoverModelsResponse {
+  models: string[]
+}
+
+export interface PluginResponse {
+  id: string
+  name: string
+  kind: string
+  endpointOrCommand: string
+  isEnabled: boolean
+  configJson: string
+  createdAt: string
+}
+
+export interface PluginUpsertRequest {
+  name: string
+  kind?: string | null
+  endpointOrCommand?: string | null
+  isEnabled?: boolean | null
+  configJson?: string | null
+}
+
 export interface RoomBotSummary {
   id: string
   name: string

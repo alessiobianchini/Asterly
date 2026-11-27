@@ -1,0 +1,668 @@
+import { useState, type FormEvent } from 'react'
+import {
+  Bot,
+  Brain,
+  Code2,
+  Cpu,
+  FileText,
+  MessageSquare,
+  Pencil,
+  Plus,
+  Search,
+  ShieldAlert,
+  Sparkles,
+  Terminal,
+  Trash2,
+  Wrench,
+  type LucideIcon,
+} from 'lucide-react'
+import { createBot, deleteBot, updateBot } from '../../api/client'
+import type {
+  ApprovalPolicy,
+  BotResponse,
+  BotUpsertRequest,
+  LlmEndpointResponse,
+  PluginResponse,
+} from '../../types/api'
+import { BotAvatar } from '../BotAvatar'
+
+const PRESET_ICONS: { value: string; label: string; Icon?: LucideIcon }[] = [
+  { value: 'Bot', label: 'Bot', Icon: Bot },
+  { value: 'Brain', label: 'Brain', Icon: Brain },
+  { value: 'Code2', label: 'Code', Icon: Code2 },
+  { value: 'Cpu', label: 'CPU', Icon: Cpu },
+  { value: 'FileText', label: 'Docs', Icon: FileText },
+  { value: 'MessageSquare', label: 'Chat', Icon: MessageSquare },
+  { value: 'Search', label: 'Search', Icon: Search },
+  { value: 'ShieldAlert', label: 'Shield', Icon: ShieldAlert },
+  { value: 'Sparkles', label: 'Sparkles', Icon: Sparkles },
+  { value: 'Terminal', label: 'Terminal', Icon: Terminal },
+  { value: 'Wrench', label: 'Wrench', Icon: Wrench },
+  { value: 'initials', label: 'Initials' },
+]
+
+const PRESET_COLORS = [
+  '#6366f1', // indigo
+  '#0ea5e9', // sky
+  '#10b981', // emerald
+  '#f59e0b', // amber
+  '#ef4444', // red
+  '#ec4899', // pink
+  '#8b5cf6', // violet
+  '#475569', // slate
+]
+
+function parseStringArrayJson(raw: string): string[] {
+  try {
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+interface BotFormState {
+  name: string
+  roleDescription: string
+  systemPrompt: string
+  isEnabled: boolean
+  avatarIcon: string
+  avatarColor: string
+  llmEndpointId: string
+  modelIdOverride: string
+  baseUrlOverride: string
+  apiKeyOverride: string
+  clearApiKeyOverride: boolean
+  approvalPolicy: ApprovalPolicy
+  selectedPluginIds: string[]
+  selectedMcpIds: string[]
+}
+
+function emptyFormState(defaultEndpointId = ''): BotFormState {
+  return {
+    name: '',
+    roleDescription: '',
+    systemPrompt: '',
+    isEnabled: true,
+    avatarIcon: 'Bot',
+    avatarColor: '#6366f1',
+    llmEndpointId: defaultEndpointId,
+    modelIdOverride: '',
+    baseUrlOverride: '',
+    apiKeyOverride: '',
+    clearApiKeyOverride: false,
+    approvalPolicy: 'CriticalOnly',
+    selectedPluginIds: [],
+    selectedMcpIds: [],
+  }
+}
+
+function botToFormState(bot: BotResponse): BotFormState {
+  return {
+    name: bot.name,
+    roleDescription: bot.roleDescription,
+    systemPrompt: bot.systemPrompt,
+    isEnabled: bot.isEnabled,
+    avatarIcon: bot.avatarIcon || 'Bot',
+    avatarColor: bot.avatarColor || '#6366f1',
+    llmEndpointId: bot.llmEndpointId ?? '',
+    modelIdOverride: bot.modelIdOverride ?? '',
+    baseUrlOverride: bot.baseUrlOverride ?? '',
+    apiKeyOverride: '',
+    clearApiKeyOverride: false,
+    approvalPolicy: bot.approvalPolicy,
+    selectedPluginIds: parseStringArrayJson(bot.pluginBindingsJson),
+    selectedMcpIds: parseStringArrayJson(bot.mcpServerIdsJson),
+  }
+}
+
+export interface BotsSettingsTabProps {
+  bots: BotResponse[]
+  endpoints: LlmEndpointResponse[]
+  plugins: PluginResponse[]
+  onBotsChange: (bots: BotResponse[]) => void
+}
+
+export function BotsSettingsTab({
+  bots,
+  endpoints,
+  plugins,
+  onBotsChange,
+}: BotsSettingsTabProps) {
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [isFormOpen, setIsFormOpen] = useState(false)
+  const [form, setForm] = useState<BotFormState>(() => emptyFormState())
+  const [isSaving, setIsSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const editingBot = editingId ? bots.find((b) => b.id === editingId) ?? null : null
+  const mcpPlugins = plugins.filter((p) => p.kind.toLowerCase() === 'mcp')
+  const toolPlugins = plugins.filter((p) => p.kind.toLowerCase() !== 'mcp')
+
+  function openCreateForm() {
+    const defaultEndpoint = endpoints.find((e) => e.isDefault)?.id ?? ''
+    setEditingId(null)
+    setForm(emptyFormState(defaultEndpoint))
+    setError(null)
+    setIsFormOpen(true)
+  }
+
+  function openEditForm(bot: BotResponse) {
+    setEditingId(bot.id)
+    setForm(botToFormState(bot))
+    setError(null)
+    setIsFormOpen(true)
+  }
+
+  function closeForm() {
+    setIsFormOpen(false)
+    setEditingId(null)
+    setError(null)
+  }
+
+  function toggleBinding(id: string, kind: 'mcp' | 'plugin') {
+    setForm((prev) => {
+      const key = kind === 'mcp' ? 'selectedMcpIds' : 'selectedPluginIds'
+      const current = prev[key]
+      const next = current.includes(id)
+        ? current.filter((item) => item !== id)
+        : [...current, id]
+      return { ...prev, [key]: next }
+    })
+  }
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault()
+    setError(null)
+    setIsSaving(true)
+
+    const payload: BotUpsertRequest = {
+      name: form.name.trim(),
+      roleDescription: form.roleDescription.trim(),
+      systemPrompt: form.systemPrompt,
+      isEnabled: form.isEnabled,
+      avatarIcon: form.avatarIcon,
+      avatarColor: form.avatarColor,
+      llmEndpointId: form.llmEndpointId ? form.llmEndpointId : null,
+      baseUrlOverride: form.baseUrlOverride.trim() || null,
+      modelIdOverride: form.modelIdOverride.trim() || null,
+      apiKeyOverride: form.clearApiKeyOverride
+        ? ''
+        : form.apiKeyOverride.trim()
+          ? form.apiKeyOverride.trim()
+          : null,
+      approvalPolicy: form.approvalPolicy,
+      pluginBindingsJson: JSON.stringify(form.selectedPluginIds),
+      mcpServerIdsJson: JSON.stringify(form.selectedMcpIds),
+    }
+
+    try {
+      if (editingId) {
+        const updated = await updateBot(editingId, payload)
+        onBotsChange(bots.map((b) => (b.id === editingId ? updated : b)))
+      } else {
+        const created = await createBot(payload)
+        onBotsChange([...bots, created])
+      }
+      closeForm()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save bot.')
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
+  async function handleToggleEnabled(bot: BotResponse) {
+    setError(null)
+    try {
+      const updated = await updateBot(bot.id, {
+        name: bot.name,
+        isEnabled: !bot.isEnabled,
+        llmEndpointId: bot.llmEndpointId,
+        baseUrlOverride: bot.baseUrlOverride,
+        modelIdOverride: bot.modelIdOverride,
+      })
+      onBotsChange(bots.map((b) => (b.id === bot.id ? updated : b)))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to toggle bot status.')
+    }
+  }
+
+  async function handleDelete(bot: BotResponse) {
+    setError(null)
+    try {
+      await deleteBot(bot.id)
+      onBotsChange(bots.filter((b) => b.id !== bot.id))
+      if (editingId === bot.id) {
+        closeForm()
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete bot.')
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center justify-between">
+        <div>
+          <h2 className="text-lg font-semibold text-slate-900">Bots</h2>
+          <p className="text-sm text-slate-500">
+            Configure AI participants, avatars, approval policies, and model/plugin bindings.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={openCreateForm}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-sm font-medium text-white shadow-xs hover:bg-indigo-700"
+        >
+          <Plus className="h-4 w-4" />
+          New Bot
+        </button>
+      </div>
+
+      {error && (
+        <div
+          role="alert"
+          className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700"
+        >
+          {error}
+        </div>
+      )}
+
+      {isFormOpen && (
+        <form
+          onSubmit={handleSubmit}
+          className="space-y-5 rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
+        >
+          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+            <div className="flex items-center gap-3">
+              <BotAvatar
+                name={form.name || 'Bot'}
+                avatarIcon={form.avatarIcon}
+                avatarColor={form.avatarColor}
+                size="lg"
+              />
+              <div>
+                <h3 className="text-base font-semibold text-slate-900">
+                  {editingId ? `Edit ${editingBot?.name ?? 'Bot'}` : 'Create New Bot'}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Live avatar preview updates as you customize icon and color.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={closeForm}
+              className="text-sm text-slate-500 hover:text-slate-700"
+            >
+              Cancel
+            </button>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label htmlFor="bot-name" className="block text-sm font-medium text-slate-700">
+                Bot Name
+              </label>
+              <input
+                id="bot-name"
+                type="text"
+                required
+                value={form.name}
+                onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
+                placeholder="e.g. Architect"
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+              />
+              <p className="mt-1 text-xs text-slate-400">2-32 letters, digits, underscores, or hyphens.</p>
+            </div>
+
+            <div>
+              <label htmlFor="bot-approval" className="block text-sm font-medium text-slate-700">
+                Approval Policy
+              </label>
+              <select
+                id="bot-approval"
+                value={form.approvalPolicy}
+                onChange={(e) =>
+                  setForm((f) => ({ ...f, approvalPolicy: e.target.value as ApprovalPolicy }))
+                }
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+              >
+                <option value="None">None (auto-execute)</option>
+                <option value="CriticalOnly">CriticalOnly (ask for critical actions)</option>
+                <option value="Always">Always (require human approval)</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="bot-role" className="block text-sm font-medium text-slate-700">
+              Role Description
+            </label>
+            <input
+              id="bot-role"
+              type="text"
+              value={form.roleDescription}
+              onChange={(e) => setForm((f) => ({ ...f, roleDescription: e.target.value }))}
+              placeholder="Short summary of what this bot specializes in"
+              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="bot-prompt" className="block text-sm font-medium text-slate-700">
+              System Prompt
+            </label>
+            <textarea
+              id="bot-prompt"
+              rows={3}
+              value={form.systemPrompt}
+              onChange={(e) => setForm((f) => ({ ...f, systemPrompt: e.target.value }))}
+              placeholder="Instructions and persona for this bot..."
+              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+            />
+          </div>
+
+          {/* Avatar & Color Picker */}
+          <div className="grid gap-4 rounded-lg border border-slate-100 bg-slate-50 p-4 sm:grid-cols-2">
+            <div>
+              <span className="block text-xs font-semibold uppercase tracking-wider text-slate-500">
+                Avatar Icon
+              </span>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {PRESET_ICONS.map(({ value, label, Icon }) => {
+                  const selected = form.avatarIcon.toLowerCase() === value.toLowerCase()
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      onClick={() => setForm((f) => ({ ...f, avatarIcon: value }))}
+                      title={label}
+                      aria-label={`Icon ${label}`}
+                      aria-pressed={selected}
+                      className={`inline-flex h-8 items-center justify-center rounded-md border px-2 text-xs font-medium transition ${
+                        selected
+                          ? 'border-indigo-600 bg-indigo-50 text-indigo-700'
+                          : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      {Icon ? <Icon className="h-4 w-4" /> : <span>AB</span>}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+
+            <div>
+              <span className="block text-xs font-semibold uppercase tracking-wider text-slate-500">
+                Avatar Color
+              </span>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                {PRESET_COLORS.map((hex) => {
+                  const selected = form.avatarColor.toLowerCase() === hex.toLowerCase()
+                  return (
+                    <button
+                      key={hex}
+                      type="button"
+                      onClick={() => setForm((f) => ({ ...f, avatarColor: hex }))}
+                      aria-label={`Color ${hex}`}
+                      aria-pressed={selected}
+                      className={`h-7 w-7 rounded-full border-2 transition ${
+                        selected ? 'scale-110 border-slate-900' : 'border-transparent'
+                      }`}
+                      style={{ backgroundColor: hex }}
+                    />
+                  )
+                })}
+                <label className="inline-flex items-center gap-1.5 text-xs text-slate-600">
+                  <span>Custom</span>
+                  <input
+                    type="color"
+                    aria-label="Custom avatar color"
+                    value={form.avatarColor}
+                    onChange={(e) => setForm((f) => ({ ...f, avatarColor: e.target.value }))}
+                    className="h-7 w-8 cursor-pointer rounded border border-slate-300 bg-white p-0.5"
+                  />
+                </label>
+              </div>
+            </div>
+          </div>
+
+          {/* LLM Endpoint & Optional Per-Bot Overrides */}
+          <div className="space-y-3 rounded-lg border border-slate-100 bg-slate-50 p-4">
+            <span className="block text-xs font-semibold uppercase tracking-wider text-slate-500">
+              LLM Endpoint & Overrides
+            </span>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label htmlFor="bot-endpoint" className="block text-xs font-medium text-slate-700">
+                  LLM Endpoint
+                </label>
+                <select
+                  id="bot-endpoint"
+                  value={form.llmEndpointId}
+                  onChange={(e) => setForm((f) => ({ ...f, llmEndpointId: e.target.value }))}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+                >
+                  <option value="">Use default endpoint</option>
+                  {endpoints.map((ep) => (
+                    <option key={ep.id} value={ep.id}>
+                      {ep.name} ({ep.modelId}){ep.isDefault ? ' [Default]' : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="bot-model-override" className="block text-xs font-medium text-slate-700">
+                  Model ID Override (optional)
+                </label>
+                <input
+                  id="bot-model-override"
+                  type="text"
+                  value={form.modelIdOverride}
+                  onChange={(e) => setForm((f) => ({ ...f, modelIdOverride: e.target.value }))}
+                  placeholder="e.g. gpt-4o"
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="bot-baseurl-override" className="block text-xs font-medium text-slate-700">
+                  Base URL Override (optional)
+                </label>
+                <input
+                  id="bot-baseurl-override"
+                  type="url"
+                  value={form.baseUrlOverride}
+                  onChange={(e) => setForm((f) => ({ ...f, baseUrlOverride: e.target.value }))}
+                  placeholder="https://custom.endpoint/v1"
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="bot-apikey-override" className="block text-xs font-medium text-slate-700">
+                  API Key Override (optional)
+                </label>
+                <input
+                  id="bot-apikey-override"
+                  type="password"
+                  value={form.apiKeyOverride}
+                  disabled={form.clearApiKeyOverride}
+                  onChange={(e) => setForm((f) => ({ ...f, apiKeyOverride: e.target.value }))}
+                  placeholder={
+                    editingBot?.hasApiKeyOverride
+                      ? 'Leave blank to keep existing override'
+                      : 'sk-...'
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none disabled:bg-slate-100"
+                />
+                {editingBot?.hasApiKeyOverride && (
+                  <label className="mt-1 inline-flex items-center gap-1.5 text-xs text-slate-600">
+                    <input
+                      type="checkbox"
+                      checked={form.clearApiKeyOverride}
+                      onChange={(e) =>
+                        setForm((f) => ({
+                          ...f,
+                          clearApiKeyOverride: e.target.checked,
+                          apiKeyOverride: '',
+                        }))
+                      }
+                    />
+                    Clear existing API key override
+                  </label>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Plugins & MCP Bindings */}
+          {plugins.length > 0 && (
+            <div className="space-y-2 rounded-lg border border-slate-100 bg-slate-50 p-4">
+              <span className="block text-xs font-semibold uppercase tracking-wider text-slate-500">
+                Plugins & MCP Server Bindings
+              </span>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {mcpPlugins.map((p) => (
+                  <label
+                    key={p.id}
+                    className="flex items-center gap-2 rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={form.selectedMcpIds.includes(p.id)}
+                      onChange={() => toggleBinding(p.id, 'mcp')}
+                    />
+                    <span className="font-medium">{p.name}</span>
+                    <span className="ml-auto rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                      {p.kind}
+                    </span>
+                  </label>
+                ))}
+                {toolPlugins.map((p) => (
+                  <label
+                    key={p.id}
+                    className="flex items-center gap-2 rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={form.selectedPluginIds.includes(p.id)}
+                      onChange={() => toggleBinding(p.id, 'plugin')}
+                    />
+                    <span className="font-medium">{p.name}</span>
+                    <span className="ml-auto rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                      {p.kind}
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="flex items-center justify-between pt-2">
+            <label className="inline-flex items-center gap-2 text-sm text-slate-700">
+              <input
+                type="checkbox"
+                checked={form.isEnabled}
+                onChange={(e) => setForm((f) => ({ ...f, isEnabled: e.target.checked }))}
+              />
+              Enabled
+            </label>
+            <button
+              type="submit"
+              disabled={isSaving}
+              className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-60"
+            >
+              {isSaving ? 'Saving...' : editingId ? 'Save Bot' : 'Create Bot'}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Bot List */}
+      <div className="space-y-3">
+        {bots.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">
+            No bots configured yet. Click &ldquo;New Bot&rdquo; to create one.
+          </div>
+        ) : (
+          bots.map((bot) => {
+            const endpoint = endpoints.find((e) => e.id === bot.llmEndpointId)
+            return (
+              <div
+                key={bot.id}
+                className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white p-4 shadow-xs"
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <BotAvatar
+                    name={bot.name}
+                    avatarIcon={bot.avatarIcon}
+                    avatarColor={bot.avatarColor}
+                    size="md"
+                  />
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-slate-900">{bot.name}</span>
+                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
+                        {bot.approvalPolicy}
+                      </span>
+                      {endpoint && (
+                        <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700">
+                          {endpoint.name}
+                        </span>
+                      )}
+                      {bot.modelIdOverride && (
+                        <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700">
+                          {bot.modelIdOverride}
+                        </span>
+                      )}
+                      {!bot.isEnabled && (
+                        <span className="rounded-full bg-slate-200 px-2 py-0.5 text-xs font-medium text-slate-600">
+                          Disabled
+                        </span>
+                      )}
+                    </div>
+                    {bot.roleDescription && (
+                      <p className="mt-0.5 truncate text-sm text-slate-500">{bot.roleDescription}</p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-slate-600">
+                    <input
+                      type="checkbox"
+                      aria-label={`Toggle ${bot.name}`}
+                      checked={bot.isEnabled}
+                      onChange={() => void handleToggleEnabled(bot)}
+                    />
+                    Enabled
+                  </label>
+                  <button
+                    type="button"
+                    aria-label={`Edit ${bot.name}`}
+                    onClick={() => openEditForm(bot)}
+                    className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+                  >
+                    <Pencil className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Delete ${bot.name}`}
+                    onClick={() => void handleDelete(bot)}
+                    className="rounded-lg border border-slate-200 p-2 text-slate-500 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            )
+          })
+        )}
+      </div>
+    </div>
+  )
+}
