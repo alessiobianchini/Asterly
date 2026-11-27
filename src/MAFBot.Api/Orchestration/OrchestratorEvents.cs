@@ -1,0 +1,86 @@
+namespace MAFBot.Api.Orchestration;
+
+/// <summary>
+/// Base event emitted during a multi-bot room orchestration run.
+/// </summary>
+public abstract record OrchestratorEvent(Guid RoomId, DateTimeOffset Timestamp);
+
+/// <summary>
+/// Emitted when a room turn starts and the user message has been persisted.
+/// </summary>
+public sealed record RunStartedEvent(
+    Guid RoomId,
+    Guid UserMessageId,
+    DateTimeOffset Timestamp) : OrchestratorEvent(RoomId, Timestamp);
+
+/// <summary>
+/// Emitted when a selected bot begins streaming a response.
+/// </summary>
+public sealed record BotMessageStartEvent(
+    Guid RoomId,
+    Guid MessageId,
+    Guid BotId,
+    string BotName,
+    string AvatarIcon,
+    string AvatarColor,
+    DateTimeOffset Timestamp) : OrchestratorEvent(RoomId, Timestamp);
+
+/// <summary>
+/// Emitted for each streamed text chunk from the active bot.
+/// </summary>
+public sealed record BotMessageDeltaEvent(
+    Guid RoomId,
+    Guid MessageId,
+    Guid BotId,
+    string Delta,
+    DateTimeOffset Timestamp) : OrchestratorEvent(RoomId, Timestamp);
+
+/// <summary>
+/// Emitted when the active bot finishes its message and it is persisted.
+/// </summary>
+public sealed record BotMessageEndEvent(
+    Guid RoomId,
+    Guid MessageId,
+    Guid BotId,
+    string BotName,
+    string Content,
+    DateTimeOffset Timestamp) : OrchestratorEvent(RoomId, Timestamp);
+
+/// <summary>
+/// Emitted to report orchestrator phase transitions (speaker selection, HITL pause, etc.).
+/// </summary>
+public sealed record OrchestratorStatusEvent(
+    Guid RoomId,
+    string Status,
+    string? Detail,
+    DateTimeOffset Timestamp) : OrchestratorEvent(RoomId, Timestamp);
+
+/// <summary>
+/// Emitted when a bot action or response requires Human-in-the-Loop (HITL) approval.
+/// </summary>
+public sealed record ApprovalRequiredEvent(
+    Guid RoomId,
+    Guid ApprovalId,
+    Guid BotId,
+    string BotName,
+    string Title,
+    string Rationale,
+    string Impact,
+    DateTimeOffset Timestamp) : OrchestratorEvent(RoomId, Timestamp);
+
+/// <summary>
+/// Emitted when the orchestration round completes normally, reaches max turns, or is aborted/cancelled.
+/// </summary>
+public sealed record RunFinishedEvent(
+    Guid RoomId,
+    string Reason,
+    int TurnsCompleted,
+    DateTimeOffset Timestamp) : OrchestratorEvent(RoomId, Timestamp);
+
+/// <summary>
+/// Emitted when an unexpected error prevents the orchestration run from continuing.
+/// </summary>
+public sealed record RunErrorEvent(
+    Guid RoomId,
+    string Error,
+    DateTimeOffset Timestamp) : OrchestratorEvent(RoomId, Timestamp);
