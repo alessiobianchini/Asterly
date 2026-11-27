@@ -162,155 +162,116 @@ public sealed class GroupChatOrchestrator(
                         DateTimeOffset.UtcNow),
                     runCt);
 
+                var session = await agent.CreateSessionAsync(runCt);
                 var turnMessages = BuildMeaiMessages(history);
                 var contentBuilder = new StringBuilder();
-                var approvalRequests = new List<ToolApprovalRequestContent>();
+                var approvalRejected = false;
 
-                await foreach (var update in agent.RunStreamingAsync(turnMessages, cancellationToken: runCt))
+                while (true)
                 {
-                    if (!string.IsNullOrEmpty(update.Text))
+                    var approvalRequests = new List<ToolApprovalRequestContent>();
+
+                    await foreach (var update in agent.RunStreamingAsync(turnMessages, session, cancellationToken: runCt))
                     {
-                        contentBuilder.Append(update.Text);
-                        await writer.WriteAsync(
-                            new BotMessageDeltaEvent(
-                                roomId,
-                                messageId,
-                                nextBot.Id,
-                                update.Text,
-                                DateTimeOffset.UtcNow),
-                            runCt);
-                    }
-
-                    foreach (var content in update.Contents)
-                    {
-                        if (content is ToolApprovalRequestContent approvalRequest)
+                        if (!string.IsNullOrEmpty(update.Text))
                         {
-                            approvalRequests.Add(approvalRequest);
-                        }
-                    }
-                }
-
-                if (approvalRequests.Count > 0)
-                {
-                    foreach (var request in approvalRequests)
-                    {
-                        var (title, rationale, impact) = ExtractApprovalDetails(request, nextBot.Name);
-                        var approval = CreatePendingApproval(roomId, nextBot, title, rationale, impact);
-                        db.PendingApprovals.Add(approval);
-                        await db.SaveChangesAsync(runCt);
-
-                        var waiter = runRegistry.RegisterApproval(approval.Id);
-
-                        await writer.WriteAsync(
-                            new ApprovalRequiredEvent(
-                                roomId,
-                                approval.Id,
-                                nextBot.Id,
-                                nextBot.Name,
-                                title,
-                                rationale,
-                                impact,
-                                DateTimeOffset.UtcNow),
-                            runCt);
-
-                        await writer.WriteAsync(
-                            new OrchestratorStatusEvent(
-                                roomId,
-                                "waiting_approval",
-                                $"Waiting for approval for {nextBot.Name}...",
-                                DateTimeOffset.UtcNow),
-                            runCt);
-
-                        ApprovalResolution resolution;
-                        try
-                        {
-                            resolution = await waiter.Task.WaitAsync(runCt);
-                        }
-                        catch
-                        {
-                            runRegistry.RemoveApproval(approval.Id);
-                            throw;
-                        }
-
-                        if (!resolution.Approved)
-                        {
+                            contentBuilder.Append(update.Text);
                             await writer.WriteAsync(
-                                new RunFinishedEvent(roomId, "Approval rejected", turnsCompleted, DateTimeOffset.UtcNow),
+                                new BotMessageDeltaEvent(
+                                    roomId,
+                                    messageId,
+                                    nextBot.Id,
+                                    update.Text,
+                                    DateTimeOffset.UtcNow),
                                 runCt);
-                            return;
                         }
 
-                        var followUpMessages = new List<MeaiChatMessage>(turnMessages)
+                        foreach (var content in update.Contents)
                         {
-                            new(ChatRole.Assistant, [request]),
-                            new(ChatRole.User, [request.CreateResponse(true, resolution.Comment)])
-                        };
-
-                        await foreach (var followUp in agent.RunStreamingAsync(followUpMessages, cancellationToken: runCt))
-                        {
-                            if (!string.IsNullOrEmpty(followUp.Text))
+                            if (content is ToolApprovalRequestContent approvalRequest)
                             {
-                                contentBuilder.Append(followUp.Text);
-                                await writer.WriteAsync(
-                                    new BotMessageDeltaEvent(
-                                        roomId,
-                                        messageId,
-                                        nextBot.Id,
-                                        followUp.Text,
-                                        DateTimeOffset.UtcNow),
-                                    runCt);
+                                approvalRequests.Add(approvalRequest);
                             }
                         }
                     }
+
+                    if (approvalRequests.Count == 0)
+                    {
+                        break;
+                    }
+
+                    var responseContents = new List<AIContent>(approvalRequests.Count);
+                    foreach (var request in approvalRequests)
+                    {
+                        var (title, rationale, impact) = ExtractApprovalDetails(request, nextBot.Name);
+                        var resolution = await RequestAndWaitForApprovalAsync(
+                            roomId,
+                            nextBot,
+                            title,
+                            rationale,
+                            impact,
+                            writer,
+                            runCt);
+
+                        if (!resolution.Approved)
+                        {
+                            approvalRejected = true;
+                            break;
+                        }
+
+                        responseContents.Add(request.CreateResponse(true, resolution.Comment));
+                    }
+
+                    if (approvalRejected)
+                    {
+                        break;
+                    }
+
+                    turnMessages = [new MeaiChatMessage(ChatRole.User, responseContents)];
                 }
-                else if (nextBot.ApprovalPolicy == ApprovalPolicy.Always)
+
+                if (approvalRejected)
+                {
+                    await writer.WriteAsync(
+                        new BotMessageEndEvent(
+                            roomId,
+                            messageId,
+                            nextBot.Id,
+                            nextBot.Name,
+                            contentBuilder.ToString(),
+                            DateTimeOffset.UtcNow),
+                        runCt);
+
+                    await writer.WriteAsync(
+                        new RunFinishedEvent(roomId, "Approval rejected", turnsCompleted, DateTimeOffset.UtcNow),
+                        runCt);
+                    return;
+                }
+
+                if (nextBot.ApprovalPolicy == ApprovalPolicy.Always)
                 {
                     var draftContent = contentBuilder.ToString();
-                    var approval = CreatePendingApproval(
+                    var resolution = await RequestAndWaitForApprovalAsync(
                         roomId,
                         nextBot,
                         $"Approve {nextBot.Name} response",
                         string.IsNullOrWhiteSpace(draftContent) ? "Bot generated a response." : draftContent,
-                        "Response will be posted to the group chat.");
-
-                    db.PendingApprovals.Add(approval);
-                    await db.SaveChangesAsync(runCt);
-
-                    var waiter = runRegistry.RegisterApproval(approval.Id);
-
-                    await writer.WriteAsync(
-                        new ApprovalRequiredEvent(
-                            roomId,
-                            approval.Id,
-                            nextBot.Id,
-                            nextBot.Name,
-                            approval.Title,
-                            approval.Rationale,
-                            approval.Impact,
-                            DateTimeOffset.UtcNow),
+                        "Response will be posted to the group chat.",
+                        writer,
                         runCt);
-
-                    await writer.WriteAsync(
-                        new OrchestratorStatusEvent(
-                            roomId,
-                            "waiting_approval",
-                            $"Waiting for approval for {nextBot.Name}...",
-                            DateTimeOffset.UtcNow),
-                        runCt);
-
-                    ApprovalResolution resolution;
-                    try
-                    {
-                        resolution = await waiter.Task.WaitAsync(runCt);
-                    }
-                    catch
-                    {
-                        runRegistry.RemoveApproval(approval.Id);
-                        throw;
-                    }
 
                     if (!resolution.Approved)
                     {
+                        await writer.WriteAsync(
+                            new BotMessageEndEvent(
+                                roomId,
+                                messageId,
+                                nextBot.Id,
+                                nextBot.Name,
+                                draftContent,
+                                DateTimeOffset.UtcNow),
+                            runCt);
+
                         await writer.WriteAsync(
                             new RunFinishedEvent(roomId, "Approval rejected", turnsCompleted, DateTimeOffset.UtcNow),
                             runCt);
@@ -357,6 +318,12 @@ public sealed class GroupChatOrchestrator(
                 new RunFinishedEvent(roomId, "Cancelled", turnsCompleted, DateTimeOffset.UtcNow),
                 ct);
         }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            await writer.WriteAsync(
+                new RunErrorEvent(roomId, ex.Message, DateTimeOffset.UtcNow),
+                CancellationToken.None);
+        }
         finally
         {
             if (runCts is not null)
@@ -368,6 +335,55 @@ public sealed class GroupChatOrchestrator(
         }
     }
 
+    private async Task<ApprovalResolution> RequestAndWaitForApprovalAsync(
+        Guid roomId,
+        BotDefinition bot,
+        string title,
+        string rationale,
+        string impact,
+        ChannelWriter<OrchestratorEvent> writer,
+        CancellationToken runCt)
+    {
+        var approval = CreatePendingApproval(roomId, bot, title, rationale, impact);
+        db.PendingApprovals.Add(approval);
+        await db.SaveChangesAsync(runCt);
+
+        var waiter = runRegistry.RegisterApproval(approval.Id);
+
+        await writer.WriteAsync(
+            new ApprovalRequiredEvent(
+                roomId,
+                approval.Id,
+                bot.Id,
+                bot.Name,
+                title,
+                rationale,
+                impact,
+                DateTimeOffset.UtcNow),
+            runCt);
+
+        await writer.WriteAsync(
+            new OrchestratorStatusEvent(
+                roomId,
+                "waiting_approval",
+                $"Waiting for approval for {bot.Name}...",
+                DateTimeOffset.UtcNow),
+            runCt);
+
+        try
+        {
+            return await waiter.Task.WaitAsync(runCt);
+        }
+        catch
+        {
+            runRegistry.RemoveApproval(approval.Id);
+            approval.Status = "Cancelled";
+            approval.ResolvedAt = DateTimeOffset.UtcNow;
+            await db.SaveChangesAsync(CancellationToken.None);
+            throw;
+        }
+    }
+
     public async Task<bool> ResolveApprovalAsync(
         Guid approvalId,
         bool approved,
@@ -375,7 +391,9 @@ public sealed class GroupChatOrchestrator(
         CancellationToken ct = default)
     {
         var approval = await db.PendingApprovals.FirstOrDefaultAsync(a => a.Id == approvalId, ct);
-        if (approval is null || !string.Equals(approval.Status, "Pending", StringComparison.OrdinalIgnoreCase))
+        if (approval is null ||
+            !string.Equals(approval.Status, "Pending", StringComparison.OrdinalIgnoreCase) ||
+            !runRegistry.HasPendingApproval(approvalId))
         {
             return false;
         }
@@ -386,8 +404,7 @@ public sealed class GroupChatOrchestrator(
 
         await db.SaveChangesAsync(ct);
 
-        runRegistry.TryResolveApproval(approvalId, approved, comment);
-        return true;
+        return runRegistry.TryResolveApproval(approvalId, approved, comment);
     }
 
     public bool CancelRoomRun(Guid roomId) => runRegistry.CancelRun(roomId);
