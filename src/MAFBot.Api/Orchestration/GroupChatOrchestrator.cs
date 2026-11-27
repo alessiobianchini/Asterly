@@ -135,6 +135,11 @@ public sealed class GroupChatOrchestrator(
                 .OrderBy(m => m.CreatedAt)
                 .ToListAsync(runCt);
 
+            var enabledPlugins = await db.PluginRegistryEntries
+                .AsNoTracking()
+                .Where(p => p.IsEnabled)
+                .ToListAsync(runCt);
+
             var maxTurns = room.MaxConsecutiveTurns > 0 ? room.MaxConsecutiveTurns : 6;
 
             for (var turn = 0; turn < maxTurns; turn++)
@@ -168,7 +173,7 @@ public sealed class GroupChatOrchestrator(
                 }
 
                 var botEndpoint = nextBot.LlmEndpoint ?? defaultEndpoint;
-                var agent = agentFactory.CreateAgent(nextBot, botEndpoint);
+                var agent = agentFactory.CreateAgent(nextBot, botEndpoint, enabledPlugins);
                 var messageId = Guid.NewGuid();
 
                 await writer.WriteAsync(

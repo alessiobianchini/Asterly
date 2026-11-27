@@ -1,7 +1,26 @@
 import { useState, type FormEvent } from 'react'
-import { Pencil, Plus, Trash2 } from 'lucide-react'
-import { createPlugin, deletePlugin, updatePlugin } from '../../api/client'
+import { Pencil, PlugZap, Plus, Trash2 } from 'lucide-react'
+import { createPlugin, deletePlugin, testPlugin, updatePlugin } from '../../api/client'
 import type { PluginResponse, PluginUpsertRequest } from '../../types/api'
+
+function parseConfigMap(configJson: string): Record<string, string> {
+  try {
+    const parsed = JSON.parse(configJson || '{}') as Record<string, unknown>
+    const out: Record<string, string> = {}
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === 'string') out[k] = v
+    }
+    return out
+  } catch {
+    return {}
+  }
+}
+
+function updateConfigKey(configJson: string, key: string, value: string): string {
+  const map = parseConfigMap(configJson)
+  map[key] = value
+  return JSON.stringify(map, null, 2)
+}
 
 interface PluginFormState {
   name: string
@@ -41,6 +60,8 @@ export function PluginsSettingsTab({ plugins, onPluginsChange }: PluginsSettings
   const [isFormOpen, setIsFormOpen] = useState(false)
   const [form, setForm] = useState<PluginFormState>(() => emptyPluginForm())
   const [isSaving, setIsSaving] = useState(false)
+  const [testingId, setTestingId] = useState<string | null>(null)
+  const [testResults, setTestResults] = useState<Record<string, { ok: boolean; message: string }>>({})
   const [error, setError] = useState<string | null>(null)
 
   const editingPlugin = editingId ? plugins.find((p) => p.id === editingId) ?? null : null
@@ -68,6 +89,15 @@ export function PluginsSettingsTab({ plugins, onPluginsChange }: PluginsSettings
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
     setError(null)
+
+    const rawConfig = form.configJson.trim() || '{}'
+    try {
+      JSON.parse(rawConfig)
+    } catch {
+      setError('Config JSON must be valid JSON.')
+      return
+    }
+
     setIsSaving(true)
 
     const payload: PluginUpsertRequest = {
@@ -75,7 +105,7 @@ export function PluginsSettingsTab({ plugins, onPluginsChange }: PluginsSettings
       kind: form.kind.trim() || 'MCP',
       endpointOrCommand: form.endpointOrCommand.trim(),
       isEnabled: form.isEnabled,
-      configJson: form.configJson.trim() || '{}',
+      configJson: rawConfig,
     }
 
     try {
@@ -120,6 +150,25 @@ export function PluginsSettingsTab({ plugins, onPluginsChange }: PluginsSettings
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to delete plugin.')
+    }
+  }
+
+  async function handleTestConnection(plugin: PluginResponse) {
+    setError(null)
+    setTestingId(plugin.id)
+    try {
+      const result = await testPlugin(plugin.id)
+      setTestResults((prev) => ({ ...prev, [plugin.id]: result }))
+    } catch (err) {
+      setTestResults((prev) => ({
+        ...prev,
+        [plugin.id]: {
+          ok: false,
+          message: err instanceof Error ? err.message : 'Connection test failed.',
+        },
+      }))
+    } finally {
+      setTestingId(null)
     }
   }
 
@@ -195,11 +244,116 @@ export function PluginsSettingsTab({ plugins, onPluginsChange }: PluginsSettings
                 onChange={(e) => setForm((f) => ({ ...f, kind: e.target.value }))}
                 className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
               >
+                <option value="builtin:github">GitHub (builtin:github)</option>
+                <option value="builtin:azure-devops">Azure DevOps (builtin:azure-devops)</option>
                 <option value="MCP">MCP</option>
                 <option value="Plugin">Plugin</option>
               </select>
             </div>
           </div>
+
+          {form.kind === 'builtin:github' && (
+            <div className="grid gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:grid-cols-3">
+              <div>
+                <label htmlFor="gh-owner" className="block text-xs font-medium text-slate-700">
+                  GitHub Owner
+                </label>
+                <input
+                  id="gh-owner"
+                  type="text"
+                  value={parseConfigMap(form.configJson).owner ?? ''}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, configJson: updateConfigKey(f.configJson, 'owner', e.target.value) }))
+                  }
+                  placeholder="octocat"
+                  className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
+                />
+              </div>
+              <div>
+                <label htmlFor="gh-repo" className="block text-xs font-medium text-slate-700">
+                  Repository
+                </label>
+                <input
+                  id="gh-repo"
+                  type="text"
+                  value={parseConfigMap(form.configJson).repo ?? ''}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, configJson: updateConfigKey(f.configJson, 'repo', e.target.value) }))
+                  }
+                  placeholder="hello-world"
+                  className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
+                />
+              </div>
+              <div>
+                <label htmlFor="gh-token" className="block text-xs font-medium text-slate-700">
+                  Token (leave *** to keep)
+                </label>
+                <input
+                  id="gh-token"
+                  type="password"
+                  value={parseConfigMap(form.configJson).token ?? ''}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, configJson: updateConfigKey(f.configJson, 'token', e.target.value) }))
+                  }
+                  placeholder="ghp_..."
+                  className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
+                />
+              </div>
+            </div>
+          )}
+
+          {form.kind === 'builtin:azure-devops' && (
+            <div className="grid gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:grid-cols-3">
+              <div>
+                <label htmlFor="ado-org" className="block text-xs font-medium text-slate-700">
+                  Organization
+                </label>
+                <input
+                  id="ado-org"
+                  type="text"
+                  value={parseConfigMap(form.configJson).organization ?? ''}
+                  onChange={(e) =>
+                    setForm((f) => ({
+                      ...f,
+                      configJson: updateConfigKey(f.configJson, 'organization', e.target.value),
+                    }))
+                  }
+                  placeholder="my-org"
+                  className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
+                />
+              </div>
+              <div>
+                <label htmlFor="ado-project" className="block text-xs font-medium text-slate-700">
+                  Project
+                </label>
+                <input
+                  id="ado-project"
+                  type="text"
+                  value={parseConfigMap(form.configJson).project ?? ''}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, configJson: updateConfigKey(f.configJson, 'project', e.target.value) }))
+                  }
+                  placeholder="MyProject"
+                  className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
+                />
+              </div>
+              <div>
+                <label htmlFor="ado-pat" className="block text-xs font-medium text-slate-700">
+                  PAT (leave *** to keep)
+                </label>
+                <input
+                  id="ado-pat"
+                  type="password"
+                  value={parseConfigMap(form.configJson).pat ?? ''}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, configJson: updateConfigKey(f.configJson, 'pat', e.target.value) }))
+                  }
+                  placeholder="Azure DevOps PAT"
+                  className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
+                />
+              </div>
+            </div>
+          )}
 
           <div>
             <label htmlFor="plugin-endpoint" className="block text-sm font-medium text-slate-700">
@@ -276,9 +430,28 @@ export function PluginsSettingsTab({ plugins, onPluginsChange }: PluginsSettings
                     {plugin.endpointOrCommand}
                   </p>
                 )}
+                {testResults[plugin.id] && (
+                  <p
+                    className={`mt-1 text-xs font-medium ${
+                      testResults[plugin.id].ok ? 'text-emerald-700' : 'text-red-600'
+                    }`}
+                  >
+                    {testResults[plugin.id].message}
+                  </p>
+                )}
               </div>
 
               <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  aria-label={`Test ${plugin.name}`}
+                  disabled={testingId === plugin.id}
+                  onClick={() => void handleTestConnection(plugin)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                >
+                  <PlugZap className="h-3.5 w-3.5" />
+                  {testingId === plugin.id ? 'Testing...' : 'Test'}
+                </button>
                 <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-slate-600">
                   <input
                     type="checkbox"

@@ -1,0 +1,158 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using MAFBot.Api.Agents;
+using MAFBot.Api.Data;
+using MAFBot.Api.Plugins;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace MAFBot.Api.Tests;
+
+public class PluginProvidersTests
+{
+    [Fact]
+    public void PluginConfigHelper_RedactsAndPreservesSecretsOnMerge()
+    {
+        var original = """{"owner":"octo","repo":"maf","token":"ghp_secret123"}""";
+        var redacted = PluginConfigHelper.RedactConfigJson(original);
+
+        Assert.DoesNotContain("ghp_secret123", redacted);
+        Assert.Contains("***", redacted);
+        Assert.Contains("octo", redacted);
+
+        var merged = PluginConfigHelper.MergeConfigJson(original, """{"owner":"octo2","repo":"maf","token":"***"}""");
+        var map = PluginConfigHelper.ReadStringMap(merged);
+        Assert.Equal("octo2", map["owner"]);
+        Assert.Equal("ghp_secret123", map["token"]);
+    }
+
+    [Fact]
+    public void RuntimeAgentFactory_AttachesBoundEnabledPluginToolsWithApprovalGate()
+    {
+        var github = new PluginRegistryEntry
+        {
+            Id = Guid.NewGuid(),
+            Name = "GitHub",
+            Kind = GitHubPluginProvider.PluginKind,
+            EndpointOrCommand = "https://api.github.com",
+            IsEnabled = true,
+            ConfigJson = """{"owner":"acme","repo":"app","token":"t"}"""
+        };
+        var devopsDisabled = new PluginRegistryEntry
+        {
+            Id = Guid.NewGuid(),
+            Name = "AzureDevOps",
+            Kind = AzureDevOpsPluginProvider.PluginKind,
+            EndpointOrCommand = "https://dev.azure.com",
+            IsEnabled = false,
+            ConfigJson = """{"organization":"org","project":"proj","pat":"p"}"""
+        };
+
+        var bot = new BotDefinition
+        {
+            Id = Guid.NewGuid(),
+            Name = "PM",
+            ApprovalPolicy = ApprovalPolicy.CriticalOnly,
+            PluginBindingsJson = JsonSerializer.Serialize(new[] { github.Id.ToString(), devopsDisabled.Id.ToString() })
+        };
+        var endpoint = new LlmEndpoint
+        {
+            Id = Guid.NewGuid(),
+            Name = "freellmapi",
+            BaseUrl = "http://localhost:8000/v1",
+            ApiKey = "k",
+            ModelId = "default"
+        };
+
+        var httpFactory = new StubHttpClientFactory(_ => new HttpResponseMessage(HttpStatusCode.OK));
+        var factory = new RuntimeAgentFactory(
+            new OpenAiCompatibleClientFactory(),
+            [new GitHubPluginProvider(httpFactory), new AzureDevOpsPluginProvider(httpFactory)]);
+
+        var agent = factory.CreateAgent(bot, endpoint, [github, devopsDisabled]);
+        var chatOptions = agent.GetService<ChatOptions>();
+
+        Assert.NotNull(chatOptions?.Tools);
+        var toolNames = chatOptions!.Tools.Select(t => t.Name).ToList();
+        Assert.Contains("propose_critical_decision", toolNames);
+        Assert.Contains("github_list_issues", toolNames);
+        Assert.Contains("github_get_repo_info", toolNames);
+        Assert.Contains("github_create_issue", toolNames);
+        Assert.DoesNotContain("devops_query_work_items", toolNames);
+
+        var createIssueTool = chatOptions.Tools.First(t => t.Name == "github_create_issue");
+        Assert.IsType<ApprovalRequiredAIFunction>(createIssueTool);
+    }
+
+    [Fact]
+    public async Task PluginsApi_RedactsSecretsAndTestsConnection()
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), $"mafbot-plugins-{Guid.NewGuid():N}.db");
+        try
+        {
+            await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+            {
+                builder.UseSetting("ConnectionStrings:DefaultConnection", $"Data Source={dbPath}");
+                builder.ConfigureServices(services =>
+                {
+                    services.AddSingleton<IHttpClientFactory>(new StubHttpClientFactory(req =>
+                    {
+                        if (req.RequestUri?.AbsoluteUri.Contains("api.github.com/repos/acme/maf") == true)
+                        {
+                            return new HttpResponseMessage(HttpStatusCode.OK)
+                            {
+                                Content = new StringContent("""{"full_name":"acme/maf"}""")
+                            };
+                        }
+                        return new HttpResponseMessage(HttpStatusCode.NotFound);
+                    }));
+                });
+            });
+
+            var client = factory.CreateClient();
+            var list = await client.GetFromJsonAsync<List<PluginDto>>("/api/plugins");
+            Assert.NotNull(list);
+            var gh = Assert.Single(list, p => p.Name == "GitHub");
+
+            var updateResp = await client.PutAsJsonAsync($"/api/plugins/{gh.Id}", new
+            {
+                name = gh.Name,
+                kind = gh.Kind,
+                endpointOrCommand = gh.EndpointOrCommand,
+                isEnabled = true,
+                configJson = """{"owner":"acme","repo":"maf","token":"ghp_real_secret"}"""
+            });
+            updateResp.EnsureSuccessStatusCode();
+            var updatedRaw = await updateResp.Content.ReadAsStringAsync();
+            Assert.DoesNotContain("ghp_real_secret", updatedRaw);
+            Assert.Contains("***", updatedRaw);
+
+            var testResp = await client.PostAsync($"/api/plugins/{gh.Id}/test", null);
+            testResp.EnsureSuccessStatusCode();
+            var testResult = await testResp.Content.ReadFromJsonAsync<TestResultDto>();
+            Assert.NotNull(testResult);
+            Assert.True(testResult.Ok);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            if (File.Exists(dbPath)) File.Delete(dbPath);
+        }
+    }
+
+    private sealed record PluginDto(Guid Id, string Name, string Kind, string EndpointOrCommand, bool IsEnabled, string ConfigJson);
+    private sealed record TestResultDto(bool Ok, string Message);
+
+    private sealed class StubHttpClientFactory(Func<HttpRequestMessage, HttpResponseMessage> handler) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(new StubHandler(handler));
+    }
+
+    private sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> handler) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult(handler(request));
+    }
+}

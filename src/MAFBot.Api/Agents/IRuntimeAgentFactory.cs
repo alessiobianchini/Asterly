@@ -8,5 +8,8 @@ namespace MAFBot.Api.Agents;
 /// </summary>
 public interface IRuntimeAgentFactory
 {
-    AIAgent CreateAgent(BotDefinition bot, LlmEndpoint endpoint);
+    AIAgent CreateAgent(
+        BotDefinition bot,
+        LlmEndpoint endpoint,
+        IReadOnlyList<PluginRegistryEntry>? enabledPlugins = null);
 }
