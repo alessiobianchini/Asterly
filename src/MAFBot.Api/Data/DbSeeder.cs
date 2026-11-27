@@ -105,6 +105,15 @@ public static class DbSeeder
                     EndpointOrCommand = "https://dev.azure.com",
                     IsEnabled = false,
                     ConfigJson = "{\"organization\":\"\",\"project\":\"\",\"pat\":\"\"}"
+                },
+                new PluginRegistryEntry
+                {
+                    Id = Guid.NewGuid(),
+                    Name = "CliAgent",
+                    Kind = "builtin:cli-agent",
+                    EndpointOrCommand = "claude",
+                    IsEnabled = false,
+                    ConfigJson = "{\"allowedWorkspaces\":\"\",\"timeoutSeconds\":\"120\"}"
                 });
             await db.SaveChangesAsync(cancellationToken);
         }
