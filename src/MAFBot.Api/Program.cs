@@ -19,6 +19,13 @@ builder.Services.AddSingleton<SpeakerSelector>();
 builder.Services.AddScoped<IGroupChatOrchestrator, GroupChatOrchestrator>();
 builder.Services.ConfigureHttpJsonOptions(options =>
     options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+builder.Services.AddCors(options =>
+{
+    options.AddPolicy("ViteDev", policy =>
+        policy.WithOrigins("http://localhost:5173")
+            .AllowAnyHeader()
+            .AllowAnyMethod());
+});
 
 var app = builder.Build();
 
@@ -29,11 +36,14 @@ using (var scope = app.Services.CreateScope())
     await DbSeeder.SeedAsync(db);
 }
 
+app.UseCors("ViteDev");
+
 app.MapGet("/api/health", () => Results.Ok(new { status = "ok" }));
 app.MapBotsEndpoints();
 app.MapLlmEndpoints();
 app.MapRoomsEndpoints();
 app.MapPluginsEndpoints();
+app.MapChatAguiEndpoints();
 
 app.Run();
 
