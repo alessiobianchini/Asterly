@@ -278,4 +278,50 @@ describe('ChatPage', () => {
     expect(await screen.findByText('Please summarize the status')).toBeInTheDocument()
     expect(await screen.findByText('Streamed reply from Researcher.')).toBeInTheDocument()
   })
+
+  it('interleaves approvals chronologically with messages by createdAt', async () => {
+    const midApproval = [
+      {
+        ...seededApprovals[0],
+        createdAt: '2026-11-27T10:05:05Z',
+      },
+    ]
+    setupDefaultFetchMock({ approvals: midApproval })
+    renderChatPage()
+
+    const firstMsg = await screen.findByText('Hello team, please review our release plan.')
+    const approvalTitle = await screen.findByText('Deploy to production cluster')
+    const secondMsg = await screen.findByText('I checked the checklist and all prerequisites are ready.')
+
+    expect(
+      firstMsg.compareDocumentPosition(approvalTitle) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(
+      approvalTitle.compareDocumentPosition(secondMsg) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+  })
+
+  it('displays an error banner instead of rejecting when room creation fails', async () => {
+    const spy = setupDefaultFetchMock({ approvals: [] })
+    const origImpl = spy.getMockImplementation()!
+    spy.mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (url.endsWith('/api/rooms') && method === 'POST') {
+        return jsonResponse({ error: 'Room creation failed on server.' }, 500)
+      }
+      return origImpl(input, init)
+    })
+
+    renderChatPage()
+
+    const newBtn = await screen.findByRole('button', { name: /new/i })
+    fireEvent.click(newBtn)
+
+    const roomInput = screen.getByPlaceholderText('#room-name')
+    fireEvent.change(roomInput, { target: { value: '#ops' } })
+    fireEvent.click(screen.getByRole('button', { name: /^add$/i }))
+
+    expect(await screen.findByText('Room creation failed on server.')).toBeInTheDocument()
+  })
 })
