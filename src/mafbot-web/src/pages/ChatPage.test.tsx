@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { ChatPage } from './ChatPage'
+import type { PendingApprovalResponse } from '../types/api'
 
 const ROOM_ID = '11111111-1111-1111-1111-111111111111'
 const BOT_RESEARCHER_ID = '22222222-2222-2222-2222-222222222222'
@@ -138,6 +139,7 @@ function setupDefaultFetchMock(overrides?: {
   onResolve?: (url: string, init?: RequestInit) => void
   onChat?: (url: string, init?: RequestInit) => Response
 }) {
+  let currentApprovals: PendingApprovalResponse[] = (overrides?.approvals ?? seededApprovals).map((a) => ({ ...a }))
   return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = typeof input === 'string' ? input : input.toString()
     const method = (init?.method ?? 'GET').toUpperCase()
@@ -152,13 +154,29 @@ function setupDefaultFetchMock(overrides?: {
       return jsonResponse(seededMessages)
     }
     if (url.includes(`/api/rooms/${ROOM_ID}/approvals`) && method === 'GET') {
-      return jsonResponse(overrides?.approvals ?? seededApprovals)
+      return jsonResponse(currentApprovals)
+    }
+    if (url.includes(`/api/rooms/${ROOM_ID}/status`) && method === 'GET') {
+      return jsonResponse({ isRunning: false })
     }
     if (url.includes(`/api/approvals/${APPROVAL_ID}/resolve`) && method === 'POST') {
       overrides?.onResolve?.(url, init)
+      const body = init?.body
+        ? (JSON.parse(String(init.body)) as { approved: boolean; comment: string | null })
+        : { approved: true, comment: null }
+      currentApprovals = currentApprovals.map((a) =>
+        a.id === APPROVAL_ID
+          ? {
+              ...a,
+              status: body.approved ? 'Approved' : 'Rejected',
+              comment: body.comment,
+              resolvedAt: '2026-11-27T10:06:30Z',
+            }
+          : a,
+      )
       return jsonResponse({
         approvalId: APPROVAL_ID,
-        approved: true,
+        approved: body.approved,
         resolved: true,
       })
     }

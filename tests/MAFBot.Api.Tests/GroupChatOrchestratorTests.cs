@@ -5,6 +5,7 @@ using MAFBot.Api.Orchestration;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace MAFBot.Api.Tests;
 
@@ -92,7 +93,24 @@ public class GroupChatOrchestratorTests
         var clientFactory = new StubLlmClientFactory(chatClient);
         var agentFactory = new RuntimeAgentFactory(clientFactory);
         var selector = new SpeakerSelector(clientFactory);
-        return new GroupChatOrchestrator(db, agentFactory, selector, registry ?? new InMemoryRunRegistry());
+
+        var connection = db.Database.GetDbConnection();
+        var services = new ServiceCollection();
+        services.AddScoped(_ =>
+        {
+            var options = new DbContextOptionsBuilder<MafBotDbContext>()
+                .UseSqlite(connection)
+                .Options;
+            return new MafBotDbContext(options);
+        });
+        services.AddSingleton<ILlmClientFactory>(clientFactory);
+        services.AddSingleton<IRuntimeAgentFactory>(agentFactory);
+        var provider = services.BuildServiceProvider();
+
+        return new GroupChatOrchestrator(
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            selector,
+            registry ?? new InMemoryRunRegistry());
     }
 
     [Fact]
@@ -277,7 +295,7 @@ public class GroupChatOrchestratorTests
         }
 
         Assert.NotNull(approvalEvent);
-        var pendingInDb = await db.PendingApprovals.SingleAsync(a => a.Id == approvalEvent.ApprovalId);
+        var pendingInDb = await db.PendingApprovals.AsNoTracking().SingleAsync(a => a.Id == approvalEvent.ApprovalId);
         Assert.Equal("Pending", pendingInDb.Status);
 
         var resolveTask = Task.Run(async () =>
@@ -295,7 +313,7 @@ public class GroupChatOrchestratorTests
         await resolveTask;
 
         Assert.Empty(events.OfType<RunErrorEvent>());
-        var updatedApproval = await db.PendingApprovals.SingleAsync(a => a.Id == approvalEvent.ApprovalId);
+        var updatedApproval = await db.PendingApprovals.AsNoTracking().SingleAsync(a => a.Id == approvalEvent.ApprovalId);
         Assert.Equal("Approved", updatedApproval.Status);
         Assert.Equal("LGTM", updatedApproval.Comment);
 
@@ -474,7 +492,7 @@ public class GroupChatOrchestratorTests
         await resolveTask;
 
         Assert.Empty(events.OfType<RunErrorEvent>());
-        var updatedApproval = await db.PendingApprovals.SingleAsync(a => a.Id == approvalEvent.ApprovalId);
+        var updatedApproval = await db.PendingApprovals.AsNoTracking().SingleAsync(a => a.Id == approvalEvent.ApprovalId);
         Assert.Equal("Approved", updatedApproval.Status);
 
         var endEvent = Assert.Single(events.OfType<BotMessageEndEvent>());
