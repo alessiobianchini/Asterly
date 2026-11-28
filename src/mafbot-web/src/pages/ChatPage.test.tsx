@@ -342,4 +342,68 @@ describe('ChatPage', () => {
 
     expect(await screen.findByText('Room creation failed on server.')).toBeInTheDocument()
   })
+
+  it('renders inline tool-call status pills for TOOL_CALL_START and TOOL_CALL_END events', async () => {
+    setupDefaultFetchMock({
+      approvals: [],
+      onChat: () =>
+        sseResponse([
+          { type: 'RUN_STARTED', threadId: ROOM_ID, runId: 'run-tc', timestamp: '2026-11-27T10:15:00Z' },
+          {
+            type: 'TEXT_MESSAGE_START',
+            messageId: 'msg-tc-1',
+            role: 'assistant',
+            botId: BOT_RESEARCHER_ID,
+            botName: 'Researcher',
+            avatarIcon: 'Search',
+            avatarColor: '#6366f1',
+            timestamp: '2026-11-27T10:15:01Z',
+          },
+          {
+            type: 'TOOL_CALL_START',
+            toolCallId: 'tc-1',
+            toolCallName: 'web_search',
+            parentMessageId: 'msg-tc-1',
+            timestamp: '2026-11-27T10:15:02Z',
+          },
+          {
+            type: 'TOOL_CALL_END',
+            toolCallId: 'tc-1',
+            toolCallName: 'web_search',
+            parentMessageId: 'msg-tc-1',
+            timestamp: '2026-11-27T10:15:03Z',
+          },
+          {
+            type: 'TEXT_MESSAGE_CONTENT',
+            messageId: 'msg-tc-1',
+            delta: 'Found latest docs.',
+            timestamp: '2026-11-27T10:15:04Z',
+          },
+          {
+            type: 'TEXT_MESSAGE_END',
+            messageId: 'msg-tc-1',
+            botId: BOT_RESEARCHER_ID,
+            botName: 'Researcher',
+            timestamp: '2026-11-27T10:15:05Z',
+          },
+          {
+            type: 'RUN_FINISHED',
+            threadId: ROOM_ID,
+            runId: 'run-tc',
+            reason: 'Orchestrator finished',
+            turnsCompleted: 1,
+            timestamp: '2026-11-27T10:15:06Z',
+          },
+        ]),
+    })
+
+    renderChatPage()
+
+    const input = await screen.findByPlaceholderText(/message #generale/i)
+    fireEvent.change(input, { target: { value: 'Check docs' } })
+    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' })
+
+    expect(await screen.findByText('Used web_search')).toBeInTheDocument()
+    expect(await screen.findByText('Found latest docs.')).toBeInTheDocument()
+  })
 })
