@@ -153,6 +153,17 @@ public static class PluginsEndpoints
             return Results.Conflict(new { error = $"A plugin named '{request.Name.Trim()}' already exists." });
         }
 
+        var kind = string.IsNullOrWhiteSpace(request.Kind) ? "mcp" : request.Kind.Trim();
+        var isHttpPlugin = kind is "builtin:github" or "builtin:azure-devops" or "builtin:jira" or "builtin:notifier" or "builtin:web-search";
+        if (isHttpPlugin && !string.IsNullOrWhiteSpace(request.EndpointOrCommand))
+        {
+            if (!Uri.TryCreate(request.EndpointOrCommand.Trim(), UriKind.Absolute, out var uri) ||
+                (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            {
+                return Results.BadRequest(new { error = "EndpointOrCommand must be a valid http or https URL for this plugin kind." });
+            }
+        }
+
         if (!string.IsNullOrWhiteSpace(request.ConfigJson))
         {
             try
