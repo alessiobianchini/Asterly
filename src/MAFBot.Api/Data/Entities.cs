@@ -98,6 +98,7 @@ public class ChatMessage
 
     public string SenderName { get; set; } = string.Empty;
     public string Content { get; set; } = string.Empty;
+    public string ToolCallsJson { get; set; } = "[]";
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 

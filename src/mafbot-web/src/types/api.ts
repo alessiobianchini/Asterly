@@ -111,6 +111,7 @@ export interface ChatMessageResponse {
   botDefinitionId: string | null
   senderName: string
   content: string
+  toolCallsJson?: string
   createdAt: string
   avatarIcon?: string
   avatarColor?: string

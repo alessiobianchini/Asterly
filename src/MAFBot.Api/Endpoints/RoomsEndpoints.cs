@@ -1,4 +1,5 @@
 using MAFBot.Api.Data;
+using MAFBot.Api.Orchestration;
 using Microsoft.EntityFrameworkCore;
 
 namespace MAFBot.Api.Endpoints;
@@ -97,8 +98,9 @@ public static class RoomsEndpoints
             return Results.Ok(ToResponse(room));
         });
 
-        group.MapDelete("/{id:guid}", async (Guid id, MafBotDbContext db, CancellationToken ct) =>
+        group.MapDelete("/{id:guid}", async (Guid id, MafBotDbContext db, InMemoryRunRegistry runRegistry, CancellationToken ct) =>
         {
+            runRegistry.CancelRun(id);
             var room = await db.ChatRooms.FirstOrDefaultAsync(r => r.Id == id, ct);
             if (room is null)
             {
@@ -192,14 +194,16 @@ public static class RoomsEndpoints
                     m.BotDefinitionId,
                     m.SenderName,
                     m.Content,
+                    m.ToolCallsJson,
                     m.CreatedAt))
                 .ToListAsync(ct);
 
             return Results.Ok(messages);
         });
 
-        group.MapDelete("/{id:guid}/messages", async (Guid id, MafBotDbContext db, CancellationToken ct) =>
+        group.MapDelete("/{id:guid}/messages", async (Guid id, MafBotDbContext db, InMemoryRunRegistry runRegistry, CancellationToken ct) =>
         {
+            runRegistry.CancelRun(id);
             var roomExists = await db.ChatRooms.AnyAsync(r => r.Id == id, ct);
             if (!roomExists)
             {
@@ -339,6 +343,7 @@ public static class RoomsEndpoints
         Guid? BotDefinitionId,
         string SenderName,
         string Content,
+        string ToolCallsJson,
         DateTimeOffset CreatedAt);
 
     public sealed record PendingApprovalResponse(
