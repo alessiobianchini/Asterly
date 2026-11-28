@@ -8,6 +8,8 @@ using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
+builder.AddServiceDefaults();
+
 var configuredConnection = builder.Configuration.GetConnectionString("DefaultConnection");
 var connectionString = string.IsNullOrWhiteSpace(configuredConnection)
     ? "Data Source=mafbot.db"
@@ -60,6 +62,8 @@ using (var scope = app.Services.CreateScope())
 }
 
 app.UseCors("ViteDev");
+
+app.MapDefaultEndpoints();
 
 app.MapGet("/api/health", () => Results.Ok(new { status = "ok" }));
 app.MapGet("/api/health/ready", async (MafBotDbContext db, CancellationToken ct) =>
