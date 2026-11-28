@@ -40,20 +40,22 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
   const historyAbortRef = useRef<AbortController | null>(null)
   const streamAbortRef = useRef<AbortController | null>(null)
 
-  activeRoomIdRef.current = roomId
-
   useEffect(() => {
+    activeRoomIdRef.current = roomId
     if (!roomId) {
       historyAbortRef.current?.abort()
       historyAbortRef.current = null
       streamAbortRef.current?.abort()
       streamAbortRef.current = null
-      setMessages([])
-      setApprovals([])
-      setIsLoading(false)
-      setIsStreaming(false)
-      setOrchestratorStatus(null)
-      setError(null)
+      Promise.resolve().then(() => {
+        if (activeRoomIdRef.current !== null) return
+        setMessages([])
+        setApprovals([])
+        setIsLoading(false)
+        setIsStreaming(false)
+        setOrchestratorStatus(null)
+        setError(null)
+      })
       return
     }
 

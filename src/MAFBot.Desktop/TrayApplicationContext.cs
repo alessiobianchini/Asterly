@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Drawing.Drawing2D;
+using System.Net;
+using System.Net.Sockets;
 using MAFBot.Api;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -15,9 +17,10 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
     private readonly string _dataDir;
     private readonly string _logFile;
-    private readonly string _url = Program.DefaultUrl;
+    private string _url = Program.DefaultUrl;
     private readonly NotifyIcon _notifyIcon;
     private readonly Icon _trayIcon;
+    private readonly ToolStripMenuItem _openItem;
     private readonly ToolStripMenuItem _statusItem;
     private readonly ToolStripMenuItem _startupItem;
     private readonly CancellationTokenSource _cts = new();
@@ -44,15 +47,16 @@ internal sealed class TrayApplicationContext : ApplicationContext
         };
         _startupItem.Click += (_, _) => ToggleAutoStart(_startupItem.Checked);
 
-        var openItem = new ToolStripMenuItem("Open MAFBot", null, (_, _) => Program.OpenBrowser(_url))
+        _openItem = new ToolStripMenuItem("Open MAFBot", null, (_, _) => Program.OpenBrowser(_url))
         {
+            Enabled = false,
             Font = new Font(SystemFonts.MenuFont ?? Control.DefaultFont, FontStyle.Bold)
         };
         var dataFolderItem = new ToolStripMenuItem("Open Data Folder", null, (_, _) => OpenDataFolder());
         var exitItem = new ToolStripMenuItem("Exit", null, (_, _) => _ = ShutdownAndExitAsync());
 
         var menu = new ContextMenuStrip();
-        menu.Items.Add(openItem);
+        menu.Items.Add(_openItem);
         menu.Items.Add(_statusItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(dataFolderItem);
@@ -67,7 +71,10 @@ internal sealed class TrayApplicationContext : ApplicationContext
             ContextMenuStrip = menu,
             Visible = true
         };
-        _notifyIcon.DoubleClick += (_, _) => Program.OpenBrowser(_url);
+        _notifyIcon.DoubleClick += (_, _) =>
+        {
+            if (_openItem.Enabled) Program.OpenBrowser(_url);
+        };
 
         _ = StartServerAsync(args);
     }
@@ -76,6 +83,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     {
         try
         {
+            _url = ResolveAvailableUrl(5288);
             var dbPath = Path.Combine(_dataDir, "mafbot.db");
             var webRoot = Path.Combine(AppContext.BaseDirectory, "wwwroot");
 
@@ -98,6 +106,15 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 _cts.Token);
 
             await _webApp.StartAsync(_cts.Token);
+
+            if (_notifyIcon.ContextMenuStrip?.InvokeRequired == true)
+            {
+                _notifyIcon.ContextMenuStrip.BeginInvoke(() => _openItem.Enabled = true);
+            }
+            else
+            {
+                _openItem.Enabled = true;
+            }
 
             UpdateStatus($"Status: Running ({_url})");
             _notifyIcon.ShowBalloonTip(
@@ -241,5 +258,24 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
         var handle = bmp.GetHicon();
         return (Icon)Icon.FromHandle(handle).Clone();
+    }
+
+    private static string ResolveAvailableUrl(int preferredPort)
+    {
+        try
+        {
+            using var probe = new TcpListener(IPAddress.Loopback, preferredPort);
+            probe.Start();
+            probe.Stop();
+            return $"http://127.0.0.1:{preferredPort}";
+        }
+        catch (SocketException)
+        {
+            using var dynamicListener = new TcpListener(IPAddress.Loopback, 0);
+            dynamicListener.Start();
+            var port = ((IPEndPoint)dynamicListener.LocalEndpoint).Port;
+            dynamicListener.Stop();
+            return $"http://127.0.0.1:{port}";
+        }
     }
 }

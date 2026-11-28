@@ -53,15 +53,21 @@ public static class MafBotHost
 
         var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()
             ?? ["http://localhost:5173"];
+        var isDev = builder.Environment.IsDevelopment();
         builder.Services.AddCors(options =>
         {
             options.AddPolicy("ViteDev", policy =>
-                policy.WithOrigins(allowedOrigins)
+                policy.SetIsOriginAllowed(origin =>
+                    allowedOrigins.Contains(origin, StringComparer.OrdinalIgnoreCase) ||
+                    (isDev && Uri.TryCreate(origin, UriKind.Absolute, out var uri) && uri.IsLoopback))
                     .AllowAnyHeader()
                     .AllowAnyMethod());
         });
 
         var app = builder.Build();
+
+        var runRegistry = app.Services.GetRequiredService<InMemoryRunRegistry>();
+        app.Lifetime.ApplicationStopping.Register(() => runRegistry.CancelAllRuns());
 
         app.UseExceptionHandler();
         app.UseStatusCodePages();

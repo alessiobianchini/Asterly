@@ -80,6 +80,30 @@ public sealed class InMemoryRunRegistry
     }
 
     /// <summary>
+    /// Cancels all active orchestration runs (used during graceful host shutdown).
+    /// </summary>
+    public void CancelAllRuns()
+    {
+        List<CancellationTokenSource> runs;
+        lock (_runLock)
+        {
+            runs = _activeRuns.Values.ToList();
+        }
+
+        foreach (var cts in runs)
+        {
+            try
+            {
+                cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Ignore already-disposed runs.
+            }
+        }
+    }
+
+    /// <summary>
     /// Unregisters and disposes the run's <see cref="CancellationTokenSource"/> when the run finishes.
     /// </summary>
     public void CompleteRun(Guid roomId, CancellationTokenSource cts)
