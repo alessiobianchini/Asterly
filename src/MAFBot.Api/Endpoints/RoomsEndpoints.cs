@@ -1,3 +1,4 @@
+using System.Text.Json;
 using MAFBot.Api.Data;
 using MAFBot.Api.Orchestration;
 using Microsoft.EntityFrameworkCore;
@@ -50,11 +51,17 @@ public static class RoomsEndpoints
                 }
             }
 
+            if (!TryNormalizePluginBindingsJson(request.PluginBindingsJson, out var normalizedPluginsJson, out var pluginError))
+            {
+                return Results.BadRequest(new { error = pluginError });
+            }
+
             var room = new ChatRoom
             {
                 Id = Guid.NewGuid(),
                 Name = request.Name.Trim(),
-                MaxConsecutiveTurns = request.MaxConsecutiveTurns ?? 6
+                MaxConsecutiveTurns = request.MaxConsecutiveTurns ?? 6,
+                PluginBindingsJson = normalizedPluginsJson
             };
 
             for (var i = 0; i < distinctBotIds.Count; i++)
@@ -93,8 +100,40 @@ public static class RoomsEndpoints
             {
                 room.MaxConsecutiveTurns = request.MaxConsecutiveTurns.Value;
             }
+            if (request.PluginBindingsJson is not null)
+            {
+                if (!TryNormalizePluginBindingsJson(request.PluginBindingsJson, out var normalizedPluginsJson, out var pluginError))
+                {
+                    return Results.BadRequest(new { error = pluginError });
+                }
+                room.PluginBindingsJson = normalizedPluginsJson;
+            }
 
             await db.SaveChangesAsync(ct);
+            return Results.Ok(ToResponse(room));
+        });
+
+        group.MapPut("/{id:guid}/plugins", async (
+            Guid id,
+            UpdateRoomPluginsRequest request,
+            MafBotDbContext db,
+            CancellationToken ct) =>
+        {
+            var room = await LoadRoomWithBotsAsync(db, id, asNoTracking: false, ct);
+            if (room is null)
+            {
+                return Results.NotFound();
+            }
+
+            var distinctPlugins = (request.PluginIds ?? [])
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .Select(p => p.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            room.PluginBindingsJson = JsonSerializer.Serialize(distinctPlugins);
+            await db.SaveChangesAsync(ct);
+
             return Results.Ok(ToResponse(room));
         });
 
@@ -296,10 +335,50 @@ public static class RoomsEndpoints
         return query.FirstOrDefaultAsync(r => r.Id == roomId, ct);
     }
 
+    private static bool TryNormalizePluginBindingsJson(
+        string? raw,
+        out string normalizedJson,
+        out string? error)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            normalizedJson = "[]";
+            error = null;
+            return true;
+        }
+
+        try
+        {
+            var items = JsonSerializer.Deserialize<List<string>>(raw);
+            if (items is null)
+            {
+                normalizedJson = "[]";
+                error = "PluginBindingsJson must be a JSON array of strings.";
+                return false;
+            }
+
+            var distinct = items
+                .Where(x => !string.IsNullOrWhiteSpace(x))
+                .Select(x => x.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            normalizedJson = JsonSerializer.Serialize(distinct);
+            error = null;
+            return true;
+        }
+        catch (JsonException)
+        {
+            normalizedJson = "[]";
+            error = "PluginBindingsJson must be a valid JSON array of strings.";
+            return false;
+        }
+    }
+
     private static RoomResponse ToResponse(ChatRoom room) => new(
         room.Id,
         room.Name,
         room.MaxConsecutiveTurns,
+        room.PluginBindingsJson,
         room.CreatedAt,
         room.RoomBots
             .OrderBy(rb => rb.DisplayOrder)
@@ -316,9 +395,12 @@ public static class RoomsEndpoints
     public sealed record RoomUpsertRequest(
         string Name,
         int? MaxConsecutiveTurns,
-        IReadOnlyList<Guid>? BotIds);
+        IReadOnlyList<Guid>? BotIds,
+        string? PluginBindingsJson = null);
 
     public sealed record UpdateRoomBotsRequest(IReadOnlyList<Guid> BotIds);
+
+    public sealed record UpdateRoomPluginsRequest(IReadOnlyList<string> PluginIds);
 
     public sealed record RoomBotSummary(
         Guid Id,
@@ -333,6 +415,7 @@ public static class RoomsEndpoints
         Guid Id,
         string Name,
         int MaxConsecutiveTurns,
+        string PluginBindingsJson,
         DateTimeOffset CreatedAt,
         IReadOnlyList<RoomBotSummary> Bots);
 

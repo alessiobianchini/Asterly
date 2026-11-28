@@ -1,17 +1,19 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ArrowLeft, Bot, Plug, Server } from 'lucide-react'
-import { fetchBots, fetchEndpoints, fetchPlugins } from '../api/client'
+import { ArrowLeft, Bot, Hash, Plug, Server } from 'lucide-react'
+import { fetchBots, fetchEndpoints, fetchPlugins, fetchRooms } from '../api/client'
 import { BotsSettingsTab } from '../components/settings/BotsSettingsTab'
 import { EndpointsSettingsTab } from '../components/settings/EndpointsSettingsTab'
 import { PluginsSettingsTab } from '../components/settings/PluginsSettingsTab'
-import type { BotResponse, LlmEndpointResponse, PluginResponse } from '../types/api'
+import { RoomsSettingsTab } from '../components/settings/RoomsSettingsTab'
+import type { BotResponse, LlmEndpointResponse, PluginResponse, RoomResponse } from '../types/api'
 
-type SettingsTab = 'bots' | 'endpoints' | 'plugins'
+type SettingsTab = 'bots' | 'rooms' | 'endpoints' | 'plugins'
 
 export function SettingsPage() {
   const [activeTab, setActiveTab] = useState<SettingsTab>('bots')
   const [bots, setBots] = useState<BotResponse[]>([])
+  const [rooms, setRooms] = useState<RoomResponse[]>([])
   const [endpoints, setEndpoints] = useState<LlmEndpointResponse[]>([])
   const [plugins, setPlugins] = useState<PluginResponse[]>([])
   const [isLoading, setIsLoading] = useState(true)
@@ -24,13 +26,15 @@ export function SettingsPage() {
       setIsLoading(true)
       setLoadError(null)
       try {
-        const [loadedBots, loadedEndpoints, loadedPlugins] = await Promise.all([
+        const [loadedBots, loadedRooms, loadedEndpoints, loadedPlugins] = await Promise.all([
           fetchBots(),
+          fetchRooms().catch(() => [] as RoomResponse[]),
           fetchEndpoints(),
           fetchPlugins(),
         ])
         if (!cancelled) {
           setBots(loadedBots)
+          setRooms(loadedRooms)
           setEndpoints(loadedEndpoints)
           setPlugins(loadedPlugins)
         }
@@ -53,6 +57,7 @@ export function SettingsPage() {
 
   const tabs: { id: SettingsTab; label: string; Icon: typeof Bot }[] = [
     { id: 'bots', label: 'Bots', Icon: Bot },
+    { id: 'rooms', label: 'Rooms', Icon: Hash },
     { id: 'endpoints', label: 'LLM Endpoints', Icon: Server },
     { id: 'plugins', label: 'Plugins & MCP', Icon: Plug },
   ]
@@ -126,6 +131,14 @@ export function SettingsPage() {
                 endpoints={endpoints}
                 plugins={plugins}
                 onBotsChange={setBots}
+              />
+            )}
+            {activeTab === 'rooms' && (
+              <RoomsSettingsTab
+                rooms={rooms}
+                bots={bots}
+                plugins={plugins}
+                onRoomsChange={setRooms}
               />
             )}
             {activeTab === 'endpoints' && (

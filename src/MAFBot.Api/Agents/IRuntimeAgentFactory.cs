@@ -11,5 +11,6 @@ public interface IRuntimeAgentFactory
     AIAgent CreateAgent(
         BotDefinition bot,
         LlmEndpoint endpoint,
-        IReadOnlyList<PluginRegistryEntry>? enabledPlugins = null);
+        IReadOnlyList<PluginRegistryEntry>? enabledPlugins = null,
+        IReadOnlyList<string>? additionalPluginBindings = null);
 }

@@ -335,7 +335,31 @@ public class MultiProviderLlmTests
         Assert.Equal(HttpStatusCode.OK, discoverResp.StatusCode);
         var discovered = await discoverResp.Content.ReadFromJsonAsync<DiscoverModelsDto>(JsonOptions);
         Assert.NotNull(discovered);
-        Assert.Contains("gpt-4o-fallback", discovered.Models);
+        Assert.Contains(expected: "gpt-4o-fallback", discovered.Models);
+    }
+
+    [Fact]
+    public async Task RoomsApi_UpdatePlugins_PersistsPluginBindings()
+    {
+        var handler = new RecordingHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
+        await using var fixture = new TestApiFixture(handler);
+        using var client = fixture.CreateClient();
+
+        var rooms = await client.GetFromJsonAsync<List<JsonElement>>("/api/rooms", JsonOptions);
+        Assert.NotNull(rooms);
+        var roomId = rooms[0].GetProperty("id").GetGuid();
+
+        var pluginId = Guid.NewGuid().ToString();
+        var putResp = await client.PutAsJsonAsync($"/api/rooms/{roomId}/plugins", new
+        {
+            pluginIds = new[] { pluginId, pluginId }
+        });
+        Assert.Equal(HttpStatusCode.OK, putResp.StatusCode);
+
+        var updated = await putResp.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+        var bindingsJson = updated.GetProperty("pluginBindingsJson").GetString();
+        Assert.NotNull(bindingsJson);
+        Assert.Contains(pluginId, bindingsJson);
     }
 
     [Fact]

@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using MAFBot.Api.Agents;
 using MAFBot.Api.Data;
+using MAFBot.Api.Plugins;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
@@ -133,6 +134,48 @@ public class RuntimeAgentFactoryTests
         using var provider = services.BuildServiceProvider();
         Assert.IsType<OpenAiCompatibleClientFactory>(provider.GetRequiredService<ILlmClientFactory>());
         Assert.IsType<RuntimeAgentFactory>(provider.GetRequiredService<IRuntimeAgentFactory>());
+    }
+
+    [Fact]
+    public void RuntimeAgentFactory_IncludesAdditionalRoomPluginBindings()
+    {
+        var fakeChat = new FakeChatClient();
+        var fakeProvider = new StubPluginProvider("RoomToolKind", "room_custom_tool");
+        var agentFactory = new RuntimeAgentFactory(new StubLlmClientFactory(fakeChat), [fakeProvider]);
+        var bot = CreateBot();
+        bot.ApprovalPolicy = ApprovalPolicy.None;
+        var endpoint = CreateEndpoint();
+        var plugin = new PluginRegistryEntry
+        {
+            Id = Guid.NewGuid(),
+            Name = "team-room-plugin",
+            Kind = "RoomToolKind",
+            EndpointOrCommand = "https://example.com",
+            IsEnabled = true,
+            ConfigJson = "{}"
+        };
+
+        var agent = agentFactory.CreateAgent(
+            bot,
+            endpoint,
+            enabledPlugins: [plugin],
+            additionalPluginBindings: [plugin.Id.ToString()]);
+
+        var chatAgent = Assert.IsType<ChatClientAgent>(agent);
+        var tools = chatAgent.GetService<ChatClientAgentOptions>()?.ChatOptions?.Tools;
+        Assert.NotNull(tools);
+        Assert.Contains(tools, t => t.Name == "room_custom_tool");
+    }
+
+    private sealed class StubPluginProvider(string kind, string toolName) : IBotPluginProvider
+    {
+        public string Kind => kind;
+
+        public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, BotDefinition bot) =>
+            [AIFunctionFactory.Create(() => "ok", toolName, "Stub room tool")];
+
+        public Task<PluginTestResult> TestConnectionAsync(PluginRegistryEntry entry, CancellationToken ct) =>
+            Task.FromResult(new PluginTestResult(true, "ok"));
     }
 
     private sealed class CapturingLlmClientFactory : ILlmClientFactory

@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Text;
+using System.Text.Json;
 using System.Threading.Channels;
 using MAFBot.Api.Agents;
 using MAFBot.Api.Data;
@@ -140,9 +141,11 @@ public sealed class GroupChatOrchestrator(
                 .Where(p => p.IsEnabled)
                 .ToListAsync(runCt);
 
+            var roomPluginBindings = ParsePluginBindings(room.PluginBindingsJson);
             var maxTurns = room.MaxConsecutiveTurns > 0 ? room.MaxConsecutiveTurns : 6;
             var lastMessageText = userMessage;
             Guid? lastSpeakerBotId = null;
+            var pendingMentionQueue = new List<BotDefinition>();
 
             for (var turn = 0; turn < maxTurns; turn++)
             {
@@ -152,7 +155,28 @@ public sealed class GroupChatOrchestrator(
                     ? enabledBots.Where(b => b.Id != lastSpeakerBotId.Value).ToList()
                     : enabledBots;
 
-                var nextBot = speakerSelector.ExtractMentionedBot(lastMessageText, mentionCandidates);
+                var mentionedBots = speakerSelector.ExtractMentionedBots(lastMessageText, mentionCandidates);
+                BotDefinition? nextBot = null;
+                if (mentionedBots.Count > 0)
+                {
+                    nextBot = mentionedBots[0];
+                    foreach (var extra in mentionedBots.Skip(1))
+                    {
+                        if (!pendingMentionQueue.Any(b => b.Id == extra.Id))
+                        {
+                            pendingMentionQueue.Add(extra);
+                        }
+                    }
+                }
+                else
+                {
+                    var queuedIdx = pendingMentionQueue.FindIndex(b => !lastSpeakerBotId.HasValue || b.Id != lastSpeakerBotId.Value);
+                    if (queuedIdx >= 0)
+                    {
+                        nextBot = pendingMentionQueue[queuedIdx];
+                        pendingMentionQueue.RemoveAt(queuedIdx);
+                    }
+                }
 
                 if (nextBot is null)
                 {
@@ -174,8 +198,10 @@ public sealed class GroupChatOrchestrator(
                     }
                 }
 
+                pendingMentionQueue.RemoveAll(b => b.Id == nextBot.Id);
+
                 var botEndpoint = nextBot.LlmEndpoint ?? defaultEndpoint;
-                var agent = agentFactory.CreateAgent(nextBot, botEndpoint, enabledPlugins);
+                var agent = agentFactory.CreateAgent(nextBot, botEndpoint, enabledPlugins, roomPluginBindings);
                 var messageId = Guid.NewGuid();
 
                 await writer.WriteAsync(
@@ -190,7 +216,7 @@ public sealed class GroupChatOrchestrator(
                     runCt);
 
                 var session = await agent.CreateSessionAsync(runCt);
-                var turnMessages = BuildMeaiMessages(history, nextBot.Name);
+                var turnMessages = BuildMeaiMessages(history, nextBot.Name, enabledBots);
                 var contentBuilder = new StringBuilder();
                 var turnToolCalls = new List<object>();
                 var approvalRejected = false;
@@ -475,10 +501,26 @@ public sealed class GroupChatOrchestrator(
 
     private static List<MeaiChatMessage> BuildMeaiMessages(
         IReadOnlyList<DataChatMessage> history,
-        string currentBotName)
+        string currentBotName,
+        IReadOnlyList<BotDefinition> enabledBots)
     {
         var window = history.TakeLast(MaxContextMessages).ToList();
-        var result = new List<MeaiChatMessage>(window.Count);
+        var result = new List<MeaiChatMessage>(window.Count + 1);
+
+        var peers = enabledBots
+            .Where(b => !string.Equals(b.Name, currentBotName, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (peers.Count > 0)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("Teammates in this room (you can tag them with @BotName to delegate a task or ask for their input):");
+            foreach (var peer in peers)
+            {
+                sb.AppendLine($"- @{peer.Name}: {peer.RoleDescription}");
+            }
+            result.Add(new MeaiChatMessage(ChatRole.System, sb.ToString().TrimEnd()));
+        }
+
         foreach (var msg in window)
         {
             var isUser = string.Equals(msg.Role, "user", StringComparison.OrdinalIgnoreCase);
@@ -496,6 +538,23 @@ public sealed class GroupChatOrchestrator(
         }
 
         return result;
+    }
+
+    private static IReadOnlyList<string> ParsePluginBindings(string? pluginBindingsJson)
+    {
+        if (string.IsNullOrWhiteSpace(pluginBindingsJson))
+        {
+            return [];
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<List<string>>(pluginBindingsJson) ?? [];
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
     }
 
     private static PendingApproval CreatePendingApproval(

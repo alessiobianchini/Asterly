@@ -1,24 +1,27 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { Copy, Download, Eraser, Paperclip, RotateCcw, Search, Send, Settings, Square, Wrench } from 'lucide-react'
+import { Check, Copy, Download, Eraser, Loader2, Paperclip, RotateCcw, Search, Send, Settings, Square, Wrench } from 'lucide-react'
 import {
   createRoom,
   deleteRoom,
   fetchBots,
+  fetchPlugins,
   fetchRooms,
   updateRoom,
   updateRoomBots,
+  updateRoomPlugins,
 } from '../api/client'
 import { ApprovalCard } from '../components/ApprovalCard'
 import { BotAvatar } from '../components/BotAvatar'
 import { MarkdownContent } from '../components/MarkdownContent'
 import { RoomSidebar } from '../components/RoomSidebar'
 import { useRoomChat } from '../hooks/useRoomChat'
-import type { BotResponse, RoomResponse } from '../types/api'
+import type { BotResponse, PluginResponse, RoomResponse } from '../types/api'
 
 export function ChatPage() {
   const [rooms, setRooms] = useState<RoomResponse[]>([])
   const [allBots, setAllBots] = useState<BotResponse[]>([])
+  const [allPlugins, setAllPlugins] = useState<PluginResponse[]>([])
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null)
   const [inputValue, setInputValue] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
@@ -30,11 +33,12 @@ export function ChatPage() {
 
   useEffect(() => {
     let cancelled = false
-    Promise.all([fetchRooms(), fetchBots()])
-      .then(([loadedRooms, loadedBots]) => {
+    Promise.all([fetchRooms(), fetchBots(), fetchPlugins().catch(() => [] as PluginResponse[])])
+      .then(([loadedRooms, loadedBots, loadedPlugins]) => {
         if (cancelled) return
         setRooms(loadedRooms)
         setAllBots(loadedBots)
+        setAllPlugins(loadedPlugins)
         if (loadedRooms.length > 0) {
           setActiveRoomId((prev) => prev ?? loadedRooms[0].id)
         }
@@ -73,6 +77,7 @@ export function ChatPage() {
     isLoading,
     isStreaming,
     orchestratorStatus,
+    agentActivities,
     error: chatError,
     sendMessage,
     stopRun,
@@ -255,6 +260,27 @@ export function ChatPage() {
     }, 'Failed to update room bots.')
   }
 
+  async function handleToggleRoomPlugin(roomId: string, pluginId: string) {
+    const room = rooms.find((r) => r.id === roomId)
+    if (!room) return
+    await runRoomAction(async () => {
+      let currentIds: string[] = []
+      try {
+        const parsed = JSON.parse(room.pluginBindingsJson ?? '[]')
+        if (Array.isArray(parsed)) {
+          currentIds = parsed.map(String)
+        }
+      } catch {
+        currentIds = []
+      }
+      const nextIds = currentIds.includes(pluginId)
+        ? currentIds.filter((id) => id !== pluginId)
+        : [...currentIds, pluginId]
+      const updated = await updateRoomPlugins(roomId, nextIds)
+      setRooms((prev) => prev.map((r) => (r.id === roomId ? updated : r)))
+    }, 'Failed to update room plugins.')
+  }
+
   const timeline = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
     const filteredMessages = q
@@ -291,12 +317,14 @@ export function ChatPage() {
         rooms={rooms}
         activeRoomId={activeRoomId}
         allBots={allBots}
+        allPlugins={allPlugins}
         onSelectRoom={setActiveRoomId}
         onCreateRoom={handleCreateRoom}
         onCreateSquadRoom={handleCreateSquadRoom}
         onRenameRoom={handleRenameRoom}
         onDeleteRoom={handleDeleteRoom}
         onToggleRoomBot={handleToggleRoomBot}
+        onToggleRoomPlugin={handleToggleRoomPlugin}
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
@@ -307,15 +335,40 @@ export function ChatPage() {
             </h1>
             {activeRoom && (
               <div className="flex items-center -space-x-1.5">
-                {activeRoom.bots.map((bot) => (
-                  <BotAvatar
-                    key={bot.id}
-                    name={bot.name}
-                    avatarIcon={bot.avatarIcon}
-                    avatarColor={bot.avatarColor}
-                    size="sm"
-                  />
-                ))}
+                {activeRoom.bots.map((bot) => {
+                  const activity = agentActivities.find((a) => a.botId === bot.id)
+                  const isWorking =
+                    activity &&
+                    (activity.state === 'thinking' ||
+                      activity.state === 'responding' ||
+                      activity.state === 'tool_running')
+                  return (
+                    <div
+                      key={bot.id}
+                      title={
+                        activity
+                          ? `${bot.name}: ${
+                              activity.state === 'tool_running'
+                                ? `Running ${activity.currentToolName}`
+                                : activity.state
+                            }`
+                          : bot.name
+                      }
+                      className={
+                        isWorking
+                          ? 'relative z-10 rounded-full ring-2 ring-indigo-500 ring-offset-1 animate-pulse'
+                          : ''
+                      }
+                    >
+                      <BotAvatar
+                        name={bot.name}
+                        avatarIcon={bot.avatarIcon}
+                        avatarColor={bot.avatarColor}
+                        size="sm"
+                      />
+                    </div>
+                  )
+                })}
               </div>
             )}
             {orchestratorStatus && (
@@ -486,7 +539,20 @@ export function ChatPage() {
                   ) : msg.content ? (
                     <MarkdownContent content={msg.content} />
                   ) : (
-                    <div className="leading-relaxed">{msg.isStreaming ? '...' : ''}</div>
+                    <div className="inline-flex items-center gap-1.5 leading-relaxed text-slate-500">
+                      {msg.isStreaming ? (
+                        <>
+                          <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-500" />
+                          <span>
+                            {msg.toolCalls?.some((tc) => tc.status === 'running')
+                              ? `Running ${msg.toolCalls.find((tc) => tc.status === 'running')?.name}...`
+                              : 'Thinking...'}
+                          </span>
+                        </>
+                      ) : (
+                        ''
+                      )}
+                    </div>
                   )}
                 </div>
               </div>
@@ -497,6 +563,60 @@ export function ChatPage() {
         </main>
 
         <footer className="relative border-t border-slate-200 bg-white px-6 py-3">
+          {isStreaming && (
+            <div
+              role="status"
+              aria-live="polite"
+              aria-label="Active agents"
+              className="mb-2.5 flex flex-wrap items-center gap-2 rounded-xl border border-indigo-100 bg-indigo-50/70 px-3 py-2 text-xs"
+            >
+              {agentActivities.length === 0 ? (
+                <span className="inline-flex items-center gap-1.5 font-medium text-indigo-700">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  {orchestratorStatus ?? 'Coordinator is selecting next agent...'}
+                </span>
+              ) : (
+                agentActivities.map((activity) => {
+                  const isDone = activity.state === 'done'
+                  const label =
+                    activity.state === 'tool_running'
+                      ? `Running ${activity.currentToolName ?? 'tool'}...`
+                      : activity.state === 'responding'
+                        ? 'Writing response...'
+                        : activity.state === 'waiting_approval'
+                          ? 'Waiting for approval'
+                          : activity.state === 'done'
+                            ? 'Done'
+                            : 'Thinking...'
+                  return (
+                    <span
+                      key={activity.botId}
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-medium ${
+                        isDone
+                          ? 'border-slate-200 bg-white text-slate-500'
+                          : 'border-indigo-200 bg-white text-indigo-700 shadow-2xs'
+                      }`}
+                    >
+                      <BotAvatar
+                        name={activity.botName}
+                        avatarIcon={activity.avatarIcon}
+                        avatarColor={activity.avatarColor}
+                        size="sm"
+                      />
+                      <span className="font-semibold">{activity.botName}</span>
+                      <span className="text-slate-400">·</span>
+                      {isDone ? (
+                        <Check className="h-3 w-3 text-emerald-600" />
+                      ) : (
+                        <Loader2 className="h-3 w-3 animate-spin text-indigo-600" />
+                      )}
+                      <span>{label}</span>
+                    </span>
+                  )
+                })
+              )}
+            </div>
+          )}
           {mentionQuery !== null && mentionCandidates.length > 0 && (
             <div
               role="listbox"

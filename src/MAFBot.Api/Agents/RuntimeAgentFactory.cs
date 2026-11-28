@@ -16,7 +16,8 @@ public sealed class RuntimeAgentFactory(
     public AIAgent CreateAgent(
         BotDefinition bot,
         LlmEndpoint endpoint,
-        IReadOnlyList<PluginRegistryEntry>? enabledPlugins = null)
+        IReadOnlyList<PluginRegistryEntry>? enabledPlugins = null,
+        IReadOnlyList<string>? additionalPluginBindings = null)
     {
         ArgumentNullException.ThrowIfNull(bot);
         ArgumentNullException.ThrowIfNull(endpoint);
@@ -45,6 +46,10 @@ public sealed class RuntimeAgentFactory(
         {
             var boundKeys = ParsePluginBindings(bot.PluginBindingsJson);
             boundKeys.UnionWith(ParsePluginBindings(bot.McpServerIdsJson));
+            if (additionalPluginBindings is { Count: > 0 })
+            {
+                boundKeys.UnionWith(additionalPluginBindings);
+            }
             if (boundKeys.Count > 0)
             {
                 var providerList = pluginProviders.ToList();

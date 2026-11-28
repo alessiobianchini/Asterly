@@ -431,4 +431,95 @@ describe('SettingsPage', () => {
     expect(payload.apiVersion).toBe('2024-10-21')
     expect(payload.modelId).toBe('gpt-4o-prod')
   })
+
+  it('creates a room with assigned bots and room plugins in the Rooms tab', async () => {
+    const fetchSpy = setupFetchMock()
+    const origImpl = fetchSpy.getMockImplementation()!
+    let rooms = [
+      {
+        id: '11111111-1111-1111-1111-111111111111',
+        name: '#generale',
+        maxConsecutiveTurns: 6,
+        pluginBindingsJson: '[]',
+        createdAt: '2026-11-27T10:00:00Z',
+        bots: [
+          {
+            id: BOT_1_ID,
+            name: 'Researcher',
+            roleDescription: 'Investigates topics and gathers evidence.',
+            avatarIcon: 'Search',
+            avatarColor: '#6366f1',
+            isEnabled: true,
+            displayOrder: 0,
+          },
+        ],
+      },
+    ]
+
+    fetchSpy.mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (url.endsWith('/api/rooms') && method === 'GET') {
+        return jsonResponse(rooms)
+      }
+      if (url.endsWith('/api/rooms') && method === 'POST') {
+        const body = JSON.parse(String(init?.body))
+        const created = {
+          id: '11111111-1111-1111-1111-999999999999',
+          name: body.name,
+          maxConsecutiveTurns: body.maxConsecutiveTurns ?? 6,
+          pluginBindingsJson: body.pluginBindingsJson ?? '[]',
+          createdAt: '2026-11-27T11:00:00Z',
+          bots: [],
+        }
+        rooms = [...rooms, created]
+        return jsonResponse(created, 201)
+      }
+      return origImpl(input, init)
+    })
+
+    render(
+      <MemoryRouter>
+        <SettingsPage />
+      </MemoryRouter>,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByText('Researcher')).toBeInTheDocument()
+    })
+
+    fireEvent.click(screen.getByRole('tab', { name: /^rooms$/i }))
+
+    await waitFor(() => {
+      expect(screen.getByText('#generale')).toBeInTheDocument()
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /new room/i }))
+
+    fireEvent.change(screen.getByLabelText(/room name/i), {
+      target: { value: '#architecture' },
+    })
+    fireEvent.change(screen.getByLabelText(/max consecutive turns/i), {
+      target: { value: '10' },
+    })
+    fireEvent.click(screen.getByRole('checkbox', { name: /assign plugin filesystem-mcp to room/i }))
+
+    fireEvent.click(screen.getByRole('button', { name: /create room/i }))
+
+    await waitFor(() => {
+      expect(screen.getByText('#architecture')).toBeInTheDocument()
+    })
+
+    const postCall = fetchSpy.mock.calls.find(
+      ([url, init]) =>
+        typeof url === 'string' &&
+        url.endsWith('/api/rooms') &&
+        init?.method === 'POST',
+    )
+    expect(postCall).toBeDefined()
+    const payload = JSON.parse(String(postCall![1]?.body))
+    expect(payload.name).toBe('#architecture')
+    expect(payload.maxConsecutiveTurns).toBe(10)
+    expect(payload.pluginBindingsJson).toBe(JSON.stringify([PLUGIN_1_ID]))
+  })
 })
