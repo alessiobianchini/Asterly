@@ -207,6 +207,44 @@ public class PluginProvidersTests
     }
 
     [Fact]
+    public async Task PluginsApi_RejectsInvalidHttpEndpointUrl_AndSeederAddsMissingBuiltIns()
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), $"mafbot-seed-plugins-{Guid.NewGuid():N}.db");
+        try
+        {
+            await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+            {
+                builder.UseSetting("ConnectionStrings:DefaultConnection", $"Data Source={dbPath}");
+            });
+
+            var client = factory.CreateClient();
+            var badResp = await client.PostAsJsonAsync("/api/plugins", new
+            {
+                name = "BadGitHub",
+                kind = "builtin:github",
+                endpointOrCommand = "not-a-valid-url",
+                isEnabled = false,
+                configJson = "{}"
+            });
+            Assert.Equal(HttpStatusCode.BadRequest, badResp.StatusCode);
+
+            using var scope = factory.Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<MafBotDbContext>();
+            var toRemove = db.PluginRegistryEntries.Where(p => p.Name == "WebSearch").ToList();
+            db.PluginRegistryEntries.RemoveRange(toRemove);
+            await db.SaveChangesAsync();
+
+            await DbSeeder.SeedAsync(db);
+            Assert.True(db.PluginRegistryEntries.Any(p => p.Name == "WebSearch"));
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            if (File.Exists(dbPath)) File.Delete(dbPath);
+        }
+    }
+
+    [Fact]
     public async Task PluginsApi_RedactsSecretsAndTestsConnection()
     {
         var dbPath = Path.Combine(Path.GetTempPath(), $"mafbot-plugins-{Guid.NewGuid():N}.db");

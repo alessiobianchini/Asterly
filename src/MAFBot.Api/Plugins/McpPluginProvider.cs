@@ -64,12 +64,31 @@ public sealed class McpPluginProvider : IBotPluginProvider
         await using var client = await CreateClientAsync(entry, ct);
         var mcpTools = await client.ListToolsAsync(cancellationToken: ct);
         var result = new List<AITool>(mcpTools.Count);
-        foreach (var tool in mcpTools)
+
+        foreach (var mcpTool in mcpTools)
         {
+            var toolName = mcpTool.Name;
+            var toolDesc = mcpTool.Description ?? $"Invokes MCP tool '{toolName}' on '{entry.Name}'.";
+
+            var proxy = AIFunctionFactory.Create(
+                async (Dictionary<string, object?>? arguments, CancellationToken callCt) =>
+                {
+                    await using var liveClient = await CreateClientAsync(entry, callCt);
+                    var callResult = await liveClient.CallToolAsync(
+                        toolName,
+                        arguments ?? new Dictionary<string, object?>(),
+                        cancellationToken: callCt);
+
+                    return JsonSerializer.Serialize(callResult.Content);
+                },
+                name: toolName,
+                description: toolDesc);
+
             result.Add(bot.ApprovalPolicy == ApprovalPolicy.Always
-                ? new ApprovalRequiredAIFunction(tool)
-                : tool);
+                ? new ApprovalRequiredAIFunction(proxy)
+                : proxy);
         }
+
         return result;
     }
 
