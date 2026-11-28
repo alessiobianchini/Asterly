@@ -95,13 +95,27 @@ public sealed class McpPluginProvider : IBotPluginProvider
             AIFunctionArguments arguments,
             CancellationToken cancellationToken)
         {
-            await using var liveClient = await CreateClientAsync(entry, cancellationToken);
-            var callResult = await liveClient.CallToolAsync(
-                name,
-                arguments,
-                cancellationToken: cancellationToken);
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(30));
 
-            return JsonSerializer.Serialize(callResult.Content);
+            try
+            {
+                await using var liveClient = await CreateClientAsync(entry, timeoutCts.Token);
+                var callResult = await liveClient.CallToolAsync(
+                    name,
+                    arguments,
+                    cancellationToken: timeoutCts.Token);
+
+                return JsonSerializer.Serialize(callResult.Content);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                return $"MCP tool '{name}' failed: {ex.Message}";
+            }
         }
     }
 
@@ -119,7 +133,11 @@ public sealed class McpPluginProvider : IBotPluginProvider
             return await McpClient.CreateAsync(transport, cancellationToken: ct);
         }
 
-        var parts = target.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var parts = SplitCommandLine(target);
+        if (parts.Count == 0)
+        {
+            throw new InvalidOperationException("MCP command cannot be empty.");
+        }
         var cmd = parts[0];
         var args = parts.Skip(1).ToList();
 
@@ -133,7 +151,7 @@ public sealed class McpPluginProvider : IBotPluginProvider
             }
             catch (JsonException)
             {
-                args.AddRange(extraArgs.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+                args.AddRange(SplitCommandLine(extraArgs));
             }
         }
 
@@ -144,5 +162,57 @@ public sealed class McpPluginProvider : IBotPluginProvider
             Arguments = args
         });
         return await McpClient.CreateAsync(stdio, cancellationToken: ct);
+    }
+
+    public static List<string> SplitCommandLine(string input)
+    {
+        var result = new List<string>();
+        if (string.IsNullOrWhiteSpace(input))
+        {
+            return result;
+        }
+
+        var current = new System.Text.StringBuilder();
+        char? quoteChar = null;
+
+        foreach (var ch in input)
+        {
+            if (quoteChar.HasValue)
+            {
+                if (ch == quoteChar.Value)
+                {
+                    quoteChar = null;
+                }
+                else
+                {
+                    current.Append(ch);
+                }
+                continue;
+            }
+
+            if (ch == '"' || ch == '\'')
+            {
+                quoteChar = ch;
+            }
+            else if (char.IsWhiteSpace(ch))
+            {
+                if (current.Length > 0)
+                {
+                    result.Add(current.ToString());
+                    current.Clear();
+                }
+            }
+            else
+            {
+                current.Append(ch);
+            }
+        }
+
+        if (current.Length > 0)
+        {
+            result.Add(current.ToString());
+        }
+
+        return result;
     }
 }
