@@ -8,8 +8,14 @@ export default defineConfig({
   server: {
     proxy: {
       '/api': {
-        target: 'http://localhost:5288',
+        target:
+          process.env.services__mafbot_api__https__0 ||
+          process.env.services__mafbot_api__http__0 ||
+          process.env['MAFBOT_API_HTTPS'] ||
+          process.env['MAFBOT_API_HTTP'] ||
+          'http://localhost:5288',
         changeOrigin: true,
+        secure: false,
       },
     },
   },
