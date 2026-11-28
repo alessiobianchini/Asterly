@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { Send, Settings, Square } from 'lucide-react'
+import { Paperclip, Send, Settings, Square, Wrench } from 'lucide-react'
 import {
   createRoom,
   deleteRoom,
@@ -178,14 +178,17 @@ export function ChatPage() {
     }, 'Failed to create room.')
   }
 
-  async function handleRenameRoom(roomId: string, name: string) {
+  async function handleRenameRoom(roomId: string, name: string, maxConsecutiveTurns?: number) {
     await runRoomAction(async () => {
-      const updated = await updateRoom(roomId, { name })
+      const updated = await updateRoom(roomId, { name, maxConsecutiveTurns })
       setRooms((prev) => prev.map((r) => (r.id === roomId ? updated : r)))
     }, 'Failed to rename room.')
   }
 
   async function handleDeleteRoom(roomId: string) {
+    if (!window.confirm('Delete this chat room and its message history?')) {
+      return
+    }
     await runRoomAction(async () => {
       await deleteRoom(roomId)
       setRooms((prev) => {
@@ -347,6 +350,23 @@ export function ChatPage() {
                       {msg.senderName}
                     </div>
                   )}
+                  {msg.toolCalls && msg.toolCalls.length > 0 && (
+                    <div className="mb-2 flex flex-wrap gap-1.5">
+                      {msg.toolCalls.map((tc) => (
+                        <span
+                          key={tc.id}
+                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                            tc.status === 'running'
+                              ? 'bg-indigo-100 text-indigo-700'
+                              : 'bg-slate-200 text-slate-700'
+                          }`}
+                        >
+                          <Wrench className="h-3 w-3" />
+                          {tc.status === 'running' ? `Using ${tc.name}...` : `Used ${tc.name}`}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                   <div className="whitespace-pre-wrap leading-relaxed">
                     {msg.content || (msg.isStreaming ? '...' : '')}
                   </div>
@@ -396,6 +416,30 @@ export function ChatPage() {
           )}
 
           <form onSubmit={handleSubmit} className="flex items-end gap-2">
+            <label
+              title="Attach text or code file"
+              className={`inline-flex h-10 cursor-pointer items-center justify-center rounded-xl border border-slate-300 px-3 text-slate-600 hover:bg-slate-50 ${
+                !activeRoom || isStreaming ? 'pointer-events-none opacity-50' : ''
+              }`}
+            >
+              <Paperclip className="h-4 w-4" />
+              <input
+                type="file"
+                className="hidden"
+                accept=".txt,.md,.json,.ts,.tsx,.cs,.py,.log,.yaml,.yml,.xml"
+                disabled={!activeRoom || isStreaming}
+                onChange={async (e) => {
+                  const file = e.target.files?.[0]
+                  if (!file) return
+                  const text = await file.text()
+                  const clipped = text.length > 8000 ? `${text.slice(0, 8000)}\n...[truncated]` : text
+                  setInputValue((prev) =>
+                    `${prev ? `${prev}\n\n` : ''}[Attached: ${file.name}]\n\`\`\`\n${clipped}\n\`\`\``,
+                  )
+                  e.target.value = ''
+                }}
+              />
+            </label>
             <textarea
               ref={inputRef}
               rows={1}

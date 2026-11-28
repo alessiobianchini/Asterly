@@ -141,6 +141,9 @@ export function PluginsSettingsTab({ plugins, onPluginsChange }: PluginsSettings
   }
 
   async function handleDelete(plugin: PluginResponse) {
+    if (!window.confirm(`Delete plugin "${plugin.name}"?`)) {
+      return
+    }
     setError(null)
     try {
       await deletePlugin(plugin.id)
@@ -537,6 +540,13 @@ export function PluginsSettingsTab({ plugins, onPluginsChange }: PluginsSettings
               className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
             />
           </div>
+
+          {form.kind === 'builtin:notifier' && (
+            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+              Enter the Slack, Microsoft Teams, Discord, or custom incoming webhook URL in{' '}
+              <span className="font-semibold">Endpoint or Command</span> above.
+            </div>
+          )}
 
           <div>
             <label htmlFor="plugin-config" className="block text-sm font-medium text-slate-700">

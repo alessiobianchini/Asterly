@@ -217,6 +217,28 @@ public sealed class GroupChatOrchestrator(
                             {
                                 approvalRequests.Add(approvalRequest);
                             }
+                            else if (content is FunctionCallContent fnCall)
+                            {
+                                await writer.WriteAsync(
+                                    new ToolCallStartEvent(
+                                        roomId,
+                                        messageId,
+                                        fnCall.CallId,
+                                        fnCall.Name,
+                                        DateTimeOffset.UtcNow),
+                                    runCt);
+                            }
+                            else if (content is FunctionResultContent fnResult)
+                            {
+                                await writer.WriteAsync(
+                                    new ToolCallEndEvent(
+                                        roomId,
+                                        messageId,
+                                        fnResult.CallId,
+                                        string.Empty,
+                                        DateTimeOffset.UtcNow),
+                                    runCt);
+                            }
                         }
                     }
 

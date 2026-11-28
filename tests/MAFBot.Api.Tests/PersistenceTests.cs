@@ -82,7 +82,7 @@ public class PersistenceTests
         {
             Assert.Equal(1, await verifyDb.LlmEndpoints.CountAsync());
             Assert.Equal(1, await verifyDb.ChatRooms.CountAsync());
-            Assert.Equal(2, await verifyDb.Bots.CountAsync());
+            Assert.Equal(10, await verifyDb.Bots.CountAsync());
             Assert.Equal(2, await verifyDb.RoomBots.CountAsync());
         }
     }
@@ -155,7 +155,7 @@ public class PersistenceTests
             var customBot = new BotDefinition
             {
                 Id = Guid.NewGuid(),
-                Name = "Architect",
+                Name = "CustomArchitect",
                 RoleDescription = "Designs system architecture",
                 SystemPrompt = "You design clean architectures.",
                 IsEnabled = true,
@@ -203,7 +203,7 @@ public class PersistenceTests
 
         await using (var verifyDb = new MafBotDbContext(options))
         {
-            var bot = await verifyDb.Bots.SingleAsync(b => b.Name == "Architect");
+            var bot = await verifyDb.Bots.SingleAsync(b => b.Name == "CustomArchitect");
             Assert.Equal("Compass", bot.AvatarIcon);
             Assert.Equal("#10b981", bot.AvatarColor);
             Assert.Equal(ApprovalPolicy.Always, bot.ApprovalPolicy);
@@ -247,7 +247,7 @@ public class PersistenceTests
 
             Assert.True(await db.LlmEndpoints.AnyAsync(e => e.Name == "freellmapi"));
             Assert.True(await db.ChatRooms.AnyAsync(r => r.Name == "#generale"));
-            Assert.Equal(2, await db.Bots.CountAsync());
+            Assert.Equal(10, await db.Bots.CountAsync());
         }
         finally
         {
