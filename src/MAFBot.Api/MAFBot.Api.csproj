@@ -15,4 +15,8 @@
     <PackageReference Include="ModelContextProtocol" Version="2.4.0" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\MAFBot.ServiceDefaults\MAFBot.ServiceDefaults.csproj" />
+  </ItemGroup>
+
 </Project>
