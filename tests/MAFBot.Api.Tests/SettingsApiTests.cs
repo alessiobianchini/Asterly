@@ -27,7 +27,7 @@ public class SettingsApiTests
         // Seeded bots should be returned on GET
         var initial = await client.GetFromJsonAsync<List<BotDto>>("/api/bots", JsonOptions);
         Assert.NotNull(initial);
-        Assert.Equal(2, initial.Count);
+        Assert.Equal(10, initial.Count);
 
         // Create bot with secret override
         var createResp = await client.PostAsJsonAsync("/api/bots", new

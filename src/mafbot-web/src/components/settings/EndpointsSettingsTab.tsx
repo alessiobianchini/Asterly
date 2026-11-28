@@ -114,6 +114,9 @@ export function EndpointsSettingsTab({
   }
 
   async function handleDelete(endpoint: LlmEndpointResponse) {
+    if (!window.confirm(`Delete LLM endpoint "${endpoint.name}"?`)) {
+      return
+    }
     setError(null)
     try {
       await deleteEndpoint(endpoint.id)

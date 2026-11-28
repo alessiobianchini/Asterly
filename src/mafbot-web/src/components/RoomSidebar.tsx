@@ -9,7 +9,7 @@ export interface RoomSidebarProps {
   allBots: BotResponse[]
   onSelectRoom: (roomId: string) => void
   onCreateRoom: (name: string) => Promise<void>
-  onRenameRoom: (roomId: string, name: string) => Promise<void>
+  onRenameRoom: (roomId: string, name: string, maxConsecutiveTurns?: number) => Promise<void>
   onDeleteRoom: (roomId: string) => Promise<void>
   onToggleRoomBot: (roomId: string, botId: string) => Promise<void>
 }
@@ -28,6 +28,7 @@ export function RoomSidebar({
   const [isCreating, setIsCreating] = useState(false)
   const [editingRoomId, setEditingRoomId] = useState<string | null>(null)
   const [editingName, setEditingName] = useState('')
+  const [editingMaxTurns, setEditingMaxTurns] = useState(6)
 
   const activeRoom = rooms.find((r) => r.id === activeRoomId) ?? null
   const activeRoomBotIds = new Set(activeRoom?.bots.map((b) => b.id) ?? [])
@@ -45,7 +46,8 @@ export function RoomSidebar({
     e.preventDefault()
     const trimmed = editingName.trim()
     if (!trimmed) return
-    await onRenameRoom(roomId, trimmed)
+    const clampedTurns = Math.min(20, Math.max(1, Number(editingMaxTurns) || 6))
+    await onRenameRoom(roomId, trimmed, clampedTurns)
     setEditingRoomId(null)
   }
 
@@ -106,6 +108,16 @@ export function RoomSidebar({
                   autoFocus
                   className="min-w-0 flex-1 rounded border border-indigo-400 bg-white px-2 py-1 text-xs text-slate-900 focus:outline-none"
                 />
+                <input
+                  type="number"
+                  min={1}
+                  max={20}
+                  title="Max consecutive turns (1-20)"
+                  aria-label="Max consecutive turns"
+                  value={editingMaxTurns}
+                  onChange={(e) => setEditingMaxTurns(Number(e.target.value))}
+                  className="w-12 rounded border border-slate-300 bg-white px-1.5 py-1 text-xs text-slate-900 focus:outline-none"
+                />
                 <button
                   type="submit"
                   className="rounded bg-indigo-600 px-2 py-1 text-xs text-white"
@@ -133,12 +145,13 @@ export function RoomSidebar({
                 <Hash className="h-4 w-4 shrink-0 opacity-60" />
                 <span className="truncate">{room.name.replace(/^#/, '')}</span>
               </button>
-              <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+              <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
                 <button
                   type="button"
                   onClick={() => {
                     setEditingRoomId(room.id)
                     setEditingName(room.name)
+                    setEditingMaxTurns(room.maxConsecutiveTurns)
                   }}
                   className="rounded p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-700"
                   title={`Rename ${room.name}`}

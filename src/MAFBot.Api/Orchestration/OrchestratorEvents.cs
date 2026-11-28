@@ -84,3 +84,23 @@ public sealed record RunErrorEvent(
     Guid RoomId,
     string Error,
     DateTimeOffset Timestamp) : OrchestratorEvent(RoomId, Timestamp);
+
+/// <summary>
+/// Emitted when a bot invokes a tool during a turn.
+/// </summary>
+public sealed record ToolCallStartEvent(
+    Guid RoomId,
+    Guid ParentMessageId,
+    string ToolCallId,
+    string ToolCallName,
+    DateTimeOffset Timestamp) : OrchestratorEvent(RoomId, Timestamp);
+
+/// <summary>
+/// Emitted when a bot finishes executing a tool call.
+/// </summary>
+public sealed record ToolCallEndEvent(
+    Guid RoomId,
+    Guid ParentMessageId,
+    string ToolCallId,
+    string ToolCallName,
+    DateTimeOffset Timestamp) : OrchestratorEvent(RoomId, Timestamp);
