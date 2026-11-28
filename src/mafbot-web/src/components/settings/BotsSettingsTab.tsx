@@ -547,7 +547,7 @@ export function BotsSettingsTab({
                   <option value="">Use default endpoint</option>
                   {endpoints.map((ep) => (
                     <option key={ep.id} value={ep.id}>
-                      {ep.name} ({ep.modelId}){ep.isDefault ? ' [Default]' : ''}
+                      {ep.name} ({ep.provider} · {ep.modelId}){ep.isDefault ? ' [Default]' : ''}
                     </option>
                   ))}
                 </select>

@@ -136,6 +136,7 @@ function sseResponse(events: unknown[]) {
 
 function setupDefaultFetchMock(overrides?: {
   approvals?: typeof seededApprovals
+  messages?: typeof seededMessages
   onResolve?: (url: string, init?: RequestInit) => void
   onChat?: (url: string, init?: RequestInit) => Response
 }) {
@@ -151,7 +152,7 @@ function setupDefaultFetchMock(overrides?: {
       return jsonResponse(seededBots)
     }
     if (url.includes(`/api/rooms/${ROOM_ID}/messages`) && method === 'GET') {
-      return jsonResponse(seededMessages)
+      return jsonResponse(overrides?.messages ?? seededMessages)
     }
     if (url.includes(`/api/rooms/${ROOM_ID}/approvals`) && method === 'GET') {
       return jsonResponse(currentApprovals)
@@ -511,5 +512,28 @@ describe('ChatPage', () => {
     await waitFor(() => {
       expect(screen.queryByRole('status', { name: /active agents/i })).not.toBeInTheDocument()
     })
+  })
+
+  it('renders safe https Markdown links and blocks javascript: URLs', async () => {
+    setupDefaultFetchMock({
+      approvals: [],
+      messages: [
+        {
+          id: 'msg-links',
+          chatRoomId: ROOM_ID,
+          role: 'assistant',
+          botDefinitionId: BOT_RESEARCHER_ID,
+          senderName: 'Researcher',
+          content: 'Check [Docs](https://example.com/docs) and [XSS](javascript:alert(1)).',
+          createdAt: '2026-11-27T10:06:00Z',
+        },
+      ],
+    })
+    renderChatPage()
+
+    const safeLink = await screen.findByRole('link', { name: 'Docs' })
+    expect(safeLink).toHaveAttribute('href', 'https://example.com/docs')
+    expect(safeLink).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(screen.queryByRole('link', { name: 'XSS' })).not.toBeInTheDocument()
   })
 })

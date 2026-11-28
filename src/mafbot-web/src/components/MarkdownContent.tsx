@@ -1,9 +1,18 @@
 import { useState, type ReactNode } from 'react'
 import { Check, Copy } from 'lucide-react'
 
+function isSafeHttpUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw)
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
 function renderInline(text: string): ReactNode[] {
   const parts: ReactNode[] = []
-  const regex = /(`[^`]+`|\*\*[^*]+\*\*|@[a-zA-Z0-9_-]{2,32})/g
+  const regex = /(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\([^)]+\)|@[a-zA-Z0-9_-]{2,32})/g
   let lastIndex = 0
   let match: RegExpExecArray | null
   let key = 0
@@ -28,6 +37,23 @@ function renderInline(text: string): ReactNode[] {
           {token.slice(2, -2)}
         </strong>,
       )
+    } else if (token.startsWith('[')) {
+      const linkMatch = token.match(/^\[([^\]]+)\]\(([^)]+)\)$/)
+      if (linkMatch && isSafeHttpUrl(linkMatch[2].trim())) {
+        parts.push(
+          <a
+            key={key++}
+            href={linkMatch[2].trim()}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-medium text-indigo-600 underline decoration-indigo-300 underline-offset-2 hover:text-indigo-700"
+          >
+            {linkMatch[1]}
+          </a>,
+        )
+      } else {
+        parts.push(token)
+      }
     } else if (token.startsWith('@')) {
       parts.push(
         <span key={key++} className="font-semibold text-indigo-600">
