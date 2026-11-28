@@ -15,17 +15,22 @@ public sealed class SpeakerSelector(ILlmClientFactory clientFactory)
     private const string DoneToken = "DONE";
 
     /// <summary>
-    /// Extracts the earliest @mentioned bot from a user message (case-insensitive), or returns null if none match.
+    /// Extracts the earliest @mentioned bot from a message (case-insensitive), or returns null if none match.
     /// </summary>
-    public BotDefinition? ExtractMentionedBot(string userMessage, IReadOnlyList<BotDefinition> bots)
+    public BotDefinition? ExtractMentionedBot(string userMessage, IReadOnlyList<BotDefinition> bots) =>
+        ExtractMentionedBots(userMessage, bots).FirstOrDefault();
+
+    /// <summary>
+    /// Extracts all distinct @mentioned bots from a message ordered by their first appearance.
+    /// </summary>
+    public IReadOnlyList<BotDefinition> ExtractMentionedBots(string message, IReadOnlyList<BotDefinition> bots)
     {
-        if (string.IsNullOrWhiteSpace(userMessage) || bots.Count == 0)
+        if (string.IsNullOrWhiteSpace(message) || bots.Count == 0)
         {
-            return null;
+            return [];
         }
 
-        BotDefinition? bestBot = null;
-        var bestIndex = int.MaxValue;
+        var matches = new List<(int Index, int NameLength, BotDefinition Bot)>();
 
         foreach (var bot in bots)
         {
@@ -36,18 +41,14 @@ public sealed class SpeakerSelector(ILlmClientFactory clientFactory)
 
             var token = "@" + bot.Name;
             var index = 0;
-            while ((index = userMessage.IndexOf(token, index, StringComparison.OrdinalIgnoreCase)) >= 0)
+            while ((index = message.IndexOf(token, index, StringComparison.OrdinalIgnoreCase)) >= 0)
             {
-                var beforeOk = index == 0 || !char.IsLetterOrDigit(userMessage[index - 1]);
+                var beforeOk = index == 0 || !char.IsLetterOrDigit(message[index - 1]);
                 var afterIndex = index + token.Length;
-                var afterOk = afterIndex >= userMessage.Length || !char.IsLetterOrDigit(userMessage[afterIndex]);
+                var afterOk = afterIndex >= message.Length || !char.IsLetterOrDigit(message[afterIndex]);
                 if (beforeOk && afterOk)
                 {
-                    if (index < bestIndex || (index == bestIndex && bot.Name.Length > (bestBot?.Name.Length ?? 0)))
-                    {
-                        bestIndex = index;
-                        bestBot = bot;
-                    }
+                    matches.Add((index, bot.Name.Length, bot));
                     break;
                 }
 
@@ -55,7 +56,11 @@ public sealed class SpeakerSelector(ILlmClientFactory clientFactory)
             }
         }
 
-        return bestBot;
+        return matches
+            .OrderBy(m => m.Index)
+            .ThenByDescending(m => m.NameLength)
+            .Select(m => m.Bot)
+            .ToList();
     }
 
     /// <summary>

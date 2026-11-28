@@ -1,30 +1,44 @@
 import { useState, type FormEvent } from 'react'
-import { Hash, Pencil, Plus, Trash2 } from 'lucide-react'
-import type { BotResponse, RoomResponse } from '../types/api'
+import { Hash, Pencil, Plug, Plus, Trash2 } from 'lucide-react'
+import type { BotResponse, PluginResponse, RoomResponse } from '../types/api'
 import { BotAvatar } from './BotAvatar'
+
+function parsePluginBindings(raw?: string): Set<string> {
+  if (!raw) return new Set()
+  try {
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? new Set(parsed.map(String)) : new Set()
+  } catch {
+    return new Set()
+  }
+}
 
 export interface RoomSidebarProps {
   rooms: RoomResponse[]
   activeRoomId: string | null
   allBots: BotResponse[]
+  allPlugins?: PluginResponse[]
   onSelectRoom: (roomId: string) => void
   onCreateRoom: (name: string) => Promise<void>
   onCreateSquadRoom?: () => Promise<void>
   onRenameRoom: (roomId: string, name: string, maxConsecutiveTurns?: number) => Promise<void>
   onDeleteRoom: (roomId: string) => Promise<void>
   onToggleRoomBot: (roomId: string, botId: string) => Promise<void>
+  onToggleRoomPlugin?: (roomId: string, pluginId: string) => Promise<void>
 }
 
 export function RoomSidebar({
   rooms,
   activeRoomId,
   allBots,
+  allPlugins = [],
   onSelectRoom,
   onCreateRoom,
   onCreateSquadRoom,
   onRenameRoom,
   onDeleteRoom,
   onToggleRoomBot,
+  onToggleRoomPlugin,
 }: RoomSidebarProps) {
   const [newRoomName, setNewRoomName] = useState('')
   const [isCreating, setIsCreating] = useState(false)
@@ -34,6 +48,7 @@ export function RoomSidebar({
 
   const activeRoom = rooms.find((r) => r.id === activeRoomId) ?? null
   const activeRoomBotIds = new Set(activeRoom?.bots.map((b) => b.id) ?? [])
+  const activeRoomPluginIds = parsePluginBindings(activeRoom?.pluginBindingsJson)
 
   async function handleCreateSubmit(e: FormEvent) {
     e.preventDefault()
@@ -221,6 +236,41 @@ export function RoomSidebar({
                     type="checkbox"
                     checked={isAssigned}
                     onChange={() => onToggleRoomBot(activeRoom.id, bot.id)}
+                    className="h-3.5 w-3.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                </label>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
+      {activeRoom && allPlugins.length > 0 && onToggleRoomPlugin && (
+        <div className="border-t border-slate-200 p-3">
+          <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500">
+            <Plug className="h-3.5 w-3.5" />
+            Room Plugins
+          </div>
+          <div className="max-h-36 space-y-1.5 overflow-y-auto">
+            {allPlugins.map((plugin) => {
+              const isAssigned =
+                activeRoomPluginIds.has(plugin.id) || activeRoomPluginIds.has(plugin.name)
+              return (
+                <label
+                  key={plugin.id}
+                  className="flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1 text-xs hover:bg-slate-100"
+                >
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <span className="truncate font-medium text-slate-800">{plugin.name}</span>
+                    <span className="rounded bg-slate-200 px-1 py-0.5 text-[10px] font-medium text-slate-600">
+                      {plugin.kind}
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    aria-label={`Toggle room plugin ${plugin.name}`}
+                    checked={isAssigned}
+                    onChange={() => void onToggleRoomPlugin(activeRoom.id, plugin.id)}
                     className="h-3.5 w-3.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
                   />
                 </label>

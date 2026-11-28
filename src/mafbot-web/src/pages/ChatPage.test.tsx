@@ -406,4 +406,128 @@ describe('ChatPage', () => {
     expect(await screen.findByText('Used web_search')).toBeInTheDocument()
     expect(await screen.findByText('Found latest docs.')).toBeInTheDocument()
   })
+
+  it('shows live active agent status strip while agents are working and clears on RUN_FINISHED', async () => {
+    let controller!: ReadableStreamDefaultController<Uint8Array>
+    const encoder = new TextEncoder()
+    const stream = new ReadableStream<Uint8Array>({
+      start(c) {
+        controller = c
+      },
+    })
+
+    setupDefaultFetchMock({
+      approvals: [],
+      onChat: () =>
+        new Response(stream, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        }),
+    })
+
+    renderChatPage()
+
+    const input = await screen.findByPlaceholderText(/message #generale/i)
+    fireEvent.change(input, { target: { value: 'Investigate bug' } })
+    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' })
+
+    const pushEvent = (ev: unknown) => {
+      controller.enqueue(encoder.encode(`data: ${JSON.stringify(ev)}\n\n`))
+    }
+
+    pushEvent({
+      type: 'RUN_STARTED',
+      threadId: ROOM_ID,
+      runId: 'run-live',
+      timestamp: '2026-11-27T10:20:00Z',
+    })
+    pushEvent({
+      type: 'TEXT_MESSAGE_START',
+      messageId: 'msg-live-1',
+      role: 'assistant',
+      botId: BOT_RESEARCHER_ID,
+      botName: 'Researcher',
+      avatarIcon: 'Search',
+      avatarColor: '#6366f1',
+      timestamp: '2026-11-27T10:20:01Z',
+    })
+
+    const statusBar = await screen.findByRole('status', { name: /active agents/i })
+    expect(statusBar).toHaveTextContent('Researcher')
+    expect(statusBar).toHaveTextContent('Thinking...')
+
+    pushEvent({
+      type: 'TOOL_CALL_START',
+      toolCallId: 'tc-live-1',
+      toolCallName: 'web_search',
+      parentMessageId: 'msg-live-1',
+      timestamp: '2026-11-27T10:20:02Z',
+    })
+
+    await waitFor(() => {
+      expect(screen.getByRole('status', { name: /active agents/i })).toHaveTextContent(
+        'Running web_search...',
+      )
+    })
+
+    pushEvent({
+      type: 'RUN_FINISHED',
+      threadId: ROOM_ID,
+      runId: 'run-live',
+      reason: 'Done',
+      turnsCompleted: 1,
+      timestamp: '2026-11-27T10:20:03Z',
+    })
+    controller.close()
+
+    await waitFor(() => {
+      expect(screen.queryByRole('status', { name: /active agents/i })).not.toBeInTheDocument()
+    })
+  })
+
+  it('toggles room-level plugins in the RoomSidebar', async () => {
+    const spy = setupDefaultFetchMock({ approvals: [] })
+    const origImpl = spy.getMockImplementation()!
+    const pluginId = '77777777-7777-7777-7777-777777777777'
+    let capturedPluginIds: string[] = []
+
+    spy.mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (url.endsWith('/api/plugins') && method === 'GET') {
+        return jsonResponse([
+          {
+            id: pluginId,
+            name: 'local-fs',
+            kind: 'MCP',
+            endpointOrCommand: 'npx @modelcontextprotocol/server-filesystem D:/workspace',
+            isEnabled: true,
+            configJson: '{}',
+            createdAt: '2026-11-27T10:00:00Z',
+          },
+        ])
+      }
+      if (url.endsWith(`/api/rooms/${ROOM_ID}/plugins`) && method === 'PUT') {
+        const body = JSON.parse(String(init?.body)) as { pluginIds: string[] }
+        capturedPluginIds = body.pluginIds
+        return jsonResponse({
+          ...seededRooms[0],
+          pluginBindingsJson: JSON.stringify(body.pluginIds),
+        })
+      }
+      return origImpl(input, init)
+    })
+
+    renderChatPage()
+
+    const checkbox = await screen.findByRole('checkbox', { name: /toggle room plugin local-fs/i })
+    expect(checkbox).not.toBeChecked()
+
+    fireEvent.click(checkbox)
+
+    await waitFor(() => {
+      expect(capturedPluginIds).toEqual([pluginId])
+    })
+    expect(checkbox).toBeChecked()
+  })
 })
