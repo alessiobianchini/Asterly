@@ -81,6 +81,47 @@ public static class RoomsEndpoints
             return Results.Created($"/api/rooms/{room.Id}", ToResponse(created!));
         });
 
+        group.MapPost("/direct/{botId:guid}", async (Guid botId, MafBotDbContext db, CancellationToken ct) =>
+        {
+            var bot = await db.Bots.AsNoTracking().FirstOrDefaultAsync(b => b.Id == botId, ct);
+            if (bot is null)
+            {
+                return Results.NotFound(new { error = $"Bot '{botId}' was not found." });
+            }
+
+            var existing = await db.ChatRooms
+                .AsNoTracking()
+                .Include(r => r.RoomBots)
+                .ThenInclude(rb => rb.BotDefinition)
+                .FirstOrDefaultAsync(r => r.IsDirect && r.DirectBotId == botId, ct);
+
+            if (existing is not null)
+            {
+                return Results.Ok(ToResponse(existing));
+            }
+
+            var room = new ChatRoom
+            {
+                Id = Guid.NewGuid(),
+                Name = bot.Name,
+                MaxConsecutiveTurns = 1,
+                IsDirect = true,
+                DirectBotId = bot.Id
+            };
+            room.RoomBots.Add(new RoomBot
+            {
+                ChatRoomId = room.Id,
+                BotDefinitionId = bot.Id,
+                DisplayOrder = 0
+            });
+
+            db.ChatRooms.Add(room);
+            await db.SaveChangesAsync(ct);
+
+            var created = await LoadRoomWithBotsAsync(db, room.Id, asNoTracking: true, ct);
+            return Results.Created($"/api/rooms/{room.Id}", ToResponse(created!));
+        });
+
         group.MapPut("/{id:guid}", async (Guid id, RoomUpsertRequest request, MafBotDbContext db, CancellationToken ct) =>
         {
             var room = await LoadRoomWithBotsAsync(db, id, asNoTracking: false, ct);
@@ -379,6 +420,8 @@ public static class RoomsEndpoints
         room.Name,
         room.MaxConsecutiveTurns,
         room.PluginBindingsJson,
+        room.IsDirect,
+        room.DirectBotId,
         room.CreatedAt,
         room.RoomBots
             .OrderBy(rb => rb.DisplayOrder)
@@ -416,6 +459,8 @@ public static class RoomsEndpoints
         string Name,
         int MaxConsecutiveTurns,
         string PluginBindingsJson,
+        bool IsDirect,
+        Guid? DirectBotId,
         DateTimeOffset CreatedAt,
         IReadOnlyList<RoomBotSummary> Bots);
 

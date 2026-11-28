@@ -2,26 +2,20 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEven
 import { Link } from 'react-router-dom'
 import { Check, Copy, Download, Eraser, Loader2, Paperclip, RotateCcw, Search, Send, Settings, Square, Wrench } from 'lucide-react'
 import {
-  createRoom,
-  deleteRoom,
   fetchBots,
-  fetchPlugins,
   fetchRooms,
-  updateRoom,
-  updateRoomBots,
-  updateRoomPlugins,
+  openDirectRoom,
 } from '../api/client'
 import { ApprovalCard } from '../components/ApprovalCard'
 import { BotAvatar } from '../components/BotAvatar'
 import { MarkdownContent } from '../components/MarkdownContent'
 import { RoomSidebar } from '../components/RoomSidebar'
 import { useRoomChat } from '../hooks/useRoomChat'
-import type { BotResponse, PluginResponse, RoomResponse } from '../types/api'
+import type { BotResponse, RoomResponse } from '../types/api'
 
 export function ChatPage() {
   const [rooms, setRooms] = useState<RoomResponse[]>([])
   const [allBots, setAllBots] = useState<BotResponse[]>([])
-  const [allPlugins, setAllPlugins] = useState<PluginResponse[]>([])
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null)
   const [inputValue, setInputValue] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
@@ -33,14 +27,14 @@ export function ChatPage() {
 
   useEffect(() => {
     let cancelled = false
-    Promise.all([fetchRooms(), fetchBots(), fetchPlugins().catch(() => [] as PluginResponse[])])
-      .then(([loadedRooms, loadedBots, loadedPlugins]) => {
+    Promise.all([fetchRooms(), fetchBots()])
+      .then(([loadedRooms, loadedBots]) => {
         if (cancelled) return
         setRooms(loadedRooms)
         setAllBots(loadedBots)
-        setAllPlugins(loadedPlugins)
         if (loadedRooms.length > 0) {
-          setActiveRoomId((prev) => prev ?? loadedRooms[0].id)
+          const defaultRoom = loadedRooms.find((r) => !r.isDirect) ?? loadedRooms[0]
+          setActiveRoomId((prev) => prev ?? defaultRoom.id)
         }
       })
       .catch((err: unknown) => {
@@ -175,21 +169,20 @@ export function ChatPage() {
     }
   }
 
-  async function handleCreateSquadRoom() {
-    const squadNames = new Set(['ProductOwner', 'Architect', 'Developer', 'QAEngineer', 'SecurityEngineer'])
-    const squadBotIds = allBots
-      .filter((b) => b.isEnabled && squadNames.has(b.name))
-      .map((b) => b.id)
-    const fallbackIds = squadBotIds.length > 0 ? squadBotIds : allBots.filter((b) => b.isEnabled).map((b) => b.id)
-    await runRoomAction(async () => {
-      const created = await createRoom({
-        name: '#delivery-squad',
-        maxConsecutiveTurns: 8,
-        botIds: fallbackIds,
+  async function handleSelectBot(botId: string) {
+    setPageError(null)
+    try {
+      const directRoom = await openDirectRoom(botId)
+      setRooms((prev) => {
+        const exists = prev.some((r) => r.id === directRoom.id)
+        return exists
+          ? prev.map((r) => (r.id === directRoom.id ? directRoom : r))
+          : [...prev, directRoom]
       })
-      setRooms((prev) => [...prev, created])
-      setActiveRoomId(created.id)
-    }, 'Failed to create squad room.')
+      setActiveRoomId(directRoom.id)
+    } catch (err: unknown) {
+      setPageError(err instanceof Error ? err.message : 'Failed to open direct chat.')
+    }
   }
 
   function handleExportMarkdown() {
@@ -211,74 +204,6 @@ export function ChatPage() {
   async function handleClearRoom() {
     if (!activeRoom || !window.confirm(`Clear all messages in ${activeRoom.name}?`)) return
     await runRoomAction(clearMessages, 'Failed to clear room messages.')
-  }
-
-  async function handleCreateRoom(name: string) {
-    await runRoomAction(async () => {
-      const created = await createRoom({
-        name,
-        botIds: allBots.filter((b) => b.isEnabled).map((b) => b.id),
-      })
-      setRooms((prev) => [...prev, created])
-      setActiveRoomId(created.id)
-    }, 'Failed to create room.')
-  }
-
-  async function handleRenameRoom(roomId: string, name: string, maxConsecutiveTurns?: number) {
-    await runRoomAction(async () => {
-      const updated = await updateRoom(roomId, { name, maxConsecutiveTurns })
-      setRooms((prev) => prev.map((r) => (r.id === roomId ? updated : r)))
-    }, 'Failed to rename room.')
-  }
-
-  async function handleDeleteRoom(roomId: string) {
-    if (!window.confirm('Delete this chat room and its message history?')) {
-      return
-    }
-    await runRoomAction(async () => {
-      await deleteRoom(roomId)
-      setRooms((prev) => {
-        const remaining = prev.filter((r) => r.id !== roomId)
-        if (activeRoomId === roomId) {
-          setActiveRoomId(remaining[0]?.id ?? null)
-        }
-        return remaining
-      })
-    }, 'Failed to delete room.')
-  }
-
-  async function handleToggleRoomBot(roomId: string, botId: string) {
-    const room = rooms.find((r) => r.id === roomId)
-    if (!room) return
-    await runRoomAction(async () => {
-      const currentIds = room.bots.map((b) => b.id)
-      const nextIds = currentIds.includes(botId)
-        ? currentIds.filter((id) => id !== botId)
-        : [...currentIds, botId]
-      const updated = await updateRoomBots(roomId, nextIds)
-      setRooms((prev) => prev.map((r) => (r.id === roomId ? updated : r)))
-    }, 'Failed to update room bots.')
-  }
-
-  async function handleToggleRoomPlugin(roomId: string, pluginId: string) {
-    const room = rooms.find((r) => r.id === roomId)
-    if (!room) return
-    await runRoomAction(async () => {
-      let currentIds: string[] = []
-      try {
-        const parsed = JSON.parse(room.pluginBindingsJson ?? '[]')
-        if (Array.isArray(parsed)) {
-          currentIds = parsed.map(String)
-        }
-      } catch {
-        currentIds = []
-      }
-      const nextIds = currentIds.includes(pluginId)
-        ? currentIds.filter((id) => id !== pluginId)
-        : [...currentIds, pluginId]
-      const updated = await updateRoomPlugins(roomId, nextIds)
-      setRooms((prev) => prev.map((r) => (r.id === roomId ? updated : r)))
-    }, 'Failed to update room plugins.')
   }
 
   const timeline = useMemo(() => {
@@ -317,14 +242,8 @@ export function ChatPage() {
         rooms={rooms}
         activeRoomId={activeRoomId}
         allBots={allBots}
-        allPlugins={allPlugins}
         onSelectRoom={setActiveRoomId}
-        onCreateRoom={handleCreateRoom}
-        onCreateSquadRoom={handleCreateSquadRoom}
-        onRenameRoom={handleRenameRoom}
-        onDeleteRoom={handleDeleteRoom}
-        onToggleRoomBot={handleToggleRoomBot}
-        onToggleRoomPlugin={handleToggleRoomPlugin}
+        onSelectBot={(botId) => void handleSelectBot(botId)}
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
@@ -686,8 +605,10 @@ export function ChatPage() {
               onKeyDown={handleKeyDown}
               placeholder={
                 activeRoom
-                  ? `Message ${activeRoom.name} (use @bot to mention)...`
-                  : 'Select a room...'
+                  ? activeRoom.isDirect
+                    ? `Message ${activeRoom.name}...`
+                    : `Message ${activeRoom.name} (use @bot to mention)...`
+                  : 'Select a room or bot...'
               }
               disabled={!activeRoom || isStreaming}
               className="max-h-32 min-h-[40px] flex-1 resize-none rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none disabled:bg-slate-50"

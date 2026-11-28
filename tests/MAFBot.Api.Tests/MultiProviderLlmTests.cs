@@ -363,6 +363,31 @@ public class MultiProviderLlmTests
     }
 
     [Fact]
+    public async Task RoomsApi_DirectBotRoom_IsIdempotent()
+    {
+        var handler = new RecordingHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
+        await using var fixture = new TestApiFixture(handler);
+        using var client = fixture.CreateClient();
+
+        var bots = await client.GetFromJsonAsync<List<JsonElement>>("/api/bots", JsonOptions);
+        Assert.NotNull(bots);
+        var botId = bots[0].GetProperty("id").GetGuid();
+        var botName = bots[0].GetProperty("name").GetString();
+
+        var firstResp = await client.PostAsync($"/api/rooms/direct/{botId}", content: null);
+        Assert.Equal(HttpStatusCode.Created, firstResp.StatusCode);
+        var first = await firstResp.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+        Assert.True(first.GetProperty("isDirect").GetBoolean());
+        Assert.Equal(botId, first.GetProperty("directBotId").GetGuid());
+        Assert.Equal(botName, first.GetProperty("name").GetString());
+
+        var secondResp = await client.PostAsync($"/api/rooms/direct/{botId}", content: null);
+        Assert.Equal(HttpStatusCode.OK, secondResp.StatusCode);
+        var second = await secondResp.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+        Assert.Equal(first.GetProperty("id").GetGuid(), second.GetProperty("id").GetGuid());
+    }
+
+    [Fact]
     public async Task EndpointsApi_ProvidersAndDiscoverModels_WorkAcrossProviders()
     {
         var handler = new RecordingHandler(req =>

@@ -180,21 +180,38 @@ public sealed class GroupChatOrchestrator(
 
                 if (nextBot is null)
                 {
-                    await writer.WriteAsync(
-                        new OrchestratorStatusEvent(
-                            roomId,
-                            "selecting_speaker",
-                            "Selecting next speaker...",
-                            DateTimeOffset.UtcNow),
-                        runCt);
-
-                    nextBot = await speakerSelector.SelectNextBotAsync(enabledBots, history, defaultEndpoint, runCt);
-                    if (nextBot is null)
+                    if (room.IsDirect)
+                    {
+                        if (turnsCompleted == 0)
+                        {
+                            nextBot = enabledBots[0];
+                        }
+                        else
+                        {
+                            await writer.WriteAsync(
+                                new RunFinishedEvent(roomId, "Orchestrator finished", turnsCompleted, DateTimeOffset.UtcNow),
+                                runCt);
+                            return;
+                        }
+                    }
+                    else
                     {
                         await writer.WriteAsync(
-                            new RunFinishedEvent(roomId, "Orchestrator finished", turnsCompleted, DateTimeOffset.UtcNow),
+                            new OrchestratorStatusEvent(
+                                roomId,
+                                "selecting_speaker",
+                                "Selecting next speaker...",
+                                DateTimeOffset.UtcNow),
                             runCt);
-                        return;
+
+                        nextBot = await speakerSelector.SelectNextBotAsync(enabledBots, history, defaultEndpoint, runCt);
+                        if (nextBot is null)
+                        {
+                            await writer.WriteAsync(
+                                new RunFinishedEvent(roomId, "Orchestrator finished", turnsCompleted, DateTimeOffset.UtcNow),
+                                runCt);
+                            return;
+                        }
                     }
                 }
 
@@ -216,7 +233,7 @@ public sealed class GroupChatOrchestrator(
                     runCt);
 
                 var session = await agent.CreateSessionAsync(runCt);
-                var turnMessages = BuildMeaiMessages(history, nextBot.Name, enabledBots);
+                var turnMessages = BuildMeaiMessages(history, nextBot.Name, room.IsDirect ? [] : enabledBots);
                 var contentBuilder = new StringBuilder();
                 var turnToolCalls = new List<object>();
                 var approvalRejected = false;

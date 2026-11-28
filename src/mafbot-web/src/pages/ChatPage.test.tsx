@@ -319,28 +319,56 @@ describe('ChatPage', () => {
     ).toBeTruthy()
   })
 
-  it('displays an error banner instead of rejecting when room creation fails', async () => {
+  it('opens a 1-to-1 direct bot chat when clicking a bot in the Bots sidebar', async () => {
     const spy = setupDefaultFetchMock({ approvals: [] })
     const origImpl = spy.getMockImplementation()!
+    const directRoomId = '11111111-1111-1111-1111-888888888888'
+
     spy.mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input.toString()
       const method = (init?.method ?? 'GET').toUpperCase()
-      if (url.endsWith('/api/rooms') && method === 'POST') {
-        return jsonResponse({ error: 'Room creation failed on server.' }, 500)
+      if (url.endsWith(`/api/rooms/direct/${BOT_CRITIC_ID}`) && method === 'POST') {
+        return jsonResponse({
+          id: directRoomId,
+          name: 'Critic',
+          maxConsecutiveTurns: 1,
+          pluginBindingsJson: '[]',
+          isDirect: true,
+          directBotId: BOT_CRITIC_ID,
+          createdAt: '2026-11-27T11:00:00Z',
+          bots: [
+            {
+              id: BOT_CRITIC_ID,
+              name: 'Critic',
+              roleDescription: 'Reviews ideas for risks and edge cases.',
+              avatarIcon: 'ShieldAlert',
+              avatarColor: '#f43f5e',
+              isEnabled: true,
+              displayOrder: 0,
+            },
+          ],
+        })
+      }
+      if (url.includes(`/api/rooms/${directRoomId}/messages`) && method === 'GET') {
+        return jsonResponse([])
+      }
+      if (url.includes(`/api/rooms/${directRoomId}/approvals`) && method === 'GET') {
+        return jsonResponse([])
       }
       return origImpl(input, init)
     })
 
     renderChatPage()
 
-    const newBtn = await screen.findByRole('button', { name: /new/i })
-    fireEvent.click(newBtn)
+    const directBotsNav = await screen.findByRole('navigation', { name: /direct bot chats/i })
+    const criticBtn = await waitFor(() => {
+      const btn = directBotsNav.querySelector('button:nth-of-type(2)')
+      expect(btn).not.toBeNull()
+      return btn!
+    })
+    fireEvent.click(criticBtn)
 
-    const roomInput = screen.getByPlaceholderText('#room-name')
-    fireEvent.change(roomInput, { target: { value: '#ops' } })
-    fireEvent.click(screen.getByRole('button', { name: /^add$/i }))
-
-    expect(await screen.findByText('Room creation failed on server.')).toBeInTheDocument()
+    expect(await screen.findByPlaceholderText('Message Critic...')).toBeInTheDocument()
   })
 
   it('renders inline tool-call status pills for TOOL_CALL_START and TOOL_CALL_END events', async () => {
@@ -483,51 +511,5 @@ describe('ChatPage', () => {
     await waitFor(() => {
       expect(screen.queryByRole('status', { name: /active agents/i })).not.toBeInTheDocument()
     })
-  })
-
-  it('toggles room-level plugins in the RoomSidebar', async () => {
-    const spy = setupDefaultFetchMock({ approvals: [] })
-    const origImpl = spy.getMockImplementation()!
-    const pluginId = '77777777-7777-7777-7777-777777777777'
-    let capturedPluginIds: string[] = []
-
-    spy.mockImplementation(async (input, init) => {
-      const url = typeof input === 'string' ? input : input.toString()
-      const method = (init?.method ?? 'GET').toUpperCase()
-      if (url.endsWith('/api/plugins') && method === 'GET') {
-        return jsonResponse([
-          {
-            id: pluginId,
-            name: 'local-fs',
-            kind: 'MCP',
-            endpointOrCommand: 'npx @modelcontextprotocol/server-filesystem D:/workspace',
-            isEnabled: true,
-            configJson: '{}',
-            createdAt: '2026-11-27T10:00:00Z',
-          },
-        ])
-      }
-      if (url.endsWith(`/api/rooms/${ROOM_ID}/plugins`) && method === 'PUT') {
-        const body = JSON.parse(String(init?.body)) as { pluginIds: string[] }
-        capturedPluginIds = body.pluginIds
-        return jsonResponse({
-          ...seededRooms[0],
-          pluginBindingsJson: JSON.stringify(body.pluginIds),
-        })
-      }
-      return origImpl(input, init)
-    })
-
-    renderChatPage()
-
-    const checkbox = await screen.findByRole('checkbox', { name: /toggle room plugin local-fs/i })
-    expect(checkbox).not.toBeChecked()
-
-    fireEvent.click(checkbox)
-
-    await waitFor(() => {
-      expect(capturedPluginIds).toEqual([pluginId])
-    })
-    expect(checkbox).toBeChecked()
   })
 })

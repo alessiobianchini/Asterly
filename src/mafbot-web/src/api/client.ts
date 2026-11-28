@@ -55,6 +55,12 @@ export function createRoom(request: RoomUpsertRequest): Promise<RoomResponse> {
   })
 }
 
+export function openDirectRoom(botId: string): Promise<RoomResponse> {
+  return requestJson<RoomResponse>(`/api/rooms/direct/${botId}`, {
+    method: 'POST',
+  })
+}
+
 export function updateRoom(roomId: string, request: RoomUpsertRequest): Promise<RoomResponse> {
   return requestJson<RoomResponse>(`/api/rooms/${roomId}`, {
     method: 'PUT',
