@@ -107,6 +107,15 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
             await _webApp.StartAsync(_cts.Token);
 
+            try
+            {
+                File.WriteAllText(Program.GetActiveUrlFilePath(), _url);
+            }
+            catch
+            {
+                // Non-fatal if active-url.txt cannot be written.
+            }
+
             if (_notifyIcon.ContextMenuStrip?.InvokeRequired == true)
             {
                 _notifyIcon.ContextMenuStrip.BeginInvoke(() => _openItem.Enabled = true);
@@ -158,6 +167,16 @@ internal sealed class TrayApplicationContext : ApplicationContext
         }
         finally
         {
+            try
+            {
+                var urlFile = Program.GetActiveUrlFilePath();
+                if (File.Exists(urlFile)) File.Delete(urlFile);
+            }
+            catch
+            {
+                // Ignore cleanup failure.
+            }
+
             _notifyIcon.Visible = false;
             _notifyIcon.Dispose();
             _trayIcon.Dispose();

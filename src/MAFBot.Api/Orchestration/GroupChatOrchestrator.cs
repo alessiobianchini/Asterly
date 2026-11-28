@@ -141,16 +141,18 @@ public sealed class GroupChatOrchestrator(
                 .ToListAsync(runCt);
 
             var maxTurns = room.MaxConsecutiveTurns > 0 ? room.MaxConsecutiveTurns : 6;
+            var lastMessageText = userMessage;
+            Guid? lastSpeakerBotId = null;
 
             for (var turn = 0; turn < maxTurns; turn++)
             {
                 runCt.ThrowIfCancellationRequested();
 
-                BotDefinition? nextBot = null;
-                if (turn == 0)
-                {
-                    nextBot = speakerSelector.ExtractMentionedBot(userMessage, enabledBots);
-                }
+                var mentionCandidates = lastSpeakerBotId.HasValue
+                    ? enabledBots.Where(b => b.Id != lastSpeakerBotId.Value).ToList()
+                    : enabledBots;
+
+                var nextBot = speakerSelector.ExtractMentionedBot(lastMessageText, mentionCandidates);
 
                 if (nextBot is null)
                 {
@@ -188,7 +190,7 @@ public sealed class GroupChatOrchestrator(
                     runCt);
 
                 var session = await agent.CreateSessionAsync(runCt);
-                var turnMessages = BuildMeaiMessages(history);
+                var turnMessages = BuildMeaiMessages(history, nextBot.Name);
                 var contentBuilder = new StringBuilder();
                 var approvalRejected = false;
 
@@ -343,6 +345,8 @@ public sealed class GroupChatOrchestrator(
                 db.ChatMessages.Add(botMsg);
                 await db.SaveChangesAsync(runCt);
                 history.Add(botMsg);
+                lastMessageText = finalContent;
+                lastSpeakerBotId = nextBot.Id;
 
                 await writer.WriteAsync(
                     new BotMessageEndEvent(
@@ -462,16 +466,25 @@ public sealed class GroupChatOrchestrator(
 
     public bool CancelRoomRun(Guid roomId) => runRegistry.CancelRun(roomId);
 
-    private static List<MeaiChatMessage> BuildMeaiMessages(IReadOnlyList<DataChatMessage> history)
-    {
-        var result = new List<MeaiChatMessage>(history.Count);
-        foreach (var msg in history)
-        {
-            var role = string.Equals(msg.Role, "user", StringComparison.OrdinalIgnoreCase)
-                ? ChatRole.User
-                : ChatRole.Assistant;
+    private const int MaxContextMessages = 30;
 
-            result.Add(new MeaiChatMessage(role, msg.Content)
+    private static List<MeaiChatMessage> BuildMeaiMessages(
+        IReadOnlyList<DataChatMessage> history,
+        string currentBotName)
+    {
+        var window = history.TakeLast(MaxContextMessages).ToList();
+        var result = new List<MeaiChatMessage>(window.Count);
+        foreach (var msg in window)
+        {
+            var isUser = string.Equals(msg.Role, "user", StringComparison.OrdinalIgnoreCase);
+            var role = isUser ? ChatRole.User : ChatRole.Assistant;
+            var content = !isUser &&
+                          !string.Equals(msg.SenderName, currentBotName, StringComparison.OrdinalIgnoreCase) &&
+                          !msg.Content.StartsWith($"[{msg.SenderName}]:", StringComparison.Ordinal)
+                ? $"[{msg.SenderName}]: {msg.Content}"
+                : msg.Content;
+
+            result.Add(new MeaiChatMessage(role, content)
             {
                 AuthorName = msg.SenderName
             });
@@ -505,10 +518,25 @@ public sealed class GroupChatOrchestrator(
         var fnCall = request.ToolCall as FunctionCallContent;
         var args = fnCall?.Arguments;
         var toolName = fnCall?.Name ?? "tool";
-        var title = GetStringArg(args, "title") ?? $"Approve {botName} action";
-        var rationale = GetStringArg(args, "rationale") ?? $"Tool '{toolName}' requires human approval.";
-        var impact = GetStringArg(args, "impact") ?? "Proceeds with the proposed action.";
-        return (title, rationale, impact);
+        var title = GetStringArg(args, "title");
+        var rationale = GetStringArg(args, "rationale");
+        var impact = GetStringArg(args, "impact");
+
+        if (title is null && args is { Count: > 0 })
+        {
+            title = $"Approve {toolName} ({botName})";
+            if (rationale is null)
+            {
+                var serialized = System.Text.Json.JsonSerializer.Serialize(args);
+                rationale = serialized.Length > 500 ? serialized[..500] + "..." : serialized;
+            }
+            impact ??= $"Executes tool '{toolName}' with the specified parameters.";
+        }
+
+        return (
+            title ?? $"Approve {botName} action",
+            rationale ?? $"Tool '{toolName}' requires human approval.",
+            impact ?? "Proceeds with the proposed action.");
     }
 
     private static string? GetStringArg(IDictionary<string, object?>? args, string key)
