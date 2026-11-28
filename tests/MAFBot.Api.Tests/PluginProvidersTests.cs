@@ -147,6 +147,66 @@ public class PluginProvidersTests
     }
 
     [Fact]
+    public void RuntimeAgentFactory_ResolvesPerBotBindingsFromBothPluginAndMcpLists()
+    {
+        var webSearch = new PluginRegistryEntry
+        {
+            Id = Guid.NewGuid(),
+            Name = "WebSearch",
+            Kind = WebSearchPluginProvider.PluginKind,
+            EndpointOrCommand = "https://api.duckduckgo.com",
+            IsEnabled = true,
+            ConfigJson = """{"provider":"duckduckgo"}"""
+        };
+        var mcpEntry = new PluginRegistryEntry
+        {
+            Id = Guid.NewGuid(),
+            Name = "CustomMcp",
+            Kind = McpPluginProvider.PluginKind,
+            EndpointOrCommand = "",
+            IsEnabled = true,
+            ConfigJson = "{}"
+        };
+
+        var botWithWeb = new BotDefinition
+        {
+            Id = Guid.NewGuid(),
+            Name = "Researcher",
+            ApprovalPolicy = ApprovalPolicy.None,
+            PluginBindingsJson = JsonSerializer.Serialize(new[] { webSearch.Id.ToString() }),
+            McpServerIdsJson = JsonSerializer.Serialize(new[] { mcpEntry.Id.ToString() })
+        };
+        var botWithoutPlugins = new BotDefinition
+        {
+            Id = Guid.NewGuid(),
+            Name = "PlainBot",
+            ApprovalPolicy = ApprovalPolicy.None,
+            PluginBindingsJson = "[]",
+            McpServerIdsJson = "[]"
+        };
+
+        var endpoint = new LlmEndpoint
+        {
+            Id = Guid.NewGuid(),
+            Name = "freellmapi",
+            BaseUrl = "http://localhost:8000/v1",
+            ApiKey = "k",
+            ModelId = "default"
+        };
+
+        var httpFactory = new StubHttpClientFactory(_ => new HttpResponseMessage(HttpStatusCode.OK));
+        var factory = new RuntimeAgentFactory(
+            new OpenAiCompatibleClientFactory(),
+            [new WebSearchPluginProvider(httpFactory), new McpPluginProvider()]);
+
+        var withAgent = factory.CreateAgent(botWithWeb, endpoint, [webSearch, mcpEntry]);
+        var withoutAgent = factory.CreateAgent(botWithoutPlugins, endpoint, [webSearch, mcpEntry]);
+
+        Assert.Contains("web_search", withAgent.GetService<ChatOptions>()!.Tools!.Select(t => t.Name));
+        Assert.Empty(withoutAgent.GetService<ChatOptions>()!.Tools!);
+    }
+
+    [Fact]
     public async Task PluginsApi_RedactsSecretsAndTestsConnection()
     {
         var dbPath = Path.Combine(Path.GetTempPath(), $"mafbot-plugins-{Guid.NewGuid():N}.db");

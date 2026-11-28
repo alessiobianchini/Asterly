@@ -42,6 +42,7 @@ public sealed class RuntimeAgentFactory(
         if (enabledPlugins is { Count: > 0 } && pluginProviders is not null)
         {
             var boundKeys = ParsePluginBindings(bot.PluginBindingsJson);
+            boundKeys.UnionWith(ParsePluginBindings(bot.McpServerIdsJson));
             if (boundKeys.Count > 0)
             {
                 var providerList = pluginProviders.ToList();
