@@ -1,0 +1,85 @@
+# MAFBot
+
+MAFBot is a multi-agent chat platform and Windows desktop tray application built on .NET 11, Microsoft Agents AI, AG-UI Server-Sent Events (SSE) streaming, SQLite, and React 19.
+
+It supports multi-bot rooms with `@mention` routing, inter-bot delegation, configurable OpenAI-compatible LLM endpoints, and an extensible plugin runtime.
+
+## Architecture
+
+| Component | Path | Responsibility |
+| --- | --- | --- |
+| Backend API | `src/MAFBot.Api` | Minimal API endpoints (`/api/rooms`, `/api/bots`, `/api/plugins`, `/api/llm-endpoints`, `/api/health/ready`), AG-UI SSE streaming, EF Core SQLite persistence, and plugin execution. |
+| Desktop Host | `src/MAFBot.Desktop` | Windows system-tray host that embeds the API and static frontend assets into a self-contained single-file executable (`MAFBot.exe`). |
+| Web Client | `src/mafbot-web` | React 19 + TypeScript + Vite + Tailwind CSS v4 frontend with Markdown rendering, tool-call trace inspection, chat search/export, and bot/endpoint management. |
+| Orchestration | `src/MAFBot.AppHost` | .NET Aspire host wiring `mafbot-api` and `mafbot-web` for local development. |
+| Service Defaults | `src/MAFBot.ServiceDefaults` | Shared OpenTelemetry, health check, and resilience defaults. |
+| Test Suite | `tests/MAFBot.Api.Tests` | Backend integration and unit tests covering AG-UI streaming, room/bot persistence, plugin providers, and cancellation. |
+| Packaging | `installer/` | PowerShell build script (`build-standalone.ps1`) and Inno Setup script (`MAFBot.iss`) for Windows distribution. |
+
+### Built-in Plugin Providers
+
+Plugin providers live under `src/MAFBot.Api/Plugins`:
+
+- `AzureDevOpsPluginProvider`
+- `CliAgentPluginProvider`
+- `GitHubPluginProvider`
+- `JiraPluginProvider`
+- `McpPluginProvider` (Model Context Protocol client)
+- `NotifierPluginProvider`
+- `SqlReadOnlyPluginProvider`
+- `WebSearchPluginProvider`
+
+## Prerequisites
+
+- [.NET 11 SDK](https://dotnet.microsoft.com/)
+- [Node.js 24+](https://nodejs.org/)
+- [pnpm 11+](https://pnpm.io/)
+- [Inno Setup 6](https://jrsoftware.org/isinfo.php) (optional, only required to compile `installer/MAFBot.iss`)
+
+## Getting Started
+
+### Development (Aspire AppHost)
+
+Run the distributed application host to start both the API and the Vite development server:
+
+```powershell
+dotnet run --project src/MAFBot.AppHost
+```
+
+### Standalone Windows Build
+
+Build the frontend, sync static assets into `src/MAFBot.Desktop/wwwroot`, and publish a self-contained `MAFBot.exe` under `publish/MAFBot-win-x64/`:
+
+```powershell
+.\installer\build-standalone.ps1
+```
+
+## Verification
+
+Run the backend and frontend checks from the repository root:
+
+```powershell
+dotnet build MAFBot.sln
+dotnet test MAFBot.sln --no-build
+
+pnpm --dir src/mafbot-web install --frozen-lockfile
+pnpm --dir src/mafbot-web lint
+pnpm --dir src/mafbot-web test
+pnpm --dir src/mafbot-web build
+```
+
+## CI and Releases
+
+- **CI (`.github/workflows/ci.yml`)**: Runs on pushes to `main` / `feat/**` and pull requests targeting `main`. Executes `oxlint`, `vitest`, `vite build`, `dotnet build`, and `dotnet test`.
+- **Desktop Release (`.github/workflows/release-desktop.yml`)**: Runs on `v*.*.*` tag pushes (or `workflow_dispatch`). Builds `publish/MAFBot-win-x64.zip`, uploads the workflow artifact, and publishes a GitHub Release on tag pushes.
+
+To cut a release:
+
+```powershell
+git tag -a v1.0.0 -m "Release v1.0.0"
+git push origin v1.0.0
+```
+
+## License
+
+Licensed under the [MIT License](LICENSE).
