@@ -6,13 +6,33 @@ internal static class Program
 {
     internal const string DefaultUrl = "http://127.0.0.1:5288";
 
+    internal static string GetActiveUrlFilePath() => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "MAFBot",
+        "active-url.txt");
+
     [STAThread]
     private static void Main(string[] args)
     {
         using var singleInstanceMutex = new Mutex(initiallyOwned: true, @"Local\MAFBot.Desktop.SingleInstance", out var isFirstInstance);
         if (!isFirstInstance)
         {
-            OpenBrowser(DefaultUrl);
+            var url = DefaultUrl;
+            try
+            {
+                var path = GetActiveUrlFilePath();
+                if (File.Exists(path))
+                {
+                    var active = File.ReadAllText(path).Trim();
+                    if (!string.IsNullOrWhiteSpace(active)) url = active;
+                }
+            }
+            catch
+            {
+                // Fallback to DefaultUrl.
+            }
+
+            OpenBrowser(url);
             return;
         }
 
