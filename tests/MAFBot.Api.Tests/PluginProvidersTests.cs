@@ -300,6 +300,17 @@ public class PluginProvidersTests
         }
     }
 
+    [Fact]
+    public void McpPluginProvider_SplitCommandLine_PreservesQuotedPathsWithSpaces()
+    {
+        var parts = McpPluginProvider.SplitCommandLine(
+            "npx -y @modelcontextprotocol/server-filesystem \"C:\\Users\\My Name\\Project Dir\"");
+
+        Assert.Equal(
+            ["npx", "-y", "@modelcontextprotocol/server-filesystem", "C:\\Users\\My Name\\Project Dir"],
+            parts);
+    }
+
     private sealed record PluginDto(Guid Id, string Name, string Kind, string EndpointOrCommand, bool IsEnabled, string ConfigJson);
     private sealed record TestResultDto(bool Ok, string Message);
 
