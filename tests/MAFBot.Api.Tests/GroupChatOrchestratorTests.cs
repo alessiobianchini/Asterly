@@ -361,6 +361,43 @@ public class GroupChatOrchestratorTests
     }
 
     [Fact]
+    public async Task RunRoomTurnAsync_DirectRoom_ExecutesSingleTurnWithoutSelectorLlm()
+    {
+        var (db, conn) = await CreateSqliteDbAsync();
+        await using var _ = conn;
+        await using var __ = db;
+
+        var endpoint = CreateDefaultEndpoint();
+        var solo = CreateBot("SoloBot", endpoint, policy: ApprovalPolicy.None);
+        var room = await SeedRoomAsync(db, endpoint, 6, solo);
+        room.IsDirect = true;
+        room.DirectBotId = solo.Id;
+        room.MaxConsecutiveTurns = 1;
+        await db.SaveChangesAsync();
+
+        var fakeClient = new ScriptedChatClient(
+            selectorResponses: [],
+            botResponses: new Dictionary<string, Queue<string>>
+            {
+                ["SoloBot"] = new(["Direct answer from SoloBot."])
+            });
+
+        var orchestrator = CreateOrchestrator(db, fakeClient);
+        var events = new List<OrchestratorEvent>();
+
+        await foreach (var ev in orchestrator.RunRoomTurnAsync(room.Id, "Hello directly"))
+        {
+            events.Add(ev);
+        }
+
+        Assert.Empty(events.OfType<RunErrorEvent>());
+        var start = Assert.Single(events.OfType<BotMessageStartEvent>());
+        Assert.Equal("SoloBot", start.BotName);
+        var finished = Assert.Single(events.OfType<RunFinishedEvent>());
+        Assert.Equal(1, finished.TurnsCompleted);
+    }
+
+    [Fact]
     public async Task RunRoomTurnAsync_CriticalDecisionToolCall_PausesAndAbortsWhenRejected()
     {
         var (db, conn) = await CreateSqliteDbAsync();
