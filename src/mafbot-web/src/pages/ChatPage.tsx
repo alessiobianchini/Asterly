@@ -92,6 +92,10 @@ export function ChatPage() {
   }, [mentionQuery, activeRoom])
 
   function updateMentionState(value: string) {
+    if (activeRoom?.isDirect) {
+      setMentionQuery(null)
+      return
+    }
     const match = value.match(/(?:^|\s)@([a-zA-Z0-9_-]*)$/)
     if (match) {
       setMentionQuery(match[1])
@@ -249,9 +253,14 @@ export function ChatPage() {
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex items-center justify-between border-b border-slate-200 px-6 py-3">
           <div className="flex items-center gap-3">
-            <h1 className="text-base font-semibold text-slate-900">
-              {activeRoom ? activeRoom.name : 'MAFBot'}
-            </h1>
+            <div>
+              <h1 className="text-base font-semibold text-slate-900">
+                {activeRoom ? activeRoom.name : 'MAFBot'}
+              </h1>
+              {activeRoom?.isDirect && activeRoom.bots[0]?.roleDescription && (
+                <p className="text-xs text-slate-500">{activeRoom.bots[0].roleDescription}</p>
+              )}
+            </div>
             {activeRoom && (
               <div className="flex items-center -space-x-1.5">
                 {activeRoom.bots.map((bot) => {

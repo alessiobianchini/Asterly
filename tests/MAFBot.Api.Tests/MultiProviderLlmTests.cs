@@ -388,6 +388,62 @@ public class MultiProviderLlmTests
     }
 
     [Fact]
+    public async Task BotsApi_RenameAndDelete_SyncsAndCleansUpDirectRoom_AndValidatesJsonBindings()
+    {
+        var handler = new RecordingHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
+        await using var fixture = new TestApiFixture(handler);
+        using var client = fixture.CreateClient();
+
+        // Invalid PluginBindingsJson rejected
+        var invalidBotResp = await client.PostAsJsonAsync("/api/bots", new
+        {
+            name = "BadBot",
+            pluginBindingsJson = "{not-an-array}"
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, invalidBotResp.StatusCode);
+
+        // Invalid ConfigJson on plugin rejected
+        var invalidPluginResp = await client.PostAsJsonAsync("/api/plugins", new
+        {
+            name = "bad-plugin",
+            kind = "MCP",
+            configJson = "not-json"
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, invalidPluginResp.StatusCode);
+
+        // Create bot and open its direct room
+        var botResp = await client.PostAsJsonAsync("/api/bots", new
+        {
+            name = "TempHelper",
+            roleDescription = "Helper"
+        });
+        Assert.Equal(HttpStatusCode.Created, botResp.StatusCode);
+        var bot = await botResp.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+        var botId = bot.GetProperty("id").GetGuid();
+
+        var directResp = await client.PostAsync($"/api/rooms/direct/{botId}", content: null);
+        Assert.Equal(HttpStatusCode.Created, directResp.StatusCode);
+        var directId = (await directResp.Content.ReadFromJsonAsync<JsonElement>(JsonOptions)).GetProperty("id").GetGuid();
+
+        // Rename bot -> direct room name updates
+        var putResp = await client.PutAsJsonAsync($"/api/bots/{botId}", new
+        {
+            name = "RenamedHelper"
+        });
+        Assert.Equal(HttpStatusCode.OK, putResp.StatusCode);
+
+        var directAfterRename = await client.GetFromJsonAsync<JsonElement>($"/api/rooms/{directId}", JsonOptions);
+        Assert.Equal("RenamedHelper", directAfterRename.GetProperty("name").GetString());
+
+        // Delete bot -> direct room is cleaned up
+        var delResp = await client.DeleteAsync($"/api/bots/{botId}");
+        Assert.Equal(HttpStatusCode.NoContent, delResp.StatusCode);
+
+        var directAfterDelete = await client.GetAsync($"/api/rooms/{directId}");
+        Assert.Equal(HttpStatusCode.NotFound, directAfterDelete.StatusCode);
+    }
+
+    [Fact]
     public async Task EndpointsApi_ProvidersAndDiscoverModels_WorkAcrossProviders()
     {
         var handler = new RecordingHandler(req =>

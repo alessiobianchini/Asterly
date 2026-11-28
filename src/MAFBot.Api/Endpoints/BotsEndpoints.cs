@@ -42,6 +42,15 @@ public static partial class BotsEndpoints
                 return validationError;
             }
 
+            if (!JsonBindingHelpers.TryNormalizeStringArrayJson(request.PluginBindingsJson, "PluginBindingsJson", out var normalizedPlugins, out var pluginErr))
+            {
+                return Results.BadRequest(new { error = pluginErr });
+            }
+            if (!JsonBindingHelpers.TryNormalizeStringArrayJson(request.McpServerIdsJson, "McpServerIdsJson", out var normalizedMcp, out var mcpErr))
+            {
+                return Results.BadRequest(new { error = mcpErr });
+            }
+
             var bot = new BotDefinition
             {
                 Id = Guid.NewGuid(),
@@ -56,8 +65,8 @@ public static partial class BotsEndpoints
                 ApiKeyOverride = NormalizeOptional(request.ApiKeyOverride),
                 ModelIdOverride = NormalizeOptional(request.ModelIdOverride),
                 ApprovalPolicy = request.ApprovalPolicy ?? ApprovalPolicy.CriticalOnly,
-                PluginBindingsJson = string.IsNullOrWhiteSpace(request.PluginBindingsJson) ? "[]" : request.PluginBindingsJson,
-                McpServerIdsJson = string.IsNullOrWhiteSpace(request.McpServerIdsJson) ? "[]" : request.McpServerIdsJson
+                PluginBindingsJson = normalizedPlugins,
+                McpServerIdsJson = normalizedMcp
             };
 
             db.Bots.Add(bot);
@@ -108,11 +117,27 @@ public static partial class BotsEndpoints
             }
             if (request.PluginBindingsJson is not null)
             {
-                bot.PluginBindingsJson = string.IsNullOrWhiteSpace(request.PluginBindingsJson) ? "[]" : request.PluginBindingsJson;
+                if (!JsonBindingHelpers.TryNormalizeStringArrayJson(request.PluginBindingsJson, "PluginBindingsJson", out var normalizedPlugins, out var pluginErr))
+                {
+                    return Results.BadRequest(new { error = pluginErr });
+                }
+                bot.PluginBindingsJson = normalizedPlugins;
             }
             if (request.McpServerIdsJson is not null)
             {
-                bot.McpServerIdsJson = string.IsNullOrWhiteSpace(request.McpServerIdsJson) ? "[]" : request.McpServerIdsJson;
+                if (!JsonBindingHelpers.TryNormalizeStringArrayJson(request.McpServerIdsJson, "McpServerIdsJson", out var normalizedMcp, out var mcpErr))
+                {
+                    return Results.BadRequest(new { error = mcpErr });
+                }
+                bot.McpServerIdsJson = normalizedMcp;
+            }
+
+            var directRooms = await db.ChatRooms
+                .Where(r => r.IsDirect && r.DirectBotId == id)
+                .ToListAsync(ct);
+            foreach (var directRoom in directRooms)
+            {
+                directRoom.Name = bot.Name;
             }
 
             await db.SaveChangesAsync(ct);
@@ -125,6 +150,14 @@ public static partial class BotsEndpoints
             if (bot is null)
             {
                 return Results.NotFound();
+            }
+
+            var directRooms = await db.ChatRooms
+                .Where(r => r.IsDirect && r.DirectBotId == id)
+                .ToListAsync(ct);
+            if (directRooms.Count > 0)
+            {
+                db.ChatRooms.RemoveRange(directRooms);
             }
 
             db.Bots.Remove(bot);
