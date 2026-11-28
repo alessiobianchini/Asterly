@@ -1,4 +1,5 @@
 using System.ClientModel;
+using System.Collections.Concurrent;
 using MAFBot.Api.Data;
 using Microsoft.Extensions.AI;
 using OpenAI;
@@ -6,23 +7,31 @@ using OpenAI;
 namespace MAFBot.Api.Agents;
 
 /// <summary>
-/// Builds OpenAI-compatible <see cref="IChatClient"/> instances pointing at custom base URLs.
+/// Builds and caches OpenAI-compatible <see cref="IChatClient"/> instances pointing at custom base URLs.
 /// </summary>
 public sealed class OpenAiCompatibleClientFactory : ILlmClientFactory
 {
+    private readonly ConcurrentDictionary<(string BaseUrl, string ApiKey, string ModelId), IChatClient> _cache = new();
+
     public IChatClient CreateClient(LlmEndpoint endpoint)
     {
         ArgumentNullException.ThrowIfNull(endpoint);
         ArgumentException.ThrowIfNullOrWhiteSpace(endpoint.BaseUrl);
         ArgumentException.ThrowIfNullOrWhiteSpace(endpoint.ModelId);
 
+        var baseUrl = endpoint.BaseUrl.Trim();
         var apiKey = string.IsNullOrWhiteSpace(endpoint.ApiKey) ? "no-key" : endpoint.ApiKey;
-        var options = new OpenAIClientOptions
-        {
-            Endpoint = new Uri(endpoint.BaseUrl)
-        };
+        var modelId = endpoint.ModelId.Trim();
 
-        var client = new OpenAIClient(new ApiKeyCredential(apiKey), options);
-        return client.GetChatClient(endpoint.ModelId).AsIChatClient();
+        return _cache.GetOrAdd((baseUrl, apiKey, modelId), static key =>
+        {
+            var options = new OpenAIClientOptions
+            {
+                Endpoint = new Uri(key.BaseUrl)
+            };
+
+            var client = new OpenAIClient(new ApiKeyCredential(key.ApiKey), options);
+            return client.GetChatClient(key.ModelId).AsIChatClient();
+        });
     }
 }

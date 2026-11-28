@@ -9,6 +9,7 @@ export interface RoomSidebarProps {
   allBots: BotResponse[]
   onSelectRoom: (roomId: string) => void
   onCreateRoom: (name: string) => Promise<void>
+  onCreateSquadRoom?: () => Promise<void>
   onRenameRoom: (roomId: string, name: string, maxConsecutiveTurns?: number) => Promise<void>
   onDeleteRoom: (roomId: string) => Promise<void>
   onToggleRoomBot: (roomId: string, botId: string) => Promise<void>
@@ -20,6 +21,7 @@ export function RoomSidebar({
   allBots,
   onSelectRoom,
   onCreateRoom,
+  onCreateSquadRoom,
   onRenameRoom,
   onDeleteRoom,
   onToggleRoomBot,
@@ -57,15 +59,27 @@ export function RoomSidebar({
         <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
           Rooms
         </span>
-        <button
-          type="button"
-          onClick={() => setIsCreating((prev) => !prev)}
-          className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-indigo-600 hover:bg-indigo-50"
-          title="New Room"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          New
-        </button>
+        <div className="flex items-center gap-1">
+          {onCreateSquadRoom && (
+            <button
+              type="button"
+              onClick={() => void onCreateSquadRoom()}
+              className="rounded-md px-2 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-50"
+              title="Create Delivery Squad Room"
+            >
+              + Squad
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setIsCreating((prev) => !prev)}
+            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-indigo-600 hover:bg-indigo-50"
+            title="New Room"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            New
+          </button>
+        </div>
       </div>
 
       {isCreating && (

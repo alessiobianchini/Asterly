@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { Paperclip, Send, Settings, Square, Wrench } from 'lucide-react'
+import { Download, Eraser, Paperclip, Search, Send, Settings, Square, Wrench } from 'lucide-react'
 import {
   createRoom,
   deleteRoom,
@@ -20,6 +20,7 @@ export function ChatPage() {
   const [allBots, setAllBots] = useState<BotResponse[]>([])
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null)
   const [inputValue, setInputValue] = useState('')
+  const [searchQuery, setSearchQuery] = useState('')
   const [mentionQuery, setMentionQuery] = useState<string | null>(null)
   const [highlightedMentionIndex, setHighlightedMentionIndex] = useState(0)
   const [pageError, setPageError] = useState<string | null>(null)
@@ -75,6 +76,7 @@ export function ChatPage() {
     sendMessage,
     stopRun,
     resolveApprovalItem,
+    clearMessages,
   } = useRoomChat(activeRoomId)
 
   useEffect(() => {
@@ -167,6 +169,44 @@ export function ChatPage() {
     }
   }
 
+  async function handleCreateSquadRoom() {
+    const squadNames = new Set(['ProductOwner', 'Architect', 'Developer', 'QAEngineer', 'SecurityEngineer'])
+    const squadBotIds = allBots
+      .filter((b) => b.isEnabled && squadNames.has(b.name))
+      .map((b) => b.id)
+    const fallbackIds = squadBotIds.length > 0 ? squadBotIds : allBots.filter((b) => b.isEnabled).map((b) => b.id)
+    await runRoomAction(async () => {
+      const created = await createRoom({
+        name: '#delivery-squad',
+        maxConsecutiveTurns: 8,
+        botIds: fallbackIds,
+      })
+      setRooms((prev) => [...prev, created])
+      setActiveRoomId(created.id)
+    }, 'Failed to create squad room.')
+  }
+
+  function handleExportMarkdown() {
+    if (!activeRoom || messages.length === 0) return
+    const lines = [
+      `# ${activeRoom.name}`,
+      '',
+      ...messages.map((m) => `### ${m.senderName} (${m.role})\n\n${m.content}\n`),
+    ]
+    const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${activeRoom.name.replace(/^#/, '') || 'chat'}.md`
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
+  async function handleClearRoom() {
+    if (!activeRoom || !window.confirm(`Clear all messages in ${activeRoom.name}?`)) return
+    await runRoomAction(clearMessages, 'Failed to clear room messages.')
+  }
+
   async function handleCreateRoom(name: string) {
     await runRoomAction(async () => {
       const created = await createRoom({
@@ -215,8 +255,15 @@ export function ChatPage() {
   }
 
   const timeline = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
+    const filteredMessages = q
+      ? messages.filter(
+          (m) => m.content.toLowerCase().includes(q) || m.senderName.toLowerCase().includes(q),
+        )
+      : messages
+
     const items = [
-      ...messages.map((msg, idx) => ({
+      ...filteredMessages.map((msg, idx) => ({
         kind: 'message' as const,
         key: `msg-${msg.id}`,
         timestamp: Date.parse(msg.createdAt) || 0,
@@ -227,13 +274,13 @@ export function ChatPage() {
         kind: 'approval' as const,
         key: `approval-${approval.id}`,
         timestamp: Date.parse(approval.createdAt) || 0,
-        order: messages.length + idx,
+        order: filteredMessages.length + idx,
         approval,
       })),
     ]
     items.sort((a, b) => (a.timestamp !== b.timestamp ? a.timestamp - b.timestamp : a.order - b.order))
     return items
-  }, [messages, approvals])
+  }, [messages, approvals, searchQuery])
 
   const combinedError = pageError ?? chatError
 
@@ -245,6 +292,7 @@ export function ChatPage() {
         allBots={allBots}
         onSelectRoom={setActiveRoomId}
         onCreateRoom={handleCreateRoom}
+        onCreateSquadRoom={handleCreateSquadRoom}
         onRenameRoom={handleRenameRoom}
         onDeleteRoom={handleDeleteRoom}
         onToggleRoomBot={handleToggleRoomBot}
@@ -276,13 +324,50 @@ export function ChatPage() {
             )}
           </div>
 
-          <Link
-            to="/settings"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-          >
-            <Settings className="h-3.5 w-3.5" />
-            Settings
-          </Link>
+          <div className="flex items-center gap-2">
+            {activeRoom && (
+              <>
+                <div className="relative hidden sm:block">
+                  <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Filter messages..."
+                    aria-label="Filter messages"
+                    className="w-40 rounded-lg border border-slate-200 py-1 pr-2.5 pl-8 text-xs text-slate-700 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={handleExportMarkdown}
+                  disabled={messages.length === 0}
+                  title="Export chat as Markdown"
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Export
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleClearRoom()}
+                  disabled={messages.length === 0 || isStreaming}
+                  title="Clear room messages"
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-40"
+                >
+                  <Eraser className="h-3.5 w-3.5" />
+                  Clear
+                </button>
+              </>
+            )}
+            <Link
+              to="/settings"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <Settings className="h-3.5 w-3.5" />
+              Settings
+            </Link>
+          </div>
         </header>
 
         <main className="flex-1 space-y-4 overflow-y-auto px-6 py-4">

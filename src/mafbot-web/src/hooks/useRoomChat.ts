@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
+  clearRoomMessages,
   fetchRoomApprovals,
   fetchRoomMessages,
   fetchRoomRunStatus,
@@ -27,6 +28,7 @@ export interface UseRoomChatResult {
     approved: boolean,
     comment: string | null,
   ) => Promise<void>
+  clearMessages: () => Promise<void>
 }
 
 export function useRoomChat(roomId: string | null): UseRoomChatResult {
@@ -409,6 +411,16 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
     [roomId],
   )
 
+  const clearMessages = useCallback(async () => {
+    const targetRoomId = roomId
+    if (!targetRoomId) return
+    await clearRoomMessages(targetRoomId)
+    if (activeRoomIdRef.current === targetRoomId) {
+      setMessages([])
+      setApprovals([])
+    }
+  }, [roomId])
+
   return {
     messages,
     approvals,
@@ -419,5 +431,6 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
     sendMessage,
     stopRun,
     resolveApprovalItem,
+    clearMessages,
   }
 }

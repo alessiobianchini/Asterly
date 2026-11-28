@@ -67,6 +67,12 @@ export function deleteRoom(roomId: string): Promise<void> {
   })
 }
 
+export function clearRoomMessages(roomId: string): Promise<void> {
+  return requestJson<void>(`/api/rooms/${roomId}/messages`, {
+    method: 'DELETE',
+  })
+}
+
 export function updateRoomBots(roomId: string, botIds: string[]): Promise<RoomResponse> {
   return requestJson<RoomResponse>(`/api/rooms/${roomId}/bots`, {
     method: 'PUT',

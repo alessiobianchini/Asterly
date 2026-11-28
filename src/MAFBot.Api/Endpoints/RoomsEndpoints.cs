@@ -198,6 +198,22 @@ public static class RoomsEndpoints
             return Results.Ok(messages);
         });
 
+        group.MapDelete("/{id:guid}/messages", async (Guid id, MafBotDbContext db, CancellationToken ct) =>
+        {
+            var roomExists = await db.ChatRooms.AnyAsync(r => r.Id == id, ct);
+            if (!roomExists)
+            {
+                return Results.NotFound();
+            }
+
+            var messages = await db.ChatMessages.Where(m => m.ChatRoomId == id).ToListAsync(ct);
+            var approvals = await db.PendingApprovals.Where(a => a.ChatRoomId == id).ToListAsync(ct);
+            db.ChatMessages.RemoveRange(messages);
+            db.PendingApprovals.RemoveRange(approvals);
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        });
+
         group.MapGet("/{id:guid}/approvals", async (
             Guid id,
             string? status,
