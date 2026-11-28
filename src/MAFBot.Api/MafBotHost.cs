@@ -76,6 +76,7 @@ public static class MafBotHost
         {
             var db = scope.ServiceProvider.GetRequiredService<MafBotDbContext>();
             await db.Database.EnsureCreatedAsync(cancellationToken);
+            await EnsureChatMessageToolCallsColumnAsync(db, cancellationToken);
             if (!connectionString.Contains(":memory:", StringComparison.OrdinalIgnoreCase))
             {
                 await db.Database.ExecuteSqlRawAsync(
@@ -117,6 +118,42 @@ public static class MafBotHost
         }
 
         return app;
+    }
+
+    private static async Task EnsureChatMessageToolCallsColumnAsync(MafBotDbContext db, CancellationToken ct)
+    {
+        var conn = db.Database.GetDbConnection();
+        var shouldClose = conn.State != System.Data.ConnectionState.Open;
+        if (shouldClose) await conn.OpenAsync(ct);
+
+        try
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = "PRAGMA table_info('ChatMessages');";
+            var hasColumn = false;
+            await using (var reader = await cmd.ExecuteReaderAsync(ct))
+            {
+                while (await reader.ReadAsync(ct))
+                {
+                    if (string.Equals(reader.GetString(1), "ToolCallsJson", StringComparison.OrdinalIgnoreCase))
+                    {
+                        hasColumn = true;
+                        break;
+                    }
+                }
+            }
+
+            if (!hasColumn)
+            {
+                await db.Database.ExecuteSqlRawAsync(
+                    "ALTER TABLE \"ChatMessages\" ADD COLUMN \"ToolCallsJson\" TEXT NOT NULL DEFAULT '[]';",
+                    ct);
+            }
+        }
+        finally
+        {
+            if (shouldClose) await conn.CloseAsync();
+        }
     }
 
     private static void EnsureSqliteDirectoryExists(string connectionString)

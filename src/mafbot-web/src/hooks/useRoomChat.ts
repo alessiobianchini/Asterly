@@ -11,8 +11,23 @@ import {
 import type {
   AguiEvent,
   ChatMessageResponse,
+  ChatMessageToolCall,
   PendingApprovalResponse,
 } from '../types/api'
+
+function parseToolCallsJson(raw?: string): ChatMessageToolCall[] | undefined {
+  if (!raw || raw === '[]') return undefined
+  try {
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed) || parsed.length === 0) return undefined
+    return parsed.filter(
+      (x): x is ChatMessageToolCall =>
+        Boolean(x && typeof x.id === 'string' && typeof x.name === 'string'),
+    )
+  } catch {
+    return undefined
+  }
+}
 
 export interface UseRoomChatResult {
   messages: ChatMessageResponse[]
@@ -78,7 +93,12 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
       .then((result) => {
         if (cancelled || activeRoomIdRef.current !== targetRoomId || !result) return
         const [loadedMessages, loadedApprovals] = result
-        setMessages(loadedMessages)
+        setMessages(
+          loadedMessages.map((m) => ({
+            ...m,
+            toolCalls: m.toolCalls ?? parseToolCallsJson(m.toolCallsJson),
+          })),
+        )
         setApprovals(loadedApprovals)
       })
       .catch((err: unknown) => {

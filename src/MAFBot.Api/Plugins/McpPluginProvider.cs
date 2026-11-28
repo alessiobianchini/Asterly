@@ -67,22 +67,11 @@ public sealed class McpPluginProvider : IBotPluginProvider
 
         foreach (var mcpTool in mcpTools)
         {
-            var toolName = mcpTool.Name;
-            var toolDesc = mcpTool.Description ?? $"Invokes MCP tool '{toolName}' on '{entry.Name}'.";
-
-            var proxy = AIFunctionFactory.Create(
-                async (Dictionary<string, object?>? arguments, CancellationToken callCt) =>
-                {
-                    await using var liveClient = await CreateClientAsync(entry, callCt);
-                    var callResult = await liveClient.CallToolAsync(
-                        toolName,
-                        arguments ?? new Dictionary<string, object?>(),
-                        cancellationToken: callCt);
-
-                    return JsonSerializer.Serialize(callResult.Content);
-                },
-                name: toolName,
-                description: toolDesc);
+            var proxy = new McpProxyAIFunction(
+                mcpTool.Name,
+                mcpTool.Description ?? $"Invokes MCP tool '{mcpTool.Name}' on '{entry.Name}'.",
+                mcpTool.JsonSchema,
+                entry);
 
             result.Add(bot.ApprovalPolicy == ApprovalPolicy.Always
                 ? new ApprovalRequiredAIFunction(proxy)
@@ -90,6 +79,30 @@ public sealed class McpPluginProvider : IBotPluginProvider
         }
 
         return result;
+    }
+
+    private sealed class McpProxyAIFunction(
+        string name,
+        string description,
+        JsonElement jsonSchema,
+        PluginRegistryEntry entry) : AIFunction
+    {
+        public override string Name => name;
+        public override string Description => description;
+        public override JsonElement JsonSchema => jsonSchema;
+
+        protected override async ValueTask<object?> InvokeCoreAsync(
+            AIFunctionArguments arguments,
+            CancellationToken cancellationToken)
+        {
+            await using var liveClient = await CreateClientAsync(entry, cancellationToken);
+            var callResult = await liveClient.CallToolAsync(
+                name,
+                arguments,
+                cancellationToken: cancellationToken);
+
+            return JsonSerializer.Serialize(callResult.Content);
+        }
     }
 
     private static async Task<McpClient> CreateClientAsync(PluginRegistryEntry entry, CancellationToken ct)
