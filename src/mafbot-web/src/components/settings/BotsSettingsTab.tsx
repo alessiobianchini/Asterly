@@ -52,6 +52,70 @@ const PRESET_COLORS = [
   '#475569', // slate
 ]
 
+const ROLE_TEMPLATES: Array<{
+  label: string
+  roleDescription: string
+  systemPrompt: string
+  avatarIcon: string
+  avatarColor: string
+  approvalPolicy: ApprovalPolicy
+}> = [
+  {
+    label: 'Product Owner (PO)',
+    roleDescription: 'Defines user value, INVEST user stories, Given/When/Then acceptance criteria, and backlog priority.',
+    systemPrompt:
+      'You are ProductOwner (PO).\n- Translate user goals into INVEST user stories with Given/When/Then acceptance criteria.\n- Separate MVP Must-Haves from Non-Goals.\n- Coordinate with @UxUiDesigner, @Architect, and @QAEngineer.',
+    avatarIcon: 'Sparkles',
+    avatarColor: '#0ea5e9',
+    approvalPolicy: 'CriticalOnly',
+  },
+  {
+    label: 'Architect',
+    roleDescription: 'Designs module boundaries, API contracts, data models, resilience, and NFRs.',
+    systemPrompt:
+      'You are Architect.\n- Define component boundaries, API/event contracts, and persistence schemas.\n- Address latency, concurrency, fault isolation, and KISS/YAGNI tradeoffs.\n- Escalate breaking changes via propose_critical_decision.',
+    avatarIcon: 'Cpu',
+    avatarColor: '#6366f1',
+    approvalPolicy: 'CriticalOnly',
+  },
+  {
+    label: 'Developer',
+    roleDescription: 'Writes idiomatic, maintainable code, refactors cleanly, and fixes root-cause bugs.',
+    systemPrompt:
+      'You are Developer.\n- Propose concrete, idiomatic code following SOLID/DRY.\n- Handle edge cases, cancellation, validation, and resource disposal.\n- Coordinate with @Architect and @Tester.',
+    avatarIcon: 'Code2',
+    avatarColor: '#10b981',
+    approvalPolicy: 'CriticalOnly',
+  },
+  {
+    label: 'UX/UI Designer',
+    roleDescription: 'Crafts intuitive user journeys, visual hierarchy, component states, and WCAG accessibility.',
+    systemPrompt:
+      'You are UxUiDesigner.\n- Minimize cognitive load and clicks.\n- Specify loading, empty, error, disabled, and confirmation states.\n- Enforce keyboard navigation and WCAG AA contrast.',
+    avatarIcon: 'Palette',
+    avatarColor: '#ec4899',
+    approvalPolicy: 'None',
+  },
+  {
+    label: 'QA / Tester',
+    roleDescription: 'Builds test strategies, deterministic automated tests, edge-case matrices, and bug repros.',
+    systemPrompt:
+      'You are QA / Tester.\n- Design test matrices covering happy paths, boundaries, concurrency, and failures.\n- Write deterministic Arrange-Act-Assert tests with exact repro steps.',
+    avatarIcon: 'Terminal',
+    avatarColor: '#14b8a6',
+    approvalPolicy: 'None',
+  },
+  {
+    label: 'Security Engineer',
+    roleDescription: 'Audits auth, secret redaction, SSRF/injection risks, and HITL governance.',
+    systemPrompt:
+      'You are SecurityEngineer.\n- Audit for OWASP Top 10 risks, secret exposure, and SSRF/injection.\n- Require propose_critical_decision for external mutations or sensitive actions.',
+    avatarIcon: 'Shield',
+    avatarColor: '#ef4444',
+    approvalPolicy: 'CriticalOnly',
+  },
+]
+
 function parseStringArrayJson(raw: string): string[] {
   try {
     const parsed = JSON.parse(raw)
@@ -348,6 +412,30 @@ export function BotsSettingsTab({
           </div>
 
           <div>
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-medium text-slate-500">Quick-apply specialist template:</span>
+              <div className="flex flex-wrap gap-1.5">
+                {ROLE_TEMPLATES.map((tpl) => (
+                  <button
+                    key={tpl.label}
+                    type="button"
+                    onClick={() =>
+                      setForm((f) => ({
+                        ...f,
+                        roleDescription: tpl.roleDescription,
+                        systemPrompt: tpl.systemPrompt,
+                        avatarIcon: tpl.avatarIcon,
+                        avatarColor: tpl.avatarColor,
+                        approvalPolicy: tpl.approvalPolicy,
+                      }))
+                    }
+                    className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-medium text-slate-700 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700"
+                  >
+                    {tpl.label}
+                  </button>
+                ))}
+              </div>
+            </div>
             <label htmlFor="bot-role" className="block text-sm font-medium text-slate-700">
               Role Description
             </label>
@@ -367,11 +455,11 @@ export function BotsSettingsTab({
             </label>
             <textarea
               id="bot-prompt"
-              rows={3}
+              rows={6}
               value={form.systemPrompt}
               onChange={(e) => setForm((f) => ({ ...f, systemPrompt: e.target.value }))}
               placeholder="Instructions and persona for this bot..."
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm leading-relaxed text-slate-900 focus:border-indigo-500 focus:outline-none"
             />
           </div>
 
