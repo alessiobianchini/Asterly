@@ -315,6 +315,112 @@ export function PluginsSettingsTab({ plugins, onPluginsChange }: PluginsSettings
             </div>
           )}
 
+          {form.kind === 'builtin:web-search' && (
+            <div className="grid gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:grid-cols-2">
+              <div>
+                <label htmlFor="ws-provider" className="block text-xs font-medium text-slate-700">
+                  Search Provider
+                </label>
+                <select
+                  id="ws-provider"
+                  value={parseConfigMap(form.configJson).provider ?? 'duckduckgo'}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, configJson: updateConfigKey(f.configJson, 'provider', e.target.value) }))
+                  }
+                  className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
+                >
+                  <option value="duckduckgo">DuckDuckGo (no key)</option>
+                  <option value="tavily">Tavily</option>
+                  <option value="searxng">SearXNG</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="ws-apikey" className="block text-xs font-medium text-slate-700">
+                  API Key (if Tavily; *** to keep)
+                </label>
+                <input
+                  id="ws-apikey"
+                  type="password"
+                  value={parseConfigMap(form.configJson).apiKey ?? ''}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, configJson: updateConfigKey(f.configJson, 'apiKey', e.target.value) }))
+                  }
+                  placeholder="Optional API key"
+                  className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
+                />
+              </div>
+            </div>
+          )}
+
+          {form.kind === 'builtin:jira' && (
+            <div className="grid gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:grid-cols-3">
+              <div>
+                <label htmlFor="jira-project" className="block text-xs font-medium text-slate-700">
+                  Project Key
+                </label>
+                <input
+                  id="jira-project"
+                  type="text"
+                  value={parseConfigMap(form.configJson).projectKey ?? ''}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, configJson: updateConfigKey(f.configJson, 'projectKey', e.target.value) }))
+                  }
+                  placeholder="PROJ"
+                  className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
+                />
+              </div>
+              <div>
+                <label htmlFor="jira-email" className="block text-xs font-medium text-slate-700">
+                  User Email
+                </label>
+                <input
+                  id="jira-email"
+                  type="email"
+                  value={parseConfigMap(form.configJson).email ?? ''}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, configJson: updateConfigKey(f.configJson, 'email', e.target.value) }))
+                  }
+                  placeholder="you@company.com"
+                  className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
+                />
+              </div>
+              <div>
+                <label htmlFor="jira-token" className="block text-xs font-medium text-slate-700">
+                  API Token (*** to keep)
+                </label>
+                <input
+                  id="jira-token"
+                  type="password"
+                  value={parseConfigMap(form.configJson).token ?? ''}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, configJson: updateConfigKey(f.configJson, 'token', e.target.value) }))
+                  }
+                  placeholder="Jira API token"
+                  className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
+                />
+              </div>
+            </div>
+          )}
+
+          {form.kind === 'builtin:sql-readonly' && (
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+              <label htmlFor="sql-maxrows" className="block text-xs font-medium text-slate-700">
+                Max Rows Returned (1-500)
+              </label>
+              <input
+                id="sql-maxrows"
+                type="number"
+                min={1}
+                max={500}
+                value={parseConfigMap(form.configJson).maxRows ?? '50'}
+                onChange={(e) =>
+                  setForm((f) => ({ ...f, configJson: updateConfigKey(f.configJson, 'maxRows', e.target.value) }))
+                }
+                className="mt-1 w-40 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
+              />
+            </div>
+          )}
+
           {form.kind === 'builtin:github' && (
             <div className="grid gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:grid-cols-3">
               <div>

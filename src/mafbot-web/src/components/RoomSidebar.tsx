@@ -184,6 +184,11 @@ export function RoomSidebar({
                       size="sm"
                     />
                     <span className="truncate font-medium text-slate-800">{bot.name}</span>
+                    {!bot.isEnabled && (
+                      <span className="rounded bg-slate-200 px-1 py-0.5 text-[10px] font-medium text-slate-500">
+                        disabled
+                      </span>
+                    )}
                   </div>
                   <input
                     type="checkbox"
