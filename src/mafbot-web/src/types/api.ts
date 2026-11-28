@@ -112,6 +112,8 @@ export interface RoomResponse {
   name: string
   maxConsecutiveTurns: number
   pluginBindingsJson?: string
+  isDirect?: boolean
+  directBotId?: string | null
   createdAt: string
   bots: RoomBotSummary[]
 }

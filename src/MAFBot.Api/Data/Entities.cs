@@ -77,6 +77,8 @@ public class ChatRoom
     public string Name { get; set; } = string.Empty;
     public int MaxConsecutiveTurns { get; set; } = 6;
     public string PluginBindingsJson { get; set; } = "[]";
+    public bool IsDirect { get; set; }
+    public Guid? DirectBotId { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 
     public ICollection<RoomBot> RoomBots { get; set; } = new List<RoomBot>();

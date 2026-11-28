@@ -67,7 +67,30 @@ export function RoomsSettingsTab({
   const [isSaving, setIsSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const editingRoom = editingId ? rooms.find((r) => r.id === editingId) ?? null : null
+  const groupRooms = rooms.filter((r) => !r.isDirect)
+  const editingRoom = editingId ? groupRooms.find((r) => r.id === editingId) ?? null : null
+
+  async function handleCreateSquadRoom() {
+    setError(null)
+    setIsSaving(true)
+    const squadNames = new Set(['ProductOwner', 'Architect', 'Developer', 'QAEngineer', 'SecurityEngineer'])
+    const squadBotIds = bots
+      .filter((b) => b.isEnabled && squadNames.has(b.name))
+      .map((b) => b.id)
+    const fallbackIds = squadBotIds.length > 0 ? squadBotIds : bots.filter((b) => b.isEnabled).map((b) => b.id)
+    try {
+      const created = await createRoom({
+        name: '#delivery-squad',
+        maxConsecutiveTurns: 8,
+        botIds: fallbackIds,
+      })
+      onRoomsChange([...rooms, created])
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to create squad room.')
+    } finally {
+      setIsSaving(false)
+    }
+  }
 
   function openCreateForm() {
     setEditingId(null)
@@ -167,14 +190,24 @@ export function RoomsSettingsTab({
             Configure rooms, assigned bots, shared room plugins, and turn limits.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={openCreateForm}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-sm font-medium text-white shadow-xs hover:bg-indigo-700"
-        >
-          <Plus className="h-4 w-4" />
-          New Room
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void handleCreateSquadRoom()}
+            disabled={isSaving}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-700 hover:bg-emerald-100 disabled:opacity-60"
+          >
+            + Delivery Squad
+          </button>
+          <button
+            type="button"
+            onClick={openCreateForm}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-sm font-medium text-white shadow-xs hover:bg-indigo-700"
+          >
+            <Plus className="h-4 w-4" />
+            New Room
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -311,12 +344,12 @@ export function RoomsSettingsTab({
       )}
 
       <div className="space-y-3">
-        {rooms.length === 0 ? (
+        {groupRooms.length === 0 ? (
           <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">
             No chat rooms configured yet. Click &ldquo;New Room&rdquo; to add one.
           </div>
         ) : (
-          rooms.map((room) => {
+          groupRooms.map((room) => {
             const roomPluginIds = parsePluginBindings(room.pluginBindingsJson)
             const roomPlugins = plugins.filter(
               (p) => roomPluginIds.includes(p.id) || roomPluginIds.includes(p.name),
@@ -378,7 +411,7 @@ export function RoomsSettingsTab({
                     type="button"
                     aria-label={`Delete ${room.name}`}
                     onClick={() => void handleDelete(room)}
-                    disabled={rooms.length <= 1}
+                    disabled={groupRooms.length <= 1}
                     className="rounded-lg border border-slate-200 p-2 text-slate-500 hover:border-red-200 hover:bg-red-50 hover:text-red-600 disabled:opacity-40"
                   >
                     <Trash2 className="h-4 w-4" />
