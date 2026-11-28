@@ -545,8 +545,15 @@ export function BotsSettingsTab({
                       onChange={() => toggleBinding(p.id, 'mcp')}
                     />
                     <span className="font-medium">{p.name}</span>
-                    <span className="ml-auto rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
-                      {p.kind}
+                    <span className="ml-auto flex items-center gap-1">
+                      {!p.isEnabled && (
+                        <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
+                          Global Off
+                        </span>
+                      )}
+                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                        {p.kind}
+                      </span>
                     </span>
                   </label>
                 ))}
@@ -561,8 +568,15 @@ export function BotsSettingsTab({
                       onChange={() => toggleBinding(p.id, 'plugin')}
                     />
                     <span className="font-medium">{p.name}</span>
-                    <span className="ml-auto rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
-                      {p.kind}
+                    <span className="ml-auto flex items-center gap-1">
+                      {!p.isEnabled && (
+                        <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
+                          Global Off
+                        </span>
+                      )}
+                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                        {p.kind}
+                      </span>
                     </span>
                   </label>
                 ))}
@@ -632,6 +646,26 @@ export function BotsSettingsTab({
                           Disabled
                         </span>
                       )}
+                      {(() => {
+                        const boundIds = new Set([
+                          ...parseStringArrayJson(bot.pluginBindingsJson),
+                          ...parseStringArrayJson(bot.mcpServerIdsJson),
+                        ])
+                        return plugins
+                          .filter((p) => boundIds.has(p.id) || boundIds.has(p.name))
+                          .map((p) => (
+                            <span
+                              key={p.id}
+                              className={`rounded-full px-2 py-0.5 text-xs font-medium ${
+                                p.isEnabled
+                                  ? 'bg-emerald-50 text-emerald-700'
+                                  : 'bg-slate-100 text-slate-500 line-through'
+                              }`}
+                            >
+                              {p.name}
+                            </span>
+                          ))
+                      })()}
                     </div>
                     {bot.roleDescription && (
                       <p className="mt-0.5 truncate text-sm text-slate-500">{bot.roleDescription}</p>
