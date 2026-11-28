@@ -6,32 +6,104 @@ import {
   discoverEndpointModels,
   updateEndpoint,
 } from '../../api/client'
-import type { LlmEndpointResponse, LlmEndpointUpsertRequest } from '../../types/api'
+import type {
+  LlmEndpointResponse,
+  LlmEndpointUpsertRequest,
+  LlmProviderDescriptor,
+  LlmProviderKind,
+} from '../../types/api'
+
+const PROVIDER_CATALOG: Record<LlmProviderKind, LlmProviderDescriptor> = {
+  OpenAiCompatible: {
+    id: 'OpenAiCompatible',
+    displayName: 'OpenAI / Compatible',
+    defaultBaseUrl: 'https://api.openai.com/v1',
+    requiresApiKey: true,
+    requiresApiVersion: false,
+    defaultApiVersion: null,
+    modelIdLabel: 'Model ID',
+    defaultModelPlaceholder: 'gpt-4o-mini',
+    supportsModelDiscovery: true,
+  },
+  AzureOpenAI: {
+    id: 'AzureOpenAI',
+    displayName: 'Azure OpenAI',
+    defaultBaseUrl: 'https://your-resource.openai.azure.com',
+    requiresApiKey: true,
+    requiresApiVersion: true,
+    defaultApiVersion: '2024-10-21',
+    modelIdLabel: 'Deployment Name',
+    defaultModelPlaceholder: 'gpt-4o',
+    supportsModelDiscovery: true,
+  },
+  Anthropic: {
+    id: 'Anthropic',
+    displayName: 'Anthropic (Claude)',
+    defaultBaseUrl: 'https://api.anthropic.com',
+    requiresApiKey: true,
+    requiresApiVersion: false,
+    defaultApiVersion: null,
+    modelIdLabel: 'Model ID',
+    defaultModelPlaceholder: 'claude-sonnet-4-20250514',
+    supportsModelDiscovery: true,
+  },
+  GoogleGemini: {
+    id: 'GoogleGemini',
+    displayName: 'Google Gemini',
+    defaultBaseUrl: 'https://generativelanguage.googleapis.com',
+    requiresApiKey: true,
+    requiresApiVersion: false,
+    defaultApiVersion: null,
+    modelIdLabel: 'Model ID',
+    defaultModelPlaceholder: 'gemini-2.5-flash',
+    supportsModelDiscovery: true,
+  },
+  Ollama: {
+    id: 'Ollama',
+    displayName: 'Ollama (Native)',
+    defaultBaseUrl: 'http://localhost:11434',
+    requiresApiKey: false,
+    requiresApiVersion: false,
+    defaultApiVersion: null,
+    modelIdLabel: 'Model Name',
+    defaultModelPlaceholder: 'llama3.2',
+    supportsModelDiscovery: true,
+  },
+}
+
+const PROVIDER_OPTIONS = Object.values(PROVIDER_CATALOG)
 
 interface EndpointFormState {
   name: string
+  provider: LlmProviderKind
   baseUrl: string
   apiKey: string
   modelId: string
+  apiVersion: string
   isDefault: boolean
 }
 
 function emptyEndpointForm(): EndpointFormState {
   return {
     name: '',
+    provider: 'OpenAiCompatible',
     baseUrl: '',
     apiKey: '',
     modelId: '',
+    apiVersion: '',
     isDefault: false,
   }
 }
 
 function endpointToForm(endpoint: LlmEndpointResponse): EndpointFormState {
+  const provider = endpoint.provider ?? 'OpenAiCompatible'
   return {
     name: endpoint.name,
+    provider,
     baseUrl: endpoint.baseUrl,
     apiKey: '',
     modelId: endpoint.modelId,
+    apiVersion: endpoint.apiVersion ?? PROVIDER_CATALOG[provider].defaultApiVersion ?? '',
     isDefault: endpoint.isDefault,
   }
 }
@@ -81,11 +153,16 @@ export function EndpointsSettingsTab({
     setIsSaving(true)
 
     const trimmedKey = form.apiKey.trim()
+    const descriptor = PROVIDER_CATALOG[form.provider]
     const payload: LlmEndpointUpsertRequest = {
       name: form.name.trim(),
+      provider: form.provider,
       baseUrl: form.baseUrl.trim(),
       apiKey: editingId ? (trimmedKey ? trimmedKey : null) : trimmedKey,
       modelId: form.modelId.trim() || null,
+      apiVersion: descriptor.requiresApiVersion
+        ? form.apiVersion.trim() || descriptor.defaultApiVersion
+        : null,
       isDefault: form.isDefault,
     }
 
@@ -163,13 +240,32 @@ export function EndpointsSettingsTab({
     }
   }
 
-  return (
+    const activeDescriptor = PROVIDER_CATALOG[form.provider]
+
+    function handleProviderChange(nextProvider: LlmProviderKind) {
+      setForm((prev) => {
+        const prevDefaultUrl = PROVIDER_CATALOG[prev.provider].defaultBaseUrl
+        const nextDescriptor = PROVIDER_CATALOG[nextProvider]
+        const shouldUpdateUrl =
+          !prev.baseUrl.trim() || prev.baseUrl.trim() === prevDefaultUrl
+        return {
+          ...prev,
+          provider: nextProvider,
+          baseUrl: shouldUpdateUrl ? nextDescriptor.defaultBaseUrl : prev.baseUrl,
+          apiVersion: nextDescriptor.requiresApiVersion
+            ? prev.apiVersion || nextDescriptor.defaultApiVersion || ''
+            : '',
+        }
+      })
+    }
+
+    return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-lg font-semibold text-slate-900">LLM Endpoints</h2>
           <p className="text-sm text-slate-500">
-            Configure OpenAI-compatible API providers such as freellmapi, Ollama, or OpenAI.
+            Configure OpenAI-compatible, Azure OpenAI, Anthropic, Google Gemini, or Ollama providers.
           </p>
         </div>
         <button
@@ -209,7 +305,25 @@ export function EndpointsSettingsTab({
             </button>
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-4 sm:grid-cols-3">
+            <div>
+              <label htmlFor="ep-provider" className="block text-sm font-medium text-slate-700">
+                Provider
+              </label>
+              <select
+                id="ep-provider"
+                value={form.provider}
+                onChange={(e) => handleProviderChange(e.target.value as LlmProviderKind)}
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+              >
+                {PROVIDER_OPTIONS.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.displayName}
+                  </option>
+                ))}
+              </select>
+            </div>
+
             <div>
               <label htmlFor="ep-name" className="block text-sm font-medium text-slate-700">
                 Endpoint Name
@@ -227,37 +341,55 @@ export function EndpointsSettingsTab({
 
             <div>
               <label htmlFor="ep-model" className="block text-sm font-medium text-slate-700">
-                Model ID
+                {activeDescriptor.modelIdLabel}
               </label>
               <input
                 id="ep-model"
                 type="text"
                 value={form.modelId}
                 onChange={(e) => setForm((f) => ({ ...f, modelId: e.target.value }))}
-                placeholder="e.g. gpt-4o-mini"
+                placeholder={activeDescriptor.defaultModelPlaceholder}
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
               />
             </div>
           </div>
 
-          <div>
-            <label htmlFor="ep-baseurl" className="block text-sm font-medium text-slate-700">
-              Base URL
-            </label>
-            <input
-              id="ep-baseurl"
-              type="url"
-              required
-              value={form.baseUrl}
-              onChange={(e) => setForm((f) => ({ ...f, baseUrl: e.target.value }))}
-              placeholder="https://api.example.com/v1"
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
-            />
+          <div className={activeDescriptor.requiresApiVersion ? 'grid gap-4 sm:grid-cols-3' : ''}>
+            <div className={activeDescriptor.requiresApiVersion ? 'sm:col-span-2' : ''}>
+              <label htmlFor="ep-baseurl" className="block text-sm font-medium text-slate-700">
+                Base URL
+              </label>
+              <input
+                id="ep-baseurl"
+                type="url"
+                required
+                value={form.baseUrl}
+                onChange={(e) => setForm((f) => ({ ...f, baseUrl: e.target.value }))}
+                placeholder={activeDescriptor.defaultBaseUrl}
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+
+            {activeDescriptor.requiresApiVersion && (
+              <div>
+                <label htmlFor="ep-apiversion" className="block text-sm font-medium text-slate-700">
+                  API Version
+                </label>
+                <input
+                  id="ep-apiversion"
+                  type="text"
+                  value={form.apiVersion}
+                  onChange={(e) => setForm((f) => ({ ...f, apiVersion: e.target.value }))}
+                  placeholder={activeDescriptor.defaultApiVersion ?? '2024-10-21'}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+                />
+              </div>
+            )}
           </div>
 
           <div>
             <label htmlFor="ep-apikey" className="block text-sm font-medium text-slate-700">
-              API Key
+              API Key {!activeDescriptor.requiresApiKey && <span className="font-normal text-slate-400">(optional)</span>}
             </label>
             <input
               id="ep-apikey"
@@ -267,7 +399,9 @@ export function EndpointsSettingsTab({
               placeholder={
                 editingId && editingEndpoint?.hasApiKey
                   ? 'Leave blank to keep existing API key'
-                  : 'sk-...'
+                  : activeDescriptor.requiresApiKey
+                    ? 'Enter API key...'
+                    : 'Optional for local Ollama'
               }
               className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
             />
@@ -310,6 +444,9 @@ export function EndpointsSettingsTab({
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-semibold text-slate-900">{ep.name}</span>
+                      <span className="inline-flex items-center rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
+                        {PROVIDER_CATALOG[ep.provider ?? 'OpenAiCompatible']?.displayName ?? ep.provider}
+                      </span>
                       {ep.isDefault && (
                         <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700">
                           <Star className="h-3 w-3" />
@@ -324,7 +461,10 @@ export function EndpointsSettingsTab({
                       )}
                     </div>
                     <p className="mt-1 truncate text-sm text-slate-600">{ep.baseUrl}</p>
-                    <p className="mt-0.5 text-xs text-slate-400">Model: {ep.modelId}</p>
+                    <p className="mt-0.5 text-xs text-slate-400">
+                      {PROVIDER_CATALOG[ep.provider ?? 'OpenAiCompatible']?.modelIdLabel ?? 'Model'}: {ep.modelId}
+                      {ep.apiVersion ? ` · API Version: ${ep.apiVersion}` : ''}
+                    </p>
                   </div>
 
                   <div className="flex items-center gap-2">

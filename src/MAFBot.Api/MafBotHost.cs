@@ -43,7 +43,7 @@ public static class MafBotHost
         builder.Services.AddSingleton<IBotPluginProvider, JiraPluginProvider>();
         builder.Services.AddSingleton<IBotPluginProvider, SqlReadOnlyPluginProvider>();
         builder.Services.AddSingleton<IBotPluginProvider, NotifierPluginProvider>();
-        builder.Services.AddSingleton<ILlmClientFactory, OpenAiCompatibleClientFactory>();
+        builder.Services.AddSingleton<ILlmClientFactory, MultiProviderLlmClientFactory>();
         builder.Services.AddSingleton<IRuntimeAgentFactory, RuntimeAgentFactory>();
         builder.Services.AddSingleton<InMemoryRunRegistry>();
         builder.Services.AddSingleton<SpeakerSelector>();
@@ -76,7 +76,24 @@ public static class MafBotHost
         {
             var db = scope.ServiceProvider.GetRequiredService<MafBotDbContext>();
             await db.Database.EnsureCreatedAsync(cancellationToken);
-            await EnsureChatMessageToolCallsColumnAsync(db, cancellationToken);
+            await EnsureColumnExistsAsync(
+                db,
+                "ChatMessages",
+                "ToolCallsJson",
+                "ALTER TABLE \"ChatMessages\" ADD COLUMN \"ToolCallsJson\" TEXT NOT NULL DEFAULT '[]';",
+                cancellationToken);
+            await EnsureColumnExistsAsync(
+                db,
+                "LlmEndpoints",
+                "Provider",
+                "ALTER TABLE \"LlmEndpoints\" ADD COLUMN \"Provider\" TEXT NOT NULL DEFAULT 'OpenAiCompatible';",
+                cancellationToken);
+            await EnsureColumnExistsAsync(
+                db,
+                "LlmEndpoints",
+                "ApiVersion",
+                "ALTER TABLE \"LlmEndpoints\" ADD COLUMN \"ApiVersion\" TEXT NULL;",
+                cancellationToken);
             if (!connectionString.Contains(":memory:", StringComparison.OrdinalIgnoreCase))
             {
                 await db.Database.ExecuteSqlRawAsync(
@@ -120,7 +137,12 @@ public static class MafBotHost
         return app;
     }
 
-    private static async Task EnsureChatMessageToolCallsColumnAsync(MafBotDbContext db, CancellationToken ct)
+    private static async Task EnsureColumnExistsAsync(
+        MafBotDbContext db,
+        string tableName,
+        string columnName,
+        string alterSql,
+        CancellationToken ct)
     {
         var conn = db.Database.GetDbConnection();
         var shouldClose = conn.State != System.Data.ConnectionState.Open;
@@ -129,13 +151,13 @@ public static class MafBotHost
         try
         {
             await using var cmd = conn.CreateCommand();
-            cmd.CommandText = "PRAGMA table_info('ChatMessages');";
+            cmd.CommandText = $"PRAGMA table_info('{tableName}');";
             var hasColumn = false;
             await using (var reader = await cmd.ExecuteReaderAsync(ct))
             {
                 while (await reader.ReadAsync(ct))
                 {
-                    if (string.Equals(reader.GetString(1), "ToolCallsJson", StringComparison.OrdinalIgnoreCase))
+                    if (string.Equals(reader.GetString(1), columnName, StringComparison.OrdinalIgnoreCase))
                     {
                         hasColumn = true;
                         break;
@@ -145,9 +167,7 @@ public static class MafBotHost
 
             if (!hasColumn)
             {
-                await db.Database.ExecuteSqlRawAsync(
-                    "ALTER TABLE \"ChatMessages\" ADD COLUMN \"ToolCallsJson\" TEXT NOT NULL DEFAULT '[]';",
-                    ct);
+                await db.Database.ExecuteSqlRawAsync(alterSql, ct);
             }
         }
         finally

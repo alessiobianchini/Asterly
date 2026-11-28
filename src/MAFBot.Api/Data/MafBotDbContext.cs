@@ -29,6 +29,7 @@ public class MafBotDbContext(DbContextOptions<MafBotDbContext> options) : DbCont
         {
             entity.HasKey(e => e.Id);
             entity.HasIndex(e => e.Name).IsUnique();
+            entity.Property(e => e.Provider).HasConversion<string>();
         });
 
         modelBuilder.Entity<BotDefinition>(entity =>

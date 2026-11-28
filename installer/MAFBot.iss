@@ -1,5 +1,5 @@
 #define MyAppName "MAFBot"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.1.0"
 #define MyAppPublisher "MAFBot"
 #define MyAppExeName "MAFBot.exe"
 

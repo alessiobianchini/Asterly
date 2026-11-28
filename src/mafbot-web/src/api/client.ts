@@ -5,6 +5,7 @@ import type {
   DiscoverModelsResponse,
   LlmEndpointResponse,
   LlmEndpointUpsertRequest,
+  LlmProviderDescriptor,
   PendingApprovalResponse,
   PluginResponse,
   PluginUpsertRequest,
@@ -114,6 +115,10 @@ export function deleteBot(botId: string): Promise<void> {
   return requestJson<void>(`/api/bots/${botId}`, {
     method: 'DELETE',
   })
+}
+
+export function fetchEndpointProviders(): Promise<LlmProviderDescriptor[]> {
+  return requestJson<LlmProviderDescriptor[]>('/api/endpoints/providers')
 }
 
 export function fetchEndpoints(): Promise<LlmEndpointResponse[]> {
