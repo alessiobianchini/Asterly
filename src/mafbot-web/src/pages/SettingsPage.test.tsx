@@ -31,9 +31,11 @@ const initialEndpoints = [
   {
     id: ENDPOINT_1_ID,
     name: 'freellmapi',
+    provider: 'OpenAiCompatible',
     baseUrl: 'https://freellmapi.example.com/v1',
     hasApiKey: true,
     modelId: 'gpt-4o-mini',
+    apiVersion: null as string | null,
     isDefault: true,
     createdAt: '2026-11-27T10:00:00Z',
   },
@@ -118,9 +120,11 @@ function setupFetchMock() {
       const created = {
         id: '55555555-5555-5555-5555-999999999999',
         name: body.name,
+        provider: body.provider ?? 'OpenAiCompatible',
         baseUrl: body.baseUrl,
         hasApiKey: Boolean(body.apiKey),
         modelId: body.modelId || 'default',
+        apiVersion: (body.apiVersion as string | null | undefined) ?? null,
         isDefault: Boolean(body.isDefault),
         createdAt: '2026-11-27T11:00:00Z',
       }
@@ -137,9 +141,11 @@ function setupFetchMock() {
           ? {
               ...e,
               name: body.name,
+              provider: body.provider ?? e.provider,
               baseUrl: body.baseUrl,
               hasApiKey: body.apiKey ? true : e.hasApiKey,
               modelId: body.modelId ?? e.modelId,
+              apiVersion: body.apiVersion !== undefined ? body.apiVersion : e.apiVersion,
               isDefault: body.isDefault ?? e.isDefault,
             }
           : e,
@@ -365,5 +371,64 @@ describe('SettingsPage', () => {
       const payload = JSON.parse(String(putCall![1]?.body))
       expect(payload.isEnabled).toBe(false)
     })
+  })
+
+  it('creates an Azure OpenAI endpoint with provider selection and API version', async () => {
+    const fetchSpy = setupFetchMock()
+
+    render(
+      <MemoryRouter>
+        <SettingsPage />
+      </MemoryRouter>,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByText('Researcher')).toBeInTheDocument()
+    })
+
+    fireEvent.click(screen.getByRole('tab', { name: /llm endpoints/i }))
+    await waitFor(() => {
+      expect(screen.getByText('freellmapi')).toBeInTheDocument()
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /new endpoint/i }))
+
+    fireEvent.change(screen.getByLabelText(/provider/i), {
+      target: { value: 'AzureOpenAI' },
+    })
+
+    expect(screen.getByLabelText(/api version/i)).toHaveValue('2024-10-21')
+    expect(screen.getByLabelText(/deployment name/i)).toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText(/endpoint name/i), {
+      target: { value: 'azure-prod' },
+    })
+    fireEvent.change(screen.getByLabelText(/deployment name/i), {
+      target: { value: 'gpt-4o-prod' },
+    })
+    fireEvent.change(screen.getByLabelText(/base url/i), {
+      target: { value: 'https://contoso.openai.azure.com' },
+    })
+    fireEvent.change(screen.getByLabelText(/api key/i), {
+      target: { value: 'az-secret' },
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /create endpoint/i }))
+
+    await waitFor(() => {
+      expect(screen.getByText('azure-prod')).toBeInTheDocument()
+    })
+
+    const postCall = fetchSpy.mock.calls.find(
+      ([url, init]) =>
+        typeof url === 'string' &&
+        url.endsWith('/api/endpoints') &&
+        init?.method === 'POST',
+    )
+    expect(postCall).toBeDefined()
+    const payload = JSON.parse(String(postCall![1]?.body))
+    expect(payload.provider).toBe('AzureOpenAI')
+    expect(payload.apiVersion).toBe('2024-10-21')
+    expect(payload.modelId).toBe('gpt-4o-prod')
   })
 })
