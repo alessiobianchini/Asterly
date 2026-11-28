@@ -1,0 +1,74 @@
+using System.ClientModel;
+using System.Collections.Concurrent;
+using MAFBot.Api.Agents.Providers;
+using MAFBot.Api.Data;
+using Microsoft.Extensions.AI;
+using OpenAI;
+
+namespace MAFBot.Api.Agents;
+
+/// <summary>
+/// Builds and caches <see cref="IChatClient"/> instances across supported LLM providers.
+/// </summary>
+public sealed class MultiProviderLlmClientFactory(IHttpClientFactory? httpClientFactory = null) : ILlmClientFactory
+{
+    private static readonly HttpClient SharedFallbackHttpClient = new();
+
+    private readonly ConcurrentDictionary<(LlmProviderKind Provider, string BaseUrl, string ApiKey, string ModelId, string ApiVersion), IChatClient> _cache = new();
+
+    public IChatClient CreateClient(LlmEndpoint endpoint)
+    {
+        ArgumentNullException.ThrowIfNull(endpoint);
+        ArgumentException.ThrowIfNullOrWhiteSpace(endpoint.BaseUrl);
+        ArgumentException.ThrowIfNullOrWhiteSpace(endpoint.ModelId);
+
+        var baseUrl = endpoint.BaseUrl.Trim();
+        var apiKey = endpoint.ApiKey?.Trim() ?? string.Empty;
+        var modelId = endpoint.ModelId.Trim();
+        var apiVersion = endpoint.ApiVersion?.Trim() ?? string.Empty;
+
+        return _cache.GetOrAdd((endpoint.Provider, baseUrl, apiKey, modelId, apiVersion), key =>
+        {
+            var httpClient = httpClientFactory?.CreateClient(nameof(MultiProviderLlmClientFactory))
+                ?? SharedFallbackHttpClient;
+
+            return key.Provider switch
+            {
+                LlmProviderKind.AzureOpenAI => new AzureOpenAiChatClient(
+                    httpClient,
+                    key.BaseUrl,
+                    key.ApiKey,
+                    key.ModelId,
+                    key.ApiVersion),
+                LlmProviderKind.Anthropic => new AnthropicChatClient(
+                    httpClient,
+                    key.BaseUrl,
+                    key.ApiKey,
+                    key.ModelId),
+                LlmProviderKind.GoogleGemini => new GoogleGeminiChatClient(
+                    httpClient,
+                    key.BaseUrl,
+                    key.ApiKey,
+                    key.ModelId),
+                LlmProviderKind.Ollama => new OllamaChatClient(
+                    httpClient,
+                    key.BaseUrl,
+                    key.ApiKey,
+                    key.ModelId),
+                _ => CreateOpenAiCompatibleClient(key.BaseUrl, key.ApiKey, key.ModelId)
+            };
+        });
+    }
+
+    private static IChatClient CreateOpenAiCompatibleClient(string baseUrl, string apiKey, string modelId)
+    {
+        var effectiveKey = string.IsNullOrWhiteSpace(apiKey) ? "no-key" : apiKey;
+        var options = new OpenAIClientOptions
+        {
+            Endpoint = new Uri(baseUrl)
+        };
+
+        var client = new OpenAIClient(new ApiKeyCredential(effectiveKey), options);
+        return client.GetChatClient(modelId).AsIChatClient();
+    }
+}

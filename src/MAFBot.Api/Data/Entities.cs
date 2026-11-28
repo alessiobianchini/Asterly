@@ -11,15 +11,29 @@ public enum ApprovalPolicy
 }
 
 /// <summary>
-/// Configuration profile for an OpenAI-compatible LLM endpoint (e.g., local freellmapi).
+/// Supported LLM API protocol providers.
+/// </summary>
+public enum LlmProviderKind
+{
+    OpenAiCompatible = 0,
+    AzureOpenAI = 1,
+    Anthropic = 2,
+    GoogleGemini = 3,
+    Ollama = 4
+}
+
+/// <summary>
+/// Configuration profile for an LLM endpoint across supported providers.
 /// </summary>
 public class LlmEndpoint
 {
     public Guid Id { get; set; }
     public string Name { get; set; } = string.Empty;
+    public LlmProviderKind Provider { get; set; } = LlmProviderKind.OpenAiCompatible;
     public string BaseUrl { get; set; } = string.Empty;
     public string ApiKey { get; set; } = string.Empty;
     public string ModelId { get; set; } = string.Empty;
+    public string? ApiVersion { get; set; }
     public bool IsDefault { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 

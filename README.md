@@ -2,19 +2,29 @@
 
 MAFBot is a multi-agent chat platform and Windows desktop tray application built on .NET 11, Microsoft Agents AI, AG-UI Server-Sent Events (SSE) streaming, SQLite, and React 19.
 
-It supports multi-bot rooms with `@mention` routing, inter-bot delegation, configurable OpenAI-compatible LLM endpoints, and an extensible plugin runtime.
+It supports multi-bot rooms with `@mention` routing, inter-bot delegation, multi-provider LLM endpoints, and an extensible plugin runtime.
 
 ## Architecture
 
 | Component | Path | Responsibility |
 | --- | --- | --- |
-| Backend API | `src/MAFBot.Api` | Minimal API endpoints (`/api/rooms`, `/api/bots`, `/api/plugins`, `/api/llm-endpoints`, `/api/health/ready`), AG-UI SSE streaming, EF Core SQLite persistence, and plugin execution. |
+| Backend API | `src/MAFBot.Api` | Minimal API endpoints (`/api/rooms`, `/api/bots`, `/api/plugins`, `/api/endpoints`, `/api/health/ready`), AG-UI SSE streaming, EF Core SQLite persistence, and plugin execution. |
 | Desktop Host | `src/MAFBot.Desktop` | Windows system-tray host that embeds the API and static frontend assets into a self-contained single-file executable (`MAFBot.exe`). |
 | Web Client | `src/mafbot-web` | React 19 + TypeScript + Vite + Tailwind CSS v4 frontend with Markdown rendering, tool-call trace inspection, chat search/export, and bot/endpoint management. |
 | Orchestration | `src/MAFBot.AppHost` | .NET Aspire host wiring `mafbot-api` and `mafbot-web` for local development. |
 | Service Defaults | `src/MAFBot.ServiceDefaults` | Shared OpenTelemetry, health check, and resilience defaults. |
 | Test Suite | `tests/MAFBot.Api.Tests` | Backend integration and unit tests covering AG-UI streaming, room/bot persistence, plugin providers, and cancellation. |
 | Packaging | `installer/` | PowerShell build script (`build-standalone.ps1`) and Inno Setup script (`MAFBot.iss`) for Windows distribution. |
+
+### Supported LLM Providers
+
+Configured per endpoint under `/api/endpoints` (or **Settings > LLM Endpoints**), with model discovery and streaming tool-call support:
+
+- `OpenAiCompatible` (OpenAI, `freellmapi`, OpenRouter, Groq, vLLM, LM Studio)
+- `AzureOpenAI` (deployments with `api-key` and `api-version`)
+- `Anthropic` (Claude Messages API `/v1/messages`)
+- `GoogleGemini` (Gemini `v1beta` `generateContent` / `streamGenerateContent`)
+- `Ollama` (native `/api/chat` and `/api/tags`)
 
 ### Built-in Plugin Providers
 

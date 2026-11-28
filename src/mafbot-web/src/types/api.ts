@@ -34,21 +34,44 @@ export interface BotUpsertRequest {
   mcpServerIdsJson?: string | null
 }
 
+export type LlmProviderKind =
+  | 'OpenAiCompatible'
+  | 'AzureOpenAI'
+  | 'Anthropic'
+  | 'GoogleGemini'
+  | 'Ollama'
+
+export interface LlmProviderDescriptor {
+  id: LlmProviderKind
+  displayName: string
+  defaultBaseUrl: string
+  requiresApiKey: boolean
+  requiresApiVersion: boolean
+  defaultApiVersion: string | null
+  modelIdLabel: string
+  defaultModelPlaceholder: string
+  supportsModelDiscovery: boolean
+}
+
 export interface LlmEndpointResponse {
   id: string
   name: string
+  provider: LlmProviderKind
   baseUrl: string
   hasApiKey: boolean
   modelId: string
+  apiVersion: string | null
   isDefault: boolean
   createdAt: string
 }
 
 export interface LlmEndpointUpsertRequest {
   name: string
+  provider?: LlmProviderKind | null
   baseUrl: string
   apiKey?: string | null
   modelId?: string | null
+  apiVersion?: string | null
   isDefault?: boolean | null
 }
 

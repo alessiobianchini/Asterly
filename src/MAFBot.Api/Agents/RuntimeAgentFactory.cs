@@ -25,9 +25,11 @@ public sealed class RuntimeAgentFactory(
         {
             Id = endpoint.Id,
             Name = endpoint.Name,
+            Provider = endpoint.Provider,
             BaseUrl = !string.IsNullOrWhiteSpace(bot.BaseUrlOverride) ? bot.BaseUrlOverride : endpoint.BaseUrl,
             ApiKey = !string.IsNullOrWhiteSpace(bot.ApiKeyOverride) ? bot.ApiKeyOverride : endpoint.ApiKey,
             ModelId = !string.IsNullOrWhiteSpace(bot.ModelIdOverride) ? bot.ModelIdOverride : endpoint.ModelId,
+            ApiVersion = endpoint.ApiVersion,
             IsDefault = endpoint.IsDefault
         };
 
