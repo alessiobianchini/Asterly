@@ -1,0 +1,140 @@
+using System.Text.Json.Serialization;
+using MAFBot.Api.Agents;
+using MAFBot.Api.Data;
+using MAFBot.Api.Endpoints;
+using MAFBot.Api.Orchestration;
+using MAFBot.Api.Plugins;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+
+namespace MAFBot.Api;
+
+/// <summary>
+/// Builds and configures the MAFBot ASP.NET Core web application for both standalone API and embedded desktop hosting.
+/// </summary>
+public static class MafBotHost
+{
+    public static async Task<WebApplication> BuildWebApplicationAsync(
+        string[] args,
+        Action<WebApplicationBuilder>? configureBuilder = null,
+        CancellationToken cancellationToken = default)
+    {
+        var builder = WebApplication.CreateBuilder(args);
+        configureBuilder?.Invoke(builder);
+
+        builder.AddServiceDefaults();
+
+        var configuredConnection = builder.Configuration.GetConnectionString("DefaultConnection");
+        var connectionString = string.IsNullOrWhiteSpace(configuredConnection)
+            ? "Data Source=mafbot.db"
+            : configuredConnection;
+
+        EnsureSqliteDirectoryExists(connectionString);
+
+        builder.Services.AddProblemDetails();
+        builder.Services.AddDbContext<MafBotDbContext>(options =>
+            options.UseSqlite(connectionString));
+        builder.Services.AddHttpClient();
+        builder.Services.AddSingleton<IBotPluginProvider, GitHubPluginProvider>();
+        builder.Services.AddSingleton<IBotPluginProvider, AzureDevOpsPluginProvider>();
+        builder.Services.AddSingleton<IBotPluginProvider, CliAgentPluginProvider>();
+        builder.Services.AddSingleton<IBotPluginProvider, McpPluginProvider>();
+        builder.Services.AddSingleton<IBotPluginProvider, WebSearchPluginProvider>();
+        builder.Services.AddSingleton<IBotPluginProvider, JiraPluginProvider>();
+        builder.Services.AddSingleton<IBotPluginProvider, SqlReadOnlyPluginProvider>();
+        builder.Services.AddSingleton<IBotPluginProvider, NotifierPluginProvider>();
+        builder.Services.AddSingleton<ILlmClientFactory, OpenAiCompatibleClientFactory>();
+        builder.Services.AddSingleton<IRuntimeAgentFactory, RuntimeAgentFactory>();
+        builder.Services.AddSingleton<InMemoryRunRegistry>();
+        builder.Services.AddSingleton<SpeakerSelector>();
+        builder.Services.AddScoped<IGroupChatOrchestrator, GroupChatOrchestrator>();
+        builder.Services.ConfigureHttpJsonOptions(options =>
+            options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+
+        var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()
+            ?? ["http://localhost:5173"];
+        builder.Services.AddCors(options =>
+        {
+            options.AddPolicy("ViteDev", policy =>
+                policy.WithOrigins(allowedOrigins)
+                    .AllowAnyHeader()
+                    .AllowAnyMethod());
+        });
+
+        var app = builder.Build();
+
+        app.UseExceptionHandler();
+        app.UseStatusCodePages();
+
+        using (var scope = app.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<MafBotDbContext>();
+            await db.Database.EnsureCreatedAsync(cancellationToken);
+            if (!connectionString.Contains(":memory:", StringComparison.OrdinalIgnoreCase))
+            {
+                await db.Database.ExecuteSqlRawAsync(
+                    "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;",
+                    cancellationToken);
+            }
+            await DbSeeder.SeedAsync(db, cancellationToken);
+        }
+
+        app.UseCors("ViteDev");
+
+        var webRoot = app.Environment.WebRootPath;
+        var hasStaticSpa = !string.IsNullOrWhiteSpace(webRoot) && File.Exists(Path.Combine(webRoot, "index.html"));
+        if (hasStaticSpa)
+        {
+            app.UseDefaultFiles();
+            app.UseStaticFiles();
+        }
+
+        app.MapDefaultEndpoints();
+
+        app.MapGet("/api/health", () => Results.Ok(new { status = "ok" }));
+        app.MapGet("/api/health/ready", async (MafBotDbContext db, CancellationToken ct) =>
+        {
+            var canConnect = await db.Database.CanConnectAsync(ct);
+            return canConnect
+                ? Results.Ok(new { status = "ready", database = "connected" })
+                : Results.Json(new { status = "unready", database = "disconnected" }, statusCode: StatusCodes.Status503ServiceUnavailable);
+        });
+        app.MapBotsEndpoints();
+        app.MapLlmEndpoints();
+        app.MapRoomsEndpoints();
+        app.MapPluginsEndpoints();
+        app.MapChatAguiEndpoints();
+
+        if (hasStaticSpa)
+        {
+            app.MapFallbackToFile("index.html");
+        }
+
+        return app;
+    }
+
+    private static void EnsureSqliteDirectoryExists(string connectionString)
+    {
+        if (connectionString.Contains(":memory:", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        try
+        {
+            var sb = new SqliteConnectionStringBuilder(connectionString);
+            if (!string.IsNullOrWhiteSpace(sb.DataSource))
+            {
+                var dir = Path.GetDirectoryName(Path.GetFullPath(sb.DataSource));
+                if (!string.IsNullOrWhiteSpace(dir))
+                {
+                    Directory.CreateDirectory(dir);
+                }
+            }
+        }
+        catch
+        {
+            // Let EF Core surface invalid connection strings during startup.
+        }
+    }
+}
