@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { Download, Eraser, Paperclip, Search, Send, Settings, Square, Wrench } from 'lucide-react'
+import { Copy, Download, Eraser, Paperclip, RotateCcw, Search, Send, Settings, Square, Wrench } from 'lucide-react'
 import {
   createRoom,
   deleteRoom,
@@ -11,6 +11,7 @@ import {
 } from '../api/client'
 import { ApprovalCard } from '../components/ApprovalCard'
 import { BotAvatar } from '../components/BotAvatar'
+import { MarkdownContent } from '../components/MarkdownContent'
 import { RoomSidebar } from '../components/RoomSidebar'
 import { useRoomChat } from '../hooks/useRoomChat'
 import type { BotResponse, RoomResponse } from '../types/api'
@@ -413,7 +414,7 @@ export function ChatPage() {
             return (
               <div
                 key={item.key}
-                className={`flex gap-3 ${isUser ? 'justify-end' : 'justify-start'}`}
+                className={`group/msg flex gap-3 ${isUser ? 'justify-end' : 'justify-start'}`}
               >
                 {!isUser && (
                   <BotAvatar
@@ -430,11 +431,39 @@ export function ChatPage() {
                       : 'border border-slate-200 bg-slate-50 text-slate-900'
                   }`}
                 >
-                  {!isUser && (
-                    <div className="mb-1 text-xs font-semibold text-slate-700">
-                      {msg.senderName}
+                  <div className="flex items-start justify-between gap-2">
+                    {!isUser ? (
+                      <div className="mb-1 text-xs font-semibold text-slate-700">
+                        {msg.senderName}
+                      </div>
+                    ) : (
+                      <span />
+                    )}
+                    <div className="flex items-center gap-1 opacity-0 transition-opacity group-hover/msg:opacity-100">
+                      <button
+                        type="button"
+                        title="Copy message"
+                        aria-label="Copy message"
+                        onClick={() => void navigator.clipboard?.writeText(msg.content)}
+                        className={`rounded p-1 ${
+                          isUser ? 'text-indigo-200 hover:bg-indigo-500 hover:text-white' : 'text-slate-400 hover:bg-slate-200 hover:text-slate-700'
+                        }`}
+                      >
+                        <Copy className="h-3 w-3" />
+                      </button>
+                      {isUser && !isStreaming && msg.id === [...messages].reverse().find((m) => m.role === 'user')?.id && (
+                        <button
+                          type="button"
+                          title="Re-run prompt"
+                          aria-label="Re-run prompt"
+                          onClick={() => void sendMessage(msg.content)}
+                          className="rounded p-1 text-indigo-200 hover:bg-indigo-500 hover:text-white"
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                        </button>
+                      )}
                     </div>
-                  )}
+                  </div>
                   {msg.toolCalls && msg.toolCalls.length > 0 && (
                     <div className="mb-2 flex flex-wrap gap-1.5">
                       {msg.toolCalls.map((tc) => (
@@ -452,9 +481,13 @@ export function ChatPage() {
                       ))}
                     </div>
                   )}
-                  <div className="whitespace-pre-wrap leading-relaxed">
-                    {msg.content || (msg.isStreaming ? '...' : '')}
-                  </div>
+                  {isUser ? (
+                    <div className="whitespace-pre-wrap leading-relaxed">{msg.content}</div>
+                  ) : msg.content ? (
+                    <MarkdownContent content={msg.content} />
+                  ) : (
+                    <div className="leading-relaxed">{msg.isStreaming ? '...' : ''}</div>
+                  )}
                 </div>
               </div>
             )

@@ -192,6 +192,7 @@ public sealed class GroupChatOrchestrator(
                 var session = await agent.CreateSessionAsync(runCt);
                 var turnMessages = BuildMeaiMessages(history, nextBot.Name);
                 var contentBuilder = new StringBuilder();
+                var turnToolCalls = new List<object>();
                 var approvalRejected = false;
 
                 while (true)
@@ -221,6 +222,7 @@ public sealed class GroupChatOrchestrator(
                             }
                             else if (content is FunctionCallContent fnCall)
                             {
+                                turnToolCalls.Add(new { id = fnCall.CallId, name = fnCall.Name, status = "done" });
                                 await writer.WriteAsync(
                                     new ToolCallStartEvent(
                                         roomId,
@@ -339,6 +341,9 @@ public sealed class GroupChatOrchestrator(
                     BotDefinitionId = nextBot.Id,
                     SenderName = nextBot.Name,
                     Content = finalContent,
+                    ToolCallsJson = turnToolCalls.Count > 0
+                        ? System.Text.Json.JsonSerializer.Serialize(turnToolCalls)
+                        : "[]",
                     CreatedAt = DateTimeOffset.UtcNow
                 };
 
