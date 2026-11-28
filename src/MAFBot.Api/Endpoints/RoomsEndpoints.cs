@@ -51,7 +51,7 @@ public static class RoomsEndpoints
                 }
             }
 
-            if (!TryNormalizePluginBindingsJson(request.PluginBindingsJson, out var normalizedPluginsJson, out var pluginError))
+            if (!JsonBindingHelpers.TryNormalizeStringArrayJson(request.PluginBindingsJson, "PluginBindingsJson", out var normalizedPluginsJson, out var pluginError))
             {
                 return Results.BadRequest(new { error = pluginError });
             }
@@ -143,7 +143,7 @@ public static class RoomsEndpoints
             }
             if (request.PluginBindingsJson is not null)
             {
-                if (!TryNormalizePluginBindingsJson(request.PluginBindingsJson, out var normalizedPluginsJson, out var pluginError))
+                if (!JsonBindingHelpers.TryNormalizeStringArrayJson(request.PluginBindingsJson, "PluginBindingsJson", out var normalizedPluginsJson, out var pluginError))
                 {
                     return Results.BadRequest(new { error = pluginError });
                 }
@@ -374,45 +374,6 @@ public static class RoomsEndpoints
         }
 
         return query.FirstOrDefaultAsync(r => r.Id == roomId, ct);
-    }
-
-    private static bool TryNormalizePluginBindingsJson(
-        string? raw,
-        out string normalizedJson,
-        out string? error)
-    {
-        if (string.IsNullOrWhiteSpace(raw))
-        {
-            normalizedJson = "[]";
-            error = null;
-            return true;
-        }
-
-        try
-        {
-            var items = JsonSerializer.Deserialize<List<string>>(raw);
-            if (items is null)
-            {
-                normalizedJson = "[]";
-                error = "PluginBindingsJson must be a JSON array of strings.";
-                return false;
-            }
-
-            var distinct = items
-                .Where(x => !string.IsNullOrWhiteSpace(x))
-                .Select(x => x.Trim())
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
-            normalizedJson = JsonSerializer.Serialize(distinct);
-            error = null;
-            return true;
-        }
-        catch (JsonException)
-        {
-            normalizedJson = "[]";
-            error = "PluginBindingsJson must be a valid JSON array of strings.";
-            return false;
-        }
     }
 
     private static RoomResponse ToResponse(ChatRoom room) => new(
