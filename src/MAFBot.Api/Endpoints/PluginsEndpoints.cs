@@ -112,8 +112,15 @@ public static class PluginsEndpoints
                 return Results.Ok(new PluginTestResult(false, $"No live connection tester registered for kind '{plugin.Kind}'."));
             }
 
-            var result = await provider.TestConnectionAsync(plugin, ct);
-            return Results.Ok(result);
+            try
+            {
+                var result = await provider.TestConnectionAsync(plugin, ct);
+                return Results.Ok(result);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                return Results.Ok(new PluginTestResult(false, $"Connection test failed: {ex.Message}"));
+            }
         });
 
         group.MapDelete("/{id:guid}", async (Guid id, MafBotDbContext db, CancellationToken ct) =>
@@ -141,6 +148,11 @@ public static class PluginsEndpoints
         if (string.IsNullOrWhiteSpace(request.Name))
         {
             return Results.BadRequest(new { error = "Plugin name is required." });
+        }
+
+        if (!JsonBindingHelpers.IsValidJsonObject(request.ConfigJson))
+        {
+            return Results.BadRequest(new { error = "ConfigJson must be a valid JSON object." });
         }
 
         var normalizedName = request.Name.Trim().ToLowerInvariant();
