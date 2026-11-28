@@ -98,6 +98,12 @@ export interface RoomUpsertRequest {
   botIds?: string[]
 }
 
+export interface ChatMessageToolCall {
+  id: string
+  name: string
+  status: 'running' | 'done'
+}
+
 export interface ChatMessageResponse {
   id: string
   chatRoomId: string
@@ -109,6 +115,7 @@ export interface ChatMessageResponse {
   avatarIcon?: string
   avatarColor?: string
   isStreaming?: boolean
+  toolCalls?: ChatMessageToolCall[]
 }
 
 export interface PendingApprovalResponse {
@@ -201,5 +208,19 @@ export type AguiEvent =
       type: 'RUN_ERROR'
       message: string
       threadId: string
+      timestamp: string
+    }
+  | {
+      type: 'TOOL_CALL_START'
+      toolCallId: string
+      toolCallName: string
+      parentMessageId: string
+      timestamp: string
+    }
+  | {
+      type: 'TOOL_CALL_END'
+      toolCallId: string
+      toolCallName: string
+      parentMessageId: string
       timestamp: string
     }

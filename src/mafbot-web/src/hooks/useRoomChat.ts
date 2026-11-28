@@ -148,6 +148,37 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
         )
         break
 
+      case 'TOOL_CALL_START':
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === event.parentMessageId
+              ? {
+                  ...m,
+                  toolCalls: [
+                    ...(m.toolCalls ?? []).filter((tc) => tc.id !== event.toolCallId),
+                    { id: event.toolCallId, name: event.toolCallName, status: 'running' },
+                  ],
+                }
+              : m,
+          ),
+        )
+        break
+
+      case 'TOOL_CALL_END':
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === event.parentMessageId
+              ? {
+                  ...m,
+                  toolCalls: (m.toolCalls ?? []).map((tc) =>
+                    tc.id === event.toolCallId ? { ...tc, status: 'done' } : tc,
+                  ),
+                }
+              : m,
+          ),
+        )
+        break
+
       case 'CUSTOM':
         if (event.name === 'ORCHESTRATOR_STATUS') {
           const detail = event.value.detail

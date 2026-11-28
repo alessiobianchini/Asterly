@@ -237,6 +237,9 @@ export function BotsSettingsTab({
   }
 
   async function handleDelete(bot: BotResponse) {
+    if (!window.confirm(`Delete bot "@${bot.name}"?`)) {
+      return
+    }
     setError(null)
     try {
       await deleteBot(bot.id)

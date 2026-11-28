@@ -188,6 +188,22 @@ public static class ChatAguiEndpoints
             threadId = e.RoomId,
             timestamp = e.Timestamp
         },
+        ToolCallStartEvent e => new
+        {
+            type = "TOOL_CALL_START",
+            toolCallId = e.ToolCallId,
+            toolCallName = e.ToolCallName,
+            parentMessageId = e.ParentMessageId,
+            timestamp = e.Timestamp
+        },
+        ToolCallEndEvent e => new
+        {
+            type = "TOOL_CALL_END",
+            toolCallId = e.ToolCallId,
+            toolCallName = e.ToolCallName,
+            parentMessageId = e.ParentMessageId,
+            timestamp = e.Timestamp
+        },
         _ => null
     };
 
