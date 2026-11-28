@@ -1,0 +1,394 @@
+import { useState, type FormEvent } from 'react'
+import { Hash, Pencil, Plug, Plus, Trash2 } from 'lucide-react'
+import {
+  createRoom,
+  deleteRoom,
+  updateRoom,
+  updateRoomBots,
+} from '../../api/client'
+import type {
+  BotResponse,
+  PluginResponse,
+  RoomResponse,
+} from '../../types/api'
+import { BotAvatar } from '../BotAvatar'
+
+function parsePluginBindings(raw?: string): string[] {
+  if (!raw) return []
+  try {
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed.map(String) : []
+  } catch {
+    return []
+  }
+}
+
+interface RoomFormState {
+  name: string
+  maxConsecutiveTurns: number
+  botIds: string[]
+  pluginIds: string[]
+}
+
+function emptyRoomForm(defaultBots: BotResponse[]): RoomFormState {
+  return {
+    name: '',
+    maxConsecutiveTurns: 6,
+    botIds: defaultBots.filter((b) => b.isEnabled).map((b) => b.id),
+    pluginIds: [],
+  }
+}
+
+function roomToForm(room: RoomResponse): RoomFormState {
+  return {
+    name: room.name,
+    maxConsecutiveTurns: room.maxConsecutiveTurns,
+    botIds: room.bots.map((b) => b.id),
+    pluginIds: parsePluginBindings(room.pluginBindingsJson),
+  }
+}
+
+export interface RoomsSettingsTabProps {
+  rooms: RoomResponse[]
+  bots: BotResponse[]
+  plugins: PluginResponse[]
+  onRoomsChange: (rooms: RoomResponse[]) => void
+}
+
+export function RoomsSettingsTab({
+  rooms,
+  bots,
+  plugins,
+  onRoomsChange,
+}: RoomsSettingsTabProps) {
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [isFormOpen, setIsFormOpen] = useState(false)
+  const [form, setForm] = useState<RoomFormState>(() => emptyRoomForm(bots))
+  const [isSaving, setIsSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const editingRoom = editingId ? rooms.find((r) => r.id === editingId) ?? null : null
+
+  function openCreateForm() {
+    setEditingId(null)
+    setForm(emptyRoomForm(bots))
+    setError(null)
+    setIsFormOpen(true)
+  }
+
+  function openEditForm(room: RoomResponse) {
+    setEditingId(room.id)
+    setForm(roomToForm(room))
+    setError(null)
+    setIsFormOpen(true)
+  }
+
+  function closeForm() {
+    setIsFormOpen(false)
+    setEditingId(null)
+    setError(null)
+  }
+
+  function toggleBot(botId: string) {
+    setForm((prev) => ({
+      ...prev,
+      botIds: prev.botIds.includes(botId)
+        ? prev.botIds.filter((id) => id !== botId)
+        : [...prev.botIds, botId],
+    }))
+  }
+
+  function togglePlugin(pluginId: string) {
+    setForm((prev) => ({
+      ...prev,
+      pluginIds: prev.pluginIds.includes(pluginId)
+        ? prev.pluginIds.filter((id) => id !== pluginId)
+        : [...prev.pluginIds, pluginId],
+    }))
+  }
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault()
+    setError(null)
+    setIsSaving(true)
+
+    const trimmedName = form.name.trim()
+    const maxTurns = Math.min(20, Math.max(1, Number(form.maxConsecutiveTurns) || 6))
+    const pluginBindingsJson = JSON.stringify(form.pluginIds)
+
+    try {
+      if (editingId) {
+        let updated = await updateRoom(editingId, {
+          name: trimmedName,
+          maxConsecutiveTurns: maxTurns,
+          pluginBindingsJson,
+        })
+        updated = await updateRoomBots(editingId, form.botIds)
+        onRoomsChange(rooms.map((r) => (r.id === editingId ? updated : r)))
+      } else {
+        const created = await createRoom({
+          name: trimmedName,
+          maxConsecutiveTurns: maxTurns,
+          botIds: form.botIds,
+          pluginBindingsJson,
+        })
+        onRoomsChange([...rooms, created])
+      }
+      closeForm()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save room.')
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
+  async function handleDelete(room: RoomResponse) {
+    if (!window.confirm(`Delete room "${room.name}" and its message history?`)) {
+      return
+    }
+    setError(null)
+    try {
+      await deleteRoom(room.id)
+      onRoomsChange(rooms.filter((r) => r.id !== room.id))
+      if (editingId === room.id) {
+        closeForm()
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete room.')
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center justify-between">
+        <div>
+          <h2 className="text-lg font-semibold text-slate-900">Chat Rooms</h2>
+          <p className="text-sm text-slate-500">
+            Configure rooms, assigned bots, shared room plugins, and turn limits.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={openCreateForm}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-sm font-medium text-white shadow-xs hover:bg-indigo-700"
+        >
+          <Plus className="h-4 w-4" />
+          New Room
+        </button>
+      </div>
+
+      {error && (
+        <div
+          role="alert"
+          className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700"
+        >
+          {error}
+        </div>
+      )}
+
+      {isFormOpen && (
+        <form
+          onSubmit={handleSubmit}
+          className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
+        >
+          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+            <h3 className="text-base font-semibold text-slate-900">
+              {editingId ? `Edit ${editingRoom?.name ?? 'Room'}` : 'Add Chat Room'}
+            </h3>
+            <button
+              type="button"
+              onClick={closeForm}
+              className="text-sm text-slate-500 hover:text-slate-700"
+            >
+              Cancel
+            </button>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label htmlFor="room-name" className="block text-sm font-medium text-slate-700">
+                Room Name
+              </label>
+              <input
+                id="room-name"
+                type="text"
+                required
+                value={form.name}
+                onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
+                placeholder="#engineering"
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="room-max-turns" className="block text-sm font-medium text-slate-700">
+                Max Consecutive Turns
+              </label>
+              <input
+                id="room-max-turns"
+                type="number"
+                min={1}
+                max={20}
+                value={form.maxConsecutiveTurns}
+                onChange={(e) =>
+                  setForm((f) => ({ ...f, maxConsecutiveTurns: Number(e.target.value) || 6 }))
+                }
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div>
+            <span className="block text-sm font-medium text-slate-700">Assigned Bots</span>
+            {bots.length === 0 ? (
+              <p className="mt-1 text-xs text-slate-400">No bots configured.</p>
+            ) : (
+              <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                {bots.map((bot) => (
+                  <label
+                    key={bot.id}
+                    className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-slate-200 px-3 py-2 text-sm hover:bg-slate-50"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={form.botIds.includes(bot.id)}
+                      onChange={() => toggleBot(bot.id)}
+                    />
+                    <BotAvatar
+                      name={bot.name}
+                      avatarIcon={bot.avatarIcon}
+                      avatarColor={bot.avatarColor}
+                      size="sm"
+                    />
+                    <span className="truncate font-medium text-slate-800">{bot.name}</span>
+                  </label>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div>
+            <span className="block text-sm font-medium text-slate-700">
+              Room Plugins (available to all bots in this room)
+            </span>
+            {plugins.length === 0 ? (
+              <p className="mt-1 text-xs text-slate-400">No plugins configured.</p>
+            ) : (
+              <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                {plugins.map((plugin) => (
+                  <label
+                    key={plugin.id}
+                    className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm hover:bg-slate-50"
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <input
+                        type="checkbox"
+                        aria-label={`Assign plugin ${plugin.name} to room`}
+                        checked={form.pluginIds.includes(plugin.id)}
+                        onChange={() => togglePlugin(plugin.id)}
+                      />
+                      <span className="truncate font-medium text-slate-800">{plugin.name}</span>
+                    </span>
+                    <span className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600">
+                      {plugin.kind}
+                    </span>
+                  </label>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="flex justify-end pt-2">
+            <button
+              type="submit"
+              disabled={isSaving}
+              className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-60"
+            >
+              {isSaving ? 'Saving...' : editingId ? 'Save Room' : 'Create Room'}
+            </button>
+          </div>
+        </form>
+      )}
+
+      <div className="space-y-3">
+        {rooms.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">
+            No chat rooms configured yet. Click &ldquo;New Room&rdquo; to add one.
+          </div>
+        ) : (
+          rooms.map((room) => {
+            const roomPluginIds = parsePluginBindings(room.pluginBindingsJson)
+            const roomPlugins = plugins.filter(
+              (p) => roomPluginIds.includes(p.id) || roomPluginIds.includes(p.name),
+            )
+            return (
+              <div
+                key={room.id}
+                className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white p-4 shadow-xs"
+              >
+                <div className="min-w-0 space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Hash className="h-4 w-4 text-slate-400" />
+                    <span className="font-semibold text-slate-900">{room.name}</span>
+                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
+                      Max turns: {room.maxConsecutiveTurns}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
+                    {room.bots.length === 0 ? (
+                      <span className="text-slate-400">No bots assigned</span>
+                    ) : (
+                      room.bots.map((bot) => (
+                        <span
+                          key={bot.id}
+                          className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5"
+                        >
+                          <BotAvatar
+                            name={bot.name}
+                            avatarIcon={bot.avatarIcon}
+                            avatarColor={bot.avatarColor}
+                            size="sm"
+                          />
+                          {bot.name}
+                        </span>
+                      ))
+                    )}
+                    {roomPlugins.map((plugin) => (
+                      <span
+                        key={plugin.id}
+                        className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-indigo-700"
+                      >
+                        <Plug className="h-3 w-3" />
+                        {plugin.name}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    aria-label={`Edit ${room.name}`}
+                    onClick={() => openEditForm(room)}
+                    className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+                  >
+                    <Pencil className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Delete ${room.name}`}
+                    onClick={() => void handleDelete(room)}
+                    disabled={rooms.length <= 1}
+                    className="rounded-lg border border-slate-200 p-2 text-slate-500 hover:border-red-200 hover:bg-red-50 hover:text-red-600 disabled:opacity-40"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            )
+          })
+        )}
+      </div>
+    </div>
+  )
+}

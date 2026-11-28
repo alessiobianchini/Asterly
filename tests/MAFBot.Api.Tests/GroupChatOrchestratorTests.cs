@@ -323,6 +323,44 @@ public class GroupChatOrchestratorTests
     }
 
     [Fact]
+    public async Task RunRoomTurnAsync_MultiMentionDelegation_ExecutesAllTaggedBotsAndProvidesRoster()
+    {
+        var (db, conn) = await CreateSqliteDbAsync();
+        await using var _ = conn;
+        await using var __ = db;
+
+        var endpoint = CreateDefaultEndpoint();
+        var architect = CreateBot("Architect", endpoint, policy: ApprovalPolicy.None);
+        var developer = CreateBot("Developer", endpoint, policy: ApprovalPolicy.None);
+        var qa = CreateBot("QAEngineer", endpoint, policy: ApprovalPolicy.None);
+        var room = await SeedRoomAsync(db, endpoint, 6, architect, developer, qa);
+
+        var fakeClient = new ScriptedChatClient(
+            selectorResponses: ["DONE"],
+            botResponses: new Dictionary<string, Queue<string>>
+            {
+                ["Architect"] = new(["@Developer implement feature X and @QAEngineer write tests for it."]),
+                ["Developer"] = new(["Feature X implemented."]),
+                ["QAEngineer"] = new(["Tests written and passing."])
+            });
+
+        var orchestrator = CreateOrchestrator(db, fakeClient);
+        var events = new List<OrchestratorEvent>();
+
+        await foreach (var ev in orchestrator.RunRoomTurnAsync(room.Id, "@Architect coordinate the team."))
+        {
+            events.Add(ev);
+        }
+
+        Assert.Empty(events.OfType<RunErrorEvent>());
+        var starts = events.OfType<BotMessageStartEvent>().Select(e => e.BotName).ToList();
+        Assert.Equal(["Architect", "Developer", "QAEngineer"], starts);
+
+        var finished = Assert.Single(events.OfType<RunFinishedEvent>());
+        Assert.Equal(3, finished.TurnsCompleted);
+    }
+
+    [Fact]
     public async Task RunRoomTurnAsync_CriticalDecisionToolCall_PausesAndAbortsWhenRejected()
     {
         var (db, conn) = await CreateSqliteDbAsync();

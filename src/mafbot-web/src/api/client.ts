@@ -81,6 +81,13 @@ export function updateRoomBots(roomId: string, botIds: string[]): Promise<RoomRe
   })
 }
 
+export function updateRoomPlugins(roomId: string, pluginIds: string[]): Promise<RoomResponse> {
+  return requestJson<RoomResponse>(`/api/rooms/${roomId}/plugins`, {
+    method: 'PUT',
+    body: JSON.stringify({ pluginIds }),
+  })
+}
+
 export function fetchRoomMessages(roomId: string): Promise<ChatMessageResponse[]> {
   return requestJson<ChatMessageResponse[]>(`/api/rooms/${roomId}/messages`)
 }

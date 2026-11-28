@@ -29,12 +29,23 @@ function parseToolCallsJson(raw?: string): ChatMessageToolCall[] | undefined {
   }
 }
 
+export interface AgentActivity {
+  botId: string
+  botName: string
+  avatarIcon?: string
+  avatarColor?: string
+  state: 'thinking' | 'responding' | 'tool_running' | 'waiting_approval' | 'done'
+  currentToolName?: string
+  messageId?: string
+}
+
 export interface UseRoomChatResult {
   messages: ChatMessageResponse[]
   approvals: PendingApprovalResponse[]
   isLoading: boolean
   isStreaming: boolean
   orchestratorStatus: string | null
+  agentActivities: AgentActivity[]
   error: string | null
   sendMessage: (content: string) => Promise<void>
   stopRun: () => Promise<void>
@@ -52,6 +63,7 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
   const [isLoading, setIsLoading] = useState(false)
   const [isStreaming, setIsStreaming] = useState(false)
   const [orchestratorStatus, setOrchestratorStatus] = useState<string | null>(null)
+  const [agentActivities, setAgentActivities] = useState<AgentActivity[]>([])
   const [error, setError] = useState<string | null>(null)
   const activeRoomIdRef = useRef<string | null>(roomId)
   const historyAbortRef = useRef<AbortController | null>(null)
@@ -71,6 +83,7 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
         setIsLoading(false)
         setIsStreaming(false)
         setOrchestratorStatus(null)
+        setAgentActivities([])
         setError(null)
       })
       return
@@ -87,6 +100,7 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
         setIsLoading(true)
         setIsStreaming(false)
         setOrchestratorStatus(null)
+        setAgentActivities([])
         setError(null)
         return Promise.all([fetchRoomMessages(targetRoomId), fetchRoomApprovals(targetRoomId)])
       })
@@ -130,10 +144,31 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
     switch (event.type) {
       case 'RUN_STARTED':
         setOrchestratorStatus('Starting turn...')
+        setAgentActivities([])
         break
 
       case 'TEXT_MESSAGE_START':
-        setOrchestratorStatus(`${event.botName} is responding...`)
+        setOrchestratorStatus(`${event.botName} is thinking...`)
+        setAgentActivities((prev) => {
+          const updatedPrev = prev.map((a) =>
+            a.botId !== event.botId && a.state !== 'waiting_approval'
+              ? { ...a, state: 'done' as const, currentToolName: undefined }
+              : a,
+          )
+          const existingIdx = updatedPrev.findIndex((a) => a.botId === event.botId)
+          const nextItem: AgentActivity = {
+            botId: event.botId,
+            botName: event.botName,
+            avatarIcon: event.avatarIcon,
+            avatarColor: event.avatarColor,
+            state: 'thinking',
+            messageId: event.messageId,
+          }
+          if (existingIdx >= 0) {
+            return updatedPrev.map((a, i) => (i === existingIdx ? nextItem : a))
+          }
+          return [...updatedPrev, nextItem]
+        })
         setMessages((prev) => {
           if (prev.some((m) => m.id === event.messageId)) {
             return prev
@@ -157,6 +192,13 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
         break
 
       case 'TEXT_MESSAGE_CONTENT':
+        setAgentActivities((prev) =>
+          prev.map((a) =>
+            a.messageId === event.messageId && a.state !== 'responding'
+              ? { ...a, state: 'responding', currentToolName: undefined }
+              : a,
+          ),
+        )
         setMessages((prev) =>
           prev.map((m) =>
             m.id === event.messageId ? { ...m, content: m.content + event.delta } : m,
@@ -165,12 +207,26 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
         break
 
       case 'TEXT_MESSAGE_END':
+        setAgentActivities((prev) =>
+          prev.map((a) =>
+            a.messageId === event.messageId && a.state !== 'waiting_approval'
+              ? { ...a, state: 'done', currentToolName: undefined }
+              : a,
+          ),
+        )
         setMessages((prev) =>
           prev.map((m) => (m.id === event.messageId ? { ...m, isStreaming: false } : m)),
         )
         break
 
       case 'TOOL_CALL_START':
+        setAgentActivities((prev) =>
+          prev.map((a) =>
+            a.messageId === event.parentMessageId
+              ? { ...a, state: 'tool_running', currentToolName: event.toolCallName }
+              : a,
+          ),
+        )
         setMessages((prev) =>
           prev.map((m) =>
             m.id === event.parentMessageId
@@ -187,6 +243,13 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
         break
 
       case 'TOOL_CALL_END':
+        setAgentActivities((prev) =>
+          prev.map((a) =>
+            a.messageId === event.parentMessageId
+              ? { ...a, state: 'thinking', currentToolName: undefined }
+              : a,
+          ),
+        )
         setMessages((prev) =>
           prev.map((m) =>
             m.id === event.parentMessageId
@@ -207,6 +270,13 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
           setOrchestratorStatus(detail ? `${event.value.status}: ${detail}` : event.value.status)
         } else if (event.name === 'APPROVAL_REQUIRED') {
           const val = event.value
+          setAgentActivities((prev) =>
+            prev.map((a) =>
+              a.botId === val.botId
+                ? { ...a, state: 'waiting_approval', currentToolName: undefined }
+                : a,
+            ),
+          )
           setApprovals((prev) => {
             if (prev.some((a) => a.id === val.approvalId)) {
               return prev
@@ -233,12 +303,14 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
 
       case 'RUN_FINISHED':
         setOrchestratorStatus(null)
+        setAgentActivities([])
         setIsStreaming(false)
         break
 
       case 'RUN_ERROR':
         setError(event.message)
         setOrchestratorStatus(null)
+        setAgentActivities([])
         setIsStreaming(false)
         break
     }
@@ -255,6 +327,7 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
       setError(null)
       setIsStreaming(true)
       setOrchestratorStatus('Sending...')
+      setAgentActivities([])
 
       const optimisticUserMessage: ChatMessageResponse = {
         id: `local-${crypto.randomUUID()}`,
@@ -329,6 +402,7 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
         if (activeRoomIdRef.current === targetRoomId) {
           setIsStreaming(false)
           setOrchestratorStatus(null)
+          setAgentActivities([])
         }
       }
     },
@@ -365,6 +439,7 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
     if (activeRoomIdRef.current === targetRoomId) {
       setIsStreaming(false)
       setOrchestratorStatus(null)
+      setAgentActivities([])
     }
   }, [roomId])
 
@@ -447,6 +522,7 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
     isLoading,
     isStreaming,
     orchestratorStatus,
+    agentActivities,
     error,
     sendMessage,
     stopRun,

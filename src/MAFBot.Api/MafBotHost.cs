@@ -94,6 +94,12 @@ public static class MafBotHost
                 "ApiVersion",
                 "ALTER TABLE \"LlmEndpoints\" ADD COLUMN \"ApiVersion\" TEXT NULL;",
                 cancellationToken);
+            await EnsureColumnExistsAsync(
+                db,
+                "ChatRooms",
+                "PluginBindingsJson",
+                "ALTER TABLE \"ChatRooms\" ADD COLUMN \"PluginBindingsJson\" TEXT NOT NULL DEFAULT '[]';",
+                cancellationToken);
             if (!connectionString.Contains(":memory:", StringComparison.OrdinalIgnoreCase))
             {
                 await db.Database.ExecuteSqlRawAsync(

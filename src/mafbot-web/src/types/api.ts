@@ -111,6 +111,7 @@ export interface RoomResponse {
   id: string
   name: string
   maxConsecutiveTurns: number
+  pluginBindingsJson?: string
   createdAt: string
   bots: RoomBotSummary[]
 }
@@ -119,6 +120,7 @@ export interface RoomUpsertRequest {
   name: string
   maxConsecutiveTurns?: number
   botIds?: string[]
+  pluginBindingsJson?: string
 }
 
 export interface ChatMessageToolCall {
