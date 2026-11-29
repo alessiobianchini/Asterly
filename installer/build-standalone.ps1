@@ -1,6 +1,7 @@
 param(
     [string]$Runtime = "win-x64",
-    [string]$Configuration = "Release"
+    [string]$Configuration = "Release",
+    [string]$Version = "1.4.1"
 )
 
 $ErrorActionPreference = "Stop"
@@ -29,6 +30,7 @@ dotnet publish (Join-Path $DesktopDir "MAFBot.Desktop.csproj") `
     --self-contained true `
     -p:PublishSingleFile=true `
     -p:IncludeNativeLibrariesForSelfExtract=true `
+    -p:Version=$Version `
     -o $PublishOut
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -36,13 +38,22 @@ Write-Host "==> Standalone build ready at: $PublishOut\MAFBot.exe" -ForegroundCo
 
 $iscc = Get-Command iscc -ErrorAction SilentlyContinue
 if (-not $iscc) {
-    $defaultIscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-    if (Test-Path $defaultIscc) { $iscc = Get-Command $defaultIscc }
+    $candidates = @(
+        "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+        "${env:ProgramFiles}\Inno Setup 6\ISCC.exe",
+        "${env:LOCALAPPDATA}\Programs\Inno Setup 6\ISCC.exe"
+    )
+    foreach ($candidate in $candidates) {
+        if (Test-Path $candidate) {
+            $iscc = Get-Command $candidate
+            break
+        }
+    }
 }
 
 if ($iscc) {
-    Write-Host "==> 4. Compiling Inno Setup installer..." -ForegroundColor Cyan
-    & $iscc.Source (Join-Path $PSScriptRoot "MAFBot.iss")
+    Write-Host "==> 4. Compiling Inno Setup installer (v$Version)..." -ForegroundColor Cyan
+    & $iscc.Source "/DMyAppVersion=$Version" (Join-Path $PSScriptRoot "MAFBot.iss")
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     Write-Host "==> Installer ready in: $(Join-Path $RepoRoot 'publish')" -ForegroundColor Green
 } else {

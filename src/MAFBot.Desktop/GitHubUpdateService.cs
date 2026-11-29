@@ -1,0 +1,147 @@
+using System.Diagnostics;
+using System.Net.Http.Headers;
+using System.Reflection;
+using System.Text.Json;
+
+namespace MAFBot.Desktop;
+
+internal sealed record UpdateCheckResult(
+    bool UpdateAvailable,
+    string LatestTag,
+    string ReleaseUrl,
+    string? SetupDownloadUrl);
+
+internal static class GitHubUpdateService
+{
+    private const string LatestReleaseApiUrl = "https://api.github.com/repos/alessiobianchini/MAFBot/releases/latest";
+    private const string SetupAssetName = "MAFBot-Setup.exe";
+
+    public static Version GetCurrentVersion()
+    {
+        var infoAttr = Assembly.GetEntryAssembly()?
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?
+            .InformationalVersion;
+        if (TryParseSemVer(infoAttr, out var infoVersion))
+        {
+            return infoVersion;
+        }
+
+        return Assembly.GetEntryAssembly()?.GetName().Version ?? new Version(1, 0, 0);
+    }
+
+    public static bool TryParseSemVer(string? raw, out Version version)
+    {
+        version = new Version(0, 0, 0);
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return false;
+        }
+
+        var cleaned = raw.Trim().TrimStart('v', 'V');
+        var plusIdx = cleaned.IndexOf('+');
+        if (plusIdx >= 0) cleaned = cleaned[..plusIdx];
+        var dashIdx = cleaned.IndexOf('-');
+        if (dashIdx >= 0) cleaned = cleaned[..dashIdx];
+
+        if (Version.TryParse(cleaned, out var parsed) && parsed is not null)
+        {
+            version = new Version(parsed.Major, Math.Max(0, parsed.Minor), Math.Max(0, parsed.Build));
+            return true;
+        }
+
+        return false;
+    }
+
+    public static async Task<UpdateCheckResult?> CheckForUpdateAsync(
+        HttpClient httpClient,
+        Version currentVersion,
+        CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, LatestReleaseApiUrl);
+        request.Headers.UserAgent.Add(new ProductInfoHeaderValue("MAFBot-Desktop", currentVersion.ToString(3)));
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
+
+        using var response = await httpClient.SendAsync(request, ct);
+        if (!response.IsSuccessStatusCode)
+        {
+            return null;
+        }
+
+        await using var stream = await response.Content.ReadAsStreamAsync(ct);
+        using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+        var root = doc.RootElement;
+
+        var tag = root.TryGetProperty("tag_name", out var tagEl) ? tagEl.GetString() ?? string.Empty : string.Empty;
+        var htmlUrl = root.TryGetProperty("html_url", out var urlEl)
+            ? urlEl.GetString() ?? "https://github.com/alessiobianchini/MAFBot/releases"
+            : "https://github.com/alessiobianchini/MAFBot/releases";
+
+        if (!TryParseSemVer(tag, out var latestVersion))
+        {
+            return null;
+        }
+
+        string? setupUrl = null;
+        if (root.TryGetProperty("assets", out var assetsEl) && assetsEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var asset in assetsEl.EnumerateArray())
+            {
+                var name = asset.TryGetProperty("name", out var nameEl) ? nameEl.GetString() : null;
+                if (string.Equals(name, SetupAssetName, StringComparison.OrdinalIgnoreCase) &&
+                    asset.TryGetProperty("browser_download_url", out var dlEl))
+                {
+                    setupUrl = dlEl.GetString();
+                    break;
+                }
+            }
+        }
+
+        var normalizedCurrent = new Version(currentVersion.Major, Math.Max(0, currentVersion.Minor), Math.Max(0, currentVersion.Build));
+        return new UpdateCheckResult(
+            UpdateAvailable: latestVersion > normalizedCurrent,
+            LatestTag: tag,
+            ReleaseUrl: htmlUrl,
+            SetupDownloadUrl: setupUrl);
+    }
+
+    public static async Task<string> DownloadSetupAsync(
+        HttpClient httpClient,
+        string downloadUrl,
+        string tag,
+        CancellationToken ct)
+    {
+        var safeTag = new string(tag.Where(c => char.IsLetterOrDigit(c) || c == '.' || c == '-').ToArray());
+        var targetPath = Path.Combine(Path.GetTempPath(), $"MAFBot-Setup-{safeTag}.exe");
+        var partPath = targetPath + ".part";
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, downloadUrl);
+        request.Headers.UserAgent.Add(new ProductInfoHeaderValue("MAFBot-Desktop", "1.0"));
+
+        using var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        response.EnsureSuccessStatusCode();
+
+        await using (var fs = new FileStream(partPath, FileMode.Create, FileAccess.Write, FileShare.None))
+        await using (var stream = await response.Content.ReadAsStreamAsync(ct))
+        {
+            await stream.CopyToAsync(fs, ct);
+        }
+
+        if (new FileInfo(partPath).Length <= 0)
+        {
+            File.Delete(partPath);
+            throw new InvalidOperationException("Downloaded installer file is empty.");
+        }
+
+        File.Move(partPath, targetPath, overwrite: true);
+        return targetPath;
+    }
+
+    public static void LaunchSilentInstaller(string setupPath)
+    {
+        Process.Start(new ProcessStartInfo(setupPath)
+        {
+            Arguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART",
+            UseShellExecute = true
+        });
+    }
+}
