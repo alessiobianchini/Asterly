@@ -145,6 +145,7 @@ public static class MafBotHost
         app.MapLlmEndpoints();
         app.MapRoomsEndpoints();
         app.MapPluginsEndpoints();
+        app.MapSettingsTransferEndpoints();
         app.MapChatAguiEndpoints();
 
         if (hasStaticSpa)

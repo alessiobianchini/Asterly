@@ -252,3 +252,20 @@ export type AguiEvent =
       parentMessageId: string
       timestamp: string
     }
+
+export interface SettingsExportBundle {
+  schemaVersion: number
+  exportedAt: string
+  includesSecrets: boolean
+  endpoints: unknown[]
+  plugins: unknown[]
+  bots: unknown[]
+  rooms: unknown[]
+}
+
+export interface SettingsImportResult {
+  endpointsImported: number
+  pluginsImported: number
+  botsImported: number
+  roomsImported: number
+}

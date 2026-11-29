@@ -22,6 +22,60 @@ function updateConfigKey(configJson: string, key: string, value: string): string
   return JSON.stringify(map, null, 2)
 }
 
+interface ProviderPreset {
+  defaultName: string
+  defaultEndpointOrCommand: string
+  defaultConfigJson: string
+}
+
+const PROVIDER_PRESETS: Record<string, ProviderPreset> = {
+  'builtin:github': {
+    defaultName: 'GitHub',
+    defaultEndpointOrCommand: 'https://api.github.com',
+    defaultConfigJson: JSON.stringify({ owner: '', repo: '', token: '' }, null, 2),
+  },
+  'builtin:azure-devops': {
+    defaultName: 'AzureDevOps',
+    defaultEndpointOrCommand: 'https://dev.azure.com',
+    defaultConfigJson: JSON.stringify({ organization: '', project: '', pat: '' }, null, 2),
+  },
+  'builtin:cli-agent': {
+    defaultName: 'CliAgent',
+    defaultEndpointOrCommand: 'claude',
+    defaultConfigJson: JSON.stringify({ allowedWorkspaces: '', timeoutSeconds: '120' }, null, 2),
+  },
+  'builtin:web-search': {
+    defaultName: 'WebSearch',
+    defaultEndpointOrCommand: 'https://api.duckduckgo.com',
+    defaultConfigJson: JSON.stringify({ provider: 'duckduckgo', apiKey: '' }, null, 2),
+  },
+  'builtin:jira': {
+    defaultName: 'Jira',
+    defaultEndpointOrCommand: '',
+    defaultConfigJson: JSON.stringify({ projectKey: '', email: '', token: '' }, null, 2),
+  },
+  'builtin:sql-readonly': {
+    defaultName: 'SqlReadOnly',
+    defaultEndpointOrCommand: 'Data Source=mafbot.db',
+    defaultConfigJson: JSON.stringify({ maxRows: '50' }, null, 2),
+  },
+  'builtin:notifier': {
+    defaultName: 'Notifier',
+    defaultEndpointOrCommand: '',
+    defaultConfigJson: '{}',
+  },
+  MCP: {
+    defaultName: '',
+    defaultEndpointOrCommand: '',
+    defaultConfigJson: '{}',
+  },
+  Plugin: {
+    defaultName: '',
+    defaultEndpointOrCommand: '',
+    defaultConfigJson: '{}',
+  },
+}
+
 interface PluginFormState {
   name: string
   kind: string
@@ -84,6 +138,35 @@ export function PluginsSettingsTab({ plugins, onPluginsChange }: PluginsSettings
     setIsFormOpen(false)
     setEditingId(null)
     setError(null)
+  }
+
+  function handleKindChange(nextKind: string) {
+    setForm((prev) => {
+      if (editingId) {
+        return { ...prev, kind: nextKind }
+      }
+      const prevPreset = PROVIDER_PRESETS[prev.kind]
+      const nextPreset = PROVIDER_PRESETS[nextKind]
+      if (!nextPreset) {
+        return { ...prev, kind: nextKind }
+      }
+      const shouldReplaceName = !prev.name.trim() || prev.name === prevPreset?.defaultName
+      const shouldReplaceEndpoint =
+        !prev.endpointOrCommand.trim() || prev.endpointOrCommand === prevPreset?.defaultEndpointOrCommand
+      const shouldReplaceConfig =
+        !prev.configJson.trim() ||
+        prev.configJson.trim() === '{}' ||
+        prev.configJson === prevPreset?.defaultConfigJson
+      return {
+        ...prev,
+        kind: nextKind,
+        name: shouldReplaceName ? nextPreset.defaultName : prev.name,
+        endpointOrCommand: shouldReplaceEndpoint
+          ? nextPreset.defaultEndpointOrCommand
+          : prev.endpointOrCommand,
+        configJson: shouldReplaceConfig ? nextPreset.defaultConfigJson : prev.configJson,
+      }
+    })
   }
 
   async function handleSubmit(e: FormEvent) {
@@ -244,7 +327,7 @@ export function PluginsSettingsTab({ plugins, onPluginsChange }: PluginsSettings
               <select
                 id="plugin-kind"
                 value={form.kind}
-                onChange={(e) => setForm((f) => ({ ...f, kind: e.target.value }))}
+                onChange={(e) => handleKindChange(e.target.value)}
                 className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
               >
                 <option value="builtin:github">GitHub (builtin:github)</option>
@@ -584,7 +667,7 @@ export function PluginsSettingsTab({ plugins, onPluginsChange }: PluginsSettings
       <div className="space-y-3">
         {plugins.length === 0 ? (
           <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">
-            No plugins or MCP servers registered yet.
+            No plugins or MCP servers configured yet. Click &ldquo;Add Plugin&rdquo; to register an MCP server or built-in provider.
           </div>
         ) : (
           plugins.map((plugin) => (
