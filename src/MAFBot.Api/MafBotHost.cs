@@ -120,6 +120,24 @@ public static class MafBotHost
                 "DirectBotId",
                 "ALTER TABLE \"ChatRooms\" ADD COLUMN \"DirectBotId\" TEXT NULL;",
                 cancellationToken);
+            await EnsureColumnExistsAsync(
+                db,
+                "ChatRooms",
+                "MemorySummary",
+                "ALTER TABLE \"ChatRooms\" ADD COLUMN \"MemorySummary\" TEXT NOT NULL DEFAULT '';",
+                cancellationToken);
+            await EnsureColumnExistsAsync(
+                db,
+                "ChatRooms",
+                "CompactedThroughCreatedAt",
+                "ALTER TABLE \"ChatRooms\" ADD COLUMN \"CompactedThroughCreatedAt\" INTEGER NULL;",
+                cancellationToken);
+            await EnsureColumnExistsAsync(
+                db,
+                "ChatRooms",
+                "MemoryUpdatedAt",
+                "ALTER TABLE \"ChatRooms\" ADD COLUMN \"MemoryUpdatedAt\" INTEGER NULL;",
+                cancellationToken);
             if (!connectionString.Contains(":memory:", StringComparison.OrdinalIgnoreCase))
             {
                 await db.Database.ExecuteSqlRawAsync(

@@ -7,6 +7,7 @@ using MAFBot.Api.Agents;
 using MAFBot.Api.Data;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -394,6 +395,41 @@ public class ChatAguiEndpointsTests
         return doc.RootElement.Clone();
     }
 
+    [Fact]
+    public async Task DeleteMessages_AlsoResetsRoomMemory()
+    {
+        await using var fixture = new AguiTestFixture(new ScriptedChatClient(selectorResponses: []));
+        using var client = fixture.CreateClient();
+
+        var rooms = await client.GetFromJsonAsync<List<RoomDto>>("/api/rooms", JsonOptions);
+        var roomId = Assert.Single(rooms!).Id;
+
+        using (var scope = fixture.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<MafBotDbContext>();
+            var room = await db.ChatRooms.SingleAsync(r => r.Id == roomId);
+            room.MemorySummary = "## Current goal\nOld memory";
+            room.CompactedThroughCreatedAt = DateTimeOffset.UtcNow.AddMinutes(-5);
+            room.MemoryUpdatedAt = DateTimeOffset.UtcNow;
+            await db.SaveChangesAsync();
+        }
+
+        var before = await client.GetFromJsonAsync<JsonElement>($"/api/rooms/{roomId}", JsonOptions);
+        Assert.Equal("## Current goal\nOld memory", before.GetProperty("memorySummary").GetString());
+
+        var deleteResp = await client.DeleteAsync($"/api/rooms/{roomId}/messages");
+        Assert.Equal(HttpStatusCode.NoContent, deleteResp.StatusCode);
+
+        var after = await client.GetFromJsonAsync<JsonElement>($"/api/rooms/{roomId}", JsonOptions);
+        Assert.Equal(string.Empty, after.GetProperty("memorySummary").GetString());
+        Assert.Equal(JsonValueKind.Null, after.GetProperty("memoryUpdatedAt").ValueKind);
+
+        using var verifyScope = fixture.Services.CreateScope();
+        var verifyDb = verifyScope.ServiceProvider.GetRequiredService<MafBotDbContext>();
+        var cleared = await verifyDb.ChatRooms.AsNoTracking().SingleAsync(r => r.Id == roomId);
+        Assert.Null(cleared.CompactedThroughCreatedAt);
+    }
+
     private sealed class AguiTestFixture : IAsyncDisposable
     {
         private readonly string _dbPath;
@@ -415,6 +451,8 @@ public class ChatAguiEndpointsTests
         }
 
         public HttpClient CreateClient() => _factory.CreateClient();
+
+        public IServiceProvider Services => _factory.Services;
 
         public async ValueTask DisposeAsync()
         {
