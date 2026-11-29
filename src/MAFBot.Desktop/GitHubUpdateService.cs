@@ -110,8 +110,20 @@ internal static class GitHubUpdateService
         string tag,
         CancellationToken ct)
     {
+        if (!Uri.TryCreate(downloadUrl, UriKind.Absolute, out var downloadUri) ||
+            !string.Equals(downloadUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+            !IsAllowedGitHubDownloadHost(downloadUri.Host))
+        {
+            throw new InvalidOperationException("Refusing to download update from an untrusted host.");
+        }
+
         var safeTag = new string(tag.Where(c => char.IsLetterOrDigit(c) || c == '.' || c == '-').ToArray());
-        var targetPath = Path.Combine(Path.GetTempPath(), $"MAFBot-Setup-{safeTag}.exe");
+        var updatesDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "MAFBot",
+            "updates");
+        Directory.CreateDirectory(updatesDir);
+        var targetPath = Path.Combine(updatesDir, $"MAFBot-Setup-{safeTag}.exe");
         var partPath = targetPath + ".part";
 
         using var request = new HttpRequestMessage(HttpMethod.Get, downloadUrl);
@@ -144,4 +156,8 @@ internal static class GitHubUpdateService
             UseShellExecute = true
         });
     }
+
+    private static bool IsAllowedGitHubDownloadHost(string host) =>
+        string.Equals(host, "github.com", StringComparison.OrdinalIgnoreCase) ||
+        host.EndsWith(".githubusercontent.com", StringComparison.OrdinalIgnoreCase);
 }

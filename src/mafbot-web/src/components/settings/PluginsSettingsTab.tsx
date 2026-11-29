@@ -3,23 +3,37 @@ import { Pencil, PlugZap, Plus, Trash2 } from 'lucide-react'
 import { createPlugin, deletePlugin, testPlugin, updatePlugin } from '../../api/client'
 import type { PluginResponse, PluginUpsertRequest } from '../../types/api'
 
-function parseConfigMap(configJson: string): Record<string, string> {
+function parseConfigObject(configJson: string): Record<string, unknown> | null {
   try {
-    const parsed = JSON.parse(configJson || '{}') as Record<string, unknown>
-    const out: Record<string, string> = {}
-    for (const [k, v] of Object.entries(parsed)) {
-      if (typeof v === 'string') out[k] = v
+    const parsed = JSON.parse(configJson || '{}') as unknown
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>
     }
-    return out
+    return null
   } catch {
-    return {}
+    return null
   }
 }
 
+function parseConfigMap(configJson: string): Record<string, string> {
+  const parsed = parseConfigObject(configJson)
+  if (!parsed) {
+    return {}
+  }
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(parsed)) {
+    if (typeof v === 'string') out[k] = v
+  }
+  return out
+}
+
 function updateConfigKey(configJson: string, key: string, value: string): string {
-  const map = parseConfigMap(configJson)
-  map[key] = value
-  return JSON.stringify(map, null, 2)
+  const parsed = parseConfigObject(configJson)
+  if (!parsed) {
+    return configJson
+  }
+  parsed[key] = value
+  return JSON.stringify(parsed, null, 2)
 }
 
 interface ProviderPreset {

@@ -136,7 +136,8 @@ export function RoomsSettingsTab({
     setIsSaving(true)
 
     const trimmedName = form.name.trim()
-    const maxTurns = Math.min(20, Math.max(1, Number(form.maxConsecutiveTurns) || 6))
+    const parsedTurns = Number(form.maxConsecutiveTurns)
+    const maxTurns = Number.isNaN(parsedTurns) ? 6 : Math.min(20, Math.max(0, parsedTurns))
     const pluginBindingsJson = JSON.stringify(form.pluginIds)
 
     try {
@@ -255,17 +256,18 @@ export function RoomsSettingsTab({
 
             <div>
               <label htmlFor="room-max-turns" className="block text-sm font-medium text-slate-700">
-                Max Consecutive Turns
+                Max Consecutive Turns (0 = Unlimited)
               </label>
               <input
                 id="room-max-turns"
                 type="number"
-                min={1}
+                min={0}
                 max={20}
                 value={form.maxConsecutiveTurns}
-                onChange={(e) =>
-                  setForm((f) => ({ ...f, maxConsecutiveTurns: Number(e.target.value) || 6 }))
-                }
+                onChange={(e) => {
+                  const raw = Number(e.target.value)
+                  setForm((f) => ({ ...f, maxConsecutiveTurns: Number.isNaN(raw) ? 0 : raw }))
+                }}
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
               />
             </div>
@@ -364,7 +366,9 @@ export function RoomsSettingsTab({
                     <Hash className="h-4 w-4 text-slate-400" />
                     <span className="font-semibold text-slate-900">{room.name}</span>
                     <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
-                      Max turns: {room.maxConsecutiveTurns}
+                      {room.maxConsecutiveTurns === 0
+                        ? 'Max turns: Unlimited (loop-supervised)'
+                        : `Max turns: ${room.maxConsecutiveTurns}`}
                     </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-600">

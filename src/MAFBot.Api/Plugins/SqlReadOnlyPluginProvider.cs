@@ -22,7 +22,7 @@ public sealed partial class SqlReadOnlyPluginProvider : IBotPluginProvider
     {
         var config = PluginConfigHelper.ReadStringMap(entry.ConfigJson);
         var connString = string.IsNullOrWhiteSpace(entry.EndpointOrCommand)
-            ? config.GetValueOrDefault("connectionString", "Data Source=mafbot.db")
+            ? config.GetValueOrDefault("connectionString", string.Empty)
             : entry.EndpointOrCommand.Trim();
         var maxRows = int.TryParse(config.GetValueOrDefault("maxRows", "50"), out var parsed) && parsed > 0
             ? Math.Min(parsed, 500)
@@ -31,6 +31,16 @@ public sealed partial class SqlReadOnlyPluginProvider : IBotPluginProvider
         var queryTool = AIFunctionFactory.Create(
             async (string sql, CancellationToken ct) =>
             {
+                if (string.IsNullOrWhiteSpace(connString))
+                {
+                    return "Error: SQL Read-Only plugin requires an explicit SQLite connectionString or database path.";
+                }
+
+                if (TargetsInternalDatabase(connString))
+                {
+                    return "Rejected query: Access to MAFBot's internal database is forbidden.";
+                }
+
                 if (!IsReadOnlySelect(sql, out var reason))
                 {
                     return $"Rejected query: {reason}";
@@ -65,9 +75,20 @@ public sealed partial class SqlReadOnlyPluginProvider : IBotPluginProvider
 
     public async Task<PluginTestResult> TestConnectionAsync(PluginRegistryEntry entry, CancellationToken ct)
     {
+        var config = PluginConfigHelper.ReadStringMap(entry.ConfigJson);
         var connString = string.IsNullOrWhiteSpace(entry.EndpointOrCommand)
-            ? "Data Source=mafbot.db"
+            ? config.GetValueOrDefault("connectionString", string.Empty)
             : entry.EndpointOrCommand.Trim();
+        if (string.IsNullOrWhiteSpace(connString))
+        {
+            return new PluginTestResult(false, "SQLite connectionString or database path is required.");
+        }
+
+        if (TargetsInternalDatabase(connString))
+        {
+            return new PluginTestResult(false, "Access to MAFBot's internal database is forbidden.");
+        }
+
         try
         {
             await using var conn = new SqliteConnection(EnsureReadOnlyConnectionString(connString));
@@ -113,6 +134,26 @@ public sealed partial class SqlReadOnlyPluginProvider : IBotPluginProvider
 
         reason = string.Empty;
         return true;
+    }
+
+    private static bool TargetsInternalDatabase(string raw)
+    {
+        try
+        {
+            var builder = new SqliteConnectionStringBuilder(raw);
+            var dataSource = builder.DataSource?.Trim();
+            if (string.IsNullOrWhiteSpace(dataSource))
+            {
+                return false;
+            }
+
+            var fileName = Path.GetFileName(dataSource);
+            return string.Equals(fileName, "mafbot.db", StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return raw.Contains("mafbot.db", StringComparison.OrdinalIgnoreCase);
+        }
     }
 
     private static string EnsureReadOnlyConnectionString(string raw)

@@ -119,21 +119,71 @@ public sealed partial class WebSearchPluginProvider(IHttpClientFactory httpClien
 
     public static bool IsPrivateOrLoopbackHost(Uri uri)
     {
-        if (uri.IsLoopback || string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase))
+        if (uri.IsLoopback ||
+            string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase) ||
+            uri.Host.EndsWith(".local", StringComparison.OrdinalIgnoreCase) ||
+            uri.Host.EndsWith(".internal", StringComparison.OrdinalIgnoreCase))
         {
             return true;
         }
 
         if (IPAddress.TryParse(uri.Host, out var ip))
         {
-            var bytes = ip.GetAddressBytes();
-            if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+            return IsPrivateOrReservedAddress(ip);
+        }
+
+        try
+        {
+            var addresses = Dns.GetHostAddresses(uri.DnsSafeHost);
+            if (addresses.Length == 0)
             {
-                return bytes[0] == 10 ||
-                       bytes[0] == 127 ||
-                       (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) ||
-                       (bytes[0] == 192 && bytes[1] == 168) ||
-                       (bytes[0] == 169 && bytes[1] == 254);
+                return true;
+            }
+
+            return addresses.Any(IsPrivateOrReservedAddress);
+        }
+        catch
+        {
+            return true;
+        }
+    }
+
+    private static bool IsPrivateOrReservedAddress(IPAddress ip)
+    {
+        if (ip.IsIPv4MappedToIPv6)
+        {
+            ip = ip.MapToIPv4();
+        }
+
+        if (IPAddress.IsLoopback(ip) || ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.IPv6Any))
+        {
+            return true;
+        }
+
+        if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+        {
+            var bytes = ip.GetAddressBytes();
+            return bytes[0] == 0 ||
+                   bytes[0] == 10 ||
+                   bytes[0] == 127 ||
+                   (bytes[0] == 100 && bytes[1] >= 64 && bytes[1] <= 127) ||
+                   (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) ||
+                   (bytes[0] == 192 && bytes[1] == 168) ||
+                   (bytes[0] == 169 && bytes[1] == 254);
+        }
+
+        if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6)
+        {
+            if (ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal || ip.IsIPv6Multicast)
+            {
+                return true;
+            }
+
+            var bytes = ip.GetAddressBytes();
+            // fc00::/7 Unique Local Addresses
+            if ((bytes[0] & 0xfe) == 0xfc)
+            {
+                return true;
             }
         }
 
