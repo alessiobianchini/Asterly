@@ -1,0 +1,468 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using MAFBot.Api.Data;
+using MAFBot.Api.Plugins;
+using Microsoft.EntityFrameworkCore;
+
+namespace MAFBot.Api.Endpoints;
+
+/// <summary>
+/// Minimal API endpoints for exporting and importing full MAFBot user settings and personalizations.
+/// </summary>
+public static partial class SettingsTransferEndpoints
+{
+    public const int CurrentSchemaVersion = 1;
+
+    [GeneratedRegex("^[a-zA-Z0-9_-]{2,32}$")]
+    private static partial Regex BotNameRegex();
+
+    public static IEndpointRouteBuilder MapSettingsTransferEndpoints(this IEndpointRouteBuilder routes)
+    {
+        var group = routes.MapGroup("/api/settings");
+
+        group.MapGet("/export", async (
+            bool? includeSecrets,
+            MafBotDbContext db,
+            CancellationToken ct) =>
+        {
+            var exportSecrets = includeSecrets ?? false;
+
+            var endpoints = await db.LlmEndpoints
+                .AsNoTracking()
+                .OrderByDescending(e => e.IsDefault)
+                .ThenBy(e => e.Name)
+                .ToListAsync(ct);
+
+            var plugins = await db.PluginRegistryEntries
+                .AsNoTracking()
+                .OrderBy(p => p.Name)
+                .ToListAsync(ct);
+
+            var bots = await db.Bots
+                .AsNoTracking()
+                .OrderBy(b => b.CreatedAt)
+                .ThenBy(b => b.Name)
+                .ToListAsync(ct);
+
+            var rooms = await db.ChatRooms
+                .AsNoTracking()
+                .Where(r => !r.IsDirect)
+                .Include(r => r.RoomBots)
+                .OrderBy(r => r.CreatedAt)
+                .ThenBy(r => r.Name)
+                .ToListAsync(ct);
+
+            var endpointNameById = endpoints.ToDictionary(e => e.Id, e => e.Name);
+            var pluginNameById = plugins.ToDictionary(p => p.Id.ToString(), p => p.Name, StringComparer.OrdinalIgnoreCase);
+            var botNameById = bots.ToDictionary(b => b.Id, b => b.Name);
+
+            var bundle = new SettingsExportBundle(
+                SchemaVersion: CurrentSchemaVersion,
+                ExportedAt: DateTimeOffset.UtcNow,
+                IncludesSecrets: exportSecrets,
+                Endpoints: endpoints.Select(e => new ExportedEndpoint(
+                    e.Name,
+                    e.Provider,
+                    e.BaseUrl,
+                    exportSecrets && !string.IsNullOrWhiteSpace(e.ApiKey) ? e.ApiKey : null,
+                    e.ModelId,
+                    e.ApiVersion,
+                    e.IsDefault)).ToList(),
+                Plugins: plugins.Select(p => new ExportedPlugin(
+                    p.Name,
+                    p.Kind,
+                    p.EndpointOrCommand,
+                    p.IsEnabled,
+                    exportSecrets ? p.ConfigJson : PluginConfigHelper.RedactConfigJson(p.ConfigJson))).ToList(),
+                Bots: bots.Select(b => new ExportedBot(
+                    b.Name,
+                    b.RoleDescription,
+                    b.SystemPrompt,
+                    b.IsEnabled,
+                    b.AvatarIcon,
+                    b.AvatarColor,
+                    b.LlmEndpointId.HasValue && endpointNameById.TryGetValue(b.LlmEndpointId.Value, out var epName) ? epName : null,
+                    b.BaseUrlOverride,
+                    exportSecrets && !string.IsNullOrWhiteSpace(b.ApiKeyOverride) ? b.ApiKeyOverride : null,
+                    b.ModelIdOverride,
+                    b.ApprovalPolicy,
+                    MapBindingsToNames(b.PluginBindingsJson, pluginNameById),
+                    MapBindingsToNames(b.McpServerIdsJson, pluginNameById))).ToList(),
+                Rooms: rooms.Select(r => new ExportedRoom(
+                    r.Name,
+                    r.MaxConsecutiveTurns,
+                    r.RoomBots
+                        .OrderBy(rb => rb.DisplayOrder)
+                        .Select(rb => botNameById.TryGetValue(rb.BotDefinitionId, out var bn) ? bn : null)
+                        .Where(bn => !string.IsNullOrWhiteSpace(bn))
+                        .Select(bn => bn!)
+                        .ToList(),
+                    MapBindingsToNames(r.PluginBindingsJson, pluginNameById))).ToList());
+
+            return Results.Ok(bundle);
+        });
+
+        group.MapPost("/import", async (
+            SettingsImportRequest request,
+            MafBotDbContext db,
+            CancellationToken ct) =>
+        {
+            var validationError = ValidateImportRequest(request);
+            if (validationError is not null)
+            {
+                return validationError;
+            }
+
+            var bundle = request.Bundle!;
+            var isReplace = string.Equals(request.Mode?.Trim(), "replace", StringComparison.OrdinalIgnoreCase);
+
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+
+            if (isReplace)
+            {
+                db.ChatRooms.RemoveRange(await db.ChatRooms.ToListAsync(ct));
+                db.Bots.RemoveRange(await db.Bots.ToListAsync(ct));
+                db.PluginRegistryEntries.RemoveRange(await db.PluginRegistryEntries.ToListAsync(ct));
+                db.LlmEndpoints.RemoveRange(await db.LlmEndpoints.ToListAsync(ct));
+                await db.SaveChangesAsync(ct);
+            }
+
+            var endpointsList = await db.LlmEndpoints.ToListAsync(ct);
+            var endpointsByName = endpointsList.ToDictionary(e => e.Name, StringComparer.OrdinalIgnoreCase);
+            var hasNewDefault = (bundle.Endpoints ?? []).Any(e => e.IsDefault);
+            if (hasNewDefault)
+            {
+                foreach (var ep in endpointsList)
+                {
+                    ep.IsDefault = false;
+                }
+            }
+
+            var endpointsImported = 0;
+            foreach (var item in bundle.Endpoints ?? [])
+            {
+                var name = item.Name.Trim();
+                if (!endpointsByName.TryGetValue(name, out var entity))
+                {
+                    entity = new LlmEndpoint
+                    {
+                        Id = Guid.NewGuid(),
+                        Name = name
+                    };
+                    db.LlmEndpoints.Add(entity);
+                    endpointsByName[name] = entity;
+                }
+
+                entity.Provider = item.Provider;
+                entity.BaseUrl = item.BaseUrl.Trim();
+                if (!string.IsNullOrWhiteSpace(item.ApiKey))
+                {
+                    entity.ApiKey = item.ApiKey;
+                }
+                entity.ModelId = string.IsNullOrWhiteSpace(item.ModelId) ? "default" : item.ModelId.Trim();
+                entity.ApiVersion = string.IsNullOrWhiteSpace(item.ApiVersion) ? null : item.ApiVersion.Trim();
+                if (item.IsDefault)
+                {
+                    foreach (var other in endpointsByName.Values)
+                    {
+                        other.IsDefault = false;
+                    }
+                }
+                entity.IsDefault = item.IsDefault;
+                endpointsImported++;
+            }
+
+            var pluginsList = await db.PluginRegistryEntries.ToListAsync(ct);
+            var pluginsByName = pluginsList.ToDictionary(p => p.Name, StringComparer.OrdinalIgnoreCase);
+            var pluginsImported = 0;
+
+            foreach (var item in bundle.Plugins ?? [])
+            {
+                var name = item.Name.Trim();
+                if (!pluginsByName.TryGetValue(name, out var entity))
+                {
+                    entity = new PluginRegistryEntry
+                    {
+                        Id = Guid.NewGuid(),
+                        Name = name,
+                        ConfigJson = "{}"
+                    };
+                    db.PluginRegistryEntries.Add(entity);
+                    pluginsByName[name] = entity;
+                }
+
+                entity.Kind = string.IsNullOrWhiteSpace(item.Kind) ? "MCP" : item.Kind.Trim();
+                entity.EndpointOrCommand = item.EndpointOrCommand?.Trim() ?? string.Empty;
+                entity.IsEnabled = item.IsEnabled;
+                entity.ConfigJson = PluginConfigHelper.MergeConfigJson(
+                    entity.ConfigJson,
+                    string.IsNullOrWhiteSpace(item.ConfigJson) ? "{}" : item.ConfigJson);
+                pluginsImported++;
+            }
+
+            var botsList = await db.Bots.ToListAsync(ct);
+            var botsByName = botsList.ToDictionary(b => b.Name, StringComparer.OrdinalIgnoreCase);
+            var botsImported = 0;
+
+            foreach (var item in bundle.Bots ?? [])
+            {
+                var name = item.Name.Trim();
+                if (!botsByName.TryGetValue(name, out var entity))
+                {
+                    entity = new BotDefinition
+                    {
+                        Id = Guid.NewGuid(),
+                        Name = name
+                    };
+                    db.Bots.Add(entity);
+                    botsByName[name] = entity;
+                }
+
+                entity.RoleDescription = item.RoleDescription ?? string.Empty;
+                entity.SystemPrompt = item.SystemPrompt ?? string.Empty;
+                entity.IsEnabled = item.IsEnabled;
+                entity.AvatarIcon = string.IsNullOrWhiteSpace(item.AvatarIcon) ? "Bot" : item.AvatarIcon.Trim();
+                entity.AvatarColor = string.IsNullOrWhiteSpace(item.AvatarColor) ? "#6366f1" : item.AvatarColor.Trim();
+                entity.LlmEndpointId = !string.IsNullOrWhiteSpace(item.LlmEndpointName) &&
+                                       endpointsByName.TryGetValue(item.LlmEndpointName.Trim(), out var resolvedEp)
+                    ? resolvedEp.Id
+                    : null;
+                entity.BaseUrlOverride = string.IsNullOrWhiteSpace(item.BaseUrlOverride) ? null : item.BaseUrlOverride.Trim();
+                if (!string.IsNullOrWhiteSpace(item.ApiKeyOverride))
+                {
+                    entity.ApiKeyOverride = item.ApiKeyOverride;
+                }
+                entity.ModelIdOverride = string.IsNullOrWhiteSpace(item.ModelIdOverride) ? null : item.ModelIdOverride.Trim();
+                entity.ApprovalPolicy = item.ApprovalPolicy;
+                entity.PluginBindingsJson = ResolveNamesToPluginBindingsJson(item.PluginBindings, pluginsByName);
+                entity.McpServerIdsJson = ResolveNamesToPluginBindingsJson(item.McpServerIds, pluginsByName);
+                botsImported++;
+            }
+
+            var roomsList = await db.ChatRooms
+                .Where(r => !r.IsDirect)
+                .Include(r => r.RoomBots)
+                .ToListAsync(ct);
+            var roomsByName = roomsList.ToDictionary(r => r.Name, StringComparer.OrdinalIgnoreCase);
+            var roomsImported = 0;
+
+            foreach (var item in bundle.Rooms ?? [])
+            {
+                var name = item.Name.Trim();
+                if (!roomsByName.TryGetValue(name, out var entity))
+                {
+                    entity = new ChatRoom
+                    {
+                        Id = Guid.NewGuid(),
+                        Name = name
+                    };
+                    db.ChatRooms.Add(entity);
+                    roomsByName[name] = entity;
+                }
+
+                entity.MaxConsecutiveTurns = Math.Clamp(item.MaxConsecutiveTurns, 1, 20);
+                entity.PluginBindingsJson = ResolveNamesToPluginBindingsJson(item.PluginBindings, pluginsByName);
+
+                entity.RoomBots.Clear();
+                var order = 0;
+                foreach (var botName in (item.BotNames ?? []).Distinct(StringComparer.OrdinalIgnoreCase))
+                {
+                    if (botsByName.TryGetValue(botName.Trim(), out var resolvedBot))
+                    {
+                        entity.RoomBots.Add(new RoomBot
+                        {
+                            ChatRoomId = entity.Id,
+                            BotDefinitionId = resolvedBot.Id,
+                            DisplayOrder = order++
+                        });
+                    }
+                }
+
+                roomsImported++;
+            }
+
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+
+            return Results.Ok(new SettingsImportResult(
+                endpointsImported,
+                pluginsImported,
+                botsImported,
+                roomsImported));
+        });
+
+        return routes;
+    }
+
+    private static IResult? ValidateImportRequest(SettingsImportRequest? request)
+    {
+        if (request?.Bundle is null)
+        {
+            return Results.BadRequest(new { error = "Settings bundle is required." });
+        }
+
+        if (request.Bundle.SchemaVersion != CurrentSchemaVersion)
+        {
+            return Results.BadRequest(new
+            {
+                error = $"Unsupported settings schemaVersion '{request.Bundle.SchemaVersion}'. Expected {CurrentSchemaVersion}."
+            });
+        }
+
+        var mode = request.Mode?.Trim();
+        if (!string.IsNullOrEmpty(mode) &&
+            !string.Equals(mode, "merge", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(mode, "replace", StringComparison.OrdinalIgnoreCase))
+        {
+            return Results.BadRequest(new { error = "Import mode must be 'merge' or 'replace'." });
+        }
+
+        foreach (var ep in request.Bundle.Endpoints ?? [])
+        {
+            if (string.IsNullOrWhiteSpace(ep.Name))
+            {
+                return Results.BadRequest(new { error = "Every exported endpoint must have a non-empty name." });
+            }
+            if (string.IsNullOrWhiteSpace(ep.BaseUrl) ||
+                !Uri.TryCreate(ep.BaseUrl.Trim(), UriKind.Absolute, out var uri) ||
+                (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            {
+                return Results.BadRequest(new { error = $"Endpoint '{ep.Name}' has an invalid BaseUrl." });
+            }
+        }
+
+        foreach (var plugin in request.Bundle.Plugins ?? [])
+        {
+            if (string.IsNullOrWhiteSpace(plugin.Name))
+            {
+                return Results.BadRequest(new { error = "Every exported plugin must have a non-empty name." });
+            }
+            if (!JsonBindingHelpers.IsValidJsonObject(plugin.ConfigJson))
+            {
+                return Results.BadRequest(new { error = $"Plugin '{plugin.Name}' has invalid ConfigJson." });
+            }
+        }
+
+        foreach (var bot in request.Bundle.Bots ?? [])
+        {
+            if (string.IsNullOrWhiteSpace(bot.Name) || !BotNameRegex().IsMatch(bot.Name.Trim()))
+            {
+                return Results.BadRequest(new { error = $"Bot '{bot.Name}' has an invalid name." });
+            }
+        }
+
+        foreach (var room in request.Bundle.Rooms ?? [])
+        {
+            if (string.IsNullOrWhiteSpace(room.Name))
+            {
+                return Results.BadRequest(new { error = "Every exported room must have a non-empty name." });
+            }
+        }
+
+        return null;
+    }
+
+    private static IReadOnlyList<string> MapBindingsToNames(
+        string? rawJson,
+        IReadOnlyDictionary<string, string> pluginNameById)
+    {
+        if (string.IsNullOrWhiteSpace(rawJson))
+        {
+            return [];
+        }
+
+        try
+        {
+            var items = JsonSerializer.Deserialize<List<string>>(rawJson) ?? [];
+            return items
+                .Where(x => !string.IsNullOrWhiteSpace(x))
+                .Select(x => pluginNameById.TryGetValue(x.Trim(), out var name) ? name : x.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
+    private static string ResolveNamesToPluginBindingsJson(
+        IReadOnlyList<string>? namesOrIds,
+        IReadOnlyDictionary<string, PluginRegistryEntry> pluginsByName)
+    {
+        if (namesOrIds is null || namesOrIds.Count == 0)
+        {
+            return "[]";
+        }
+
+        var resolved = namesOrIds
+            .Where(x => !string.IsNullOrWhiteSpace(x))
+            .Select(x =>
+            {
+                var trimmed = x.Trim();
+                return pluginsByName.TryGetValue(trimmed, out var plugin)
+                    ? plugin.Id.ToString()
+                    : trimmed;
+            })
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        return JsonSerializer.Serialize(resolved);
+    }
+
+    public sealed record SettingsExportBundle(
+        int SchemaVersion,
+        DateTimeOffset ExportedAt,
+        bool IncludesSecrets,
+        IReadOnlyList<ExportedEndpoint> Endpoints,
+        IReadOnlyList<ExportedPlugin> Plugins,
+        IReadOnlyList<ExportedBot> Bots,
+        IReadOnlyList<ExportedRoom> Rooms);
+
+    public sealed record ExportedEndpoint(
+        string Name,
+        LlmProviderKind Provider,
+        string BaseUrl,
+        string? ApiKey,
+        string ModelId,
+        string? ApiVersion,
+        bool IsDefault);
+
+    public sealed record ExportedPlugin(
+        string Name,
+        string Kind,
+        string EndpointOrCommand,
+        bool IsEnabled,
+        string ConfigJson);
+
+    public sealed record ExportedBot(
+        string Name,
+        string RoleDescription,
+        string SystemPrompt,
+        bool IsEnabled,
+        string AvatarIcon,
+        string AvatarColor,
+        string? LlmEndpointName,
+        string? BaseUrlOverride,
+        string? ApiKeyOverride,
+        string? ModelIdOverride,
+        ApprovalPolicy ApprovalPolicy,
+        IReadOnlyList<string> PluginBindings,
+        IReadOnlyList<string> McpServerIds);
+
+    public sealed record ExportedRoom(
+        string Name,
+        int MaxConsecutiveTurns,
+        IReadOnlyList<string> BotNames,
+        IReadOnlyList<string> PluginBindings);
+
+    public sealed record SettingsImportRequest(
+        SettingsExportBundle? Bundle,
+        string? Mode = "merge");
+
+    public sealed record SettingsImportResult(
+        int EndpointsImported,
+        int PluginsImported,
+        int BotsImported,
+        int RoomsImported);
+}
