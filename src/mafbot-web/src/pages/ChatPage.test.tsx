@@ -429,6 +429,7 @@ describe('ChatPage', () => {
     renderChatPage()
 
     const input = await screen.findByPlaceholderText(/message #generale/i)
+    await waitFor(() => expect(input).not.toBeDisabled())
     fireEvent.change(input, { target: { value: 'Check docs' } })
     fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' })
 
@@ -457,6 +458,7 @@ describe('ChatPage', () => {
     renderChatPage()
 
     const input = await screen.findByPlaceholderText(/message #generale/i)
+    await waitFor(() => expect(input).not.toBeDisabled())
     fireEvent.change(input, { target: { value: 'Investigate bug' } })
     fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' })
 
@@ -481,9 +483,11 @@ describe('ChatPage', () => {
       timestamp: '2026-11-27T10:20:01Z',
     })
 
-    const statusBar = await screen.findByRole('status', { name: /active agents/i })
-    expect(statusBar).toHaveTextContent('Researcher')
-    expect(statusBar).toHaveTextContent('Thinking...')
+    await waitFor(() => {
+      const statusBar = screen.getByRole('status', { name: /active agents/i })
+      expect(statusBar).toHaveTextContent('Researcher')
+      expect(statusBar).toHaveTextContent('Thinking...')
+    })
 
     pushEvent({
       type: 'TOOL_CALL_START',
