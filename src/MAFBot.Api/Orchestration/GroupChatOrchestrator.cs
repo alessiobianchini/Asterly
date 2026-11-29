@@ -449,6 +449,28 @@ public sealed class GroupChatOrchestrator(
                 }
 
                 var finalContent = StripLeadingSpeakerPrefixes(contentBuilder.ToString(), speakerNames);
+                if (string.IsNullOrWhiteSpace(finalContent) && turnToolCalls.Count == 0)
+                {
+                    await writer.WriteAsync(
+                        new BotMessageEndEvent(
+                            roomId,
+                            messageId,
+                            nextBot.Id,
+                            nextBot.Name,
+                            string.Empty,
+                            DateTimeOffset.UtcNow),
+                        runCt);
+
+                    await writer.WriteAsync(
+                        new RunFinishedEvent(
+                            roomId,
+                            "Bot produced an empty response",
+                            turnsCompleted,
+                            DateTimeOffset.UtcNow),
+                        runCt);
+                    return;
+                }
+
                 var botMsg = new DataChatMessage
                 {
                     Id = messageId,
@@ -743,15 +765,27 @@ public sealed class GroupChatOrchestrator(
             content.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
             .ToLowerInvariant();
 
-        if (toolCount == 0 && !string.IsNullOrEmpty(normalized))
+        if (toolCount == 0)
         {
-            var repeatedSameBot = recentTurns.Any(t =>
-                t.BotId == botId &&
-                t.ToolCount == 0 &&
-                string.Equals(t.NormalizedContent, normalized, StringComparison.Ordinal));
-            if (repeatedSameBot)
+            if (string.IsNullOrEmpty(normalized) &&
+                recentTurns.Count > 0 &&
+                recentTurns[^1].BotId == botId &&
+                recentTurns[^1].ToolCount == 0 &&
+                string.IsNullOrEmpty(recentTurns[^1].NormalizedContent))
             {
                 return true;
+            }
+
+            if (!string.IsNullOrEmpty(normalized))
+            {
+                var repeatedSameBot = recentTurns.Any(t =>
+                    t.BotId == botId &&
+                    t.ToolCount == 0 &&
+                    string.Equals(t.NormalizedContent, normalized, StringComparison.Ordinal));
+                if (repeatedSameBot)
+                {
+                    return true;
+                }
             }
         }
 
