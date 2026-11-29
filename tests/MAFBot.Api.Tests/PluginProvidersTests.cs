@@ -230,12 +230,8 @@ public class PluginProvidersTests
 
             using var scope = factory.Services.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<MafBotDbContext>();
-            var toRemove = db.PluginRegistryEntries.Where(p => p.Name == "WebSearch").ToList();
-            db.PluginRegistryEntries.RemoveRange(toRemove);
-            await db.SaveChangesAsync();
-
             await DbSeeder.SeedAsync(db);
-            Assert.True(db.PluginRegistryEntries.Any(p => p.Name == "WebSearch"));
+            Assert.False(db.PluginRegistryEntries.Any());
         }
         finally
         {
@@ -270,22 +266,21 @@ public class PluginProvidersTests
             });
 
             var client = factory.CreateClient();
-            var list = await client.GetFromJsonAsync<List<PluginDto>>("/api/plugins");
-            Assert.NotNull(list);
-            var gh = Assert.Single(list, p => p.Name == "GitHub");
-
-            var updateResp = await client.PutAsJsonAsync($"/api/plugins/{gh.Id}", new
+            var createResp = await client.PostAsJsonAsync("/api/plugins", new
             {
-                name = gh.Name,
-                kind = gh.Kind,
-                endpointOrCommand = gh.EndpointOrCommand,
+                name = "GitHub",
+                kind = "builtin:github",
+                endpointOrCommand = "https://api.github.com",
                 isEnabled = true,
                 configJson = """{"owner":"acme","repo":"maf","token":"ghp_real_secret"}"""
             });
-            updateResp.EnsureSuccessStatusCode();
-            var updatedRaw = await updateResp.Content.ReadAsStringAsync();
-            Assert.DoesNotContain("ghp_real_secret", updatedRaw);
-            Assert.Contains("***", updatedRaw);
+            Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
+            var createdRaw = await createResp.Content.ReadAsStringAsync();
+            Assert.DoesNotContain("ghp_real_secret", createdRaw);
+            Assert.Contains("***", createdRaw);
+
+            var gh = await createResp.Content.ReadFromJsonAsync<PluginDto>();
+            Assert.NotNull(gh);
 
             var testResp = await client.PostAsync($"/api/plugins/{gh.Id}/test", null);
             testResp.EnsureSuccessStatusCode();

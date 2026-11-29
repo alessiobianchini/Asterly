@@ -522,4 +522,122 @@ describe('SettingsPage', () => {
     expect(payload.maxConsecutiveTurns).toBe(10)
     expect(payload.pluginBindingsJson).toBe(JSON.stringify([PLUGIN_1_ID]))
   })
+
+  it('exports and imports full settings bundles from the Settings header', async () => {
+    const fetchSpy = setupFetchMock()
+    const origImpl = fetchSpy.getMockImplementation()!
+    let importedMode: string | undefined
+
+    const createObjectUrlSpy = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock-settings')
+    const revokeObjectUrlSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const anchorClickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+
+    fetchSpy.mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (url.includes('/api/settings/export') && method === 'GET') {
+        return jsonResponse({
+          schemaVersion: 1,
+          exportedAt: '2026-11-29T10:00:00Z',
+          includesSecrets: false,
+          endpoints: [],
+          plugins: [],
+          bots: [],
+          rooms: [],
+        })
+      }
+      if (url.endsWith('/api/settings/import') && method === 'POST') {
+        const body = JSON.parse(String(init?.body)) as { mode: string }
+        importedMode = body.mode
+        return jsonResponse({
+          endpointsImported: 1,
+          pluginsImported: 1,
+          botsImported: 2,
+          roomsImported: 1,
+        })
+      }
+      return origImpl(input, init)
+    })
+
+    render(
+      <MemoryRouter>
+        <SettingsPage />
+      </MemoryRouter>,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByText('Researcher')).toBeInTheDocument()
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /export settings/i }))
+    expect(await screen.findByText(/exported settings bundle/i)).toBeInTheDocument()
+    expect(createObjectUrlSpy).toHaveBeenCalled()
+    expect(revokeObjectUrlSpy).toHaveBeenCalled()
+    expect(anchorClickSpy).toHaveBeenCalled()
+
+    const fileInput = screen.getByLabelText(/import settings file/i) as HTMLInputElement
+    const file = new File(
+      [
+        JSON.stringify({
+          schemaVersion: 1,
+          exportedAt: '2026-11-29T10:00:00Z',
+          includesSecrets: false,
+          endpoints: [],
+          plugins: [],
+          bots: [],
+          rooms: [],
+        }),
+      ],
+      'mafbot-settings.json',
+      { type: 'application/json' },
+    )
+    Object.defineProperty(file, 'text', {
+      value: () =>
+        Promise.resolve(
+          JSON.stringify({
+            schemaVersion: 1,
+            exportedAt: '2026-11-29T10:00:00Z',
+            includesSecrets: false,
+            endpoints: [],
+            plugins: [],
+            bots: [],
+            rooms: [],
+          }),
+        ),
+    })
+
+    fireEvent.change(fileInput, { target: { files: [file] } })
+
+    expect(
+      await screen.findByText(/imported 1 endpoints, 1 plugins, 2 bots, 1 rooms/i),
+    ).toBeInTheDocument()
+    expect(importedMode).toBe('merge')
+  })
+
+  it('auto-populates built-in provider defaults when selected in Add Plugin form', async () => {
+    setupFetchMock()
+
+    render(
+      <MemoryRouter>
+        <SettingsPage />
+      </MemoryRouter>,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByText('Researcher')).toBeInTheDocument()
+    })
+
+    fireEvent.click(screen.getByRole('tab', { name: /plugins & mcp/i }))
+    await waitFor(() => {
+      expect(screen.getByText('filesystem-mcp')).toBeInTheDocument()
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /add plugin/i }))
+    fireEvent.change(screen.getByLabelText(/kind/i), {
+      target: { value: 'builtin:github' },
+    })
+
+    expect(screen.getByLabelText(/plugin name/i)).toHaveValue('GitHub')
+    expect(screen.getByLabelText(/endpoint or command/i)).toHaveValue('https://api.github.com')
+  })
 })

@@ -444,6 +444,161 @@ public class MultiProviderLlmTests
     }
 
     [Fact]
+    public async Task SettingsTransfer_ExportAndImport_PreservesSecretsAndResolvesNames()
+    {
+        var handler = new RecordingHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
+        await using var fixture = new TestApiFixture(handler);
+        using var client = fixture.CreateClient();
+
+        // Create a custom endpoint with secret key and a plugin with token
+        var epResp = await client.PostAsJsonAsync("/api/endpoints", new
+        {
+            name = "claude-prod",
+            provider = "Anthropic",
+            baseUrl = "https://api.anthropic.com",
+            apiKey = "sk-ant-supersecret",
+            modelId = "claude-sonnet-4-20250514",
+            isDefault = false
+        });
+        Assert.Equal(HttpStatusCode.Created, epResp.StatusCode);
+
+        // Export without secrets -> apiKey is omitted, plugin tokens redacted
+        var exportRedacted = await client.GetFromJsonAsync<JsonElement>("/api/settings/export", JsonOptions);
+        Assert.Equal(1, exportRedacted.GetProperty("schemaVersion").GetInt32());
+        Assert.False(exportRedacted.GetProperty("includesSecrets").GetBoolean());
+        var exportedEp = exportRedacted.GetProperty("endpoints").EnumerateArray()
+            .First(e => e.GetProperty("name").GetString() == "claude-prod");
+        Assert.True(exportedEp.GetProperty("apiKey").ValueKind == JsonValueKind.Null);
+
+        // Export with secrets -> apiKey is included
+        var exportFull = await client.GetFromJsonAsync<JsonElement>("/api/settings/export?includeSecrets=true", JsonOptions);
+        Assert.True(exportFull.GetProperty("includesSecrets").GetBoolean());
+        var exportedFullEp = exportFull.GetProperty("endpoints").EnumerateArray()
+            .First(e => e.GetProperty("name").GetString() == "claude-prod");
+        Assert.Equal("sk-ant-supersecret", exportedFullEp.GetProperty("apiKey").GetString());
+
+        // Import redacted bundle in merge mode -> existing secret is preserved, new bot/room created
+        var importBundle = new
+        {
+            schemaVersion = 1,
+            exportedAt = DateTimeOffset.UtcNow,
+            includesSecrets = false,
+            endpoints = new[]
+            {
+                new
+                {
+                    name = "claude-prod",
+                    provider = "Anthropic",
+                    baseUrl = "https://api.anthropic.com",
+                    apiKey = (string?)null,
+                    modelId = "claude-sonnet-4-20250514",
+                    apiVersion = (string?)null,
+                    isDefault = false
+                }
+            },
+            plugins = new[]
+            {
+                new
+                {
+                    name = "custom-mcp",
+                    kind = "MCP",
+                    endpointOrCommand = "https://mcp.example.com",
+                    isEnabled = true,
+                    configJson = "{}"
+                }
+            },
+            bots = new[]
+            {
+                new
+                {
+                    name = "ImportedBot",
+                    roleDescription = "Imported specialist",
+                    systemPrompt = "You are imported.",
+                    isEnabled = true,
+                    avatarIcon = "Bot",
+                    avatarColor = "#6366f1",
+                    llmEndpointName = "claude-prod",
+                    baseUrlOverride = (string?)null,
+                    apiKeyOverride = (string?)null,
+                    modelIdOverride = (string?)null,
+                    approvalPolicy = "CriticalOnly",
+                    pluginBindings = new[] { "custom-mcp" },
+                    mcpServerIds = Array.Empty<string>()
+                }
+            },
+            rooms = new[]
+            {
+                new
+                {
+                    name = "#imported-room",
+                    maxConsecutiveTurns = 7,
+                    botNames = new[] { "ImportedBot" },
+                    pluginBindings = new[] { "custom-mcp" }
+                }
+            }
+        };
+
+        var importResp = await client.PostAsJsonAsync("/api/settings/import", new
+        {
+            mode = "merge",
+            bundle = importBundle
+        });
+        Assert.Equal(HttpStatusCode.OK, importResp.StatusCode);
+        var importResult = await importResp.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+        Assert.Equal(1, importResult.GetProperty("botsImported").GetInt32());
+        Assert.Equal(1, importResult.GetProperty("roomsImported").GetInt32());
+
+        // Verify endpoint secret was preserved (hasApiKey still true) and bot/room resolved references
+        var endpointsAfter = await client.GetFromJsonAsync<List<JsonElement>>("/api/endpoints", JsonOptions);
+        var claudeEp = Assert.Single(endpointsAfter!, e => e.GetProperty("name").GetString() == "claude-prod");
+        Assert.True(claudeEp.GetProperty("hasApiKey").GetBoolean());
+
+        var botsAfter = await client.GetFromJsonAsync<List<JsonElement>>("/api/bots", JsonOptions);
+        var importedBot = Assert.Single(botsAfter!, b => b.GetProperty("name").GetString() == "ImportedBot");
+        Assert.Equal(claudeEp.GetProperty("id").GetGuid(), importedBot.GetProperty("llmEndpointId").GetGuid());
+
+        // Reject unsupported schemaVersion
+        var badSchemaResp = await client.PostAsJsonAsync("/api/settings/import", new
+        {
+            mode = "merge",
+            bundle = new { schemaVersion = 99 }
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, badSchemaResp.StatusCode);
+
+        // Replace mode cleans up orphaned direct rooms and enforces a single default endpoint
+        var replaceResp = await client.PostAsJsonAsync("/api/settings/import", new
+        {
+            mode = "replace",
+            bundle = new
+            {
+                schemaVersion = 1,
+                exportedAt = DateTimeOffset.UtcNow,
+                includesSecrets = false,
+                endpoints = new[]
+                {
+                    new { name = "ep-1", provider = "OpenAiCompatible", baseUrl = "https://a.example/v1", apiKey = (string?)"k1", modelId = "m1", apiVersion = (string?)null, isDefault = true },
+                    new { name = "ep-2", provider = "Ollama", baseUrl = "http://localhost:11434", apiKey = (string?)null, modelId = "llama3.2", apiVersion = (string?)null, isDefault = true }
+                },
+                plugins = Array.Empty<object>(),
+                bots = new[]
+                {
+                    new { name = "SoloReplaced", roleDescription = "Replaced bot", systemPrompt = "Hi", isEnabled = true, avatarIcon = "Bot", avatarColor = "#6366f1", llmEndpointName = "ep-2", baseUrlOverride = (string?)null, apiKeyOverride = (string?)null, modelIdOverride = (string?)null, approvalPolicy = "None", pluginBindings = Array.Empty<string>(), mcpServerIds = Array.Empty<string>() }
+                },
+                rooms = new[]
+                {
+                    new { name = "#replaced-room", maxConsecutiveTurns = 4, botNames = new[] { "SoloReplaced" }, pluginBindings = Array.Empty<string>() }
+                }
+            }
+        });
+        Assert.Equal(HttpStatusCode.OK, replaceResp.StatusCode);
+
+        var replacedEndpoints = await client.GetFromJsonAsync<List<JsonElement>>("/api/endpoints", JsonOptions);
+        Assert.NotNull(replacedEndpoints);
+        Assert.Equal(2, replacedEndpoints.Count);
+        Assert.Single(replacedEndpoints, e => e.GetProperty("isDefault").GetBoolean());
+    }
+
+    [Fact]
     public async Task EndpointsApi_ProvidersAndDiscoverModels_WorkAcrossProviders()
     {
         var handler = new RecordingHandler(req =>

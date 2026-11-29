@@ -13,6 +13,8 @@ import type {
   ResolveApprovalResponse,
   RoomResponse,
   RoomUpsertRequest,
+  SettingsExportBundle,
+  SettingsImportResult,
 } from '../types/api'
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? ''
@@ -132,6 +134,22 @@ export function deleteBot(botId: string): Promise<void> {
 
 export function fetchEndpointProviders(): Promise<LlmProviderDescriptor[]> {
   return requestJson<LlmProviderDescriptor[]>('/api/endpoints/providers')
+}
+
+export function exportSettingsBundle(includeSecrets = false): Promise<SettingsExportBundle> {
+  return requestJson<SettingsExportBundle>(
+    `/api/settings/export?includeSecrets=${includeSecrets ? 'true' : 'false'}`,
+  )
+}
+
+export function importSettingsBundle(
+  bundle: SettingsExportBundle,
+  mode: 'merge' | 'replace' = 'merge',
+): Promise<SettingsImportResult> {
+  return requestJson<SettingsImportResult>('/api/settings/import', {
+    method: 'POST',
+    body: JSON.stringify({ bundle, mode }),
+  })
 }
 
 export function fetchEndpoints(): Promise<LlmEndpointResponse[]> {

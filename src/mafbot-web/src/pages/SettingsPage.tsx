@@ -1,12 +1,25 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { ArrowLeft, Bot, Hash, Plug, Server } from 'lucide-react'
-import { fetchBots, fetchEndpoints, fetchPlugins, fetchRooms } from '../api/client'
+import { ArrowLeft, Bot, Download, Hash, Plug, Server, Upload } from 'lucide-react'
+import {
+  exportSettingsBundle,
+  fetchBots,
+  fetchEndpoints,
+  fetchPlugins,
+  fetchRooms,
+  importSettingsBundle,
+} from '../api/client'
 import { BotsSettingsTab } from '../components/settings/BotsSettingsTab'
 import { EndpointsSettingsTab } from '../components/settings/EndpointsSettingsTab'
 import { PluginsSettingsTab } from '../components/settings/PluginsSettingsTab'
 import { RoomsSettingsTab } from '../components/settings/RoomsSettingsTab'
-import type { BotResponse, LlmEndpointResponse, PluginResponse, RoomResponse } from '../types/api'
+import type {
+  BotResponse,
+  LlmEndpointResponse,
+  PluginResponse,
+  RoomResponse,
+  SettingsExportBundle,
+} from '../types/api'
 
 type SettingsTab = 'bots' | 'rooms' | 'endpoints' | 'plugins'
 
@@ -18,42 +31,107 @@ export function SettingsPage() {
   const [plugins, setPlugins] = useState<PluginResponse[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
+  const [transferNotice, setTransferNotice] = useState<string | null>(null)
+  const [includeSecrets, setIncludeSecrets] = useState(false)
+  const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge')
+  const [isTransferring, setIsTransferring] = useState(false)
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
+
+  const loadAll = useCallback(async (isCancelled?: () => boolean) => {
+    setIsLoading(true)
+    setLoadError(null)
+    try {
+      const [loadedBots, loadedRooms, loadedEndpoints, loadedPlugins] = await Promise.all([
+        fetchBots(),
+        fetchRooms().catch(() => [] as RoomResponse[]),
+        fetchEndpoints(),
+        fetchPlugins(),
+      ])
+      if (!isCancelled?.()) {
+        setBots(loadedBots)
+        setRooms(loadedRooms)
+        setEndpoints(loadedEndpoints)
+        setPlugins(loadedPlugins)
+      }
+    } catch (err) {
+      if (!isCancelled?.()) {
+        setLoadError(err instanceof Error ? err.message : 'Failed to load settings.')
+      }
+    } finally {
+      if (!isCancelled?.()) {
+        setIsLoading(false)
+      }
+    }
+  }, [])
 
   useEffect(() => {
     let cancelled = false
-
-    async function loadAll() {
-      setIsLoading(true)
-      setLoadError(null)
-      try {
-        const [loadedBots, loadedRooms, loadedEndpoints, loadedPlugins] = await Promise.all([
-          fetchBots(),
-          fetchRooms().catch(() => [] as RoomResponse[]),
-          fetchEndpoints(),
-          fetchPlugins(),
-        ])
-        if (!cancelled) {
-          setBots(loadedBots)
-          setRooms(loadedRooms)
-          setEndpoints(loadedEndpoints)
-          setPlugins(loadedPlugins)
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setLoadError(err instanceof Error ? err.message : 'Failed to load settings.')
-        }
-      } finally {
-        if (!cancelled) {
-          setIsLoading(false)
-        }
+    Promise.resolve().then(() => {
+      if (!cancelled) {
+        void loadAll(() => cancelled)
       }
-    }
-
-    void loadAll()
+    })
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [loadAll])
+
+  async function handleExportSettings() {
+    setLoadError(null)
+    setTransferNotice(null)
+    setIsTransferring(true)
+    try {
+      const bundle = await exportSettingsBundle(includeSecrets)
+      const json = JSON.stringify(bundle, null, 2)
+      const blob = new Blob([json], { type: 'application/json;charset=utf-8' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      const dateStr = new Date().toISOString().slice(0, 10)
+      a.href = url
+      a.download = `mafbot-settings-${dateStr}.json`
+      a.click()
+      URL.revokeObjectURL(url)
+      setTransferNotice(
+        includeSecrets
+          ? 'Exported full settings bundle (including API keys & secrets).'
+          : 'Exported settings bundle (secrets redacted).',
+      )
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'Failed to export settings.')
+    } finally {
+      setIsTransferring(false)
+    }
+  }
+
+  async function handleImportFileChange(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+
+    if (
+      importMode === 'replace' &&
+      !window.confirm('Replace mode will overwrite all existing bots, rooms, endpoints, and plugins. Continue?')
+    ) {
+      return
+    }
+
+    setLoadError(null)
+    setTransferNotice(null)
+    setIsTransferring(true)
+    try {
+      const raw = await file.text()
+      const parsed = JSON.parse(raw) as SettingsExportBundle
+      const result = await importSettingsBundle(parsed, importMode)
+      await loadAll()
+      setTransferNotice(
+        `Imported ${result.endpointsImported} endpoints, ${result.pluginsImported} plugins, ${result.botsImported} bots, ${result.roomsImported} rooms (${importMode}).`,
+      )
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'Failed to import settings.')
+    } finally {
+      setIsTransferring(false)
+    }
+  }
 
   const tabs: { id: SettingsTab; label: string; Icon: typeof Bot }[] = [
     { id: 'bots', label: 'Bots', Icon: Bot },
@@ -65,7 +143,7 @@ export function SettingsPage() {
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
       <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-5xl items-center justify-between px-6 py-4">
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4 px-6 py-4">
           <div className="flex items-center gap-4">
             <Link
               to="/"
@@ -77,9 +155,55 @@ export function SettingsPage() {
             <div>
               <h1 className="text-xl font-semibold text-slate-900">Settings</h1>
               <p className="text-xs text-slate-500">
-                Manage runtime bots, LLM endpoints, and plugins/MCP servers
+                Manage runtime bots, rooms, LLM endpoints, and plugins/MCP servers
               </p>
             </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="inline-flex items-center gap-1.5 text-xs text-slate-600">
+              <input
+                type="checkbox"
+                checked={includeSecrets}
+                onChange={(e) => setIncludeSecrets(e.target.checked)}
+              />
+              Include secrets
+            </label>
+            <button
+              type="button"
+              onClick={() => void handleExportSettings()}
+              disabled={isLoading || isTransferring}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Export Settings
+            </button>
+            <select
+              aria-label="Import mode"
+              value={importMode}
+              onChange={(e) => setImportMode(e.target.value as 'merge' | 'replace')}
+              className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-700"
+            >
+              <option value="merge">Merge</option>
+              <option value="replace">Replace</option>
+            </select>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={isLoading || isTransferring}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            >
+              <Upload className="h-3.5 w-3.5" />
+              Import Settings
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".json,application/json"
+              aria-label="Import settings file"
+              className="hidden"
+              onChange={(e) => void handleImportFileChange(e)}
+            />
           </div>
         </div>
 
@@ -110,6 +234,14 @@ export function SettingsPage() {
       </header>
 
       <main className="mx-auto max-w-5xl px-6 py-6">
+        {transferNotice && (
+          <div
+            role="status"
+            className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800"
+          >
+            {transferNotice}
+          </div>
+        )}
         {loadError && (
           <div
             role="alert"
