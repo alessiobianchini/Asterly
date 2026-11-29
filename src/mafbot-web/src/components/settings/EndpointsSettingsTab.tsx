@@ -78,6 +78,7 @@ interface EndpointFormState {
   provider: LlmProviderKind
   baseUrl: string
   apiKey: string
+  clearApiKey: boolean
   modelId: string
   apiVersion: string
   isDefault: boolean
@@ -89,6 +90,7 @@ function emptyEndpointForm(): EndpointFormState {
     provider: 'OpenAiCompatible',
     baseUrl: '',
     apiKey: '',
+    clearApiKey: false,
     modelId: '',
     apiVersion: '',
     isDefault: false,
@@ -102,6 +104,7 @@ function endpointToForm(endpoint: LlmEndpointResponse): EndpointFormState {
     provider,
     baseUrl: endpoint.baseUrl,
     apiKey: '',
+    clearApiKey: false,
     modelId: endpoint.modelId,
     apiVersion: endpoint.apiVersion ?? PROVIDER_CATALOG[provider].defaultApiVersion ?? '',
     isDefault: endpoint.isDefault,
@@ -158,7 +161,11 @@ export function EndpointsSettingsTab({
       name: form.name.trim(),
       provider: form.provider,
       baseUrl: form.baseUrl.trim(),
-      apiKey: editingId ? (trimmedKey ? trimmedKey : null) : trimmedKey,
+      apiKey: editingId
+        ? form.clearApiKey
+          ? ''
+          : trimmedKey || null
+        : trimmedKey,
       modelId: form.modelId.trim() || null,
       apiVersion: descriptor.requiresApiVersion
         ? form.apiVersion.trim() || descriptor.defaultApiVersion
@@ -395,7 +402,8 @@ export function EndpointsSettingsTab({
               id="ep-apikey"
               type="password"
               value={form.apiKey}
-              onChange={(e) => setForm((f) => ({ ...f, apiKey: e.target.value }))}
+              disabled={form.clearApiKey}
+              onChange={(e) => setForm((f) => ({ ...f, apiKey: e.target.value, clearApiKey: false }))}
               placeholder={
                 editingId && editingEndpoint?.hasApiKey
                   ? 'Leave blank to keep existing API key'
@@ -403,8 +411,25 @@ export function EndpointsSettingsTab({
                     ? 'Enter API key...'
                     : 'Optional for local Ollama'
               }
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none disabled:bg-slate-100"
             />
+            {editingId && editingEndpoint?.hasApiKey && (
+              <label className="mt-1.5 inline-flex items-center gap-2 text-xs text-slate-600">
+                <input
+                  type="checkbox"
+                  checked={form.clearApiKey}
+                  onChange={(e) =>
+                    setForm((f) => ({
+                      ...f,
+                      clearApiKey: e.target.checked,
+                      apiKey: e.target.checked ? '' : f.apiKey,
+                    }))
+                  }
+                  className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                />
+                Clear existing API key
+              </label>
+            )}
           </div>
 
           <div className="flex items-center justify-between pt-2">

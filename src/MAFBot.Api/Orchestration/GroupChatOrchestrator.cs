@@ -133,8 +133,10 @@ public sealed class GroupChatOrchestrator(
 
             var history = await db.ChatMessages
                 .Where(m => m.ChatRoomId == roomId)
-                .OrderBy(m => m.CreatedAt)
+                .OrderByDescending(m => m.CreatedAt)
+                .Take(30)
                 .ToListAsync(runCt);
+            history.Reverse();
 
             var enabledPlugins = await db.PluginRegistryEntries
                 .AsNoTracking()
@@ -142,10 +144,13 @@ public sealed class GroupChatOrchestrator(
                 .ToListAsync(runCt);
 
             var roomPluginBindings = ParsePluginBindings(room.PluginBindingsJson);
-            var maxTurns = room.MaxConsecutiveTurns > 0 ? room.MaxConsecutiveTurns : 6;
+            var isUnlimited = room.MaxConsecutiveTurns == 0;
+            const int unlimitedHardCeiling = 50;
+            var maxTurns = isUnlimited ? unlimitedHardCeiling : room.MaxConsecutiveTurns;
             var lastMessageText = userMessage;
             Guid? lastSpeakerBotId = null;
             var pendingMentionQueue = new List<BotDefinition>();
+            var recentTurns = new List<(Guid BotId, string NormalizedContent, int ToolCount)>();
 
             for (var turn = 0; turn < maxTurns; turn++)
             {
@@ -237,6 +242,9 @@ public sealed class GroupChatOrchestrator(
                 var contentBuilder = new StringBuilder();
                 var turnToolCalls = new List<object>();
                 var approvalRejected = false;
+                var prefixCheckBuffer = new StringBuilder();
+                var prefixStripped = false;
+                var expectedPrefix = $"[{nextBot.Name}]:";
 
                 while (true)
                 {
@@ -247,14 +255,67 @@ public sealed class GroupChatOrchestrator(
                         if (!string.IsNullOrEmpty(update.Text))
                         {
                             contentBuilder.Append(update.Text);
-                            await writer.WriteAsync(
-                                new BotMessageDeltaEvent(
-                                    roomId,
-                                    messageId,
-                                    nextBot.Id,
-                                    update.Text,
-                                    DateTimeOffset.UtcNow),
-                                runCt);
+                            string? textToEmit = null;
+
+                            if (prefixStripped)
+                            {
+                                textToEmit = update.Text;
+                            }
+                            else
+                            {
+                                prefixCheckBuffer.Append(update.Text);
+                                var buffered = prefixCheckBuffer.ToString();
+                                var trimmedStart = buffered.TrimStart();
+
+                                // Wait until we have enough characters to rule out "[BotName]:"
+                                if (trimmedStart.Length == 0)
+                                {
+                                    // Still only whitespace; wait for more tokens.
+                                }
+                                else if (expectedPrefix.StartsWith(trimmedStart, StringComparison.OrdinalIgnoreCase) &&
+                                         trimmedStart.Length < expectedPrefix.Length)
+                                {
+                                    // Partial match of "[BotName]:"; keep buffering.
+                                }
+                                else if (trimmedStart.StartsWith(expectedPrefix, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    var afterPrefix = trimmedStart;
+                                    while (afterPrefix.StartsWith(expectedPrefix, StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        afterPrefix = afterPrefix[expectedPrefix.Length..].TrimStart();
+                                    }
+
+                                    if (afterPrefix.Length > 0 &&
+                                        !expectedPrefix.StartsWith(afterPrefix, StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        prefixStripped = true;
+                                        textToEmit = afterPrefix;
+                                    }
+                                    else
+                                    {
+                                        // Reset buffer to the remainder in case of repeated "[BotName]: [BotName]:"
+                                        prefixCheckBuffer.Clear();
+                                        prefixCheckBuffer.Append(afterPrefix);
+                                    }
+                                }
+                                else
+                                {
+                                    prefixStripped = true;
+                                    textToEmit = buffered;
+                                }
+                            }
+
+                            if (!string.IsNullOrEmpty(textToEmit))
+                            {
+                                await writer.WriteAsync(
+                                    new BotMessageDeltaEvent(
+                                        roomId,
+                                        messageId,
+                                        nextBot.Id,
+                                        textToEmit,
+                                        DateTimeOffset.UtcNow),
+                                    runCt);
+                            }
                         }
 
                         foreach (var content in update.Contents)
@@ -375,7 +436,7 @@ public sealed class GroupChatOrchestrator(
                     }
                 }
 
-                var finalContent = contentBuilder.ToString();
+                var finalContent = StripLeadingSpeakerPrefixes(contentBuilder.ToString(), nextBot.Name);
                 var botMsg = new DataChatMessage
                 {
                     Id = messageId,
@@ -407,6 +468,22 @@ public sealed class GroupChatOrchestrator(
                     runCt);
 
                 turnsCompleted++;
+
+                if (isUnlimited && RecordAndDetectLoop(recentTurns, nextBot.Id, finalContent, turnToolCalls.Count))
+                {
+                    await writer.WriteAsync(
+                        new OrchestratorStatusEvent(
+                            roomId,
+                            "loop_detected",
+                            "Loop supervisor stopped repetitive turns.",
+                            DateTimeOffset.UtcNow),
+                        runCt);
+
+                    await writer.WriteAsync(
+                        new RunFinishedEvent(roomId, "Loop supervisor detected repetitive turns", turnsCompleted, DateTimeOffset.UtcNow),
+                        runCt);
+                    return;
+                }
             }
 
             await writer.WriteAsync(
@@ -474,7 +551,9 @@ public sealed class GroupChatOrchestrator(
 
         try
         {
-            return await waiter.Task.WaitAsync(runCt);
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(runCt);
+            timeoutCts.CancelAfter(TimeSpan.FromMinutes(30));
+            return await waiter.Task.WaitAsync(timeoutCts.Token);
         }
         catch
         {
@@ -527,16 +606,19 @@ public sealed class GroupChatOrchestrator(
         var peers = enabledBots
             .Where(b => !string.Equals(b.Name, currentBotName, StringComparison.OrdinalIgnoreCase))
             .ToList();
+
+        var systemGuidelines = new StringBuilder();
+        systemGuidelines.AppendLine($"Identity rule: respond directly as {currentBotName}. Do NOT prefix your response with '[{currentBotName}]:' or any '[Name]:' tag, and never speak on behalf of another teammate.");
+        systemGuidelines.AppendLine("Grounding rule: never invent file paths, source code, repository structures, or test/command results you have not directly observed via tools or user messages. If you lack filesystem/repository tools to inspect a local path, state clearly what you cannot access and ask the user to attach files or enable an MCP/CLI plugin.");
         if (peers.Count > 0)
         {
-            var sb = new StringBuilder();
-            sb.AppendLine("Teammates in this room (you can tag them with @BotName to delegate a task or ask for their input):");
+            systemGuidelines.AppendLine("Teammates in this room (you can tag them with @BotName to delegate a task or ask for their input):");
             foreach (var peer in peers)
             {
-                sb.AppendLine($"- @{peer.Name}: {peer.RoleDescription}");
+                systemGuidelines.AppendLine($"- @{peer.Name}: {peer.RoleDescription}");
             }
-            result.Add(new MeaiChatMessage(ChatRole.System, sb.ToString().TrimEnd()));
         }
+        result.Add(new MeaiChatMessage(ChatRole.System, systemGuidelines.ToString().TrimEnd()));
 
         foreach (var msg in window)
         {
@@ -555,6 +637,74 @@ public sealed class GroupChatOrchestrator(
         }
 
         return result;
+    }
+
+    internal static string StripLeadingSpeakerPrefixes(string content, string botName)
+    {
+        if (string.IsNullOrWhiteSpace(content) || string.IsNullOrWhiteSpace(botName))
+        {
+            return content;
+        }
+
+        var prefix = $"[{botName}]:";
+        var trimmed = content.TrimStart();
+        while (trimmed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            trimmed = trimmed[prefix.Length..].TrimStart();
+        }
+
+        return trimmed;
+    }
+
+    internal static bool RecordAndDetectLoop(
+        List<(Guid BotId, string NormalizedContent, int ToolCount)> recentTurns,
+        Guid botId,
+        string content,
+        int toolCount)
+    {
+        const int windowSize = 8;
+        var normalized = string.Join(' ',
+            content.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+            .ToLowerInvariant();
+
+        if (toolCount == 0 && !string.IsNullOrEmpty(normalized))
+        {
+            var repeatedSameBot = recentTurns.Any(t =>
+                t.BotId == botId &&
+                t.ToolCount == 0 &&
+                string.Equals(t.NormalizedContent, normalized, StringComparison.Ordinal));
+            if (repeatedSameBot)
+            {
+                return true;
+            }
+        }
+
+        recentTurns.Add((botId, normalized, toolCount));
+        if (recentTurns.Count > windowSize)
+        {
+            recentTurns.RemoveAt(0);
+        }
+
+        // Detect 4-turn A -> B -> A -> B ping-pong without tool calls where at least one bot repeats itself.
+        if (recentTurns.Count >= 4)
+        {
+            var n = recentTurns.Count;
+            var a1 = recentTurns[n - 4];
+            var b1 = recentTurns[n - 3];
+            var a2 = recentTurns[n - 2];
+            var b2 = recentTurns[n - 1];
+            if (a1.BotId == a2.BotId &&
+                b1.BotId == b2.BotId &&
+                a1.BotId != b1.BotId &&
+                a1.ToolCount == 0 && b1.ToolCount == 0 && a2.ToolCount == 0 && b2.ToolCount == 0 &&
+                (string.Equals(a1.NormalizedContent, a2.NormalizedContent, StringComparison.Ordinal) ||
+                 string.Equals(b1.NormalizedContent, b2.NormalizedContent, StringComparison.Ordinal)))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static IReadOnlyList<string> ParsePluginBindings(string? pluginBindingsJson)

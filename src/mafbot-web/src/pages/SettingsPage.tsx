@@ -43,7 +43,7 @@ export function SettingsPage() {
     try {
       const [loadedBots, loadedRooms, loadedEndpoints, loadedPlugins] = await Promise.all([
         fetchBots(),
-        fetchRooms().catch(() => [] as RoomResponse[]),
+        fetchRooms(),
         fetchEndpoints(),
         fetchPlugins(),
       ])

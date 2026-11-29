@@ -185,6 +185,10 @@ function setupFetchMock() {
       return new Response(null, { status: 204 })
     }
 
+    if (url.endsWith('/api/rooms') && method === 'GET') {
+      return jsonResponse([])
+    }
+
     return new Response('Not Found', { status: 404 })
   })
 

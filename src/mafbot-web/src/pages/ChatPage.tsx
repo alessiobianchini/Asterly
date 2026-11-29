@@ -420,7 +420,7 @@ export function ChatPage() {
                     ) : (
                       <span />
                     )}
-                    <div className="flex items-center gap-1 opacity-0 transition-opacity group-hover/msg:opacity-100">
+                    <div className="flex items-center gap-1 opacity-0 transition-opacity group-hover/msg:opacity-100 group-focus-within/msg:opacity-100">
                       <button
                         type="button"
                         title="Copy message"
@@ -597,12 +597,22 @@ export function ChatPage() {
                 onChange={async (e) => {
                   const file = e.target.files?.[0]
                   if (!file) return
-                  const text = await file.text()
-                  const clipped = text.length > 8000 ? `${text.slice(0, 8000)}\n...[truncated]` : text
-                  setInputValue((prev) =>
-                    `${prev ? `${prev}\n\n` : ''}[Attached: ${file.name}]\n\`\`\`\n${clipped}\n\`\`\``,
-                  )
-                  e.target.value = ''
+                  if (file.size > 1_048_576) {
+                    window.alert('Attached file exceeds the 1 MB size limit.')
+                    e.target.value = ''
+                    return
+                  }
+                  try {
+                    const text = await file.text()
+                    const clipped = text.length > 8000 ? `${text.slice(0, 8000)}\n...[truncated]` : text
+                    setInputValue((prev) =>
+                      `${prev ? `${prev}\n\n` : ''}[Attached: ${file.name}]\n\`\`\`\n${clipped}\n\`\`\``,
+                    )
+                  } catch {
+                    window.alert('Failed to read the selected file.')
+                  } finally {
+                    e.target.value = ''
+                  }
                 }}
               />
             </label>

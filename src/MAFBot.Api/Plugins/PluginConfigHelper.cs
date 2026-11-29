@@ -10,14 +10,23 @@ public static class PluginConfigHelper
 {
     public const string RedactedPlaceholder = "***";
 
-    private static readonly HashSet<string> SecretKeys = new(StringComparer.OrdinalIgnoreCase)
+    private static bool IsSecretKey(string key)
     {
-        "token",
-        "pat",
-        "apiKey",
-        "secret",
-        "password"
-    };
+        if (string.IsNullOrWhiteSpace(key))
+        {
+            return false;
+        }
+
+        return key.Contains("token", StringComparison.OrdinalIgnoreCase) ||
+               key.Contains("secret", StringComparison.OrdinalIgnoreCase) ||
+               key.Contains("password", StringComparison.OrdinalIgnoreCase) ||
+               key.Contains("apikey", StringComparison.OrdinalIgnoreCase) ||
+               key.Contains("api_key", StringComparison.OrdinalIgnoreCase) ||
+               key.Contains("credential", StringComparison.OrdinalIgnoreCase) ||
+               key.Contains("connectionstring", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(key, "pat", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(key, "authorization", StringComparison.OrdinalIgnoreCase);
+    }
 
     public static string RedactConfigJson(string? configJson)
     {
@@ -29,25 +38,54 @@ public static class PluginConfigHelper
         try
         {
             var node = JsonNode.Parse(configJson);
-            if (node is not JsonObject obj)
+            if (node is null)
             {
-                return configJson;
+                return "{}";
             }
 
-            foreach (var key in obj.Select(kv => kv.Key).ToList())
-            {
-                if (SecretKeys.Contains(key) && obj[key] is JsonValue val &&
-                    val.TryGetValue<string>(out var str) && !string.IsNullOrWhiteSpace(str))
-                {
-                    obj[key] = RedactedPlaceholder;
-                }
-            }
-
-            return obj.ToJsonString();
+            RedactNode(node);
+            return node.ToJsonString();
         }
         catch (JsonException)
         {
             return "{}";
+        }
+    }
+
+    private static void RedactNode(JsonNode node)
+    {
+        if (node is JsonObject obj)
+        {
+            foreach (var key in obj.Select(kv => kv.Key).ToList())
+            {
+                var child = obj[key];
+                if (child is null)
+                {
+                    continue;
+                }
+
+                if (IsSecretKey(key) &&
+                    child is JsonValue val &&
+                    val.TryGetValue<string>(out var str) &&
+                    !string.IsNullOrWhiteSpace(str))
+                {
+                    obj[key] = RedactedPlaceholder;
+                }
+                else
+                {
+                    RedactNode(child);
+                }
+            }
+        }
+        else if (node is JsonArray arr)
+        {
+            foreach (var item in arr)
+            {
+                if (item is not null)
+                {
+                    RedactNode(item);
+                }
+            }
         }
     }
 
@@ -74,18 +112,7 @@ public static class PluginConfigHelper
 
             if (existingObj is not null)
             {
-                foreach (var key in SecretKeys)
-                {
-                    if (incomingObj.TryGetPropertyValue(key, out var val) &&
-                        val is JsonValue jv &&
-                        jv.TryGetValue<string>(out var str) &&
-                        str == RedactedPlaceholder &&
-                        existingObj.TryGetPropertyValue(key, out var existingVal) &&
-                        existingVal is not null)
-                    {
-                        incomingObj[key] = existingVal.DeepClone();
-                    }
-                }
+                MergeRedactedSecrets(incomingObj, existingObj);
             }
 
             return incomingObj.ToJsonString();
@@ -93,6 +120,44 @@ public static class PluginConfigHelper
         catch (JsonException)
         {
             return incomingConfigJson;
+        }
+    }
+
+    private static void MergeRedactedSecrets(JsonNode incomingNode, JsonNode existingNode)
+    {
+        if (incomingNode is JsonObject incomingObj && existingNode is JsonObject existingObj)
+        {
+            foreach (var key in incomingObj.Select(kv => kv.Key).ToList())
+            {
+                var val = incomingObj[key];
+                if (val is null || !existingObj.TryGetPropertyValue(key, out var existingVal) || existingVal is null)
+                {
+                    continue;
+                }
+
+                if (IsSecretKey(key) &&
+                    val is JsonValue jv &&
+                    jv.TryGetValue<string>(out var str) &&
+                    str == RedactedPlaceholder)
+                {
+                    incomingObj[key] = existingVal.DeepClone();
+                }
+                else
+                {
+                    MergeRedactedSecrets(val, existingVal);
+                }
+            }
+        }
+        else if (incomingNode is JsonArray incomingArr && existingNode is JsonArray existingArr)
+        {
+            var count = Math.Min(incomingArr.Count, existingArr.Count);
+            for (var i = 0; i < count; i++)
+            {
+                if (incomingArr[i] is { } inItem && existingArr[i] is { } exItem)
+                {
+                    MergeRedactedSecrets(inItem, exItem);
+                }
+            }
         }
     }
 
