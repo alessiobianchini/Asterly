@@ -58,6 +58,11 @@ const PROVIDER_PRESETS: Record<string, ProviderPreset> = {
     defaultEndpointOrCommand: 'claude',
     defaultConfigJson: JSON.stringify({ allowedWorkspaces: '', timeoutSeconds: '120' }, null, 2),
   },
+  'builtin:terminal': {
+    defaultName: 'LocalTerminal',
+    defaultEndpointOrCommand: 'powershell',
+    defaultConfigJson: JSON.stringify({ allowedWorkspaces: '', timeoutSeconds: '60' }, null, 2),
+  },
   'builtin:web-search': {
     defaultName: 'WebSearch',
     defaultEndpointOrCommand: 'https://api.duckduckgo.com',
@@ -347,6 +352,7 @@ export function PluginsSettingsTab({ plugins, onPluginsChange }: PluginsSettings
                 <option value="builtin:github">GitHub (builtin:github)</option>
                 <option value="builtin:azure-devops">Azure DevOps (builtin:azure-devops)</option>
                 <option value="builtin:cli-agent">Desktop CLI Agent (builtin:cli-agent)</option>
+                <option value="builtin:terminal">Local Terminal (builtin:terminal)</option>
                 <option value="builtin:web-search">Web Search &amp; Fetch (builtin:web-search)</option>
                 <option value="builtin:jira">Jira (builtin:jira)</option>
                 <option value="builtin:sql-readonly">SQL Read-Only (builtin:sql-readonly)</option>
@@ -403,6 +409,65 @@ export function PluginsSettingsTab({ plugins, onPluginsChange }: PluginsSettings
                   min={5}
                   max={600}
                   value={parseConfigMap(form.configJson).timeoutSeconds ?? '120'}
+                  onChange={(e) =>
+                    setForm((f) => ({
+                      ...f,
+                      configJson: updateConfigKey(f.configJson, 'timeoutSeconds', e.target.value),
+                    }))
+                  }
+                  className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
+                />
+              </div>
+            </div>
+          )}
+
+          {form.kind === 'builtin:terminal' && (
+            <div className="grid gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:grid-cols-3">
+              <div>
+                <label htmlFor="term-shell" className="block text-xs font-medium text-slate-700">
+                  Shell
+                </label>
+                <select
+                  id="term-shell"
+                  value={form.endpointOrCommand || 'powershell'}
+                  onChange={(e) => setForm((f) => ({ ...f, endpointOrCommand: e.target.value }))}
+                  className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
+                >
+                  <option value="powershell">powershell (Windows PowerShell)</option>
+                  <option value="pwsh">pwsh (PowerShell 7+)</option>
+                  <option value="cmd">cmd (Command Prompt)</option>
+                  <option value="bash">bash</option>
+                  <option value="sh">sh</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="term-workspaces" className="block text-xs font-medium text-slate-700">
+                  Allowed Workspaces (;-separated)
+                </label>
+                <input
+                  id="term-workspaces"
+                  type="text"
+                  value={parseConfigMap(form.configJson).allowedWorkspaces ?? ''}
+                  onChange={(e) =>
+                    setForm((f) => ({
+                      ...f,
+                      configJson: updateConfigKey(f.configJson, 'allowedWorkspaces', e.target.value),
+                    }))
+                  }
+                  placeholder="D:\Git\MyProject"
+                  className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
+                />
+              </div>
+              <div>
+                <label htmlFor="term-timeout" className="block text-xs font-medium text-slate-700">
+                  Timeout (seconds)
+                </label>
+                <input
+                  id="term-timeout"
+                  type="number"
+                  min={5}
+                  max={300}
+                  value={parseConfigMap(form.configJson).timeoutSeconds ?? '60'}
                   onChange={(e) =>
                     setForm((f) => ({
                       ...f,
