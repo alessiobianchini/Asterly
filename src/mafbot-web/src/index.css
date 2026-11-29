@@ -1,1 +1,78 @@
 @import "tailwindcss";
+
+/* ---------------------------------------------------------------------------
+ * MAFBot design tokens
+ *
+ * Semantic tokens (prefixed `--maf-*`) are consumed by new components
+ * (Logo, surfaces) and documented here. Tailwind utility classes such as
+ * `bg-slate-50` / `text-slate-900` keep their default palette in light mode
+ * so the codebase and existing tests remain untouched.
+ *
+ * Dark mode: system `prefers-color-scheme` only (the desktop app runs a
+ * single WebView, so we follow the OS theme). Surface utilities that are
+ * assumed to be "page chrome" are re-mapped to dark values so the app
+ * shell flips cleanly.
+ * ------------------------------------------------------------------------- */
+
+:root {
+  color-scheme: light;
+
+  /* Brand */
+  --maf-brand-100: #eef2ff;
+  --maf-brand-300: #a5b4fc;
+  --maf-brand-500: #6366f1;
+  --maf-brand-600: #4f46e5;
+  --maf-brand-700: #4338ca;
+  --maf-brand-gradient: linear-gradient(135deg, #8b5cf6 0%, #6366f1 55%, #0ea5e9 100%);
+
+  /* Surfaces (light) */
+  --maf-surface: #ffffff;
+  --maf-surface-subtle: #f8fafc;
+  --maf-surface-raised: #ffffff;
+
+  /* Text */
+  --maf-ink: #0f172a;
+  --maf-ink-soft: #334155;
+  --maf-ink-muted: #64748b;
+
+  /* Borders */
+  --maf-line: #e2e8f0;
+
+  /* Focus ring */
+  --maf-ring: 0 0 0 3px rgb(79 70 229 / 0.35);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+
+    /* Surfaces (dark) */
+    --maf-surface: #0f172a;
+    --maf-surface-subtle: #1e293b;
+    --maf-surface-raised: #1e293b;
+
+    /* Text (contrast >= 4.5:1 on #0f172a / #1e293b) */
+    --maf-ink: #f8fafc;
+    --maf-ink-soft: #cbd5e1;
+    --maf-ink-muted: #94a3b8;
+
+    /* Borders */
+    --maf-line: #334155;
+
+    /* Re-map utilities that act as page chrome so the shell flips to dark
+       without editing every component. Text/border utilities on the
+       `slate` scale keep their light values where they sit on white
+       surfaces that are also re-mapped below. */
+    --color-white: #0f172a;
+    --color-slate-50: #1e293b;
+    --color-slate-100: #263549;
+    --color-slate-200: #334155;
+    --color-slate-300: #475569;
+    --color-indigo-50: #312e81;
+    --color-indigo-100: #3730a3;
+    --color-rose-50: #3b1a24;
+    --color-rose-100: #4c1d24;
+    --color-emerald-50: #0b3b32;
+    --color-amber-50: #3b2f14;
+  }
+}
