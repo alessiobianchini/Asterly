@@ -13,7 +13,13 @@ namespace MAFBot.Api.Agents.Providers;
 public sealed class AnthropicChatClient : IChatClient
 {
     private const string AnthropicVersion = "2023-06-01";
-    private const int DefaultMaxTokens = 4096;
+
+    private static int GetDefaultMaxTokens(string modelId) =>
+        modelId.StartsWith("claude-3-haiku-", StringComparison.OrdinalIgnoreCase) ||
+        modelId.StartsWith("claude-3-opus-", StringComparison.OrdinalIgnoreCase) ||
+        modelId.StartsWith("claude-3-sonnet-", StringComparison.OrdinalIgnoreCase)
+            ? 4096
+            : 8192;
 
     private readonly HttpClient _httpClient;
     private readonly string _endpointUri;
@@ -245,7 +251,7 @@ public sealed class AnthropicChatClient : IChatClient
         var payload = new JsonObject
         {
             ["model"] = _modelId,
-            ["max_tokens"] = options?.MaxOutputTokens ?? DefaultMaxTokens,
+            ["max_tokens"] = options?.MaxOutputTokens ?? GetDefaultMaxTokens(_modelId),
             ["messages"] = msgArray,
             ["stream"] = stream
         };

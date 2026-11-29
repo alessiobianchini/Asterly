@@ -398,6 +398,190 @@ public class GroupChatOrchestratorTests
     }
 
     [Fact]
+    public async Task RunRoomTurnAsync_UnlimitedTurns_LoopSupervisorStopsRepetitiveTurns()
+    {
+        var (db, conn) = await CreateSqliteDbAsync();
+        await using var _ = conn;
+        await using var __ = db;
+
+        var endpoint = CreateDefaultEndpoint();
+        var botA = CreateBot("BotA", endpoint, policy: ApprovalPolicy.None);
+        var botB = CreateBot("BotB", endpoint, policy: ApprovalPolicy.None);
+        var room = await SeedRoomAsync(db, endpoint, maxConsecutiveTurns: 0, botA, botB);
+
+        var selectorResponses = Enumerable.Range(0, 12)
+            .Select(i => i % 2 == 0 ? "BotA" : "BotB")
+            .ToArray();
+
+        var fakeClient = new ScriptedChatClient(
+            selectorResponses: selectorResponses,
+            botResponses: new Dictionary<string, Queue<string>>
+            {
+                ["BotA"] = new(Enumerable.Repeat("Same repetitive status from A.", 10)),
+                ["BotB"] = new(Enumerable.Repeat("Same repetitive status from B.", 10))
+            });
+
+        var orchestrator = CreateOrchestrator(db, fakeClient);
+        var events = new List<OrchestratorEvent>();
+
+        await foreach (var ev in orchestrator.RunRoomTurnAsync(room.Id, "Keep working until done"))
+        {
+            events.Add(ev);
+        }
+
+        Assert.Empty(events.OfType<RunErrorEvent>());
+        var finished = Assert.Single(events.OfType<RunFinishedEvent>());
+        Assert.InRange(finished.TurnsCompleted, 1, 49);
+        Assert.Equal("Loop supervisor detected repetitive turns", finished.Reason);
+    }
+
+    [Fact]
+    public async Task RunRoomTurnAsync_SelectorReturnsDoneOnUserMessage_FallsBackToFirstBot()
+    {
+        var (db, conn) = await CreateSqliteDbAsync();
+        await using var _ = conn;
+        await using var __ = db;
+
+        var endpoint = CreateDefaultEndpoint();
+        var botA = CreateBot("BotA", endpoint, policy: ApprovalPolicy.None);
+        var botB = CreateBot("BotB", endpoint, policy: ApprovalPolicy.None);
+        var room = await SeedRoomAsync(db, endpoint, maxConsecutiveTurns: 6, botA, botB);
+
+        var fakeClient = new ScriptedChatClient(
+            selectorResponses: ["DONE", "DONE"],
+            botResponses: new Dictionary<string, Queue<string>>
+            {
+                ["BotA"] = new(["Fallback response from BotA."])
+            });
+
+        var orchestrator = CreateOrchestrator(db, fakeClient);
+        var events = new List<OrchestratorEvent>();
+
+        await foreach (var ev in orchestrator.RunRoomTurnAsync(room.Id, "Please answer this"))
+        {
+            events.Add(ev);
+        }
+
+        Assert.Empty(events.OfType<RunErrorEvent>());
+        var start = Assert.Single(events.OfType<BotMessageStartEvent>());
+        Assert.Equal("BotA", start.BotName);
+        var finished = Assert.Single(events.OfType<RunFinishedEvent>());
+        Assert.Equal(1, finished.TurnsCompleted);
+    }
+
+    [Fact]
+    public async Task RunRoomTurnAsync_StripsRedundantLeadingSpeakerPrefixes()
+    {
+        var (db, conn) = await CreateSqliteDbAsync();
+        await using var _ = conn;
+        await using var __ = db;
+
+        var endpoint = CreateDefaultEndpoint();
+        var botA = CreateBot("BotA", endpoint, policy: ApprovalPolicy.None);
+        var room = await SeedRoomAsync(db, endpoint, maxConsecutiveTurns: 1, botA);
+        room.IsDirect = true;
+        room.DirectBotId = botA.Id;
+        await db.SaveChangesAsync();
+
+        var fakeClient = new ScriptedChatClient(
+            selectorResponses: [],
+            botResponses: new Dictionary<string, Queue<string>>
+            {
+                ["BotA"] = new(["[BotA]: [BotA]: Clean answer"])
+            });
+
+        var orchestrator = CreateOrchestrator(db, fakeClient);
+        var events = new List<OrchestratorEvent>();
+
+        await foreach (var ev in orchestrator.RunRoomTurnAsync(room.Id, "Hello"))
+        {
+            events.Add(ev);
+        }
+
+        Assert.Empty(events.OfType<RunErrorEvent>());
+        var streamedText = string.Concat(events.OfType<BotMessageDeltaEvent>().Select(e => e.Delta));
+        Assert.Equal("Clean answer", streamedText);
+        var saved = await db.ChatMessages
+            .Where(m => m.ChatRoomId == room.Id && m.Role == "assistant")
+            .SingleAsync();
+        Assert.Equal("Clean answer", saved.Content);
+    }
+
+    [Fact]
+    public async Task RunRoomTurnAsync_UnlimitedTurns_AllowsDistinctFourTurnDiscussion()
+    {
+        var (db, conn) = await CreateSqliteDbAsync();
+        await using var _ = conn;
+        await using var __ = db;
+
+        var endpoint = CreateDefaultEndpoint();
+        var botA = CreateBot("BotA", endpoint, policy: ApprovalPolicy.None);
+        var botB = CreateBot("BotB", endpoint, policy: ApprovalPolicy.None);
+        var room = await SeedRoomAsync(db, endpoint, maxConsecutiveTurns: 0, botA, botB);
+
+        var fakeClient = new ScriptedChatClient(
+            selectorResponses: ["BotA", "BotB", "BotA", "BotB", "DONE"],
+            botResponses: new Dictionary<string, Queue<string>>
+            {
+                ["BotA"] = new(["Initial proposal", "Updated proposal addressing comment 1"]),
+                ["BotB"] = new(["Review comment 1", "Final sign-off"])
+            });
+
+        var orchestrator = CreateOrchestrator(db, fakeClient);
+        var events = new List<OrchestratorEvent>();
+
+        await foreach (var ev in orchestrator.RunRoomTurnAsync(room.Id, "Discuss and conclude"))
+        {
+            events.Add(ev);
+        }
+
+        Assert.Empty(events.OfType<RunErrorEvent>());
+        var finished = Assert.Single(events.OfType<RunFinishedEvent>());
+        Assert.Equal(4, finished.TurnsCompleted);
+        Assert.NotEqual("Loop supervisor detected repetitive turns", finished.Reason);
+    }
+
+    [Fact]
+    public void PluginConfigHelper_RedactConfigJson_RedactsNestedAndDerivativeSecretKeys()
+    {
+        var raw = """{"auth":{"bearerToken":"secret-123"},"connectionString":"Data Source=ext.db","name":"ok"}""";
+        var redacted = MAFBot.Api.Plugins.PluginConfigHelper.RedactConfigJson(raw);
+
+        Assert.DoesNotContain("secret-123", redacted);
+        Assert.DoesNotContain("Data Source=ext.db", redacted);
+        Assert.Contains("ok", redacted);
+    }
+
+    [Fact]
+    public async Task SqlReadOnlyPluginProvider_RejectsMissingOrInternalDatabase()
+    {
+        var provider = new MAFBot.Api.Plugins.SqlReadOnlyPluginProvider();
+        var emptyEntry = new PluginRegistryEntry
+        {
+            Id = Guid.NewGuid(),
+            Name = "sql-empty",
+            Kind = MAFBot.Api.Plugins.SqlReadOnlyPluginProvider.PluginKind,
+            IsEnabled = true,
+            ConfigJson = "{}"
+        };
+        var emptyResult = await provider.TestConnectionAsync(emptyEntry, CancellationToken.None);
+        Assert.False(emptyResult.Ok);
+
+        var internalEntry = new PluginRegistryEntry
+        {
+            Id = Guid.NewGuid(),
+            Name = "sql-internal",
+            Kind = MAFBot.Api.Plugins.SqlReadOnlyPluginProvider.PluginKind,
+            EndpointOrCommand = "Data Source=mafbot.db",
+            IsEnabled = true,
+            ConfigJson = "{}"
+        };
+        var internalResult = await provider.TestConnectionAsync(internalEntry, CancellationToken.None);
+        Assert.False(internalResult.Ok);
+        Assert.Contains("forbidden", internalResult.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task RunRoomTurnAsync_CriticalDecisionToolCall_PausesAndAbortsWhenRejected()
     {
         var (db, conn) = await CreateSqliteDbAsync();

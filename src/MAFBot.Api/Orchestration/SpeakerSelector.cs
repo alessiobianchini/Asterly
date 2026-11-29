@@ -89,7 +89,16 @@ public sealed class SpeakerSelector(ILlmClientFactory clientFactory)
         var response = await client.GetResponseAsync(messages, cancellationToken: ct);
         var rawText = response.Text ?? string.Empty;
 
-        return ParseSelection(rawText, bots);
+        var selected = ParseSelection(rawText, bots);
+        if (selected is null &&
+            history.Count > 0 &&
+            string.Equals(history[^1].Role, "user", StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(rawText.Trim().Trim('`', '*', '_', '"', '\'', ' '), DoneToken, StringComparison.OrdinalIgnoreCase))
+        {
+            return bots[0];
+        }
+
+        return selected;
     }
 
     internal static BotDefinition? ParseSelection(string rawText, IReadOnlyList<BotDefinition> bots)
@@ -134,6 +143,9 @@ public sealed class SpeakerSelector(ILlmClientFactory clientFactory)
         }
 
         sb.AppendLine();
+        sb.AppendLine("Rules:");
+        sb.AppendLine("- If the most recent message is from User, you MUST select one of the Available participants to respond (do NOT reply DONE).");
+        sb.AppendLine("- Otherwise, reply ONLY with the exact bot name to speak next, or DONE if the conversation has naturally concluded.");
         sb.AppendLine("Recent conversation:");
         foreach (var msg in history.TakeLast(15))
         {

@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Text.Json.Serialization;
 using MAFBot.Api.Agents;
 using MAFBot.Api.Data;
@@ -6,6 +7,7 @@ using MAFBot.Api.Orchestration;
 using MAFBot.Api.Plugins;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace MAFBot.Api;
 
@@ -33,8 +35,13 @@ public static class MafBotHost
 
         builder.Services.AddProblemDetails();
         builder.Services.AddDbContext<MafBotDbContext>(options =>
-            options.UseSqlite(connectionString));
+            options.UseSqlite(connectionString)
+                .AddInterceptors(new SqliteBusyTimeoutInterceptor()));
         builder.Services.AddHttpClient();
+        builder.Services.AddHttpClient(nameof(MultiProviderLlmClientFactory), client =>
+        {
+            client.Timeout = TimeSpan.FromMinutes(10);
+        }).ConfigureAdditionalHttpMessageHandlers((handlers, _) => handlers.Clear());
         builder.Services.AddSingleton<IBotPluginProvider, GitHubPluginProvider>();
         builder.Services.AddSingleton<IBotPluginProvider, AzureDevOpsPluginProvider>();
         builder.Services.AddSingleton<IBotPluginProvider, CliAgentPluginProvider>();
@@ -117,6 +124,20 @@ public static class MafBotHost
                 await db.Database.ExecuteSqlRawAsync(
                     "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;",
                     cancellationToken);
+            }
+            var orphanedApprovals = await db.PendingApprovals
+                .Where(a => a.Status == "Pending")
+                .ToListAsync(cancellationToken);
+            if (orphanedApprovals.Count > 0)
+            {
+                var now = DateTimeOffset.UtcNow;
+                foreach (var approval in orphanedApprovals)
+                {
+                    approval.Status = "Cancelled";
+                    approval.Comment = "Cancelled on server restart.";
+                    approval.ResolvedAt = now;
+                }
+                await db.SaveChangesAsync(cancellationToken);
             }
             await DbSeeder.SeedAsync(db, cancellationToken);
         }
@@ -217,6 +238,26 @@ public static class MafBotHost
         catch
         {
             // Let EF Core surface invalid connection strings during startup.
+        }
+    }
+
+    private sealed class SqliteBusyTimeoutInterceptor : DbConnectionInterceptor
+    {
+        public override void ConnectionOpened(DbConnection connection, ConnectionEndEventData eventData)
+        {
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = "PRAGMA busy_timeout=5000;";
+            cmd.ExecuteNonQuery();
+        }
+
+        public override async Task ConnectionOpenedAsync(
+            DbConnection connection,
+            ConnectionEndEventData eventData,
+            CancellationToken cancellationToken = default)
+        {
+            await using var cmd = connection.CreateCommand();
+            cmd.CommandText = "PRAGMA busy_timeout=5000;";
+            await cmd.ExecuteNonQueryAsync(cancellationToken);
         }
     }
 }

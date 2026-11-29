@@ -20,8 +20,15 @@ import type {
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? ''
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const signal =
+    init?.signal ??
+    (typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal
+      ? AbortSignal.timeout(30_000)
+      : undefined)
+
   const response = await fetch(`${API_BASE}${path}`, {
     ...init,
+    signal,
     headers: {
       'Content-Type': 'application/json',
       ...(init?.headers ?? {}),
@@ -96,16 +103,17 @@ export function updateRoomPlugins(roomId: string, pluginIds: string[]): Promise<
   })
 }
 
-export function fetchRoomMessages(roomId: string): Promise<ChatMessageResponse[]> {
-  return requestJson<ChatMessageResponse[]>(`/api/rooms/${roomId}/messages`)
+export function fetchRoomMessages(roomId: string, signal?: AbortSignal): Promise<ChatMessageResponse[]> {
+  return requestJson<ChatMessageResponse[]>(`/api/rooms/${roomId}/messages`, { signal })
 }
 
 export function fetchRoomApprovals(
   roomId: string,
   status?: string,
+  signal?: AbortSignal,
 ): Promise<PendingApprovalResponse[]> {
   const query = status ? `?status=${encodeURIComponent(status)}` : ''
-  return requestJson<PendingApprovalResponse[]>(`/api/rooms/${roomId}/approvals${query}`)
+  return requestJson<PendingApprovalResponse[]>(`/api/rooms/${roomId}/approvals${query}`, { signal })
 }
 
 export function fetchBots(): Promise<BotResponse[]> {

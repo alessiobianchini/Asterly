@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, Copy } from 'lucide-react'
 
 function isSafeHttpUrl(raw: string): boolean {
@@ -73,12 +73,27 @@ function renderInline(text: string): ReactNode[] {
 
 function CodeBlock({ lang, code }: { lang: string; code: string }) {
   const [copied, setCopied] = useState(false)
+  const timerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current)
+      }
+    }
+  }, [])
 
   async function handleCopy() {
     try {
       await navigator.clipboard.writeText(code)
       setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current)
+      }
+      timerRef.current = window.setTimeout(() => {
+        setCopied(false)
+        timerRef.current = null
+      }, 1500)
     } catch {
       // Ignore clipboard errors in restricted environments.
     }
@@ -105,7 +120,7 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
 }
 
 export function MarkdownContent({ content }: { content: string }) {
-  const segments = content.split(/(```[a-zA-Z0-9_-]*\n[\s\S]*?```)/g)
+  const segments = content.split(/(```[^\r\n`]*\r?\n[\s\S]*?```)/g)
 
   return (
     <div className="space-y-1.5 leading-relaxed">

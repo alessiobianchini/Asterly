@@ -349,9 +349,9 @@ public static class RoomsEndpoints
             return Results.BadRequest(new { error = "Room name is required." });
         }
 
-        if (request.MaxConsecutiveTurns is <= 0 or > 20)
+        if (request.MaxConsecutiveTurns is < 0 or > 20)
         {
-            return Results.BadRequest(new { error = "MaxConsecutiveTurns must be between 1 and 20." });
+            return Results.BadRequest(new { error = "MaxConsecutiveTurns must be 0 (unlimited) or between 1 and 20." });
         }
 
         return null;

@@ -102,7 +102,10 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
         setOrchestratorStatus(null)
         setAgentActivities([])
         setError(null)
-        return Promise.all([fetchRoomMessages(targetRoomId), fetchRoomApprovals(targetRoomId)])
+        return Promise.all([
+          fetchRoomMessages(targetRoomId, controller.signal),
+          fetchRoomApprovals(targetRoomId, undefined, controller.signal),
+        ])
       })
       .then((result) => {
         if (cancelled || activeRoomIdRef.current !== targetRoomId || !result) return
@@ -320,7 +323,7 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
     async (content: string) => {
       const targetRoomId = roomId
       const trimmed = content.trim()
-      if (!targetRoomId || !trimmed || isStreaming) {
+      if (!targetRoomId || !trimmed || streamAbortRef.current !== null) {
         return
       }
 
@@ -329,8 +332,9 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
       setOrchestratorStatus('Sending...')
       setAgentActivities([])
 
+      const optimisticId = `local-${crypto.randomUUID()}`
       const optimisticUserMessage: ChatMessageResponse = {
-        id: `local-${crypto.randomUUID()}`,
+        id: optimisticId,
         chatRoomId: targetRoomId,
         role: 'user',
         botDefinitionId: null,
@@ -353,46 +357,60 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
         const decoder = new TextDecoder()
         let buffer = ''
 
-        while (true) {
-          const { done, value } = await reader.read()
-          if (done) {
-            break
-          }
-
-          if (activeRoomIdRef.current !== targetRoomId) {
-            break
-          }
-
-          buffer += decoder.decode(value, { stream: true })
-          const frames = buffer.split(/\r?\n\r?\n/)
-          buffer = frames.pop() ?? ''
-
-          for (const frame of frames) {
-            const lines = frame
-              .split(/\r?\n/)
-              .filter((line) => line.startsWith('data:'))
-              .map((line) => line.slice(5).trimStart())
-
-            if (lines.length === 0) {
-              continue
+        try {
+          while (true) {
+            const { done, value } = await reader.read()
+            if (activeRoomIdRef.current !== targetRoomId) {
+              break
             }
 
-            const rawJson = lines.join('\n')
-            if (!rawJson || rawJson === '[DONE]') {
-              continue
+            if (done) {
+              buffer += decoder.decode()
+            } else {
+              buffer += decoder.decode(value, { stream: true })
             }
 
-            const parsed = JSON.parse(rawJson) as AguiEvent
-            handleAguiEvent(parsed, targetRoomId)
+            const frames = buffer.split(/\r?\n\r?\n/)
+            buffer = done ? '' : (frames.pop() ?? '')
+
+            for (const frame of frames) {
+              if (!frame.trim()) continue
+              const lines = frame
+                .split(/\r?\n/)
+                .filter((line) => line.startsWith('data:'))
+                .map((line) => line.slice(5).trimStart())
+
+              if (lines.length === 0) {
+                continue
+              }
+
+              const rawJson = lines.join('\n')
+              if (!rawJson || rawJson === '[DONE]') {
+                continue
+              }
+
+              try {
+                const parsed = JSON.parse(rawJson) as AguiEvent
+                handleAguiEvent(parsed, targetRoomId)
+              } catch {
+                // Skip malformed SSE frame without aborting the stream.
+              }
+            }
+
+            if (done) {
+              break
+            }
           }
+        } finally {
+          await reader.cancel().catch(() => {})
+          reader.releaseLock()
         }
       } catch (err: unknown) {
         if (activeRoomIdRef.current !== targetRoomId) {
           return
         }
-        if (err instanceof DOMException && err.name === 'AbortError') {
-          setOrchestratorStatus('Stopped')
-        } else {
+        if (!(err instanceof DOMException && err.name === 'AbortError')) {
+          setMessages((prev) => prev.filter((m) => m.id !== optimisticId))
           setError(err instanceof Error ? err.message : 'Chat stream failed.')
         }
       } finally {
@@ -406,7 +424,7 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
         }
       }
     },
-    [roomId, isStreaming, handleAguiEvent],
+    [roomId, handleAguiEvent],
   )
 
   const stopRun = useCallback(async () => {
@@ -424,10 +442,12 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
 
     try {
       for (let attempt = 0; attempt < 8; attempt += 1) {
+        if (activeRoomIdRef.current !== targetRoomId) return
         const status = await fetchRoomRunStatus(targetRoomId)
         if (!status.isRunning) break
         await new Promise((resolve) => setTimeout(resolve, 100))
       }
+      if (activeRoomIdRef.current !== targetRoomId) return
       const updatedApprovals = await fetchRoomApprovals(targetRoomId)
       if (activeRoomIdRef.current === targetRoomId) {
         setApprovals(updatedApprovals)
@@ -478,7 +498,12 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
         if (activeRoomIdRef.current !== targetRoomId) {
           return
         }
-        setMessages(refreshedMessages)
+        setMessages(
+          refreshedMessages.map((m) => ({
+            ...m,
+            toolCalls: m.toolCalls ?? parseToolCallsJson(m.toolCallsJson),
+          })),
+        )
         setApprovals(refreshedApprovals)
 
         let running = (await fetchRoomRunStatus(targetRoomId)).isRunning
@@ -497,7 +522,12 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
         if (activeRoomIdRef.current !== targetRoomId) {
           return
         }
-        setMessages(finalMessages)
+        setMessages(
+          finalMessages.map((m) => ({
+            ...m,
+            toolCalls: m.toolCalls ?? parseToolCallsJson(m.toolCallsJson),
+          })),
+        )
         setApprovals(finalApprovals)
       } catch {
         // Ignore refresh/status errors after approval resolution succeeded.

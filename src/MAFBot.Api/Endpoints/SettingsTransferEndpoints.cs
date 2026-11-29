@@ -260,7 +260,7 @@ public static partial class SettingsTransferEndpoints
                     roomsByName[name] = entity;
                 }
 
-                entity.MaxConsecutiveTurns = Math.Clamp(item.MaxConsecutiveTurns, 1, 20);
+                entity.MaxConsecutiveTurns = Math.Clamp(item.MaxConsecutiveTurns, 0, 20);
                 entity.PluginBindingsJson = ResolveNamesToPluginBindingsJson(item.PluginBindings, pluginsByName);
 
                 entity.RoomBots.Clear();
@@ -348,6 +348,13 @@ public static partial class SettingsTransferEndpoints
             if (string.IsNullOrWhiteSpace(bot.Name) || !BotNameRegex().IsMatch(bot.Name.Trim()))
             {
                 return Results.BadRequest(new { error = $"Bot '{bot.Name}' has an invalid name." });
+            }
+
+            if (!string.IsNullOrWhiteSpace(bot.BaseUrlOverride) &&
+                (!Uri.TryCreate(bot.BaseUrlOverride.Trim(), UriKind.Absolute, out var baseUri) ||
+                 (baseUri.Scheme != Uri.UriSchemeHttp && baseUri.Scheme != Uri.UriSchemeHttps)))
+            {
+                return Results.BadRequest(new { error = $"Bot '{bot.Name}' has an invalid BaseUrlOverride." });
             }
         }
 
