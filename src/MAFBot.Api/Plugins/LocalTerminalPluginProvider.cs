@@ -1,0 +1,210 @@
+using System.Diagnostics;
+using System.Text;
+using MAFBot.Api.Data;
+using Microsoft.Extensions.AI;
+
+namespace MAFBot.Api.Plugins;
+
+/// <summary>
+/// Built-in local terminal plugin (powershell, pwsh, cmd, bash, sh) with workspace sandboxing and HITL gating.
+/// </summary>
+public sealed class LocalTerminalPluginProvider : IBotPluginProvider
+{
+    public const string PluginKind = "builtin:terminal";
+    private const int MaxOutputChars = 16_000;
+
+    private static readonly HashSet<string> AllowedShells = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "powershell",
+        "pwsh",
+        "cmd",
+        "bash",
+        "sh"
+    };
+
+    public string Kind => PluginKind;
+
+    public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, BotDefinition bot)
+    {
+        var config = PluginConfigHelper.ReadStringMap(entry.ConfigJson);
+        var shell = ResolveConfiguredShell(entry, config);
+        var allowedWorkspacesRaw = config.GetValueOrDefault("allowedWorkspaces", string.Empty);
+        var timeoutSeconds = int.TryParse(config.GetValueOrDefault("timeoutSeconds", "60"), out var parsedTimeout) && parsedTimeout > 0
+            ? Math.Min(parsedTimeout, 300)
+            : 60;
+
+        var execTool = AIFunctionFactory.Create(
+            async (string command, string? workingDirectory, CancellationToken ct) =>
+            {
+                if (!IsAllowedShell(shell))
+                {
+                    return $"Shell '{shell}' is not in the allowed list ({string.Join(", ", AllowedShells)}).";
+                }
+
+                if (string.IsNullOrWhiteSpace(command))
+                {
+                    return "Terminal command cannot be empty.";
+                }
+
+                var allowedRoots = CliAgentPluginProvider.ParseAllowedWorkspaces(allowedWorkspacesRaw);
+                if (allowedRoots.Count == 0)
+                {
+                    return "Terminal plugin has no 'allowedWorkspaces' configured.";
+                }
+
+                var targetDir = string.IsNullOrWhiteSpace(workingDirectory)
+                    ? allowedRoots[0]
+                    : Path.GetFullPath(workingDirectory.Trim());
+
+                if (!Directory.Exists(targetDir))
+                {
+                    return $"Working directory '{targetDir}' does not exist.";
+                }
+
+                // Resolve symlinks/junctions before verifying workspace containment.
+                var resolvedTarget = Directory.ResolveLinkTarget(targetDir, returnFinalTarget: true)?.FullName ?? targetDir;
+                if (!CliAgentPluginProvider.IsPathWithinAllowedRoots(targetDir, allowedRoots) ||
+                    !CliAgentPluginProvider.IsPathWithinAllowedRoots(resolvedTarget, allowedRoots))
+                {
+                    return $"Working directory '{targetDir}' is outside configured allowedWorkspaces.";
+                }
+
+                return await ExecuteShellAsync(shell, command, resolvedTarget, timeoutSeconds, ct);
+            },
+            name: "terminal_exec",
+            description: $"Executes a local terminal command using '{shell}' inside an allowed workspace directory.");
+
+        AITool tool = bot.ApprovalPolicy != ApprovalPolicy.None
+            ? new ApprovalRequiredAIFunction(execTool)
+            : execTool;
+
+        return [tool];
+    }
+
+    public async Task<PluginTestResult> TestConnectionAsync(PluginRegistryEntry entry, CancellationToken ct)
+    {
+        var config = PluginConfigHelper.ReadStringMap(entry.ConfigJson);
+        var shell = ResolveConfiguredShell(entry, config);
+
+        if (!IsAllowedShell(shell))
+        {
+            return new PluginTestResult(false, $"Shell '{shell}' is not in the allowed list ({string.Join(", ", AllowedShells)}).");
+        }
+
+        var allowedRoots = CliAgentPluginProvider.ParseAllowedWorkspaces(
+            config.GetValueOrDefault("allowedWorkspaces", string.Empty));
+        if (allowedRoots.Count == 0)
+        {
+            return new PluginTestResult(false, "Terminal plugin requires at least one directory in 'allowedWorkspaces'.");
+        }
+
+        if (!Directory.Exists(allowedRoots[0]))
+        {
+            return new PluginTestResult(false, $"Configured workspace '{allowedRoots[0]}' does not exist.");
+        }
+
+        try
+        {
+            var probeCommand = string.Equals(shell, "cmd", StringComparison.OrdinalIgnoreCase)
+                ? "echo terminal-ok"
+                : "echo terminal-ok";
+            var output = await ExecuteShellAsync(shell, probeCommand, allowedRoots[0], 10, ct);
+            return output.Contains("terminal-ok", StringComparison.OrdinalIgnoreCase)
+                ? new PluginTestResult(true, $"Local terminal '{shell}' is ready in '{allowedRoots[0]}'.")
+                : new PluginTestResult(false, $"Local terminal '{shell}' check failed: {output}");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return new PluginTestResult(false, $"Local terminal '{shell}' check failed: {ex.Message}");
+        }
+    }
+
+    public static bool IsAllowedShell(string shell)
+        => !string.IsNullOrWhiteSpace(shell) && AllowedShells.Contains(shell.Trim());
+
+    private static string ResolveConfiguredShell(PluginRegistryEntry entry, Dictionary<string, string> config)
+    {
+        if (!string.IsNullOrWhiteSpace(entry.EndpointOrCommand))
+        {
+            return entry.EndpointOrCommand.Trim();
+        }
+
+        if (config.TryGetValue("shell", out var shell) && !string.IsNullOrWhiteSpace(shell))
+        {
+            return shell.Trim();
+        }
+
+        return OperatingSystem.IsWindows() ? "powershell" : "bash";
+    }
+
+    private static async Task<string> ExecuteShellAsync(
+        string shell,
+        string command,
+        string workingDirectory,
+        int timeoutSeconds,
+        CancellationToken ct)
+    {
+        var (fileName, args) = BuildShellInvocation(shell, command);
+        var psi = new ProcessStartInfo
+        {
+            FileName = fileName,
+            WorkingDirectory = workingDirectory,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true
+        };
+        foreach (var arg in args)
+        {
+            psi.ArgumentList.Add(arg);
+        }
+
+        using var process = Process.Start(psi)
+            ?? throw new InvalidOperationException($"Failed to start shell '{fileName}'.");
+
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
+
+        var stdoutTask = process.StandardOutput.ReadToEndAsync(timeoutCts.Token);
+        var stderrTask = process.StandardError.ReadToEndAsync(timeoutCts.Token);
+
+        try
+        {
+            await process.WaitForExitAsync(timeoutCts.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            try { process.Kill(entireProcessTree: true); } catch { /* ignore */ }
+            return $"Terminal command timed out after {timeoutSeconds}s.";
+        }
+
+        var stdout = await stdoutTask;
+        var stderr = await stderrTask;
+        var combined = new StringBuilder();
+        combined.AppendLine($"[exitCode: {process.ExitCode}]");
+        if (!string.IsNullOrWhiteSpace(stdout)) combined.AppendLine(stdout.Trim());
+        if (!string.IsNullOrWhiteSpace(stderr)) combined.AppendLine($"[stderr] {stderr.Trim()}");
+
+        var text = combined.ToString().Trim();
+        if (text.Length > MaxOutputChars)
+        {
+            text = text[..MaxOutputChars] + "\n...[truncated]";
+        }
+
+        return text;
+    }
+
+    internal static (string FileName, IReadOnlyList<string> Args) BuildShellInvocation(string shell, string command)
+    {
+        var normalized = shell.Trim().ToLowerInvariant();
+        return normalized switch
+        {
+            "powershell" => ("powershell", ["-NoProfile", "-NonInteractive", "-Command", command]),
+            "pwsh" => ("pwsh", ["-NoProfile", "-NonInteractive", "-Command", command]),
+            "cmd" => ("cmd.exe", ["/d", "/s", "/c", command]),
+            "bash" => ("bash", ["-lc", command]),
+            "sh" => ("sh", ["-c", command]),
+            _ => throw new InvalidOperationException($"Unsupported shell '{shell}'.")
+        };
+    }
+}
