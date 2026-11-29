@@ -22,10 +22,14 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly Icon _trayIcon;
     private readonly ToolStripMenuItem _openItem;
     private readonly ToolStripMenuItem _statusItem;
+    private readonly ToolStripMenuItem _updateItem;
     private readonly ToolStripMenuItem _startupItem;
+    private readonly HttpClient _updateHttpClient = new() { Timeout = TimeSpan.FromSeconds(30) };
     private readonly CancellationTokenSource _cts = new();
 
     private WebApplication? _webApp;
+    private UpdateCheckResult? _availableUpdate;
+    private bool _isUpdatingOrChecking;
 
     public TrayApplicationContext(string[] args)
     {
@@ -53,6 +57,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             Font = new Font(SystemFonts.MenuFont ?? Control.DefaultFont, FontStyle.Bold)
         };
         var dataFolderItem = new ToolStripMenuItem("Open Data Folder", null, (_, _) => OpenDataFolder());
+        _updateItem = new ToolStripMenuItem("Check for Updates...", null, (_, _) => _ = HandleUpdateMenuClickAsync());
         var exitItem = new ToolStripMenuItem("Exit", null, (_, _) => _ = ShutdownAndExitAsync());
 
         var menu = new ContextMenuStrip();
@@ -60,6 +65,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         menu.Items.Add(_statusItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(dataFolderItem);
+        menu.Items.Add(_updateItem);
         menu.Items.Add(_startupItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(exitItem);
@@ -71,12 +77,20 @@ internal sealed class TrayApplicationContext : ApplicationContext
             ContextMenuStrip = menu,
             Visible = true
         };
+        _notifyIcon.BalloonTipClicked += (_, _) =>
+        {
+            if (_availableUpdate is not null)
+            {
+                _ = PromptAndInstallUpdateAsync(_availableUpdate);
+            }
+        };
         _notifyIcon.DoubleClick += (_, _) =>
         {
             if (_openItem.Enabled) Program.OpenBrowser(_url);
         };
 
         _ = StartServerAsync(args);
+        _ = RunPeriodicUpdateCheckAsync();
     }
 
     private async Task StartServerAsync(string[] args)
@@ -180,6 +194,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             _notifyIcon.Visible = false;
             _notifyIcon.Dispose();
             _trayIcon.Dispose();
+            _updateHttpClient.Dispose();
             _cts.Dispose();
             ExitThread();
         }
@@ -193,6 +208,161 @@ internal sealed class TrayApplicationContext : ApplicationContext
             return;
         }
         _statusItem.Text = text;
+    }
+
+    private async Task RunPeriodicUpdateCheckAsync()
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(10), _cts.Token);
+            while (!_cts.IsCancellationRequested)
+            {
+                await CheckForUpdatesSilentlyAsync();
+                await Task.Delay(TimeSpan.FromHours(6), _cts.Token);
+            }
+        }
+        catch (OperationCanceledException) when (_cts.IsCancellationRequested)
+        {
+            // Expected on shutdown.
+        }
+    }
+
+    private async Task CheckForUpdatesSilentlyAsync()
+    {
+        try
+        {
+            var current = GitHubUpdateService.GetCurrentVersion();
+            var result = await GitHubUpdateService.CheckForUpdateAsync(_updateHttpClient, current, _cts.Token);
+            if (result is { UpdateAvailable: true })
+            {
+                _availableUpdate = result;
+                SetUpdateMenuItemText($"Update Available ({result.LatestTag})...");
+                _notifyIcon.ShowBalloonTip(
+                    5000,
+                    $"MAFBot {result.LatestTag} Available",
+                    "Click here or open the tray menu to update MAFBot.",
+                    ToolTipIcon.Info);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            LogError("Background update check failed", ex);
+        }
+    }
+
+    private async Task HandleUpdateMenuClickAsync()
+    {
+        if (_isUpdatingOrChecking)
+        {
+            return;
+        }
+
+        if (_availableUpdate is { UpdateAvailable: true } pending)
+        {
+            await PromptAndInstallUpdateAsync(pending);
+            return;
+        }
+
+        _isUpdatingOrChecking = true;
+        SetUpdateMenuItemText("Checking for Updates...");
+        try
+        {
+            var current = GitHubUpdateService.GetCurrentVersion();
+            var result = await GitHubUpdateService.CheckForUpdateAsync(_updateHttpClient, current, _cts.Token);
+            if (result is { UpdateAvailable: true })
+            {
+                _availableUpdate = result;
+                SetUpdateMenuItemText($"Update Available ({result.LatestTag})...");
+                _isUpdatingOrChecking = false;
+                await PromptAndInstallUpdateAsync(result);
+            }
+            else
+            {
+                SetUpdateMenuItemText("Check for Updates...");
+                MessageBox.Show(
+                    $"MAFBot v{current.ToString(3)} is up to date.",
+                    "MAFBot Updates",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            SetUpdateMenuItemText("Check for Updates...");
+            LogError("Manual update check failed", ex);
+            MessageBox.Show(
+                $"Could not check for updates: {ex.Message}",
+                "MAFBot Updates",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
+        }
+        finally
+        {
+            _isUpdatingOrChecking = false;
+        }
+    }
+
+    private async Task PromptAndInstallUpdateAsync(UpdateCheckResult update)
+    {
+        if (_isUpdatingOrChecking)
+        {
+            return;
+        }
+
+        _isUpdatingOrChecking = true;
+        try
+        {
+            var current = GitHubUpdateService.GetCurrentVersion();
+            var answer = MessageBox.Show(
+                $"MAFBot {update.LatestTag} is available (current: v{current.ToString(3)}).\n\nDownload and install the update now?",
+                "MAFBot Update Available",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Information);
+
+            if (answer != DialogResult.Yes)
+            {
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(update.SetupDownloadUrl))
+            {
+                Program.OpenBrowser(update.ReleaseUrl);
+                return;
+            }
+
+            SetUpdateMenuItemText($"Downloading {update.LatestTag}...");
+            var setupPath = await GitHubUpdateService.DownloadSetupAsync(
+                _updateHttpClient,
+                update.SetupDownloadUrl,
+                update.LatestTag,
+                _cts.Token);
+            GitHubUpdateService.LaunchSilentInstaller(setupPath);
+            await ShutdownAndExitAsync();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            SetUpdateMenuItemText($"Update Available ({update.LatestTag})...");
+            LogError("Update download failed", ex);
+            MessageBox.Show(
+                $"Failed to download update: {ex.Message}",
+                "MAFBot Update Error",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+        }
+        finally
+        {
+            _isUpdatingOrChecking = false;
+        }
+    }
+
+    private void SetUpdateMenuItemText(string text)
+    {
+        if (_notifyIcon.ContextMenuStrip?.InvokeRequired == true)
+        {
+            _notifyIcon.ContextMenuStrip.BeginInvoke(() => _updateItem.Text = text);
+            return;
+        }
+        _updateItem.Text = text;
     }
 
     private void OpenDataFolder()
