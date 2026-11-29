@@ -81,6 +81,14 @@ public class ChatRoom
     public Guid? DirectBotId { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 
+    /// <summary>Compact structured summary of messages older than <see cref="CompactedThroughCreatedAt"/>.</summary>
+    public string MemorySummary { get; set; } = string.Empty;
+
+    /// <summary>CreatedAt of the newest message already folded into <see cref="MemorySummary"/>; null when nothing is compacted.</summary>
+    public DateTimeOffset? CompactedThroughCreatedAt { get; set; }
+
+    public DateTimeOffset? MemoryUpdatedAt { get; set; }
+
     public ICollection<RoomBot> RoomBots { get; set; } = new List<RoomBot>();
     public ICollection<ChatMessage> Messages { get; set; } = new List<ChatMessage>();
     public ICollection<PendingApproval> PendingApprovals { get; set; } = new List<PendingApproval>();

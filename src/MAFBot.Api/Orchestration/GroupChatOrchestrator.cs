@@ -98,7 +98,9 @@ public sealed class GroupChatOrchestrator(
             await using var scope = scopeFactory.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<MafBotDbContext>();
             var agentFactory = scope.ServiceProvider.GetRequiredService<IRuntimeAgentFactory>();
-            _ = scope.ServiceProvider.GetRequiredService<ILlmClientFactory>();
+            var llmClientFactory = scope.ServiceProvider.GetRequiredService<ILlmClientFactory>();
+            var logger = scope.ServiceProvider.GetService<ILogger<GroupChatOrchestrator>>()
+                ?? (ILogger)Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
 
             runCts = runRegistry.RegisterRun(roomId);
             var runCt = runCts.Token;
@@ -158,12 +160,25 @@ public sealed class GroupChatOrchestrator(
                 return;
             }
 
-            var history = await db.ChatMessages
-                .Where(m => m.ChatRoomId == roomId)
-                .OrderByDescending(m => m.CreatedAt)
-                .Take(30)
+            var uncompacted = await RoomMemoryCompactor.QueryUncompacted(db, room)
+                .OrderBy(m => m.CreatedAt)
                 .ToListAsync(runCt);
-            history.Reverse();
+            var sliceToCompact = RoomMemoryCompactor.SelectSliceToCompact(uncompacted);
+            if (sliceToCompact.Count > 0)
+            {
+                await writer.WriteAsync(
+                    new OrchestratorStatusEvent(roomId, "compacting_memory", "Compacting room memory...", DateTimeOffset.UtcNow),
+                    runCt);
+
+                if (await RoomMemoryCompactor.TryCompactAsync(
+                        db, room, sliceToCompact, llmClientFactory.CreateClient(defaultEndpoint), logger, runCt))
+                {
+                    uncompacted.RemoveRange(0, sliceToCompact.Count);
+                }
+            }
+
+            // Only messages not yet folded into room.MemorySummary enter the live context.
+            var history = uncompacted.TakeLast(MaxContextMessages).ToList();
 
             var enabledPlugins = await db.PluginRegistryEntries
                 .AsNoTracking()
@@ -239,7 +254,7 @@ public sealed class GroupChatOrchestrator(
                                 DateTimeOffset.UtcNow),
                             runCt);
 
-                        nextBot = await speakerSelector.SelectNextBotAsync(enabledBots, history, defaultEndpoint, runCt);
+                        nextBot = await speakerSelector.SelectNextBotAsync(enabledBots, history, defaultEndpoint, runCt, room.MemorySummary);
                         if (nextBot is null)
                         {
                             await writer.WriteAsync(
@@ -268,7 +283,7 @@ public sealed class GroupChatOrchestrator(
                     runCt);
 
                 var session = await agent.CreateSessionAsync(runCt);
-                var turnMessages = BuildMeaiMessages(history, nextBot.Name, room.IsDirect ? [] : enabledBots);
+                var turnMessages = BuildMeaiMessages(history, nextBot.Name, room.IsDirect ? [] : enabledBots, room.MemorySummary);
                 var contentBuilder = new StringBuilder();
                 var turnToolCalls = new List<object>();
                 var approvalRejected = false;
@@ -624,10 +639,11 @@ public sealed class GroupChatOrchestrator(
 
     private const int MaxContextMessages = 30;
 
-    private static List<MeaiChatMessage> BuildMeaiMessages(
+    internal static List<MeaiChatMessage> BuildMeaiMessages(
         IReadOnlyList<DataChatMessage> history,
         string currentBotName,
-        IReadOnlyList<BotDefinition> enabledBots)
+        IReadOnlyList<BotDefinition> enabledBots,
+        string? memorySummary = null)
     {
         var window = history.TakeLast(MaxContextMessages).ToList();
         var result = new List<MeaiChatMessage>(window.Count + 1);
@@ -651,6 +667,11 @@ public sealed class GroupChatOrchestrator(
             }
         }
         result.Add(new MeaiChatMessage(ChatRole.System, systemGuidelines.ToString().TrimEnd()));
+
+        if (!string.IsNullOrWhiteSpace(memorySummary))
+        {
+            result.Add(new MeaiChatMessage(ChatRole.System, $"Compacted room memory (earlier verified context):\n{memorySummary}"));
+        }
 
         foreach (var msg in window)
         {

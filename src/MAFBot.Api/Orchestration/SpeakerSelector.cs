@@ -71,7 +71,8 @@ public sealed class SpeakerSelector(ILlmClientFactory clientFactory)
         IReadOnlyList<BotDefinition> bots,
         IReadOnlyList<DataChatMessage> history,
         LlmEndpoint endpoint,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? memorySummary = null)
     {
         if (bots.Count == 0 || (history.Count > 0 && IsAssistantClosure(history[^1])))
         {
@@ -79,7 +80,7 @@ public sealed class SpeakerSelector(ILlmClientFactory clientFactory)
         }
 
         var client = clientFactory.CreateClient(endpoint);
-        var prompt = BuildSelectorPrompt(bots, history);
+        var prompt = BuildSelectorPrompt(bots, history, memorySummary);
 
         var messages = new List<MeaiChatMessage>
         {
@@ -141,9 +142,12 @@ public sealed class SpeakerSelector(ILlmClientFactory clientFactory)
         !message.Content.Contains('?') &&
         ClosureRegex.IsMatch(message.Content);
 
-    private static string BuildSelectorPrompt(
+    private const int MaxSelectorMemoryChars = 600;
+
+    internal static string BuildSelectorPrompt(
         IReadOnlyList<BotDefinition> bots,
-        IReadOnlyList<DataChatMessage> history)
+        IReadOnlyList<DataChatMessage> history,
+        string? memorySummary = null)
     {
         var sb = new StringBuilder();
         sb.AppendLine("You are the group chat speaker orchestrator.");
@@ -163,6 +167,12 @@ public sealed class SpeakerSelector(ILlmClientFactory clientFactory)
         sb.AppendLine("- If the most recent message is from User, you MUST select one of the Available participants to respond (do NOT reply DONE).");
         sb.AppendLine("- If the most recent message is from a bot, contains no @mention and no open question, and signals closure or silence (e.g. 'Done', 'Chiuso', 'Silenzio', 'Niente da aggiungere'), reply DONE.");
         sb.AppendLine("- Otherwise, reply ONLY with the exact bot name to speak next, or DONE if the conversation has naturally concluded.");
+        if (!string.IsNullOrWhiteSpace(memorySummary))
+        {
+            sb.AppendLine("Room memory (earlier context, excerpt):");
+            sb.AppendLine(memorySummary.Length > MaxSelectorMemoryChars ? memorySummary[..MaxSelectorMemoryChars] + "..." : memorySummary);
+        }
+
         sb.AppendLine("Recent conversation:");
         foreach (var msg in history.TakeLast(15))
         {
