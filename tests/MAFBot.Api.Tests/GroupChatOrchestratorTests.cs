@@ -508,6 +508,42 @@ public class GroupChatOrchestratorTests
     }
 
     [Fact]
+    public async Task RunRoomTurnAsync_EmptyBotResponseWithoutTools_DoesNotPersistEmptyMessageAndEndsRun()
+    {
+        var (db, conn) = await CreateSqliteDbAsync();
+        await using var _ = conn;
+        await using var __ = db;
+
+        var endpoint = CreateDefaultEndpoint();
+        var botA = CreateBot("BotA", endpoint, policy: ApprovalPolicy.None);
+        var room = await SeedRoomAsync(db, endpoint, maxConsecutiveTurns: 6, botA);
+        room.IsDirect = true;
+        room.DirectBotId = botA.Id;
+        await db.SaveChangesAsync();
+
+        var fakeClient = new ScriptedChatClient(
+            selectorResponses: [],
+            botResponses: new Dictionary<string, Queue<string>>
+            {
+                ["BotA"] = new(["[BotA]:   "])
+            });
+
+        var orchestrator = CreateOrchestrator(db, fakeClient);
+        var events = new List<OrchestratorEvent>();
+
+        await foreach (var ev in orchestrator.RunRoomTurnAsync(room.Id, "Hello"))
+        {
+            events.Add(ev);
+        }
+
+        Assert.Empty(events.OfType<RunErrorEvent>());
+        var finished = Assert.Single(events.OfType<RunFinishedEvent>());
+        Assert.Equal(0, finished.TurnsCompleted);
+        Assert.Equal("Bot produced an empty response", finished.Reason);
+        Assert.Empty(await db.ChatMessages.Where(m => m.ChatRoomId == room.Id && m.Role == "assistant").ToListAsync());
+    }
+
+    [Fact]
     public async Task RunRoomTurnAsync_UnlimitedTurns_AllowsDistinctFourTurnDiscussion()
     {
         var (db, conn) = await CreateSqliteDbAsync();
