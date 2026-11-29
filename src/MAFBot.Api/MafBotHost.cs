@@ -45,6 +45,7 @@ public static class MafBotHost
         builder.Services.AddSingleton<IBotPluginProvider, GitHubPluginProvider>();
         builder.Services.AddSingleton<IBotPluginProvider, AzureDevOpsPluginProvider>();
         builder.Services.AddSingleton<IBotPluginProvider, CliAgentPluginProvider>();
+        builder.Services.AddSingleton<IBotPluginProvider, LocalTerminalPluginProvider>();
         builder.Services.AddSingleton<IBotPluginProvider, McpPluginProvider>();
         builder.Services.AddSingleton<IBotPluginProvider, WebSearchPluginProvider>();
         builder.Services.AddSingleton<IBotPluginProvider, JiraPluginProvider>();
