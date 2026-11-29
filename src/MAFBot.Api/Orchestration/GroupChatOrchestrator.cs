@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading.Channels;
 using MAFBot.Api.Agents;
 using MAFBot.Api.Data;
@@ -25,34 +26,60 @@ public sealed class GroupChatOrchestrator(
         string userMessage,
         [EnumeratorCancellation] CancellationToken ct = default)
     {
-        var channel = Channel.CreateUnbounded<OrchestratorEvent>(new UnboundedChannelOptions
+        var channel = Channel.CreateBounded<OrchestratorEvent>(new BoundedChannelOptions(200)
         {
             SingleReader = true,
-            SingleWriter = true
+            SingleWriter = true,
+            FullMode = BoundedChannelFullMode.Wait
         });
 
         var executionTask = ExecuteRunAsync(roomId, userMessage, channel.Writer);
+        var consumedToEnd = false;
 
-        await using var enumerator = channel.Reader.ReadAllAsync(ct).GetAsyncEnumerator(ct);
-        while (true)
+        try
         {
-            bool hasNext;
-            try
+            await using var enumerator = channel.Reader.ReadAllAsync(ct).GetAsyncEnumerator(ct);
+            while (!ct.IsCancellationRequested)
             {
-                hasNext = await enumerator.MoveNextAsync();
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                // HTTP client disconnected (e.g. browser refresh); let executionTask continue in the background.
-                yield break;
-            }
+                bool hasNext;
+                try
+                {
+                    hasNext = await enumerator.MoveNextAsync();
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    yield break;
+                }
 
-            if (!hasNext)
-            {
-                break;
-            }
+                if (!hasNext)
+                {
+                    consumedToEnd = true;
+                    break;
+                }
 
-            yield return enumerator.Current;
+                yield return enumerator.Current;
+            }
+        }
+        finally
+        {
+            if (consumedToEnd)
+            {
+                await executionTask;
+            }
+            else
+            {
+                // HTTP client disconnected (e.g. browser refresh) or stopped enumerating early: the run keeps
+                // going so pending approvals stay resolvable (CancelRoomRun stops it); drain the bounded channel
+                // so the producer never blocks, and observe executionTask.
+                _ = DrainDetachedRunAsync(channel.Reader, executionTask);
+            }
+        }
+    }
+
+    private static async Task DrainDetachedRunAsync(ChannelReader<OrchestratorEvent> reader, Task executionTask)
+    {
+        await foreach (var _ in reader.ReadAllAsync())
+        {
         }
 
         await executionTask;
@@ -149,6 +176,9 @@ public sealed class GroupChatOrchestrator(
             var maxTurns = isUnlimited ? unlimitedHardCeiling : room.MaxConsecutiveTurns;
             var lastMessageText = userMessage;
             Guid? lastSpeakerBotId = null;
+            Guid? secondLastSpeakerBotId = null;
+            const int pingPongTurnLimit = 6;
+            var pingPongStreak = 0;
             var pendingMentionQueue = new List<BotDefinition>();
             var recentTurns = new List<(Guid BotId, string NormalizedContent, int ToolCount)>();
 
@@ -242,9 +272,8 @@ public sealed class GroupChatOrchestrator(
                 var contentBuilder = new StringBuilder();
                 var turnToolCalls = new List<object>();
                 var approvalRejected = false;
-                var prefixCheckBuffer = new StringBuilder();
                 var prefixStripped = false;
-                var expectedPrefix = $"[{nextBot.Name}]:";
+                var speakerNames = enabledBots.Select(b => b.Name).Append(nextBot.Name).ToList();
 
                 while (true)
                 {
@@ -263,45 +292,13 @@ public sealed class GroupChatOrchestrator(
                             }
                             else
                             {
-                                prefixCheckBuffer.Append(update.Text);
-                                var buffered = prefixCheckBuffer.ToString();
-                                var trimmedStart = buffered.TrimStart();
-
-                                // Wait until we have enough characters to rule out "[BotName]:"
-                                if (trimmedStart.Length == 0)
-                                {
-                                    // Still only whitespace; wait for more tokens.
-                                }
-                                else if (expectedPrefix.StartsWith(trimmedStart, StringComparison.OrdinalIgnoreCase) &&
-                                         trimmedStart.Length < expectedPrefix.Length)
-                                {
-                                    // Partial match of "[BotName]:"; keep buffering.
-                                }
-                                else if (trimmedStart.StartsWith(expectedPrefix, StringComparison.OrdinalIgnoreCase))
-                                {
-                                    var afterPrefix = trimmedStart;
-                                    while (afterPrefix.StartsWith(expectedPrefix, StringComparison.OrdinalIgnoreCase))
-                                    {
-                                        afterPrefix = afterPrefix[expectedPrefix.Length..].TrimStart();
-                                    }
-
-                                    if (afterPrefix.Length > 0 &&
-                                        !expectedPrefix.StartsWith(afterPrefix, StringComparison.OrdinalIgnoreCase))
-                                    {
-                                        prefixStripped = true;
-                                        textToEmit = afterPrefix;
-                                    }
-                                    else
-                                    {
-                                        // Reset buffer to the remainder in case of repeated "[BotName]: [BotName]:"
-                                        prefixCheckBuffer.Clear();
-                                        prefixCheckBuffer.Append(afterPrefix);
-                                    }
-                                }
-                                else
+                                // Buffer until every leading "[Name]:" / "[ Name ]" tag is stripped and the
+                                // remainder can no longer turn into another tag.
+                                var remainder = StripLeadingSpeakerPrefixes(contentBuilder.ToString(), speakerNames).TrimStart();
+                                if (remainder.Length > 0 && !IsPossibleSpeakerPrefixStart(remainder, speakerNames))
                                 {
                                     prefixStripped = true;
-                                    textToEmit = buffered;
+                                    textToEmit = remainder;
                                 }
                             }
 
@@ -436,7 +433,7 @@ public sealed class GroupChatOrchestrator(
                     }
                 }
 
-                var finalContent = StripLeadingSpeakerPrefixes(contentBuilder.ToString(), nextBot.Name);
+                var finalContent = StripLeadingSpeakerPrefixes(contentBuilder.ToString(), speakerNames);
                 var botMsg = new DataChatMessage
                 {
                     Id = messageId,
@@ -455,6 +452,22 @@ public sealed class GroupChatOrchestrator(
                 await db.SaveChangesAsync(runCt);
                 history.Add(botMsg);
                 lastMessageText = finalContent;
+
+                // Length of the current tool-free A <-> B alternation ending with this turn.
+                if (turnToolCalls.Count > 0)
+                {
+                    pingPongStreak = 0;
+                }
+                else if (pingPongStreak > 0 && nextBot.Id != lastSpeakerBotId)
+                {
+                    pingPongStreak = pingPongStreak == 1 || nextBot.Id == secondLastSpeakerBotId ? pingPongStreak + 1 : 2;
+                }
+                else
+                {
+                    pingPongStreak = 1;
+                }
+
+                secondLastSpeakerBotId = lastSpeakerBotId;
                 lastSpeakerBotId = nextBot.Id;
 
                 await writer.WriteAsync(
@@ -481,6 +494,22 @@ public sealed class GroupChatOrchestrator(
 
                     await writer.WriteAsync(
                         new RunFinishedEvent(roomId, "Loop supervisor detected repetitive turns", turnsCompleted, DateTimeOffset.UtcNow),
+                        runCt);
+                    return;
+                }
+
+                if (pingPongStreak >= pingPongTurnLimit)
+                {
+                    await writer.WriteAsync(
+                        new OrchestratorStatusEvent(
+                            roomId,
+                            "ping_pong_detected",
+                            $"Stopped a {pingPongStreak}-turn exchange between two bots without tool calls. Your turn.",
+                            DateTimeOffset.UtcNow),
+                        runCt);
+
+                    await writer.WriteAsync(
+                        new RunFinishedEvent(roomId, "Ping-pong guard stopped bot exchange", turnsCompleted, DateTimeOffset.UtcNow),
                         runCt);
                     return;
                 }
@@ -529,28 +558,28 @@ public sealed class GroupChatOrchestrator(
 
         var waiter = runRegistry.RegisterApproval(approval.Id);
 
-        await writer.WriteAsync(
-            new ApprovalRequiredEvent(
-                roomId,
-                approval.Id,
-                bot.Id,
-                bot.Name,
-                title,
-                rationale,
-                impact,
-                DateTimeOffset.UtcNow),
-            runCt);
-
-        await writer.WriteAsync(
-            new OrchestratorStatusEvent(
-                roomId,
-                "waiting_approval",
-                $"Waiting for approval for {bot.Name}...",
-                DateTimeOffset.UtcNow),
-            runCt);
-
         try
         {
+            await writer.WriteAsync(
+                new ApprovalRequiredEvent(
+                    roomId,
+                    approval.Id,
+                    bot.Id,
+                    bot.Name,
+                    title,
+                    rationale,
+                    impact,
+                    DateTimeOffset.UtcNow),
+                runCt);
+
+            await writer.WriteAsync(
+                new OrchestratorStatusEvent(
+                    roomId,
+                    "waiting_approval",
+                    $"Waiting for approval for {bot.Name}...",
+                    DateTimeOffset.UtcNow),
+                runCt);
+
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(runCt);
             timeoutCts.CancelAfter(TimeSpan.FromMinutes(30));
             return await waiter.Task.WaitAsync(timeoutCts.Token);
@@ -610,8 +639,11 @@ public sealed class GroupChatOrchestrator(
         var systemGuidelines = new StringBuilder();
         systemGuidelines.AppendLine($"Identity rule: respond directly as {currentBotName}. Do NOT prefix your response with '[{currentBotName}]:' or any '[Name]:' tag, and never speak on behalf of another teammate.");
         systemGuidelines.AppendLine("Grounding rule: never invent file paths, source code, repository structures, or test/command results you have not directly observed via tools or user messages. If you lack filesystem/repository tools to inspect a local path, state clearly what you cannot access and ask the user to attach files or enable an MCP/CLI plugin.");
+        systemGuidelines.AppendLine("No fake execution / no roleplay: it is strictly forbidden to state that a file was modified, a test was run or passed, or a commit/PR/merge was created unless you actually invoked the corresponding tool in this turn and read its output. If you have no write/shell/git tool for that action, say so clearly in at most 2 lines and stop.");
+        systemGuidelines.AppendLine("Scope discipline: stay strictly on the stack actually observed in the repository (local app / Windows desktop). Do not design infrastructure nobody asked for (e.g. Docker, Kubernetes, SOPS) unless it is present in the repository or requested by the user.");
         if (peers.Count > 0)
         {
+            systemGuidelines.AppendLine("Turn passing: use @BotName only when you truly need a concrete action from that teammate. If you are done or have nothing to add, end your message without any @mention.");
             systemGuidelines.AppendLine("Teammates in this room (you can tag them with @BotName to delegate a task or ask for their input):");
             foreach (var peer in peers)
             {
@@ -639,21 +671,44 @@ public sealed class GroupChatOrchestrator(
         return result;
     }
 
-    internal static string StripLeadingSpeakerPrefixes(string content, string botName)
+    /// <summary>
+    /// Removes any leading "[Name]:" / "[ Name ]" speaker tags (colon optional, inner spaces allowed)
+    /// for any of <paramref name="botNames"/>, repeatedly.
+    /// </summary>
+    internal static string StripLeadingSpeakerPrefixes(string content, IEnumerable<string> botNames)
     {
-        if (string.IsNullOrWhiteSpace(content) || string.IsNullOrWhiteSpace(botName))
+        var names = botNames.Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => Regex.Escape(n.Trim())).ToList();
+        if (string.IsNullOrWhiteSpace(content) || names.Count == 0)
         {
             return content;
         }
 
-        var prefix = $"[{botName}]:";
+        var prefixRegex = new Regex(
+            $@"^\s*\[\s*(?:{string.Join('|', names)})\s*\]\s*:?\s*",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
         var trimmed = content.TrimStart();
-        while (trimmed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        Match match;
+        while ((match = prefixRegex.Match(trimmed)).Success)
         {
-            trimmed = trimmed[prefix.Length..].TrimStart();
+            trimmed = trimmed[match.Length..];
         }
 
         return trimmed;
+    }
+
+    /// <summary>
+    /// True when <paramref name="text"/> is an unterminated "[Na" that may still become a speaker tag.
+    /// </summary>
+    private static bool IsPossibleSpeakerPrefixStart(string text, IEnumerable<string> botNames)
+    {
+        if (!text.StartsWith('[') || text.Contains(']'))
+        {
+            return false;
+        }
+
+        var inner = text[1..].Trim();
+        return botNames.Any(n => n.StartsWith(inner, StringComparison.OrdinalIgnoreCase));
     }
 
     internal static bool RecordAndDetectLoop(
