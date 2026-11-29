@@ -57,14 +57,25 @@ internal static class GitHubUpdateService
         Version currentVersion,
         CancellationToken ct)
     {
+        var token = await ResolveGitHubTokenAsync(ct);
         using var request = new HttpRequestMessage(HttpMethod.Get, LatestReleaseApiUrl);
         request.Headers.UserAgent.Add(new ProductInfoHeaderValue("MAFBot-Desktop", currentVersion.ToString(3)));
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
+        if (!string.IsNullOrWhiteSpace(token))
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        }
 
         using var response = await httpClient.SendAsync(request, ct);
         if (!response.IsSuccessStatusCode)
         {
-            return null;
+            if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+            {
+                throw new InvalidOperationException(
+                    "GitHub returned 404 Not Found. If the repository is private, set GITHUB_TOKEN or sign in with 'gh auth login'.");
+            }
+
+            throw new InvalidOperationException($"GitHub returned HTTP {(int)response.StatusCode}.");
         }
 
         await using var stream = await response.Content.ReadAsStreamAsync(ct);
@@ -87,10 +98,19 @@ internal static class GitHubUpdateService
             foreach (var asset in assetsEl.EnumerateArray())
             {
                 var name = asset.TryGetProperty("name", out var nameEl) ? nameEl.GetString() : null;
-                if (string.Equals(name, SetupAssetName, StringComparison.OrdinalIgnoreCase) &&
-                    asset.TryGetProperty("browser_download_url", out var dlEl))
+                if (string.Equals(name, SetupAssetName, StringComparison.OrdinalIgnoreCase))
                 {
-                    setupUrl = dlEl.GetString();
+                    // For private repos with a token, the API asset URL + Accept: application/octet-stream works reliably.
+                    if (!string.IsNullOrWhiteSpace(token) &&
+                        asset.TryGetProperty("url", out var apiUrlEl) &&
+                        !string.IsNullOrWhiteSpace(apiUrlEl.GetString()))
+                    {
+                        setupUrl = apiUrlEl.GetString();
+                    }
+                    else if (asset.TryGetProperty("browser_download_url", out var dlEl))
+                    {
+                        setupUrl = dlEl.GetString();
+                    }
                     break;
                 }
             }
@@ -128,6 +148,15 @@ internal static class GitHubUpdateService
 
         using var request = new HttpRequestMessage(HttpMethod.Get, downloadUrl);
         request.Headers.UserAgent.Add(new ProductInfoHeaderValue("MAFBot-Desktop", "1.0"));
+        if (string.Equals(downloadUri.Host, "api.github.com", StringComparison.OrdinalIgnoreCase))
+        {
+            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/octet-stream"));
+            var token = await ResolveGitHubTokenAsync(ct);
+            if (!string.IsNullOrWhiteSpace(token))
+            {
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            }
+        }
 
         using var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         response.EnsureSuccessStatusCode();
@@ -159,5 +188,44 @@ internal static class GitHubUpdateService
 
     private static bool IsAllowedGitHubDownloadHost(string host) =>
         string.Equals(host, "github.com", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(host, "api.github.com", StringComparison.OrdinalIgnoreCase) ||
         host.EndsWith(".githubusercontent.com", StringComparison.OrdinalIgnoreCase);
+
+    private static async Task<string?> ResolveGitHubTokenAsync(CancellationToken ct)
+    {
+        var envToken = Environment.GetEnvironmentVariable("MAFBOT_GITHUB_TOKEN")
+            ?? Environment.GetEnvironmentVariable("GITHUB_TOKEN")
+            ?? Environment.GetEnvironmentVariable("GH_TOKEN");
+        if (!string.IsNullOrWhiteSpace(envToken))
+        {
+            return envToken.Trim();
+        }
+
+        try
+        {
+            using var process = Process.Start(new ProcessStartInfo("gh", "auth token")
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            });
+            if (process is null)
+            {
+                return null;
+            }
+
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(3));
+            var stdout = await process.StandardOutput.ReadToEndAsync(timeoutCts.Token);
+            await process.WaitForExitAsync(timeoutCts.Token);
+            return process.ExitCode == 0 && !string.IsNullOrWhiteSpace(stdout)
+                ? stdout.Trim()
+                : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
 }
