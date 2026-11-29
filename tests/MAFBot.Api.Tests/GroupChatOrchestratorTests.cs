@@ -1079,6 +1079,150 @@ public class GroupChatOrchestratorTests
         Assert.False(registry.IsRunActive(room.Id));
     }
 
+    // Mirrors RoomMemoryCompactor.SystemPromptMarker (internal to the API assembly).
+    private const string CompactionPromptMarker = "You maintain the compact long-term memory";
+
+    private static async Task<List<MAFBot.Api.Data.ChatMessage>> SeedHistoryAsync(MafBotDbContext db, Guid roomId, int count)
+    {
+        var start = DateTimeOffset.UtcNow.AddHours(-1);
+        var seeded = Enumerable.Range(0, count)
+            .Select(i => new MAFBot.Api.Data.ChatMessage
+            {
+                Id = Guid.NewGuid(),
+                ChatRoomId = roomId,
+                Role = i % 2 == 0 ? "user" : "assistant",
+                SenderName = i % 2 == 0 ? "User" : "BotA",
+                Content = $"old message {i:D3}",
+                CreatedAt = start.AddSeconds(i)
+            })
+            .ToList();
+        db.ChatMessages.AddRange(seeded);
+        await db.SaveChangesAsync();
+        return seeded;
+    }
+
+    private static string AllText(IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages) =>
+        string.Join('\n', messages.Select(m => m.Text));
+
+    [Fact]
+    public async Task RunRoomTurnAsync_BacklogOverThreshold_CompactsOldestSliceAndKeepsRecentVerbatim()
+    {
+        var (db, conn) = await CreateSqliteDbAsync();
+        await using var _ = conn;
+        await using var __ = db;
+
+        var endpoint = CreateDefaultEndpoint();
+        var botA = CreateBot("BotA", endpoint);
+        var room = await SeedRoomAsync(db, endpoint, maxConsecutiveTurns: 1, botA);
+        var seeded = await SeedHistoryAsync(db, room.Id, 40);
+
+        var fakeClient = new ScriptedChatClient(
+            selectorResponses: [],
+            botResponses: new Dictionary<string, Queue<string>> { ["BotA"] = new(["Next step."]) },
+            compactionResponse: "## Current goal\nShip room memory");
+        var orchestrator = CreateOrchestrator(db, fakeClient);
+        var events = new List<OrchestratorEvent>();
+
+        await foreach (var ev in orchestrator.RunRoomTurnAsync(room.Id, "@BotA continue"))
+        {
+            events.Add(ev);
+        }
+
+        Assert.Empty(events.OfType<RunErrorEvent>());
+        Assert.Contains(events.OfType<OrchestratorStatusEvent>(), e => e.Status == "compacting_memory");
+        Assert.Equal(1, fakeClient.CompactionCalls);
+
+        // 40 seeded + 1 user message = 41 uncompacted; all but the newest 12 are folded into memory.
+        var saved = await db.ChatRooms.AsNoTracking().SingleAsync(r => r.Id == room.Id);
+        Assert.Equal("## Current goal\nShip room memory", saved.MemorySummary);
+        var lastCompacted = await db.ChatMessages.AsNoTracking().SingleAsync(m => m.Id == seeded[28].Id);
+        Assert.Equal(lastCompacted.CreatedAt, saved.CompactedThroughCreatedAt);
+        Assert.NotNull(saved.MemoryUpdatedAt);
+
+        var context = AllText(Assert.Single(fakeClient.StreamingCalls));
+        Assert.DoesNotContain("old message 028", context);
+        Assert.Contains("old message 029", context);
+        Assert.Contains("old message 039", context);
+        Assert.Contains("@BotA continue", context);
+        Assert.Equal(42, await db.ChatMessages.CountAsync(m => m.ChatRoomId == room.Id));
+    }
+
+    [Fact]
+    public async Task RunRoomTurnAsync_NextTurn_InjectsMemoryAndSkipsCompactedMessages()
+    {
+        var (db, conn) = await CreateSqliteDbAsync();
+        await using var _ = conn;
+        await using var __ = db;
+
+        var endpoint = CreateDefaultEndpoint();
+        var botA = CreateBot("BotA", endpoint);
+        var room = await SeedRoomAsync(db, endpoint, maxConsecutiveTurns: 1, botA);
+        var seeded = await SeedHistoryAsync(db, room.Id, 20);
+        room.MemorySummary = "## Current goal\nKeep memory";
+        room.CompactedThroughCreatedAt = seeded[9].CreatedAt;
+        await db.SaveChangesAsync();
+
+        var fakeClient = new ScriptedChatClient(
+            selectorResponses: [],
+            botResponses: new Dictionary<string, Queue<string>> { ["BotA"] = new(["Ok."]) },
+            compactionResponse: "should not be used");
+        var orchestrator = CreateOrchestrator(db, fakeClient);
+        var events = new List<OrchestratorEvent>();
+
+        await foreach (var ev in orchestrator.RunRoomTurnAsync(room.Id, "@BotA go on"))
+        {
+            events.Add(ev);
+        }
+
+        Assert.Empty(events.OfType<RunErrorEvent>());
+        Assert.DoesNotContain(events.OfType<OrchestratorStatusEvent>(), e => e.Status == "compacting_memory");
+        Assert.Equal(0, fakeClient.CompactionCalls);
+
+        var messages = Assert.Single(fakeClient.StreamingCalls);
+        Assert.Contains(messages, m =>
+            m.Role == ChatRole.System &&
+            m.Text == "Compacted room memory (earlier verified context):\n## Current goal\nKeep memory");
+        var context = AllText(messages);
+        Assert.DoesNotContain("old message 009", context);
+        Assert.Contains("old message 010", context);
+        Assert.Contains("old message 019", context);
+    }
+
+    [Fact]
+    public async Task RunRoomTurnAsync_CompactionLlmFails_TurnStillCompletesWithRecentWindow()
+    {
+        var (db, conn) = await CreateSqliteDbAsync();
+        await using var _ = conn;
+        await using var __ = db;
+
+        var endpoint = CreateDefaultEndpoint();
+        var botA = CreateBot("BotA", endpoint);
+        var room = await SeedRoomAsync(db, endpoint, maxConsecutiveTurns: 1, botA);
+        await SeedHistoryAsync(db, room.Id, 40);
+
+        var fakeClient = new ScriptedChatClient(
+            selectorResponses: [],
+            botResponses: new Dictionary<string, Queue<string>> { ["BotA"] = new(["Still answering."]) },
+            compactionResponse: null);
+        var orchestrator = CreateOrchestrator(db, fakeClient);
+        var events = new List<OrchestratorEvent>();
+
+        await foreach (var ev in orchestrator.RunRoomTurnAsync(room.Id, "@BotA help"))
+        {
+            events.Add(ev);
+        }
+
+        Assert.Equal(1, fakeClient.CompactionCalls);
+        Assert.Empty(events.OfType<RunErrorEvent>());
+        Assert.Equal("Still answering.", Assert.Single(events.OfType<BotMessageEndEvent>()).Content);
+        Assert.Single(events.OfType<RunFinishedEvent>());
+
+        var saved = await db.ChatRooms.AsNoTracking().SingleAsync(r => r.Id == room.Id);
+        Assert.Equal(string.Empty, saved.MemorySummary);
+        Assert.Null(saved.CompactedThroughCreatedAt);
+        Assert.Contains("@BotA help", AllText(Assert.Single(fakeClient.StreamingCalls)));
+    }
+
     private sealed class CharStreamingChatClient(string text) : IChatClient
     {
         public Task<ChatResponse> GetResponseAsync(
@@ -1112,11 +1256,17 @@ public class GroupChatOrchestratorTests
     private sealed class ScriptedChatClient(
         IEnumerable<string> selectorResponses,
         Dictionary<string, Queue<string>>? botResponses = null,
-        Dictionary<string, Queue<FunctionCallContent>>? botToolCalls = null) : IChatClient
+        Dictionary<string, Queue<FunctionCallContent>>? botToolCalls = null,
+        string? compactionResponse = null) : IChatClient
     {
         private readonly Queue<string> _selectorQueue = new(selectorResponses);
         private readonly Dictionary<string, Queue<string>> _botResponses = botResponses ?? [];
         private readonly Dictionary<string, Queue<FunctionCallContent>> _botToolCalls = botToolCalls ?? [];
+
+        /// <summary>Messages passed to each bot streaming call.</summary>
+        public List<List<Microsoft.Extensions.AI.ChatMessage>> StreamingCalls { get; } = [];
+
+        public int CompactionCalls { get; private set; }
 
         public Task<ChatResponse> GetResponseAsync(
             IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages,
@@ -1124,6 +1274,14 @@ public class GroupChatOrchestratorTests
             CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (messages.Any(m => m.Role == ChatRole.System && m.Text.StartsWith(CompactionPromptMarker, StringComparison.Ordinal)))
+            {
+                CompactionCalls++;
+                return compactionResponse is null
+                    ? throw new InvalidOperationException("Compaction LLM failure")
+                    : Task.FromResult(new ChatResponse(new Microsoft.Extensions.AI.ChatMessage(ChatRole.Assistant, compactionResponse)));
+            }
+
             var next = _selectorQueue.Count > 0 ? _selectorQueue.Dequeue() : "DONE";
             return Task.FromResult(new ChatResponse(new Microsoft.Extensions.AI.ChatMessage(ChatRole.Assistant, next)));
         }
@@ -1134,6 +1292,7 @@ public class GroupChatOrchestratorTests
             [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            StreamingCalls.Add(messages.ToList());
             var botName = ExtractBotName(options?.Instructions);
 
             if (botName != null && _botToolCalls.TryGetValue(botName, out var toolQueue) && toolQueue.Count > 0)

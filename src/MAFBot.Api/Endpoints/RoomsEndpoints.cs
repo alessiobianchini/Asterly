@@ -284,8 +284,8 @@ public static class RoomsEndpoints
         group.MapDelete("/{id:guid}/messages", async (Guid id, MafBotDbContext db, InMemoryRunRegistry runRegistry, CancellationToken ct) =>
         {
             runRegistry.CancelRun(id);
-            var roomExists = await db.ChatRooms.AnyAsync(r => r.Id == id, ct);
-            if (!roomExists)
+            var room = await db.ChatRooms.FirstOrDefaultAsync(r => r.Id == id, ct);
+            if (room is null)
             {
                 return Results.NotFound();
             }
@@ -294,6 +294,9 @@ public static class RoomsEndpoints
             var approvals = await db.PendingApprovals.Where(a => a.ChatRoomId == id).ToListAsync(ct);
             db.ChatMessages.RemoveRange(messages);
             db.PendingApprovals.RemoveRange(approvals);
+            room.MemorySummary = string.Empty;
+            room.CompactedThroughCreatedAt = null;
+            room.MemoryUpdatedAt = null;
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
         });
@@ -394,7 +397,9 @@ public static class RoomsEndpoints
                 rb.BotDefinition.AvatarColor,
                 rb.BotDefinition.IsEnabled,
                 rb.DisplayOrder))
-            .ToList());
+            .ToList(),
+        room.MemorySummary,
+        room.MemoryUpdatedAt);
 
     public sealed record RoomUpsertRequest(
         string Name,
@@ -423,7 +428,9 @@ public static class RoomsEndpoints
         bool IsDirect,
         Guid? DirectBotId,
         DateTimeOffset CreatedAt,
-        IReadOnlyList<RoomBotSummary> Bots);
+        IReadOnlyList<RoomBotSummary> Bots,
+        string MemorySummary,
+        DateTimeOffset? MemoryUpdatedAt);
 
     public sealed record ChatMessageResponse(
         Guid Id,
