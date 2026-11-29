@@ -903,6 +903,207 @@ public class GroupChatOrchestratorTests
         Assert.Contains("LLM failure", error.Error);
     }
 
+    [Fact]
+    public async Task RunRoomTurnAsync_StripsCrossBotAndSpacedPrefixes_LiveAndPersisted()
+    {
+        var (db, conn) = await CreateSqliteDbAsync();
+        await using var _ = conn;
+        await using var __ = db;
+
+        var endpoint = CreateDefaultEndpoint();
+        var botA = CreateBot("BotA", endpoint);
+        var botB = CreateBot("BotB", endpoint);
+        var room = await SeedRoomAsync(db, endpoint, maxConsecutiveTurns: 1, botA, botB);
+
+        // Streams one character per update to exercise the live prefix buffer.
+        var orchestrator = CreateOrchestrator(db, new CharStreamingChatClient("[BotA]: [ BotB ] risposta"));
+        var events = new List<OrchestratorEvent>();
+
+        await foreach (var ev in orchestrator.RunRoomTurnAsync(room.Id, "@BotA hi"))
+        {
+            events.Add(ev);
+        }
+
+        Assert.Empty(events.OfType<RunErrorEvent>());
+        Assert.Equal("risposta", string.Concat(events.OfType<BotMessageDeltaEvent>().Select(e => e.Delta)));
+        Assert.Equal("risposta", Assert.Single(events.OfType<BotMessageEndEvent>()).Content);
+        var saved = await db.ChatMessages.SingleAsync(m => m.ChatRoomId == room.Id && m.Role == "assistant");
+        Assert.Equal("risposta", saved.Content);
+    }
+
+    [Fact]
+    public async Task RunRoomTurnAsync_ProlongedToolFreePingPong_StopsAndReturnsControlToUser()
+    {
+        var (db, conn) = await CreateSqliteDbAsync();
+        await using var _ = conn;
+        await using var __ = db;
+
+        var endpoint = CreateDefaultEndpoint();
+        var botA = CreateBot("BotA", endpoint);
+        var botB = CreateBot("BotB", endpoint);
+        var room = await SeedRoomAsync(db, endpoint, maxConsecutiveTurns: 0, botA, botB);
+
+        var fakeClient = new ScriptedChatClient(
+            selectorResponses: [],
+            botResponses: new Dictionary<string, Queue<string>>
+            {
+                ["BotA"] = new(Enumerable.Range(1, 10).Select(i => $"@BotB point {i} from A")),
+                ["BotB"] = new(Enumerable.Range(1, 10).Select(i => $"@BotA counterpoint {i} from B"))
+            });
+
+        var orchestrator = CreateOrchestrator(db, fakeClient);
+        var events = new List<OrchestratorEvent>();
+
+        await foreach (var ev in orchestrator.RunRoomTurnAsync(room.Id, "@BotA discuss with BotB"))
+        {
+            events.Add(ev);
+        }
+
+        Assert.Empty(events.OfType<RunErrorEvent>());
+        Assert.Contains(events.OfType<OrchestratorStatusEvent>(), e => e.Status == "ping_pong_detected");
+        var finished = Assert.Single(events.OfType<RunFinishedEvent>());
+        Assert.Equal("Ping-pong guard stopped bot exchange", finished.Reason);
+        Assert.Equal(6, finished.TurnsCompleted);
+    }
+
+    [Fact]
+    public async Task RunRoomTurnAsync_BotSignalsClosure_FinishesWithoutConsultingSelector()
+    {
+        var (db, conn) = await CreateSqliteDbAsync();
+        await using var _ = conn;
+        await using var __ = db;
+
+        var endpoint = CreateDefaultEndpoint();
+        var botA = CreateBot("BotA", endpoint);
+        var botB = CreateBot("BotB", endpoint);
+        var room = await SeedRoomAsync(db, endpoint, maxConsecutiveTurns: 6, botA, botB);
+
+        var fakeClient = new ScriptedChatClient(
+            selectorResponses: ["BotA", "BotB"],
+            botResponses: new Dictionary<string, Queue<string>>
+            {
+                ["BotA"] = new(["Chiuso. Niente da aggiungere."]),
+                ["BotB"] = new(["Should never speak."])
+            });
+
+        var orchestrator = CreateOrchestrator(db, fakeClient);
+        var events = new List<OrchestratorEvent>();
+
+        await foreach (var ev in orchestrator.RunRoomTurnAsync(room.Id, "Quick question"))
+        {
+            events.Add(ev);
+        }
+
+        Assert.Empty(events.OfType<RunErrorEvent>());
+        Assert.Equal("BotA", Assert.Single(events.OfType<BotMessageStartEvent>()).BotName);
+        var finished = Assert.Single(events.OfType<RunFinishedEvent>());
+        Assert.Equal("Orchestrator finished", finished.Reason);
+        Assert.Equal(1, finished.TurnsCompleted);
+    }
+
+    [Fact]
+    public async Task RunRoomTurnAsync_ClientDisconnectsWithFullChannel_DetachedRunDrainsAndCompletes()
+    {
+        var (db, conn) = await CreateSqliteDbAsync();
+        await using var _ = conn;
+        await using var __ = db;
+
+        var endpoint = CreateDefaultEndpoint();
+        var botA = CreateBot("BotA", endpoint);
+        var room = await SeedRoomAsync(db, endpoint, 6, botA);
+
+        var registry = new InMemoryRunRegistry();
+        // 1000 deltas overflow the 200-slot channel, so the producer blocks once the reader stops.
+        var orchestrator = CreateOrchestrator(db, new CharStreamingChatClient(new string('x', 1000)), registry);
+        using var clientCts = new CancellationTokenSource();
+
+        await using var enumerator = orchestrator.RunRoomTurnAsync(room.Id, "@BotA flood", clientCts.Token).GetAsyncEnumerator();
+        Assert.True(await enumerator.MoveNextAsync());
+        await Task.Delay(100);
+
+        await clientCts.CancelAsync();
+        Assert.False(await enumerator.MoveNextAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)));
+
+        // Without draining, the producer would block forever on the full channel and never persist.
+        for (var i = 0; i < 100 && registry.IsRunActive(room.Id); i++)
+        {
+            await Task.Delay(50);
+        }
+
+        Assert.False(registry.IsRunActive(room.Id));
+        var saved = await db.ChatMessages.AsNoTracking().SingleAsync(m => m.ChatRoomId == room.Id && m.Role == "assistant");
+        Assert.Equal(1000, saved.Content.Length);
+    }
+
+    [Fact]
+    public async Task RunRoomTurnAsync_ClientDisconnectsWhileWaitingForApproval_StopLeavesNoOrphanApproval()
+    {
+        var (db, conn) = await CreateSqliteDbAsync();
+        await using var _ = conn;
+        await using var __ = db;
+
+        var endpoint = CreateDefaultEndpoint();
+        var deployer = CreateBot("Deployer", endpoint, policy: ApprovalPolicy.Always);
+        var room = await SeedRoomAsync(db, endpoint, 6, deployer);
+
+        var fakeClient = new ScriptedChatClient(
+            selectorResponses: ["Deployer"],
+            botResponses: new Dictionary<string, Queue<string>> { ["Deployer"] = new(["Ready."]) });
+
+        var registry = new InMemoryRunRegistry();
+        var orchestrator = CreateOrchestrator(db, fakeClient, registry);
+        using var clientCts = new CancellationTokenSource();
+
+        await using var enumerator = orchestrator.RunRoomTurnAsync(room.Id, "Deploy", clientCts.Token).GetAsyncEnumerator();
+        ApprovalRequiredEvent? approvalEvent = null;
+        while (approvalEvent is null && await enumerator.MoveNextAsync())
+        {
+            approvalEvent = enumerator.Current as ApprovalRequiredEvent;
+        }
+
+        Assert.NotNull(approvalEvent);
+        await clientCts.CancelAsync();
+        Assert.False(await enumerator.MoveNextAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)));
+
+        // Detached run keeps the approval resolvable until the user stops the run.
+        Assert.True(registry.HasPendingApproval(approvalEvent.ApprovalId));
+        Assert.True(orchestrator.CancelRoomRun(room.Id));
+        for (var i = 0; i < 100 && registry.IsRunActive(room.Id); i++)
+        {
+            await Task.Delay(50);
+        }
+
+        var approvalInDb = await db.PendingApprovals.AsNoTracking().SingleAsync(a => a.Id == approvalEvent.ApprovalId);
+        Assert.Equal("Cancelled", approvalInDb.Status);
+        Assert.False(registry.HasPendingApproval(approvalEvent.ApprovalId));
+        Assert.False(registry.IsRunActive(room.Id));
+    }
+
+    private sealed class CharStreamingChatClient(string text) : IChatClient
+    {
+        public Task<ChatResponse> GetResponseAsync(
+            IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages,
+            ChatOptions? options = null,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult(new ChatResponse(new Microsoft.Extensions.AI.ChatMessage(ChatRole.Assistant, "DONE")));
+
+        public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages,
+            ChatOptions? options = null,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            foreach (var c in text)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                yield return new ChatResponseUpdate(ChatRole.Assistant, c.ToString());
+                await Task.Yield();
+            }
+        }
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+        public void Dispose() { }
+    }
+
     private sealed class StubLlmClientFactory(IChatClient chatClient) : ILlmClientFactory
     {
         public IChatClient CreateClient(LlmEndpoint endpoint) => chatClient;

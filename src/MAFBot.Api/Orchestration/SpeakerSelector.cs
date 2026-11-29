@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 using MAFBot.Api.Agents;
 using MAFBot.Api.Data;
 using Microsoft.Extensions.AI;
@@ -72,7 +73,7 @@ public sealed class SpeakerSelector(ILlmClientFactory clientFactory)
         LlmEndpoint endpoint,
         CancellationToken ct)
     {
-        if (bots.Count == 0)
+        if (bots.Count == 0 || (history.Count > 0 && IsAssistantClosure(history[^1])))
         {
             return null;
         }
@@ -125,6 +126,21 @@ public sealed class SpeakerSelector(ILlmClientFactory clientFactory)
             string.Equals(b.Name, cleaned, StringComparison.OrdinalIgnoreCase));
     }
 
+    // ponytail: keyword heuristic on short bot replies; the LLM prompt rule covers anything subtler.
+    private static readonly Regex ClosureRegex = new(
+        @"^\W*(done|chiuso|concluso|silenzio|niente (altro |più )?da aggiungere|nulla (altro |più )?da aggiungere|nothing (more |else )?to add)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// True when a bot's message is a short, mention-free, question-free closure such as "Done." or "Chiuso".
+    /// </summary>
+    internal static bool IsAssistantClosure(DataChatMessage message) =>
+        string.Equals(message.Role, "assistant", StringComparison.OrdinalIgnoreCase) &&
+        message.Content.Length <= 200 &&
+        !message.Content.Contains('@') &&
+        !message.Content.Contains('?') &&
+        ClosureRegex.IsMatch(message.Content);
+
     private static string BuildSelectorPrompt(
         IReadOnlyList<BotDefinition> bots,
         IReadOnlyList<DataChatMessage> history)
@@ -145,6 +161,7 @@ public sealed class SpeakerSelector(ILlmClientFactory clientFactory)
         sb.AppendLine();
         sb.AppendLine("Rules:");
         sb.AppendLine("- If the most recent message is from User, you MUST select one of the Available participants to respond (do NOT reply DONE).");
+        sb.AppendLine("- If the most recent message is from a bot, contains no @mention and no open question, and signals closure or silence (e.g. 'Done', 'Chiuso', 'Silenzio', 'Niente da aggiungere'), reply DONE.");
         sb.AppendLine("- Otherwise, reply ONLY with the exact bot name to speak next, or DONE if the conversation has naturally concluded.");
         sb.AppendLine("Recent conversation:");
         foreach (var msg in history.TakeLast(15))
