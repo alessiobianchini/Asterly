@@ -305,7 +305,10 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
           ),
         )
         setMessages((prev) =>
-          prev.map((m) => (m.id === event.messageId ? { ...m, isStreaming: false } : m)),
+          // The final text is what the server saved (reasoning stripped, system notes added).
+          prev.map((m) =>
+            m.id === event.messageId ? { ...m, isStreaming: false, content: event.content ?? m.content } : m,
+          ),
         )
         break
 
