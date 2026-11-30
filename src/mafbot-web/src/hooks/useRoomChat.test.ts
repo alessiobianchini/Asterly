@@ -1,0 +1,336 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, renderHook, waitFor } from '@testing-library/react'
+import { useRoomChat } from './useRoomChat'
+import {
+  fetchRoomApprovals,
+  fetchRoomMessages,
+  fetchRoomRunStatus,
+  openRoomChatStream,
+  stopRoomRun,
+} from '../api/client'
+import type { PendingApprovalResponse } from '../types/api'
+
+vi.mock('../api/client', async (importOriginal) => ({
+  ApiError: (await importOriginal<typeof import('../api/client')>()).ApiError,
+  BackendUnreachableError: (await importOriginal<typeof import('../api/client')>()).BackendUnreachableError,
+  clearRoomMessages: vi.fn(),
+  fetchRoomApprovals: vi.fn(),
+  fetchRoomMessages: vi.fn(),
+  fetchRoomRunStatus: vi.fn(),
+  openRoomChatStream: vi.fn(),
+  resolveApproval: vi.fn(),
+  stopRoomRun: vi.fn(),
+}))
+
+function makeApproval(status = 'Pending'): PendingApprovalResponse {
+  return {
+    id: 'approval-1',
+    chatRoomId: 'room-1',
+    botDefinitionId: 'bot-1',
+    botName: 'Deployer',
+    title: 'Deploy',
+    rationale: 'Ship it',
+    impact: 'Production',
+    status,
+    comment: null,
+    createdAt: '2026-11-30T10:00:00Z',
+    resolvedAt: null,
+  }
+}
+
+beforeEach(() => {
+  vi.mocked(fetchRoomMessages).mockResolvedValue([])
+  vi.mocked(fetchRoomApprovals).mockImplementation(async () => [makeApproval()])
+  vi.mocked(fetchRoomRunStatus).mockResolvedValue({ isRunning: false })
+  vi.mocked(stopRoomRun).mockResolvedValue({ cancelled: true })
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.clearAllMocks()
+})
+
+describe('useRoomChat approvals polling', () => {
+  it('does not re-render when the polled list is unchanged, but picks up real changes', async () => {
+    vi.useFakeTimers()
+    let renders = 0
+    const { result } = renderHook(() => {
+      renders += 1
+      return useRoomChat('room-1')
+    })
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    const initial = result.current.approvals
+    expect(initial).toHaveLength(1)
+    const rendersAfterLoad = renders
+
+    // Same content in a brand-new array: state must keep the old reference (no re-render).
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4000)
+    })
+    expect(fetchRoomApprovals).toHaveBeenCalledTimes(2)
+    expect(result.current.approvals).toBe(initial)
+    expect(renders).toBe(rendersAfterLoad)
+
+    vi.mocked(fetchRoomApprovals).mockImplementation(async () => [makeApproval('Approved')])
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4000)
+    })
+    expect(result.current.approvals[0].status).toBe('Approved')
+  })
+
+  it('stops polling the previous room after a room change and when no room is selected', async () => {
+    vi.useFakeTimers()
+    const { rerender } = renderHook(({ id }: { id: string | null }) => useRoomChat(id), {
+      initialProps: { id: 'room-1' as string | null },
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+
+    rerender({ id: 'room-2' })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    vi.mocked(fetchRoomApprovals).mockClear()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(8000)
+    })
+    const polledRooms = vi.mocked(fetchRoomApprovals).mock.calls.map((c) => c[0])
+    expect(polledRooms).toEqual(['room-2', 'room-2'])
+
+    rerender({ id: null })
+    vi.mocked(fetchRoomApprovals).mockClear()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(8000)
+    })
+    expect(fetchRoomApprovals).not.toHaveBeenCalled()
+  })
+})
+
+function sseResponse(events: object[]): Response {
+  const encoder = new TextEncoder()
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const evt of events) {
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify(evt)}\n\n`))
+      }
+      controller.close()
+    },
+  })
+  return new Response(body)
+}
+
+describe('useRoomChat tool call status', () => {
+  it('marks a tool call as failed with its error as soon as TOOL_CALL_END arrives', async () => {
+    const ts = '2026-11-30T10:00:00Z'
+    vi.mocked(openRoomChatStream).mockResolvedValue(
+      sseResponse([
+        { type: 'TEXT_MESSAGE_START', messageId: 'm1', role: 'assistant', botId: 'b1', botName: 'Dev', timestamp: ts },
+        { type: 'TOOL_CALL_START', toolCallId: 'c1', toolCallName: 'explode', parentMessageId: 'm1', timestamp: ts },
+        { type: 'TOOL_CALL_START', toolCallId: 'c2', toolCallName: 'list', parentMessageId: 'm1', timestamp: ts },
+        { type: 'TOOL_CALL_END', toolCallId: 'c1', toolCallName: 'explode', parentMessageId: 'm1', status: 'failed', error: 'tool boom', timestamp: ts },
+        { type: 'TOOL_CALL_END', toolCallId: 'c2', toolCallName: 'list', parentMessageId: 'm1', status: 'done', error: null, timestamp: ts },
+      ]),
+    )
+
+    const { result } = renderHook(() => useRoomChat('room-1'))
+    await waitFor(() => expect(fetchRoomMessages).toHaveBeenCalled())
+
+    await act(async () => {
+      await result.current.sendMessage('run it')
+    })
+
+    const toolCalls = result.current.messages.find((m) => m.id === 'm1')?.toolCalls
+    expect(toolCalls).toEqual([
+      { id: 'c1', name: 'explode', status: 'failed', error: 'tool boom' },
+      { id: 'c2', name: 'list', status: 'done', error: undefined },
+    ])
+  })
+})
+
+describe('useRoomChat run limits', () => {
+  it('exposes the reason when a run finished on a limit and clears it on the next message', async () => {
+    const ts = '2026-11-30T10:00:00Z'
+    vi.mocked(openRoomChatStream)
+      .mockResolvedValueOnce(
+        sseResponse([
+          { type: 'RUN_FINISHED', threadId: 'room-1', runId: 'r1', reason: 'Turn limit reached (6/6)', turnsCompleted: 6, limitReached: true, timestamp: ts },
+        ]),
+      )
+      .mockResolvedValueOnce(
+        sseResponse([
+          { type: 'RUN_FINISHED', threadId: 'room-1', runId: 'r2', reason: 'Orchestrator finished', turnsCompleted: 1, limitReached: false, timestamp: ts },
+        ]),
+      )
+
+    const { result } = renderHook(() => useRoomChat('room-1'))
+    await waitFor(() => expect(fetchRoomMessages).toHaveBeenCalled())
+
+    await act(async () => {
+      await result.current.sendMessage('go')
+    })
+    expect(result.current.runNotice).toBe('Turn limit reached (6/6)')
+
+    await act(async () => {
+      await result.current.sendMessage('again')
+    })
+    expect(result.current.runNotice).toBeNull()
+  })
+})
+
+describe('useRoomChat stop', () => {
+  it('removes the streaming "Thinking..." placeholder after Stop', async () => {
+    vi.mocked(openRoomChatStream).mockImplementation(async (_roomId, _message, signal) => {
+      const encoder = new TextEncoder()
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          const start = {
+            type: 'TEXT_MESSAGE_START',
+            messageId: 'bot-msg-1',
+            role: 'assistant',
+            botId: 'bot-1',
+            botName: 'Deployer',
+            timestamp: '2026-11-30T10:00:00Z',
+          }
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify(start)}\n\n`))
+          signal?.addEventListener('abort', () =>
+            controller.error(new DOMException('The operation was aborted.', 'AbortError')),
+          )
+        },
+      })
+      return new Response(body)
+    })
+
+    const { result } = renderHook(() => useRoomChat('room-1'))
+    await waitFor(() => expect(fetchRoomMessages).toHaveBeenCalled())
+
+    act(() => {
+      void result.current.sendMessage('deploy please')
+    })
+    await waitFor(() =>
+      expect(result.current.messages.some((m) => m.id === 'bot-msg-1' && m.isStreaming)).toBe(true),
+    )
+
+    await act(async () => {
+      await result.current.stopRun()
+    })
+
+    await waitFor(() => expect(result.current.isStreaming).toBe(false))
+    expect(stopRoomRun).toHaveBeenCalledWith('room-1')
+    expect(result.current.messages.some((m) => m.isStreaming)).toBe(false)
+    expect(result.current.messages.map((m) => m.content)).toEqual(['deploy please'])
+  })
+})
+
+describe('useRoomChat resilience', () => {
+  const serverMessage = {
+    id: 'server-1',
+    chatRoomId: 'room-1',
+    role: 'assistant',
+    botDefinitionId: 'bot-1',
+    senderName: 'Dev',
+    content: 'Saved on the server.',
+    createdAt: '2026-11-30T10:00:00Z',
+  }
+
+  it('reports a busy room and lets the user explicitly replace the active run', async () => {
+    const { ApiError } = await vi.importActual<typeof import('../api/client')>('../api/client')
+    vi.mocked(openRoomChatStream)
+      .mockRejectedValueOnce(new ApiError('Room is busy: a run is already in progress (possibly in another tab).', 409))
+      .mockResolvedValueOnce(
+        sseResponse([
+          { type: 'RUN_FINISHED', threadId: 'room-1', runId: 'r1', reason: 'Orchestrator finished', turnsCompleted: 1, limitReached: false, timestamp: '2026-11-30T10:00:00Z' },
+        ]),
+      )
+
+    const { result } = renderHook(() => useRoomChat('room-1'))
+    await waitFor(() => expect(fetchRoomMessages).toHaveBeenCalled())
+
+    await act(async () => {
+      await result.current.sendMessage('from tab 2')
+    })
+    expect(result.current.roomBusy).toBe(true)
+    expect(result.current.error).toContain('Room is busy')
+    expect(result.current.messages).toEqual([])
+    expect(openRoomChatStream).toHaveBeenLastCalledWith('room-1', 'from tab 2', expect.anything(), false)
+
+    await act(async () => {
+      await result.current.replaceRun()
+    })
+    expect(openRoomChatStream).toHaveBeenLastCalledWith('room-1', 'from tab 2', expect.anything(), true)
+    expect(result.current.roomBusy).toBe(false)
+    expect(result.current.error).toBeNull()
+  })
+
+  it('shows a reconnecting state when the backend drops mid-run and reloads messages and approvals when it is back', async () => {
+    vi.useFakeTimers()
+    const { BackendUnreachableError } = await vi.importActual<typeof import('../api/client')>('../api/client')
+    vi.mocked(openRoomChatStream).mockImplementation(async () => {
+      const encoder = new TextEncoder()
+      const start = { type: 'TEXT_MESSAGE_START', messageId: 'm1', role: 'assistant', botId: 'bot-1', botName: 'Dev', timestamp: '2026-11-30T10:00:00Z' }
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify(start)}\n\n`))
+            controller.error(new TypeError('network error'))
+          },
+        }),
+      )
+    })
+    vi.mocked(fetchRoomRunStatus).mockRejectedValueOnce(new BackendUnreachableError()).mockResolvedValue({ isRunning: false })
+
+    const { result } = renderHook(() => useRoomChat('room-1'))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+
+    await act(async () => {
+      await result.current.sendMessage('go')
+    })
+    expect(result.current.connectionLost).toBe(true)
+    expect(result.current.error).toContain('Lost connection to the MAFBot backend')
+    expect(result.current.isStreaming).toBe(false)
+
+    // Still down at the first check.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000)
+    })
+    expect(result.current.connectionLost).toBe(true)
+
+    // Back: messages and approvals are reloaded from the server.
+    vi.mocked(fetchRoomMessages).mockResolvedValue([serverMessage])
+    const approvalCalls = vi.mocked(fetchRoomApprovals).mock.calls.length
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000)
+    })
+    expect(result.current.connectionLost).toBe(false)
+    expect(result.current.error).toBeNull()
+    expect(result.current.messages.map((m) => m.content)).toEqual(['Saved on the server.'])
+    expect(vi.mocked(fetchRoomApprovals).mock.calls.length).toBeGreaterThan(approvalCalls)
+  })
+
+  it('retries loading the room while the backend is down at startup', async () => {
+    vi.useFakeTimers()
+    const { BackendUnreachableError } = await vi.importActual<typeof import('../api/client')>('../api/client')
+    vi.mocked(fetchRoomMessages).mockRejectedValueOnce(new BackendUnreachableError())
+
+    const { result } = renderHook(() => useRoomChat('room-1'))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(result.current.connectionLost).toBe(true)
+    expect(result.current.error).toContain('Cannot reach the MAFBot backend')
+
+    vi.mocked(fetchRoomMessages).mockResolvedValue([serverMessage])
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000)
+    })
+    expect(result.current.connectionLost).toBe(false)
+    expect(result.current.error).toBeNull()
+    expect(result.current.messages.map((m) => m.content)).toEqual(['Saved on the server.'])
+  })
+})

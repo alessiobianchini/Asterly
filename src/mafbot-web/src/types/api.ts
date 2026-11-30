@@ -16,6 +16,8 @@ export interface BotResponse {
   pluginBindingsJson: string
   mcpServerIdsJson: string
   createdAt: string
+  /** The stored API key override cannot be decrypted on this machine and is treated as missing. */
+  secretUnreadable?: boolean
 }
 
 export interface BotUpsertRequest {
@@ -63,6 +65,8 @@ export interface LlmEndpointResponse {
   apiVersion: string | null
   isDefault: boolean
   createdAt: string
+  /** The stored API key cannot be decrypted on this machine and is treated as missing. */
+  secretUnreadable?: boolean
 }
 
 export interface LlmEndpointUpsertRequest {
@@ -87,6 +91,8 @@ export interface PluginResponse {
   isEnabled: boolean
   configJson: string
   createdAt: string
+  /** At least one stored secret in configJson cannot be decrypted on this machine. */
+  secretUnreadable?: boolean
 }
 
 export interface PluginUpsertRequest {
@@ -116,11 +122,20 @@ export interface RoomResponse {
   directBotId?: string | null
   createdAt: string
   bots: RoomBotSummary[]
+  mentionOnly?: boolean
+  maxTokensPerRun?: number | null
+  /** Rules every bot in the room must follow (empty = none). */
+  rules?: string
 }
 
 export interface RoomUpsertRequest {
   name: string
   maxConsecutiveTurns?: number
+  mentionOnly?: boolean
+  /** 0 resets the room to the global cap. */
+  maxTokensPerRun?: number
+  /** Omit to keep the current rules; an empty string clears them. */
+  rules?: string
   botIds?: string[]
   pluginBindingsJson?: string
 }
@@ -128,7 +143,8 @@ export interface RoomUpsertRequest {
 export interface ChatMessageToolCall {
   id: string
   name: string
-  status: 'running' | 'done'
+  status: 'running' | 'pending' | 'done' | 'failed'
+  error?: string
 }
 
 export interface ChatMessageResponse {
@@ -230,6 +246,7 @@ export type AguiEvent =
       runId: string
       reason: string
       turnsCompleted: number
+      limitReached?: boolean
       timestamp: string
     }
   | {
@@ -250,6 +267,8 @@ export type AguiEvent =
       toolCallId: string
       toolCallName: string
       parentMessageId: string
+      status?: 'done' | 'failed'
+      error?: string | null
       timestamp: string
     }
 

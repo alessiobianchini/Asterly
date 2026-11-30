@@ -10,6 +10,7 @@ import { ApprovalCard } from '../components/ApprovalCard'
 import { BotAvatar } from '../components/BotAvatar'
 import { MarkdownContent } from '../components/MarkdownContent'
 import { RoomSidebar } from '../components/RoomSidebar'
+import { usePendingApprovals } from '../hooks/usePendingApprovals'
 import { useRoomChat } from '../hooks/useRoomChat'
 import type { BotResponse, RoomResponse } from '../types/api'
 
@@ -17,6 +18,7 @@ export function ChatPage() {
   const [rooms, setRooms] = useState<RoomResponse[]>([])
   const [allBots, setAllBots] = useState<BotResponse[]>([])
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null)
+  const pendingApprovals = usePendingApprovals()
   const [inputValue, setInputValue] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
   const [mentionQuery, setMentionQuery] = useState<string | null>(null)
@@ -73,6 +75,9 @@ export function ChatPage() {
     orchestratorStatus,
     agentActivities,
     error: chatError,
+    runNotice,
+    roomBusy,
+    replaceRun,
     sendMessage,
     stopRun,
     resolveApprovalItem,
@@ -109,6 +114,12 @@ export function ChatPage() {
     setInputValue(value)
     updateMentionState(value)
   }
+
+  useEffect(() => {
+    if (!isStreaming && activeRoomId) {
+      inputRef.current?.focus()
+    }
+  }, [isStreaming, activeRoomId])
 
   function insertMention(botName: string) {
     const replaced = inputValue.replace(/(?:^|\s)@([a-zA-Z0-9_-]*)$/, (full) => {
@@ -248,11 +259,12 @@ export function ChatPage() {
         allBots={allBots}
         onSelectRoom={setActiveRoomId}
         onSelectBot={(botId) => void handleSelectBot(botId)}
+        pendingApprovals={pendingApprovals}
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex items-center justify-between border-b border-slate-200 px-6 py-3">
-          <div className="flex items-center gap-3">
+        <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-slate-200 px-4 py-3 lg:px-6">
+          <div className="flex min-w-0 items-center gap-3">
             <div>
               <h1 className="text-base font-semibold text-slate-900">
                 {activeRoom ? activeRoom.name : 'MAFBot'}
@@ -260,10 +272,16 @@ export function ChatPage() {
               {activeRoom?.isDirect && activeRoom.bots[0]?.roleDescription && (
                 <p className="text-xs text-slate-500">{activeRoom.bots[0].roleDescription}</p>
               )}
+              {activeRoom?.rules?.trim() && (
+                <details className="mt-0.5 max-w-xl text-xs text-slate-600">
+                  <summary className="cursor-pointer select-none font-medium text-indigo-700">Room rules</summary>
+                  <p className="mt-1 whitespace-pre-wrap rounded-md bg-slate-50 p-2">{activeRoom.rules.trim()}</p>
+                </details>
+              )}
             </div>
             {activeRoom && (
               <div className="flex items-center -space-x-1.5">
-                {activeRoom.bots.map((bot) => {
+                {activeRoom.bots.slice(0, 6).map((bot) => {
                   const activity = agentActivities.find((a) => a.botId === bot.id)
                   const isWorking =
                     activity &&
@@ -297,6 +315,14 @@ export function ChatPage() {
                     </div>
                   )
                 })}
+                {activeRoom.bots.length > 6 && (
+                  <span
+                    className="relative z-0 ml-2 rounded-full bg-slate-100 px-1.5 py-0.5 text-xs font-medium text-slate-600"
+                    title={activeRoom.bots.slice(6).map((b) => b.name).join(', ')}
+                  >
+                    +{activeRoom.bots.length - 6}
+                  </span>
+                )}
               </div>
             )}
             {orchestratorStatus && (
@@ -306,7 +332,7 @@ export function ChatPage() {
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             {activeRoom && (
               <>
                 <div className="relative hidden sm:block">
@@ -354,8 +380,29 @@ export function ChatPage() {
 
         <main className="flex-1 space-y-4 overflow-y-auto px-6 py-4">
           {combinedError && (
-            <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-2 text-xs text-rose-700">
+            <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-2 text-xs text-rose-700">
               {combinedError}
+              {roomBusy && !pageError && (
+                <button
+                  type="button"
+                  onClick={() => void replaceRun()}
+                  aria-label="Replace the running run with this message"
+                  className="ml-2 rounded border border-rose-300 px-2 py-0.5 font-semibold hover:bg-rose-100 focus-visible:outline-2 focus-visible:outline-rose-600"
+                >
+                  Replace run
+                </button>
+              )}
+            </div>
+          )}
+
+          {runNotice && (
+            <div
+              role="status"
+              aria-label="Run stopped"
+              className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-800"
+            >
+              <span className="font-semibold">Run stopped: </span>
+              {runNotice}
             </div>
           )}
 
@@ -450,14 +497,21 @@ export function ChatPage() {
                       {msg.toolCalls.map((tc) => (
                         <span
                           key={tc.id}
+                          title={tc.error}
                           className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
                             tc.status === 'running'
                               ? 'bg-indigo-100 text-indigo-700'
-                              : 'bg-slate-200 text-slate-700'
+                              : tc.status === 'failed'
+                                ? 'bg-rose-100 text-rose-700'
+                                : 'bg-slate-200 text-slate-700'
                           }`}
                         >
                           <Wrench className="h-3 w-3" />
-                          {tc.status === 'running' ? `Using ${tc.name}...` : `Used ${tc.name}`}
+                          {tc.status === 'running'
+                            ? `Using ${tc.name}...`
+                            : tc.status === 'failed'
+                              ? `Failed: ${tc.name}${tc.error ? ` (${tc.error})` : ''}`
+                              : `Used ${tc.name}`}
                         </span>
                       ))}
                     </div>
@@ -626,7 +680,9 @@ export function ChatPage() {
                 activeRoom
                   ? activeRoom.isDirect
                     ? `Message ${activeRoom.name}...`
-                    : `Message ${activeRoom.name} (use @bot to mention)...`
+                    : activeRoom.mentionOnly
+                      ? `Message ${activeRoom.name} (replies only to @mentions: start with @bot)...`
+                      : `Message ${activeRoom.name} (use @bot to mention)...`
                   : 'Select a room or bot...'
               }
               disabled={!activeRoom || isStreaming}
