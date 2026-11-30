@@ -70,6 +70,19 @@ public class CliAgentArgumentTests
         OperatingSystem.IsWindows() ? ("cmd.exe", ["/c", windowsScript]) : ("/bin/sh", ["-c", posixScript]);
 
     [Fact]
+    public void CliTool_WorkingDirectory_IsOptional()
+    {
+        // Models usually omit it; a required parameter made every such call fail before the CLI ran.
+        var tool = new CliAgentPluginProvider().CreateTools(
+            new MAFBot.Api.Data.PluginRegistryEntry { Name = "cli", Kind = CliAgentPluginProvider.PluginKind, EndpointOrCommand = "agy", ConfigJson = "{}" },
+            new MAFBot.Api.Data.BotDefinition { Name = "Bot", ApprovalPolicy = MAFBot.Api.Data.ApprovalPolicy.None }).Single();
+
+        var function = Assert.IsAssignableFrom<Microsoft.Extensions.AI.AIFunction>(tool);
+        var required = function.JsonSchema.GetProperty("required").EnumerateArray().Select(e => e.GetString()).ToList();
+        Assert.Equal(["promptOrArgs"], required);
+    }
+
+    [Fact]
     public void BuildArguments_Claude_StillPassesWholeTextAsPrompt()
     {
         var args = CliAgentPluginProvider.BuildArguments("claude", "do a thing");
