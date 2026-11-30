@@ -49,7 +49,7 @@ public class PersistenceTests
                 .Include(r => r.RoomBots)
                 .ThenInclude(rb => rb.BotDefinition)
                 .SingleAsync();
-            Assert.Equal("#generale", room.Name);
+            Assert.Equal("#general", room.Name);
             Assert.Equal(6, room.MaxConsecutiveTurns);
 
             var botNames = room.RoomBots
@@ -102,7 +102,7 @@ public class PersistenceTests
         await using (var db = new MafBotDbContext(options))
         {
             await DbSeeder.SeedAsync(db);
-            var room = await db.ChatRooms.SingleAsync(r => r.Name == "#generale");
+            var room = await db.ChatRooms.SingleAsync(r => r.Name == "#general");
             var critic = await db.Bots.SingleAsync(b => b.Name == "Critic");
             roomId = room.Id;
             botId = critic.Id;
@@ -129,7 +129,7 @@ public class PersistenceTests
                 .SingleAsync(a => a.Id == approvalId);
 
             Assert.Equal(roomId, saved.ChatRoomId);
-            Assert.Equal("#generale", saved.ChatRoom.Name);
+            Assert.Equal("#general", saved.ChatRoom.Name);
             Assert.Equal(botId, saved.BotDefinitionId);
             Assert.Equal("Critic", saved.BotName);
             Assert.Equal("Deploy database migration", saved.Title);
@@ -242,20 +242,12 @@ public class PersistenceTests
             SqliteConnection.ClearAllPools();
 
             await using var factory = new WebApplicationFactory<Program>()
-                .WithWebHostBuilder(builder =>
-                {
-                    builder.ConfigureAppConfiguration((_, config) =>
-                    {
-                        config.AddInMemoryCollection(new Dictionary<string, string?>
-                        {
-                            ["ConnectionStrings:DefaultConnection"] = $"Data Source={dbPath}"
-                        });
-                    });
-                });
+                .WithWebHostBuilder(builder => builder.UseSetting("ConnectionStrings:DefaultConnection", $"Data Source={dbPath}"));
 
             using var client = factory.CreateAuthenticatedClient();
             using var scope = factory.Services.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<MafBotDbContext>();
+            Assert.Equal($"Data Source={dbPath}", db.Database.GetConnectionString());
 
             // The EF model must round-trip through the hand-written DDL.
             var entry = new AuditEntry
@@ -368,24 +360,18 @@ public class PersistenceTests
         var dbPath = Path.Combine(Path.GetTempPath(), $"mafbot-test-{Guid.NewGuid():N}.db");
         try
         {
+            // UseSetting, not ConfigureAppConfiguration: MafBotHost reads the connection string while building,
+            // before ConfigureAppConfiguration sources apply, so the test would otherwise hit the default mafbot.db.
             await using var factory = new WebApplicationFactory<Program>()
-                .WithWebHostBuilder(builder =>
-                {
-                    builder.ConfigureAppConfiguration((_, config) =>
-                    {
-                        config.AddInMemoryCollection(new Dictionary<string, string?>
-                        {
-                            ["ConnectionStrings:DefaultConnection"] = $"Data Source={dbPath}"
-                        });
-                    });
-                });
+                .WithWebHostBuilder(builder => builder.UseSetting("ConnectionStrings:DefaultConnection", $"Data Source={dbPath}"));
 
             using var client = factory.CreateAuthenticatedClient();
             using var scope = factory.Services.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<MafBotDbContext>();
 
+            Assert.Equal($"Data Source={dbPath}", db.Database.GetConnectionString());
             Assert.True(await db.LlmEndpoints.AnyAsync(e => e.Name == "freellmapi"));
-            Assert.True(await db.ChatRooms.AnyAsync(r => r.Name == "#generale"));
+            Assert.True(await db.ChatRooms.AnyAsync(r => r.Name == "#general"));
             Assert.Equal(10, await db.Bots.CountAsync());
         }
         finally
