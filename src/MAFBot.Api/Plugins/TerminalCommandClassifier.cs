@@ -1,0 +1,202 @@
+using System.Text.RegularExpressions;
+
+namespace MAFBot.Api.Plugins;
+
+/// <summary>
+/// Conservative allowlist classifier: a command is "read-only" only when every pipeline/sequence segment
+/// starts with a known inspection command and the text contains no redirection or command substitution.
+/// Anything not recognised is treated as state-changing (and therefore needs human approval).
+/// </summary>
+public static class TerminalCommandClassifier
+{
+    private static readonly HashSet<string> ReadOnlyCommands = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "ls", "dir", "pwd", "cat", "type", "head", "tail", "wc", "grep", "rg", "findstr", "find", "tree",
+        "get-content", "get-childitem", "gci", "select-string", "get-location", "get-item", "test-path",
+        "measure-object", "select-object", "sort-object", "where-object", "format-table", "format-list",
+        "write-output", "echo", "sort", "uniq", "which", "where", "get-command", "git"
+    };
+
+    private static readonly HashSet<string> ReadOnlyGitSubcommands = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "status", "log", "diff", "show", "ls-files", "rev-parse", "blame", "shortlog", "describe", "remote", "config"
+    };
+
+    // Git global options that cannot change what a read-only subcommand does.
+    private static readonly HashSet<string> SafeGitGlobalOptions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "--no-pager", "-P", "--no-optional-locks"
+    };
+
+    // Per-command options that make an otherwise read-only command write files or run other programs.
+    private static readonly Dictionary<string, string[]> WritingOptionPrefixes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["find"] = ["-delete", "-exec", "-ok", "-fprint", "-fls"],
+        ["sort"] = ["-o", "--output", "/o"],
+        ["tree"] = ["-o"],
+        ["git"] = ["--output"]
+    };
+
+    // Characters/constructs that can write, chain unknown commands or evaluate code.
+    // Parentheses and braces are PowerShell sub-expressions / script blocks (e.g. Where-Object { ... }).
+    private static readonly Regex Forbidden = new(
+        @">|`|\$\(|\$\{|<\(|[(){}]|\binvoke-expression\b|\biex\b|\bstart-process\b|\bout-file\b|\bset-content\b|\badd-content\b|\bremove-item\b",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex Separators = new(@"\|\||&&|;|\||&|\r?\n", RegexOptions.Compiled);
+
+    // Variables expand to paths/secrets the workspace check cannot see: $X / $env:X (PowerShell, POSIX), %X% (cmd).
+    private static readonly Regex ShellVariable = new(@"\$(env:)?[A-Za-z_]", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex CmdVariable = new(@"%[A-Za-z_][A-Za-z0-9_]*%", RegexOptions.Compiled);
+
+    // PowerShell provider drives expose environment variables, registry and certificates.
+    private static readonly Regex PowerShellDrive = new(
+        @"^(env|hklm|hkcu|cert|variable|function|alias|wsman|registry):",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    // cmd.exe switches such as /s, /i, /a:h (not paths when the shell is cmd).
+    private static readonly Regex CmdSwitch = new(@"^/[A-Za-z?][A-Za-z0-9:]*$", RegexOptions.Compiled);
+
+    /// <summary>
+    /// True when the command references something outside <paramref name="allowedRoots"/>: an absolute path
+    /// outside them, a ".." that climbs out, the home directory ("~"), an environment variable, or a
+    /// PowerShell provider drive. Relative paths are resolved against <paramref name="workingDirectory"/>.
+    /// </summary>
+    public static bool ReferencesOutsideWorkspace(
+        string command,
+        string workingDirectory,
+        IReadOnlyList<string> allowedRoots,
+        string shell)
+    {
+        var isCmd = string.Equals(Path.GetFileNameWithoutExtension(shell), "cmd", StringComparison.OrdinalIgnoreCase);
+        if ((isCmd ? CmdVariable : ShellVariable).IsMatch(command))
+        {
+            return true;
+        }
+
+        var tokens = Separators.Split(command)
+            .SelectMany(segment => segment.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+            .Select(t => t.Trim('"', '\''));
+
+        foreach (var token in tokens)
+        {
+            // "-Path:C:\x" / "--file=C:\x" carry the path inside the option token.
+            var optionValueIndex = token.StartsWith('-') ? token.IndexOfAny(['=', ':']) : -1;
+            var value = optionValueIndex > 0 ? token[(optionValueIndex + 1)..] : token;
+            if (PathEscapes(value, workingDirectory, allowedRoots, isCmd))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool PathEscapes(string value, string workingDirectory, IReadOnlyList<string> allowedRoots, bool isCmd)
+    {
+        if (value.Length == 0)
+        {
+            return false;
+        }
+
+        if (value.StartsWith('~') || PowerShellDrive.IsMatch(value))
+        {
+            return true;
+        }
+
+        if (isCmd && CmdSwitch.IsMatch(value))
+        {
+            return false;
+        }
+
+        var climbsUp = value.Split('/', '\\').Contains("..");
+        if (!Path.IsPathRooted(value) && !climbsUp)
+        {
+            return false;
+        }
+
+        try
+        {
+            return !CliAgentPluginProvider.IsPathWithinAllowedRoots(Path.GetFullPath(value, workingDirectory), allowedRoots);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return true;
+        }
+    }
+
+    public static bool IsReadOnly(string command)
+    {
+        if (string.IsNullOrWhiteSpace(command) || Forbidden.IsMatch(command))
+        {
+            return false;
+        }
+
+        foreach (var rawSegment in Separators.Split(command))
+        {
+            var segment = rawSegment.Trim();
+            if (segment.Length == 0)
+            {
+                continue;
+            }
+
+            var tokens = segment.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            var commandToken = tokens[0].Trim('"', '\'');
+
+            // A path-qualified program (".\cat.ps1", "C:\tools\git.exe") is not the trusted command it is named after.
+            if (commandToken.Contains('/') || commandToken.Contains('\\'))
+            {
+                return false;
+            }
+
+            var name = Path.GetFileNameWithoutExtension(commandToken);
+            if (!ReadOnlyCommands.Contains(name))
+            {
+                return false;
+            }
+
+            if (WritingOptionPrefixes.TryGetValue(name, out var writingOptions) &&
+                tokens.Skip(1).Any(t => writingOptions.Any(o => t.StartsWith(o, StringComparison.OrdinalIgnoreCase))))
+            {
+                return false;
+            }
+
+            // "uniq input output" writes the output file.
+            if (name.Equals("uniq", StringComparison.OrdinalIgnoreCase) && tokens.Skip(1).Count(t => !t.StartsWith('-')) > 1)
+            {
+                return false;
+            }
+
+            if (name.Equals("git", StringComparison.OrdinalIgnoreCase))
+            {
+                // Only allowlisted global options may precede the subcommand ("-c"/"--config-env" can run programs).
+                var subIndex = 1;
+                while (subIndex < tokens.Length && SafeGitGlobalOptions.Contains(tokens[subIndex]))
+                {
+                    subIndex++;
+                }
+
+                var sub = subIndex < tokens.Length ? tokens[subIndex] : null;
+                if (sub is null || !ReadOnlyGitSubcommands.Contains(sub))
+                {
+                    return false;
+                }
+
+                // "git remote add/remove/set-url" and "git config key value" change state.
+                if (sub.Equals("remote", StringComparison.OrdinalIgnoreCase) &&
+                    tokens.Skip(subIndex + 1).Any(t => !t.StartsWith('-') && !t.Equals("show", StringComparison.OrdinalIgnoreCase) && !t.Equals("get-url", StringComparison.OrdinalIgnoreCase)))
+                {
+                    return false;
+                }
+
+                if (sub.Equals("config", StringComparison.OrdinalIgnoreCase) &&
+                    !tokens.Any(t => t is "--get" or "--list" or "-l" or "--get-all"))
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+}

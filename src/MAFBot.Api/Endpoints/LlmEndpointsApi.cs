@@ -260,6 +260,7 @@ public static class LlmEndpointsApi
 
     private static HttpRequestMessage BuildDiscoveryRequest(LlmEndpoint endpoint)
     {
+        var apiKey = SecretProtector.Readable(endpoint.ApiKey);
         switch (endpoint.Provider)
         {
             case LlmProviderKind.AzureOpenAI:
@@ -267,9 +268,9 @@ public static class LlmEndpointsApi
                 var cleanBase = ProviderHttpHelpers.NormalizeBaseUrl(endpoint.BaseUrl, "/openai");
                 var version = NormalizeApiVersion(LlmProviderKind.AzureOpenAI, endpoint.ApiVersion) ?? "2024-10-21";
                 var req = new HttpRequestMessage(HttpMethod.Get, $"{cleanBase}/openai/deployments?api-version={Uri.EscapeDataString(version)}");
-                if (!string.IsNullOrWhiteSpace(endpoint.ApiKey))
+                if (!string.IsNullOrWhiteSpace(apiKey))
                 {
-                    req.Headers.TryAddWithoutValidation("api-key", endpoint.ApiKey);
+                    req.Headers.TryAddWithoutValidation("api-key", apiKey);
                 }
                 return req;
             }
@@ -277,9 +278,9 @@ public static class LlmEndpointsApi
             {
                 var cleanBase = ProviderHttpHelpers.NormalizeBaseUrl(endpoint.BaseUrl, "/v1");
                 var req = new HttpRequestMessage(HttpMethod.Get, $"{cleanBase}/v1/models");
-                if (!string.IsNullOrWhiteSpace(endpoint.ApiKey))
+                if (!string.IsNullOrWhiteSpace(apiKey))
                 {
-                    req.Headers.TryAddWithoutValidation("x-api-key", endpoint.ApiKey);
+                    req.Headers.TryAddWithoutValidation("x-api-key", apiKey);
                 }
                 req.Headers.TryAddWithoutValidation("anthropic-version", "2023-06-01");
                 return req;
@@ -288,9 +289,9 @@ public static class LlmEndpointsApi
             {
                 var cleanBase = ProviderHttpHelpers.NormalizeBaseUrl(endpoint.BaseUrl, "/v1beta");
                 var req = new HttpRequestMessage(HttpMethod.Get, $"{cleanBase}/v1beta/models");
-                if (!string.IsNullOrWhiteSpace(endpoint.ApiKey))
+                if (!string.IsNullOrWhiteSpace(apiKey))
                 {
-                    req.Headers.TryAddWithoutValidation("x-goog-api-key", endpoint.ApiKey);
+                    req.Headers.TryAddWithoutValidation("x-goog-api-key", apiKey);
                 }
                 return req;
             }
@@ -298,9 +299,9 @@ public static class LlmEndpointsApi
             {
                 var cleanBase = ProviderHttpHelpers.NormalizeBaseUrl(endpoint.BaseUrl, "/api", "/v1");
                 var req = new HttpRequestMessage(HttpMethod.Get, $"{cleanBase}/api/tags");
-                if (!string.IsNullOrWhiteSpace(endpoint.ApiKey))
+                if (!string.IsNullOrWhiteSpace(apiKey))
                 {
-                    req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", endpoint.ApiKey);
+                    req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
                 }
                 return req;
             }
@@ -308,9 +309,9 @@ public static class LlmEndpointsApi
             {
                 var cleanBase = endpoint.BaseUrl.Trim().TrimEnd('/');
                 var req = new HttpRequestMessage(HttpMethod.Get, $"{cleanBase}/models");
-                if (!string.IsNullOrWhiteSpace(endpoint.ApiKey))
+                if (!string.IsNullOrWhiteSpace(apiKey))
                 {
-                    req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", endpoint.ApiKey);
+                    req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
                 }
                 return req;
             }
@@ -319,12 +320,13 @@ public static class LlmEndpointsApi
 
     private static HttpRequestMessage BuildAzureModelsFallbackRequest(LlmEndpoint endpoint)
     {
+        var apiKey = SecretProtector.Readable(endpoint.ApiKey);
         var cleanBase = ProviderHttpHelpers.NormalizeBaseUrl(endpoint.BaseUrl, "/openai");
         var version = NormalizeApiVersion(LlmProviderKind.AzureOpenAI, endpoint.ApiVersion) ?? "2024-10-21";
         var req = new HttpRequestMessage(HttpMethod.Get, $"{cleanBase}/openai/models?api-version={Uri.EscapeDataString(version)}");
-        if (!string.IsNullOrWhiteSpace(endpoint.ApiKey))
+        if (!string.IsNullOrWhiteSpace(apiKey))
         {
-            req.Headers.TryAddWithoutValidation("api-key", endpoint.ApiKey);
+            req.Headers.TryAddWithoutValidation("api-key", apiKey);
         }
         return req;
     }
@@ -377,11 +379,12 @@ public static class LlmEndpointsApi
         endpoint.Name,
         endpoint.Provider,
         endpoint.BaseUrl,
-        !string.IsNullOrWhiteSpace(endpoint.ApiKey),
+        !string.IsNullOrWhiteSpace(SecretProtector.Readable(endpoint.ApiKey)),
         endpoint.ModelId,
         endpoint.ApiVersion,
         endpoint.IsDefault,
-        endpoint.CreatedAt);
+        endpoint.CreatedAt,
+        SecretProtector.IsUnreadable(endpoint.ApiKey));
 
     public sealed record LlmEndpointUpsertRequest(
         string Name,
@@ -401,7 +404,8 @@ public static class LlmEndpointsApi
         string ModelId,
         string? ApiVersion,
         bool IsDefault,
-        DateTimeOffset CreatedAt);
+        DateTimeOffset CreatedAt,
+        bool SecretUnreadable = false);
 
     public sealed record DiscoverModelsResponse(IReadOnlyList<string> Models);
 

@@ -1,0 +1,115 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+
+namespace MAFBot.Api.Plugins;
+
+/// <summary>
+/// Value-based secret redaction: masks only the secret part of free text (shell commands, connection
+/// strings, URLs, error messages) with "***". Complements the key-based redaction in
+/// <see cref="PluginConfigHelper"/>, which cannot see a token embedded in an innocuous argument such as "command".
+/// </summary>
+public static class SecretRedactor
+{
+    private const string Mask = PluginConfigHelper.RedactedPlaceholder;
+    private const RegexOptions Options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled;
+
+    // Order matters: the Authorization rule masks "Bearer x" before the bare Bearer rule sees it.
+    private static readonly (Regex Pattern, string Replacement)[] Rules =
+    [
+        // Authorization: [Bearer|Basic|Token] <credential>
+        (new Regex(@"(\bAuthorization\s*[:=]\s*(?:(?:Bearer|Basic|Token|Digest)\s+)?)[^\s'"",;]+", Options), "$1" + Mask),
+        // Bearer <token>
+        (new Regex(@"(\bBearer\s+)[A-Za-z0-9\-._~+/]+=*", Options), "$1" + Mask),
+        // GitHub tokens: ghp_/gho_/ghu_/ghs_/ghr_ and fine-grained github_pat_
+        (new Regex(@"\b(gh[pousr]_|github_pat_)[A-Za-z0-9_]{16,}", Options), "$1" + Mask),
+        // OpenAI/Anthropic-style keys: sk-..., sk-ant-..., sk-proj-...
+        (new Regex(@"\b(sk-)[A-Za-z0-9\-_]{16,}", Options), "$1" + Mask),
+        // Slack tokens
+        (new Regex(@"\b(xox[bpasr]-)[A-Za-z0-9\-]{10,}", Options), "$1" + Mask),
+        // Credentials in URLs: scheme://user:password@host
+        (new Regex(@"(\b[a-z][a-z0-9+.\-]*://[^\s/:@]+:)[^\s/@]+(@)", Options), "$1" + Mask + "$2"),
+        // key=value / key: value pairs (query strings, connection strings, CLI flags)
+        (new Regex(
+            @"(\b(?:(?:access|refresh|auth|id)[_\-]?token|token|password|passwd|pwd|api[_\-]?key|client[_\-]?secret|secret)\s*[=:]\s*)(?:""[^""]*""|'[^']*'|[^\s;&'"",]+)",
+            Options), "$1" + Mask),
+    ];
+
+    public static string Redact(string? text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return text ?? string.Empty;
+        }
+
+        foreach (var (pattern, replacement) in Rules)
+        {
+            text = pattern.Replace(text, replacement);
+        }
+
+        return text;
+    }
+
+    private static readonly JsonSerializerOptions ReadableJson = new()
+    {
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
+    private static readonly JsonSerializerOptions ReadableIndentedJson = new(ReadableJson) { WriteIndented = true };
+
+    /// <summary>
+    /// Serializes tool arguments with both protections: values under secret-looking keys (token, password,
+    /// apikey...) become "***", and every other string value goes through <see cref="Redact"/>.
+    /// </summary>
+    public static string RedactArguments(IDictionary<string, object?>? arguments, bool indented = false)
+    {
+        if (arguments is null || arguments.Count == 0)
+        {
+            return "{}";
+        }
+
+        var root = JsonSerializer.SerializeToNode(arguments);
+        if (root is null)
+        {
+            return "{}";
+        }
+
+        Walk(root, parentKey: null);
+        return root.ToJsonString(indented ? ReadableIndentedJson : ReadableJson);
+
+        // Mutates in place: only string leaves are replaced, containers keep their parent.
+        static void Walk(JsonNode node, string? parentKey)
+        {
+            if (node is JsonObject obj)
+            {
+                foreach (var key in obj.Select(p => p.Key).ToList())
+                {
+                    if (obj[key] is not { } child) continue;
+                    if (Leaf(child, key) is { } s) obj[key] = s;
+                    else Walk(child, key);
+                }
+            }
+            else if (node is JsonArray arr)
+            {
+                for (var i = 0; i < arr.Count; i++)
+                {
+                    if (arr[i] is not { } item) continue;
+                    if (Leaf(item, parentKey) is { } s) arr[i] = s;
+                    else Walk(item, parentKey);
+                }
+            }
+        }
+
+        static string? Leaf(JsonNode node, string? key)
+        {
+            if (node is not JsonValue value || !value.TryGetValue<string>(out var s))
+            {
+                return null;
+            }
+
+            return key is not null && PluginConfigHelper.IsSecretKey(key) && !string.IsNullOrWhiteSpace(s)
+                ? Mask
+                : Redact(s);
+        }
+    }
+}

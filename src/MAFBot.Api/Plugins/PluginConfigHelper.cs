@@ -10,7 +10,7 @@ public static class PluginConfigHelper
 {
     public const string RedactedPlaceholder = "***";
 
-    private static bool IsSecretKey(string key)
+    internal static bool IsSecretKey(string key)
     {
         if (string.IsNullOrWhiteSpace(key))
         {
@@ -179,7 +179,8 @@ public static class PluginConfigHelper
 
             foreach (var prop in doc.RootElement.EnumerateObject())
             {
-                if (prop.Value.ValueKind == JsonValueKind.String)
+                if (prop.Value.ValueKind == JsonValueKind.String &&
+                    !MAFBot.Api.Data.SecretProtector.IsUnreadable(prop.Value.GetString()))
                 {
                     result[prop.Name] = prop.Value.GetString() ?? string.Empty;
                 }

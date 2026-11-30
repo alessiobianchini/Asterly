@@ -395,6 +395,23 @@ public class ChatAguiEndpointsTests
         return doc.RootElement.Clone();
     }
 
+    [Theory]
+    [InlineData("done", null)]
+    [InlineData("failed", "tool boom")]
+    public void MapToAguiPayload_ToolCallEnd_CarriesStatusAndError(string status, string? error)
+    {
+        var evt = new MAFBot.Api.Orchestration.ToolCallEndEvent(
+            Guid.NewGuid(), Guid.NewGuid(), "call-1", "explode", DateTimeOffset.UtcNow, status, error);
+
+        var payload = MAFBot.Api.Endpoints.ChatAguiEndpoints.MapToAguiPayload(evt, Guid.NewGuid());
+        using var json = JsonDocument.Parse(JsonSerializer.Serialize(payload));
+
+        Assert.Equal("TOOL_CALL_END", json.RootElement.GetProperty("type").GetString());
+        Assert.Equal("explode", json.RootElement.GetProperty("toolCallName").GetString());
+        Assert.Equal(status, json.RootElement.GetProperty("status").GetString());
+        Assert.Equal(error, json.RootElement.GetProperty("error").GetString());
+    }
+
     [Fact]
     public async Task DeleteMessages_AlsoResetsRoomMemory()
     {
@@ -430,6 +447,80 @@ public class ChatAguiEndpointsTests
         Assert.Null(cleared.CompactedThroughCreatedAt);
     }
 
+    [Fact]
+    public async Task PostChat_WhileRunIsActive_Returns409UnlessReplaceIsRequested()
+    {
+        var streamingStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var fixture = new AguiTestFixture(new SlowStreamingChatClient(streamingStarted));
+        using var client = fixture.CreateClient();
+        var room = Assert.Single((await client.GetFromJsonAsync<List<RoomDto>>("/api/rooms", JsonOptions))!);
+
+        using var firstRequest = new HttpRequestMessage(HttpMethod.Post, $"/api/rooms/{room.Id}/chat")
+        {
+            Content = JsonContent.Create(new { message = "@Researcher take your time" })
+        };
+        using var first = await client.SendAsync(firstRequest, HttpCompletionOption.ResponseHeadersRead);
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        await streamingStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        // A second tab: refused with a clear message, the running run is untouched.
+        using var busy = await client.PostAsJsonAsync($"/api/rooms/{room.Id}/chat", new { message = "@Researcher from tab 2" });
+        Assert.Equal(HttpStatusCode.Conflict, busy.StatusCode);
+        Assert.Contains("Room is busy", (await busy.Content.ReadFromJsonAsync<JsonElement>(JsonOptions)).GetProperty("error").GetString());
+        Assert.True((await client.GetFromJsonAsync<JsonElement>($"/api/rooms/{room.Id}/status", JsonOptions)).GetProperty("isRunning").GetBoolean());
+
+        // Explicit replace: the old run ends as Cancelled and the new one starts.
+        using var replaceRequest = new HttpRequestMessage(HttpMethod.Post, $"/api/rooms/{room.Id}/chat")
+        {
+            Content = JsonContent.Create(new { message = "@Researcher replace", replaceActiveRun = true })
+        };
+        using var replaced = await client.SendAsync(replaceRequest, HttpCompletionOption.ResponseHeadersRead);
+        Assert.Equal(HttpStatusCode.OK, replaced.StatusCode);
+        var firstEvents = await ReadAllSseEventsAsync(first);
+        Assert.Equal("Cancelled", Assert.Single(firstEvents, e => e.GetProperty("type").GetString() == "RUN_FINISHED").GetProperty("reason").GetString());
+
+        await client.PostAsync($"/api/rooms/{room.Id}/stop", content: null);
+    }
+
+    [Fact]
+    public async Task PutRoomRules_DuringActiveRun_AuditEntryCarriesThatRunId()
+    {
+        var streamingStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var fixture = new AguiTestFixture(new SlowStreamingChatClient(streamingStarted));
+        using var client = fixture.CreateClient();
+        var room = Assert.Single((await client.GetFromJsonAsync<List<RoomDto>>("/api/rooms", JsonOptions))!);
+
+        using var chatRequest = new HttpRequestMessage(HttpMethod.Post, $"/api/rooms/{room.Id}/chat")
+        {
+            Content = JsonContent.Create(new { message = "@Researcher take your time" })
+        };
+        using var chat = await client.SendAsync(chatRequest, HttpCompletionOption.ResponseHeadersRead);
+        using var reader = new StreamReader(await chat.Content.ReadAsStreamAsync());
+        string? line;
+        while ((line = await reader.ReadLineAsync()) is not null && !line.StartsWith("data:", StringComparison.Ordinal))
+        {
+        }
+
+        var runStarted = JsonSerializer.Deserialize<JsonElement>(line!["data:".Length..], JsonOptions);
+        Assert.Equal("RUN_STARTED", runStarted.GetProperty("type").GetString());
+        var runId = runStarted.GetProperty("runId").GetGuid();
+        await streamingStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        await client.PutAsJsonAsync($"/api/rooms/{room.Id}", new { name = room.Name, rules = "Changed during the run." });
+        await client.PostAsync($"/api/rooms/{room.Id}/stop", content: null);
+        for (var i = 0; i < 50 && (await client.GetFromJsonAsync<JsonElement>($"/api/rooms/{room.Id}/status", JsonOptions)).GetProperty("isRunning").GetBoolean(); i++)
+        {
+            await Task.Delay(100);
+        }
+
+        await client.PutAsJsonAsync($"/api/rooms/{room.Id}", new { name = room.Name, rules = "Changed with no run." });
+
+        var entries = await client.GetFromJsonAsync<List<JsonElement>>($"/api/audit?roomId={room.Id}", JsonOptions);
+        var changes = entries!.Where(e => e.GetProperty("action").GetString() == "room.instructions_changed").ToList();
+        Assert.Equal(runId, changes.Single(e => e.GetProperty("detail").GetString() == "Changed during the run.").GetProperty("runId").GetGuid());
+        Assert.Equal(JsonValueKind.Null, changes.Single(e => e.GetProperty("detail").GetString() == "Changed with no run.").GetProperty("runId").ValueKind);
+    }
+
     private sealed class AguiTestFixture : IAsyncDisposable
     {
         private readonly string _dbPath;
@@ -450,7 +541,7 @@ public class ChatAguiEndpointsTests
                 });
         }
 
-        public HttpClient CreateClient() => _factory.CreateClient();
+        public HttpClient CreateClient() => _factory.CreateAuthenticatedClient();
 
         public IServiceProvider Services => _factory.Services;
 

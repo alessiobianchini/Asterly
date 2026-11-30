@@ -72,7 +72,9 @@ public sealed class SpeakerSelector(ILlmClientFactory clientFactory)
         IReadOnlyList<DataChatMessage> history,
         LlmEndpoint endpoint,
         CancellationToken ct,
-        string? memorySummary = null)
+        string? memorySummary = null,
+        RunTokenMeter? tokenMeter = null,
+        LlmCallPolicy? llmPolicy = null)
     {
         if (bots.Count == 0 || (history.Count > 0 && IsAssistantClosure(history[^1])))
         {
@@ -88,8 +90,12 @@ public sealed class SpeakerSelector(ILlmClientFactory clientFactory)
             new(ChatRole.User, "Select the next speaker or reply DONE.")
         };
 
-        var response = await client.GetResponseAsync(messages, cancellationToken: ct);
+        // No tools and no side effects: transient failures are retried under the run's policy.
+        var response = await LlmResilience.GetResponseWithRetryAsync(client, messages, endpoint.Name, llmPolicy ?? LlmCallPolicy.Default, ct);
         var rawText = response.Text ?? string.Empty;
+        tokenMeter?.Add(
+            RunTokenMeter.ProviderTokens(response.Usage),
+            messages.Sum(m => (long)(m.Text?.Length ?? 0)) + rawText.Length);
 
         var selected = ParseSelection(rawText, bots);
         if (selected is null &&

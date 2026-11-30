@@ -1,0 +1,56 @@
+using System.Diagnostics.Metrics;
+
+namespace MAFBot.Api.Orchestration;
+
+/// <summary>
+/// Minimal run metrics on the "MAFBot" meter (exported by the OpenTelemetry setup in ServiceDefaults).
+/// </summary>
+public sealed class MafBotMetrics
+{
+    public const string MeterName = "MAFBot";
+
+    private readonly Counter<long> _runsStarted;
+    private readonly Counter<long> _runsFinished;
+    private readonly Histogram<double> _runDuration;
+    private readonly Counter<long> _tokens;
+    private readonly Counter<long> _toolCalls;
+    private readonly Counter<long> _approvals;
+    private readonly Counter<long> _llmAttempts;
+    private readonly Counter<long> _llmRetries;
+    private readonly Counter<long> _llmTimeouts;
+
+    public MafBotMetrics(IMeterFactory meterFactory)
+    {
+        var meter = meterFactory.Create(MeterName);
+        _runsStarted = meter.CreateCounter<long>("mafbot.runs.started", description: "Runs started.");
+        _runsFinished = meter.CreateCounter<long>("mafbot.runs.finished", description: "Runs finished, by outcome.");
+        _runDuration = meter.CreateHistogram<double>("mafbot.run.duration", unit: "s", description: "Run duration.");
+        _tokens = meter.CreateCounter<long>("mafbot.llm.tokens", description: "LLM tokens used, by source (provider or estimated).");
+        _toolCalls = meter.CreateCounter<long>("mafbot.tool.calls", description: "Tool calls, by status.");
+        _approvals = meter.CreateCounter<long>("mafbot.approvals", description: "Approval decisions, by outcome.");
+        _llmAttempts = meter.CreateCounter<long>("mafbot.llm.attempts", description: "LLM streaming calls started (including retries).");
+        _llmRetries = meter.CreateCounter<long>("mafbot.llm.retries", description: "LLM calls retried, by reason.");
+        _llmTimeouts = meter.CreateCounter<long>("mafbot.llm.timeouts", description: "LLM calls that timed out.");
+    }
+
+    public void RunStarted() => _runsStarted.Add(1);
+
+    public void RunFinished(string outcome, TimeSpan duration)
+    {
+        _runsFinished.Add(1, new KeyValuePair<string, object?>("outcome", outcome));
+        _runDuration.Record(duration.TotalSeconds, new KeyValuePair<string, object?>("outcome", outcome));
+    }
+
+    public void Tokens(long tokens, bool estimated) =>
+        _tokens.Add(tokens, new KeyValuePair<string, object?>("source", estimated ? "estimated" : "provider"));
+
+    public void ToolCall(string status) => _toolCalls.Add(1, new KeyValuePair<string, object?>("status", status));
+
+    public void Approval(string outcome) => _approvals.Add(1, new KeyValuePair<string, object?>("outcome", outcome));
+
+    public void LlmAttempt() => _llmAttempts.Add(1);
+
+    public void LlmRetry(string reason) => _llmRetries.Add(1, new KeyValuePair<string, object?>("reason", reason));
+
+    public void LlmTimeout() => _llmTimeouts.Add(1);
+}

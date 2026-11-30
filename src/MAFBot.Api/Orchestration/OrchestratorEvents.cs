@@ -69,13 +69,19 @@ public sealed record ApprovalRequiredEvent(
     DateTimeOffset Timestamp) : OrchestratorEvent(RoomId, Timestamp);
 
 /// <summary>
+/// The only event of a run refused because the room already has an active run (and replacing it was not requested).
+/// </summary>
+public sealed record RoomBusyEvent(Guid RoomId, DateTimeOffset Timestamp) : OrchestratorEvent(RoomId, Timestamp);
+
+/// <summary>
 /// Emitted when the orchestration round completes normally, reaches max turns, or is aborted/cancelled.
 /// </summary>
 public sealed record RunFinishedEvent(
     Guid RoomId,
     string Reason,
     int TurnsCompleted,
-    DateTimeOffset Timestamp) : OrchestratorEvent(RoomId, Timestamp);
+    DateTimeOffset Timestamp,
+    bool LimitReached = false) : OrchestratorEvent(RoomId, Timestamp);
 
 /// <summary>
 /// Emitted when an unexpected error prevents the orchestration run from continuing.
@@ -103,4 +109,6 @@ public sealed record ToolCallEndEvent(
     Guid ParentMessageId,
     string ToolCallId,
     string ToolCallName,
-    DateTimeOffset Timestamp) : OrchestratorEvent(RoomId, Timestamp);
+    DateTimeOffset Timestamp,
+    string Status = "done",
+    string? Error = null) : OrchestratorEvent(RoomId, Timestamp);
