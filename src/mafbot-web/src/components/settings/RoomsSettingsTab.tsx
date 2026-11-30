@@ -26,6 +26,9 @@ function parsePluginBindings(raw?: string): string[] {
 interface RoomFormState {
   name: string
   maxConsecutiveTurns: number
+  maxTokensPerRun: number
+  mentionOnly: boolean
+  rules: string
   botIds: string[]
   pluginIds: string[]
 }
@@ -34,6 +37,9 @@ function emptyRoomForm(defaultBots: BotResponse[]): RoomFormState {
   return {
     name: '',
     maxConsecutiveTurns: 6,
+    maxTokensPerRun: 0,
+    mentionOnly: false,
+    rules: '',
     botIds: defaultBots.filter((b) => b.isEnabled).map((b) => b.id),
     pluginIds: [],
   }
@@ -43,6 +49,9 @@ function roomToForm(room: RoomResponse): RoomFormState {
   return {
     name: room.name,
     maxConsecutiveTurns: room.maxConsecutiveTurns,
+    maxTokensPerRun: room.maxTokensPerRun ?? 0,
+    mentionOnly: room.mentionOnly ?? false,
+    rules: room.rules ?? '',
     botIds: room.bots.map((b) => b.id),
     pluginIds: parsePluginBindings(room.pluginBindingsJson),
   }
@@ -138,6 +147,8 @@ export function RoomsSettingsTab({
     const trimmedName = form.name.trim()
     const parsedTurns = Number(form.maxConsecutiveTurns)
     const maxTurns = Number.isNaN(parsedTurns) ? 6 : Math.min(20, Math.max(0, parsedTurns))
+    // 0 = use the global cap; the server rejects values above it with a clear message.
+    const maxTokensPerRun = Math.max(0, Math.floor(Number(form.maxTokensPerRun) || 0))
     const pluginBindingsJson = JSON.stringify(form.pluginIds)
 
     try {
@@ -145,6 +156,9 @@ export function RoomsSettingsTab({
         let updated = await updateRoom(editingId, {
           name: trimmedName,
           maxConsecutiveTurns: maxTurns,
+          maxTokensPerRun,
+          mentionOnly: form.mentionOnly,
+          rules: form.rules.trim(),
           pluginBindingsJson,
         })
         updated = await updateRoomBots(editingId, form.botIds)
@@ -153,6 +167,9 @@ export function RoomsSettingsTab({
         const created = await createRoom({
           name: trimmedName,
           maxConsecutiveTurns: maxTurns,
+          maxTokensPerRun,
+          mentionOnly: form.mentionOnly,
+          rules: form.rules.trim(),
           botIds: form.botIds,
           pluginBindingsJson,
         })
@@ -256,7 +273,7 @@ export function RoomsSettingsTab({
 
             <div>
               <label htmlFor="room-max-turns" className="block text-sm font-medium text-slate-700">
-                Max Consecutive Turns (0 = Unlimited)
+                Max Consecutive Turns (0 = global limit)
               </label>
               <input
                 id="room-max-turns"
@@ -270,7 +287,57 @@ export function RoomsSettingsTab({
                 }}
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
               />
+              {form.maxConsecutiveTurns === 0 && (
+                <p className="mt-1 text-xs text-slate-500">
+                  Uses the global turn limit (Limits:MaxTurnsPerRun); loop supervision stays on.
+                </p>
+              )}
             </div>
+            <div>
+              <label htmlFor="room-max-tokens" className="block text-sm font-medium text-slate-700">
+                Max Tokens per Run (0 = global limit)
+              </label>
+              <input
+                id="room-max-tokens"
+                type="number"
+                min={0}
+                value={form.maxTokensPerRun}
+                onChange={(e) => {
+                  const raw = Number(e.target.value)
+                  setForm((f) => ({ ...f, maxTokensPerRun: Number.isNaN(raw) ? 0 : raw }))
+                }}
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+              />
+              <p className="mt-1 text-xs text-slate-500">Can only lower the global token limit (Limits:MaxTokensPerRun).</p>
+            </div>
+            <div className="flex items-end">
+              <label className="inline-flex items-center gap-2 text-sm text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={form.mentionOnly}
+                  onChange={(e) => setForm((f) => ({ ...f, mentionOnly: e.target.checked }))}
+                />
+                Reply only to @mentions (no autonomous bot replies)
+              </label>
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="room-rules" className="block text-sm font-medium text-slate-700">
+              Room rules / instructions (optional)
+            </label>
+            <textarea
+              id="room-rules"
+              rows={4}
+              maxLength={4000}
+              value={form.rules}
+              onChange={(e) => setForm((f) => ({ ...f, rules: e.target.value }))}
+              placeholder="e.g. Answer in Italian. Changes to production always need approval."
+              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+            />
+            <p className="mt-1 text-xs text-slate-500">
+              Every bot in this room follows these rules. They override each bot&apos;s own prompt, never the platform safety rules.
+            </p>
           </div>
 
           <div>
@@ -367,8 +434,9 @@ export function RoomsSettingsTab({
                     <span className="font-semibold text-slate-900">{room.name}</span>
                     <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
                       {room.maxConsecutiveTurns === 0
-                        ? 'Max turns: Unlimited (loop-supervised)'
+                        ? 'Max turns: global limit (loop-supervised)'
                         : `Max turns: ${room.maxConsecutiveTurns}`}
+                      {room.maxTokensPerRun ? ` · Max tokens: ${room.maxTokensPerRun}` : ''}
                     </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-600">

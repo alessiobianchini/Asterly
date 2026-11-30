@@ -6,6 +6,10 @@ dist/
 *.db
 *.db-shm
 *.db-wal
+# Data Protection keyring and pre-encryption backups (backups hold plaintext secrets)
+*.db.keys/
+*.db.backups/
+mafbot.keys/
 .vs/
 .vscode/
 *.user

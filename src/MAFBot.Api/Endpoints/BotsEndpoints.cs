@@ -263,12 +263,13 @@ public static partial class BotsEndpoints
         bot.AvatarColor,
         bot.LlmEndpointId,
         bot.BaseUrlOverride,
-        !string.IsNullOrWhiteSpace(bot.ApiKeyOverride),
+        !string.IsNullOrWhiteSpace(SecretProtector.Readable(bot.ApiKeyOverride)),
         bot.ModelIdOverride,
         bot.ApprovalPolicy,
         bot.PluginBindingsJson,
         bot.McpServerIdsJson,
-        bot.CreatedAt);
+        bot.CreatedAt,
+        SecretProtector.IsUnreadable(bot.ApiKeyOverride));
 
     public sealed record BotUpsertRequest(
         string Name,
@@ -300,5 +301,6 @@ public static partial class BotsEndpoints
         ApprovalPolicy ApprovalPolicy,
         string PluginBindingsJson,
         string McpServerIdsJson,
-        DateTimeOffset CreatedAt);
+        DateTimeOffset CreatedAt,
+        bool SecretUnreadable = false);
 }

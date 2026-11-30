@@ -18,7 +18,8 @@ public static class ChatAguiEndpoints
 
     public static IEndpointRouteBuilder MapChatAguiEndpoints(this IEndpointRouteBuilder routes)
     {
-        routes.MapPost("/api/rooms/{roomId:guid}/chat", StreamRoomChatAsync);
+        routes.MapPost("/api/rooms/{roomId:guid}/chat", StreamRoomChatAsync)
+            .RequireRateLimiting(Security.AccessControl.ChatRateLimitPolicy);
 
         routes.MapPost("/api/rooms/{roomId:guid}/stop", (
             Guid roomId,
@@ -39,18 +40,20 @@ public static class ChatAguiEndpoints
             Guid approvalId,
             ResolveApprovalRequest request,
             IGroupChatOrchestrator orchestrator,
+            HttpContext httpContext,
             CancellationToken ct) =>
         {
             var resolved = await orchestrator.ResolveApprovalAsync(
                 approvalId,
                 request.Approved,
                 request.Comment,
-                ct);
+                ct,
+                httpContext.Connection.RemoteIpAddress?.ToString());
 
             return resolved
                 ? Results.Ok(new ResolveApprovalResponse(approvalId, request.Approved, true))
                 : Results.NotFound(new { error = "Pending approval was not found." });
-        });
+        }).RequireRateLimiting(Security.AccessControl.ChatRateLimitPolicy);
 
         return routes;
     }
@@ -72,20 +75,40 @@ public static class ChatAguiEndpoints
             return;
         }
 
-        httpContext.Features.Get<IHttpResponseBodyFeature>()?.DisableBuffering();
-
-        var response = httpContext.Response;
-        response.StatusCode = StatusCodes.Status200OK;
-        response.Headers.ContentType = "text/event-stream";
-        response.Headers.CacheControl = "no-cache";
-        response.Headers.Connection = "keep-alive";
-
         var currentRunId = Guid.Empty;
+        await using var events = orchestrator
+            .RunRoomTurnAsync(roomId, request.Message.Trim(), ct, request.ReplaceActiveRun)
+            .GetAsyncEnumerator(ct);
 
         try
         {
-            await foreach (var evt in orchestrator.RunRoomTurnAsync(roomId, request.Message.Trim(), ct))
+            // The first event decides the status code: a busy room is refused before any SSE header is sent.
+            if (!await events.MoveNextAsync())
             {
+                return;
+            }
+
+            if (events.Current is RoomBusyEvent)
+            {
+                httpContext.Response.StatusCode = StatusCodes.Status409Conflict;
+                await httpContext.Response.WriteAsJsonAsync(
+                    new { error = "Room is busy: a run is already in progress (possibly in another tab). Stop it or replace it." },
+                    SseJsonOptions,
+                    ct);
+                return;
+            }
+
+            httpContext.Features.Get<IHttpResponseBodyFeature>()?.DisableBuffering();
+
+            var response = httpContext.Response;
+            response.StatusCode = StatusCodes.Status200OK;
+            response.Headers.ContentType = "text/event-stream";
+            response.Headers.CacheControl = "no-cache";
+            response.Headers.Connection = "keep-alive";
+
+            do
+            {
+                var evt = events.Current;
                 if (evt is RunStartedEvent started)
                 {
                     currentRunId = started.UserMessageId;
@@ -103,6 +126,7 @@ public static class ChatAguiEndpoints
                 await response.Body.WriteAsync(bytes, ct);
                 await response.Body.FlushAsync(ct);
             }
+            while (await events.MoveNextAsync());
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -110,7 +134,7 @@ public static class ChatAguiEndpoints
         }
     }
 
-    private static object? MapToAguiPayload(OrchestratorEvent evt, Guid currentRunId) => evt switch
+    internal static object? MapToAguiPayload(OrchestratorEvent evt, Guid currentRunId) => evt switch
     {
         RunStartedEvent e => new
         {
@@ -179,6 +203,7 @@ public static class ChatAguiEndpoints
             runId = currentRunId,
             reason = e.Reason,
             turnsCompleted = e.TurnsCompleted,
+            limitReached = e.LimitReached,
             timestamp = e.Timestamp
         },
         RunErrorEvent e => new
@@ -202,12 +227,15 @@ public static class ChatAguiEndpoints
             toolCallId = e.ToolCallId,
             toolCallName = e.ToolCallName,
             parentMessageId = e.ParentMessageId,
+            status = e.Status,
+            error = e.Error,
             timestamp = e.Timestamp
         },
         _ => null
     };
 
-    public sealed record ChatTurnRequest(string Message);
+    /// <param name="ReplaceActiveRun">True cancels a run already active in the room; otherwise such a request gets 409.</param>
+    public sealed record ChatTurnRequest(string Message, bool ReplaceActiveRun = false);
     public sealed record StopRunResponse(bool Cancelled);
     public sealed record RoomRunStatusResponse(bool IsRunning);
     public sealed record ResolveApprovalRequest(bool Approved, string? Comment);

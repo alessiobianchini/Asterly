@@ -17,4 +17,8 @@
     <ProjectReference Include="..\MAFBot.ServiceDefaults\MAFBot.ServiceDefaults.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="MAFBot.Api.Tests" />
+  </ItemGroup>
+
 </Project>

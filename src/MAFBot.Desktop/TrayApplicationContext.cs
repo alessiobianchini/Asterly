@@ -6,6 +6,7 @@ using MAFBot.Api;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Win32;
 
 namespace MAFBot.Desktop;
@@ -51,7 +52,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         };
         _startupItem.Click += (_, _) => ToggleAutoStart(_startupItem.Checked);
 
-        _openItem = new ToolStripMenuItem("Open MAFBot", null, (_, _) => Program.OpenBrowser(_url))
+        _openItem = new ToolStripMenuItem("Open MAFBot", null, (_, _) => Program.OpenBrowser(BuildSignInUrl()))
         {
             Enabled = false,
             Font = new Font(SystemFonts.MenuFont ?? Control.DefaultFont, FontStyle.Bold)
@@ -86,7 +87,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         };
         _notifyIcon.DoubleClick += (_, _) =>
         {
-            if (_openItem.Enabled) Program.OpenBrowser(_url);
+            if (_openItem.Enabled) Program.OpenBrowser(BuildSignInUrl());
         };
 
         _ = StartServerAsync(args);
@@ -447,6 +448,16 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
         var handle = bmp.GetHicon();
         return (Icon)Icon.FromHandle(handle).Clone();
+    }
+
+    /// <summary>
+    /// Opens the UI through a single-use login code, so the browser gets the access cookie
+    /// without the access token ever appearing in the URL or browser history.
+    /// </summary>
+    private string BuildSignInUrl()
+    {
+        var gate = _webApp?.Services.GetService<MAFBot.Api.Security.AccessGate>();
+        return gate is null ? _url : $"{_url}/auth/login?code={Uri.EscapeDataString(gate.IssueLoginCode())}";
     }
 
     private static string ResolveAvailableUrl(int preferredPort)

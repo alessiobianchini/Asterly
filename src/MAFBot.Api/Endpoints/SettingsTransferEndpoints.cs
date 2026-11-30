@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using MAFBot.Api.Data;
+using MAFBot.Api.Orchestration;
 using MAFBot.Api.Plugins;
 using Microsoft.EntityFrameworkCore;
 
@@ -64,7 +65,7 @@ public static partial class SettingsTransferEndpoints
                     e.Name,
                     e.Provider,
                     e.BaseUrl,
-                    exportSecrets && !string.IsNullOrWhiteSpace(e.ApiKey) ? e.ApiKey : null,
+                    exportSecrets && !string.IsNullOrWhiteSpace(SecretProtector.Readable(e.ApiKey)) ? e.ApiKey : null,
                     e.ModelId,
                     e.ApiVersion,
                     e.IsDefault)).ToList(),
@@ -73,7 +74,9 @@ public static partial class SettingsTransferEndpoints
                     p.Kind,
                     p.EndpointOrCommand,
                     p.IsEnabled,
-                    exportSecrets ? p.ConfigJson : PluginConfigHelper.RedactConfigJson(p.ConfigJson))).ToList(),
+                    exportSecrets
+                        ? SecretProtector.RemoveUnreadableSecrets(p.ConfigJson)
+                        : PluginConfigHelper.RedactConfigJson(p.ConfigJson))).ToList(),
                 Bots: bots.Select(b => new ExportedBot(
                     b.Name,
                     b.RoleDescription,
@@ -83,7 +86,7 @@ public static partial class SettingsTransferEndpoints
                     b.AvatarColor,
                     b.LlmEndpointId.HasValue && endpointNameById.TryGetValue(b.LlmEndpointId.Value, out var epName) ? epName : null,
                     b.BaseUrlOverride,
-                    exportSecrets && !string.IsNullOrWhiteSpace(b.ApiKeyOverride) ? b.ApiKeyOverride : null,
+                    exportSecrets && !string.IsNullOrWhiteSpace(SecretProtector.Readable(b.ApiKeyOverride)) ? b.ApiKeyOverride : null,
                     b.ModelIdOverride,
                     b.ApprovalPolicy,
                     MapBindingsToNames(b.PluginBindingsJson, pluginNameById),
@@ -97,7 +100,9 @@ public static partial class SettingsTransferEndpoints
                         .Where(bn => !string.IsNullOrWhiteSpace(bn))
                         .Select(bn => bn!)
                         .ToList(),
-                    MapBindingsToNames(r.PluginBindingsJson, pluginNameById))).ToList());
+                    MapBindingsToNames(r.PluginBindingsJson, pluginNameById),
+                    r.MaxTokensPerRun,
+                    r.Rules)).ToList());
 
             return Results.Ok(bundle);
         });
@@ -105,6 +110,8 @@ public static partial class SettingsTransferEndpoints
         group.MapPost("/import", async (
             SettingsImportRequest request,
             MafBotDbContext db,
+            IConfiguration configuration,
+            HttpContext httpContext,
             CancellationToken ct) =>
         {
             var validationError = ValidateImportRequest(request);
@@ -261,7 +268,22 @@ public static partial class SettingsTransferEndpoints
                 }
 
                 entity.MaxConsecutiveTurns = Math.Clamp(item.MaxConsecutiveTurns, 0, 20);
+                // Bundles exported before MaxTokensPerRun existed omit it: keep the stored value (null for new rooms).
+                // Values above the global cap are clamped to it; 0 or negative means "use the global cap".
+                if (item.MaxTokensPerRun is { } maxTokens)
+                {
+                    entity.MaxTokensPerRun = maxTokens > 0
+                        ? (int)Math.Min(maxTokens, RunLimits.Read(configuration).MaxTokensPerRun)
+                        : null;
+                }
                 entity.PluginBindingsJson = ResolveNamesToPluginBindingsJson(item.PluginBindings, pluginsByName);
+                if (item.Rules is not null)
+                {
+                    // Bundles exported before room rules existed omit them: keep the stored rules.
+                    var newRules = item.Rules.Trim();
+                    RoomsEndpoints.AuditRulesChange(db, entity.Id, entity.Rules, newRules, httpContext);
+                    entity.Rules = newRules;
+                }
 
                 entity.RoomBots.Clear();
                 var order = 0;
@@ -364,6 +386,11 @@ public static partial class SettingsTransferEndpoints
             {
                 return Results.BadRequest(new { error = "Every exported room must have a non-empty name." });
             }
+
+            if (room.Rules?.Trim().Length > RoomsEndpoints.MaxRoomRulesLength)
+            {
+                return Results.BadRequest(new { error = $"Room '{room.Name}' rules exceed {RoomsEndpoints.MaxRoomRulesLength} characters." });
+            }
         }
 
         return null;
@@ -461,7 +488,9 @@ public static partial class SettingsTransferEndpoints
         string Name,
         int MaxConsecutiveTurns,
         IReadOnlyList<string> BotNames,
-        IReadOnlyList<string> PluginBindings);
+        IReadOnlyList<string> PluginBindings,
+        int? MaxTokensPerRun = null,
+        string? Rules = null);
 
     public sealed record SettingsImportRequest(
         SettingsExportBundle? Bundle,
