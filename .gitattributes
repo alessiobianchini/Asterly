@@ -1,0 +1,9 @@
+# Normalise line endings so Windows checkouts do not show every file as modified.
+* text=auto eol=lf
+*.sln text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=lf
+*.png binary
+*.ico binary
+*.woff2 binary
