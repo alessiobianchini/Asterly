@@ -400,11 +400,18 @@ public static class RoomsEndpoints
             runId: httpContext.RequestServices.GetService<InMemoryRunRegistry>()?.ActiveRunId(roomId)));
     }
 
+    internal const int MaxRoomNameLength = 100;
+
     private static IResult? ValidateRoomRequest(RoomUpsertRequest request, RunLimits limits)
     {
         if (string.IsNullOrWhiteSpace(request.Name))
         {
             return Results.BadRequest(new { error = "Room name is required." });
+        }
+
+        if (request.Name.Trim().Length > MaxRoomNameLength)
+        {
+            return Results.BadRequest(new { error = $"Room name cannot exceed {MaxRoomNameLength} characters." });
         }
 
         if (request.MaxConsecutiveTurns is < 0 or > 20)
