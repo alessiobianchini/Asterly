@@ -139,6 +139,7 @@ function setupDefaultFetchMock(overrides?: {
   messages?: typeof seededMessages
   onResolve?: (url: string, init?: RequestInit) => void
   onChat?: (url: string, init?: RequestInit) => Response
+  rooms?: unknown[]
 }) {
   let currentApprovals: PendingApprovalResponse[] = (overrides?.approvals ?? seededApprovals).map((a) => ({ ...a }))
   return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
@@ -146,7 +147,7 @@ function setupDefaultFetchMock(overrides?: {
     const method = (init?.method ?? 'GET').toUpperCase()
 
     if (url.endsWith('/api/rooms') && method === 'GET') {
-      return jsonResponse(seededRooms)
+      return jsonResponse(overrides?.rooms ?? seededRooms)
     }
     if (url.endsWith('/api/bots') && method === 'GET') {
       return jsonResponse(seededBots)
@@ -242,6 +243,27 @@ describe('ChatPage', () => {
     vi.restoreAllMocks()
   })
 
+  it('shows the active room rules in a collapsible panel', async () => {
+    setupDefaultFetchMock({ approvals: [], rooms: [{ ...seededRooms[0], rules: 'Answer in Italian.\nAsk before deploying.' }] })
+    renderChatPage()
+
+    const toggle = await screen.findByText('Room rules')
+    const panel = toggle.closest('details')
+    expect(panel).not.toBeNull()
+    expect(panel).not.toHaveAttribute('open')
+    fireEvent.click(toggle)
+    expect(panel).toHaveAttribute('open')
+    expect(screen.getByText(/Ask before deploying\./)).toBeInTheDocument()
+  })
+
+  it('shows no rules panel when the room has no rules', async () => {
+    setupDefaultFetchMock({ approvals: [], rooms: [{ ...seededRooms[0], rules: '   ' }] })
+    renderChatPage()
+
+    expect(await screen.findByRole('button', { name: /#generale/i })).toBeInTheDocument()
+    expect(screen.queryByText('Room rules')).not.toBeInTheDocument()
+  })
+
   it('renders seeded rooms and persisted messages', async () => {
     setupDefaultFetchMock({ approvals: [] })
     renderChatPage()
@@ -284,6 +306,63 @@ describe('ChatPage', () => {
       expect(resolvedBody).toEqual({ approved: true, comment: null })
     })
     expect(await screen.findByText(/approved/i)).toBeInTheDocument()
+  })
+
+  it('shows the explicit reason when a run stops on a turn or token limit', async () => {
+    setupDefaultFetchMock({
+      approvals: [],
+      onChat: () =>
+        sseResponse([
+          { type: 'RUN_STARTED', threadId: ROOM_ID, runId: 'run-1', timestamp: '2026-11-30T10:00:00Z' },
+          {
+            type: 'RUN_FINISHED',
+            threadId: ROOM_ID,
+            runId: 'run-1',
+            reason: 'Token limit reached (12000/10000, estimated)',
+            turnsCompleted: 3,
+            limitReached: true,
+            timestamp: '2026-11-30T10:00:05Z',
+          },
+        ]),
+    })
+    renderChatPage()
+
+    const input = await screen.findByPlaceholderText(/message #generale/i)
+    fireEvent.change(input, { target: { value: 'Long task' } })
+    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' })
+
+    const notice = await screen.findByRole('status', { name: /run stopped/i })
+    expect(notice).toHaveTextContent('Token limit reached (12000/10000, estimated)')
+  })
+
+  it('shows "Room is busy" on 409 and replaces the active run only when the user asks', async () => {
+    const chatBodies: unknown[] = []
+    setupDefaultFetchMock({
+      approvals: [],
+      onChat: (_url, init) => {
+        chatBodies.push(JSON.parse(String(init?.body)))
+        return chatBodies.length === 1
+          ? jsonResponse({ error: 'Room is busy: a run is already in progress (possibly in another tab). Stop it or replace it.' }, 409)
+          : sseResponse([
+              { type: 'RUN_FINISHED', threadId: ROOM_ID, runId: 'run-2', reason: 'Completed', turnsCompleted: 1, timestamp: '2026-11-30T10:00:05Z' },
+            ])
+      },
+    })
+    renderChatPage()
+
+    const input = await screen.findByPlaceholderText(/message #generale/i)
+    fireEvent.change(input, { target: { value: 'From the second tab' } })
+    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' })
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Room is busy')
+    fireEvent.click(screen.getByRole('button', { name: /replace the running run/i }))
+
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
+    expect(chatBodies).toEqual([
+      { message: 'From the second tab', replaceActiveRun: false },
+      { message: 'From the second tab', replaceActiveRun: true },
+    ])
   })
 
   it('streams AG-UI bot responses when sending a message', async () => {
