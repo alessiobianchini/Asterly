@@ -87,8 +87,36 @@ public class LocalTerminalPluginProviderTests
                 ApprovalPolicy = ApprovalPolicy.CriticalOnly
             };
             var gatedTools = provider.CreateTools(entry, gatedBot);
-            Assert.Single(gatedTools);
-            Assert.IsType<ApprovalRequiredAIFunction>(gatedTools[0]);
+            Assert.Equal(2, gatedTools.Count);
+            Assert.False(gatedTools[0] is ApprovalRequiredAIFunction);
+            Assert.Equal("terminal_exec", gatedTools[0].Name);
+            Assert.IsType<ApprovalRequiredAIFunction>(gatedTools[1]);
+            Assert.Equal("terminal_exec_critical", gatedTools[1].Name);
+
+            var alwaysBot = new BotDefinition
+            {
+                Id = Guid.NewGuid(),
+                Name = "Dev",
+                ApprovalPolicy = ApprovalPolicy.Always
+            };
+            var alwaysTools = provider.CreateTools(entry, alwaysBot);
+            Assert.Single(alwaysTools);
+            Assert.IsType<ApprovalRequiredAIFunction>(alwaysTools[0]);
+
+            var readOnlyFn = Assert.IsAssignableFrom<AIFunction>(gatedTools[0]);
+            var rejected = await readOnlyFn.InvokeAsync(new AIFunctionArguments(new Dictionary<string, object?>
+            {
+                ["command"] = "git commit -m x",
+                ["workingDirectory"] = tempDir.FullName
+            }));
+            Assert.Contains("not read-only", rejected?.ToString() ?? string.Empty);
+
+            var escaping = await readOnlyFn.InvokeAsync(new AIFunctionArguments(new Dictionary<string, object?>
+            {
+                ["command"] = $"type \"{Path.Combine(outsideDir.FullName, "secret.txt")}\"",
+                ["workingDirectory"] = tempDir.FullName
+            }));
+            Assert.Contains("outside the allowed workspaces", escaping?.ToString() ?? string.Empty);
 
             var openBot = new BotDefinition
             {
@@ -106,6 +134,13 @@ public class LocalTerminalPluginProviderTests
             }));
             Assert.Contains("outside configured allowedWorkspaces", blockedResult?.ToString() ?? string.Empty);
 
+            var missingOutsideResult = await fn.InvokeAsync(new AIFunctionArguments(new Dictionary<string, object?>
+            {
+                ["command"] = "echo should-not-run",
+                ["workingDirectory"] = Path.Combine(outsideDir.FullName, "does-not-exist")
+            }));
+            Assert.Contains("outside configured allowedWorkspaces", missingOutsideResult?.ToString() ?? string.Empty);
+
             var allowedResult = await fn.InvokeAsync(new AIFunctionArguments(new Dictionary<string, object?>
             {
                 ["command"] = "echo hello-mafbot",
@@ -120,5 +155,103 @@ public class LocalTerminalPluginProviderTests
             tempDir.Delete(recursive: true);
             outsideDir.Delete(recursive: true);
         }
+    }
+
+    [Theory]
+    [InlineData("git status --short", true)]
+    [InlineData("git log --oneline -3; git diff --stat", true)]
+    [InlineData("Get-ChildItem -Recurse | Select-String foo", true)]
+    [InlineData("git commit -m x", false)]
+    [InlineData("git push", false)]
+    [InlineData("rm -rf .", false)]
+    [InlineData("echo hi > file.txt", false)]
+    [InlineData("ls $(whoami)", false)]
+    [InlineData("git status && del x", false)]
+    [InlineData("find . -name x -delete", false)]
+    [InlineData("Remove-Item x", false)]
+    [InlineData("", false)]
+    // Real-world read-only commands bots issue.
+    [InlineData("git status", true)]
+    [InlineData("git log --oneline -n 20", true)]
+    [InlineData("git diff --stat", true)]
+    [InlineData("git --no-pager log -5", true)]
+    [InlineData("git show HEAD --stat", true)]
+    [InlineData("git remote -v", true)]
+    [InlineData("git config --get user.name", true)]
+    [InlineData("Select-String -Path *.cs -Pattern TODO", true)]
+    [InlineData("Get-ChildItem -Recurse -Filter *.cs | Select-Object -First 5", true)]
+    [InlineData("Get-ChildItem | Where-Object Length -gt 0 | Measure-Object", true)]
+    [InlineData("Get-Content README.md -TotalCount 20", true)]
+    [InlineData("cat README.md | grep foo | sort | uniq", true)]
+    // Code execution through PowerShell script blocks / sub-expressions.
+    [InlineData("Get-ChildItem | Where-Object { [IO.File]::Delete('x') }", false)]
+    [InlineData("Get-Content ([IO.File]::WriteAllText('a','b'))", false)]
+    [InlineData("Get-ChildItem | Sort-Object { ri x }", false)]
+    // Path-qualified programs named like allowlisted commands.
+    [InlineData(@".\cat.ps1", false)]
+    [InlineData(@"& 'C:\tools\git.exe' status", false)]
+    [InlineData("./ls", false)]
+    // "Read" commands with options that write files or run programs.
+    [InlineData("git diff --output=patch.txt", false)]
+    [InlineData("git log -p --output=log.txt", false)]
+    [InlineData("git -c core.pager=calc log", false)]
+    [InlineData("git --config-env=core.fsmonitor=COMSPEC status", false)]
+    [InlineData("sort -o out.txt in.txt", false)]
+    [InlineData("uniq in.txt out.txt", false)]
+    [InlineData("find . -fprint out.txt", false)]
+    [InlineData("tree -o out.txt", false)]
+    // State-changing git / unknown commands.
+    [InlineData("git config user.name x", false)]
+    [InlineData("git remote add evil https://example.com/x.git", false)]
+    [InlineData("git checkout main", false)]
+    [InlineData("cat x | tee y", false)]
+    [InlineData("git status 2>&1", false)]
+    public void TerminalCommandClassifier_IsConservative(string command, bool expected)
+    {
+        Assert.Equal(expected, TerminalCommandClassifier.IsReadOnly(command));
+    }
+
+    private static readonly string Workspace = Path.Combine(Path.GetTempPath(), "mafbot-ws-root");
+
+    [Theory]
+    // Stays inside the workspace.
+    [InlineData("git status", "powershell", false)]
+    [InlineData("git log main..feature --format=%h%x09%s", "powershell", false)]
+    [InlineData("git show HEAD~1 --stat", "bash", false)]
+    [InlineData("cat src/app.cs", "bash", false)]
+    [InlineData(@"Get-Content .\src\app.cs", "powershell", false)]
+    [InlineData("cat src/../README.md", "bash", false)]
+    [InlineData("dir /s /b", "cmd", false)]
+    [InlineData("findstr /i todo *.cs", "cmd", false)]
+    // Parent traversal.
+    [InlineData("cat ../secret.txt", "bash", true)]
+    [InlineData(@"Get-Content ..\..\Windows\win.ini", "powershell", true)]
+    [InlineData("cat src/../../x", "bash", true)]
+    [InlineData("git diff --no-index ../a b", "powershell", true)]
+    // Absolute paths outside the workspace.
+    [InlineData(@"Get-Content C:\Windows\win.ini", "powershell", true)]
+    [InlineData(@"Get-Content -Path:C:\Windows\win.ini", "powershell", true)]
+    [InlineData("cat /etc/passwd", "bash", true)]
+    [InlineData(@"type \\server\share\x", "cmd", true)]
+    [InlineData("dir /s", "powershell", true)]
+    // Home directory and environment variables.
+    [InlineData("cat ~/.ssh/id_rsa", "bash", true)]
+    [InlineData(@"Get-Content $env:USERPROFILE\.ssh\id_rsa", "powershell", true)]
+    [InlineData("cat $HOME/.bashrc", "bash", true)]
+    [InlineData(@"type %USERPROFILE%\x", "cmd", true)]
+    // PowerShell provider drives (environment, registry, certificates).
+    [InlineData("Get-ChildItem Env:", "powershell", true)]
+    [InlineData(@"Get-ChildItem HKLM:\SOFTWARE", "powershell", true)]
+    [InlineData(@"Get-ChildItem Cert:\", "powershell", true)]
+    public void TerminalCommandClassifier_ReferencesOutsideWorkspace(string command, string shell, bool expected)
+    {
+        Assert.Equal(expected, TerminalCommandClassifier.ReferencesOutsideWorkspace(command, Workspace, [Workspace], shell));
+    }
+
+    [Fact]
+    public void TerminalCommandClassifier_AbsolutePathInsideWorkspace_IsAllowed()
+    {
+        var inside = Path.Combine(Workspace, "src", "app.cs");
+        Assert.False(TerminalCommandClassifier.ReferencesOutsideWorkspace($"Get-Content \"{inside}\"", Workspace, [Workspace], "powershell"));
     }
 }

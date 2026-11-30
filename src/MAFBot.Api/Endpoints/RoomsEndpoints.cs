@@ -1,6 +1,7 @@
 using System.Text.Json;
 using MAFBot.Api.Data;
 using MAFBot.Api.Orchestration;
+using MAFBot.Api.Plugins;
 using Microsoft.EntityFrameworkCore;
 
 namespace MAFBot.Api.Endpoints;
@@ -33,9 +34,9 @@ public static class RoomsEndpoints
             return room is null ? Results.NotFound() : Results.Ok(ToResponse(room));
         });
 
-        group.MapPost("/", async (RoomUpsertRequest request, MafBotDbContext db, CancellationToken ct) =>
+        group.MapPost("/", async (RoomUpsertRequest request, MafBotDbContext db, IConfiguration configuration, HttpContext httpContext, CancellationToken ct) =>
         {
-            var validationError = ValidateRoomRequest(request);
+            var validationError = ValidateRoomRequest(request, RunLimits.Read(configuration));
             if (validationError is not null)
             {
                 return validationError;
@@ -61,6 +62,9 @@ public static class RoomsEndpoints
                 Id = Guid.NewGuid(),
                 Name = request.Name.Trim(),
                 MaxConsecutiveTurns = request.MaxConsecutiveTurns ?? 6,
+                MentionOnly = request.MentionOnly ?? false,
+                MaxTokensPerRun = request.MaxTokensPerRun is > 0 ? request.MaxTokensPerRun : null,
+                Rules = request.Rules?.Trim() ?? string.Empty,
                 PluginBindingsJson = normalizedPluginsJson
             };
 
@@ -75,6 +79,7 @@ public static class RoomsEndpoints
             }
 
             db.ChatRooms.Add(room);
+            AuditRulesChange(db, room.Id, string.Empty, room.Rules, httpContext);
             await db.SaveChangesAsync(ct);
 
             var created = await LoadRoomWithBotsAsync(db, room.Id, asNoTracking: true, ct);
@@ -122,7 +127,7 @@ public static class RoomsEndpoints
             return Results.Created($"/api/rooms/{room.Id}", ToResponse(created!));
         });
 
-        group.MapPut("/{id:guid}", async (Guid id, RoomUpsertRequest request, MafBotDbContext db, CancellationToken ct) =>
+        group.MapPut("/{id:guid}", async (Guid id, RoomUpsertRequest request, MafBotDbContext db, IConfiguration configuration, HttpContext httpContext, CancellationToken ct) =>
         {
             var room = await LoadRoomWithBotsAsync(db, id, asNoTracking: false, ct);
             if (room is null)
@@ -130,7 +135,7 @@ public static class RoomsEndpoints
                 return Results.NotFound();
             }
 
-            var validationError = ValidateRoomRequest(request);
+            var validationError = ValidateRoomRequest(request, RunLimits.Read(configuration));
             if (validationError is not null)
             {
                 return validationError;
@@ -140,6 +145,22 @@ public static class RoomsEndpoints
             if (request.MaxConsecutiveTurns.HasValue)
             {
                 room.MaxConsecutiveTurns = request.MaxConsecutiveTurns.Value;
+            }
+            if (request.MentionOnly.HasValue)
+            {
+                room.MentionOnly = request.MentionOnly.Value;
+            }
+            if (request.MaxTokensPerRun.HasValue)
+            {
+                // 0 resets the room to the global cap.
+                room.MaxTokensPerRun = request.MaxTokensPerRun > 0 ? request.MaxTokensPerRun : null;
+            }
+            if (request.Rules is not null)
+            {
+                // Omitted keeps the rules; an empty string clears them.
+                var newRules = request.Rules.Trim();
+                AuditRulesChange(db, room.Id, room.Rules, newRules, httpContext);
+                room.Rules = newRules;
             }
             if (request.PluginBindingsJson is not null)
             {
@@ -313,39 +334,73 @@ public static class RoomsEndpoints
                 return Results.NotFound();
             }
 
-            var query = db.PendingApprovals
-                .AsNoTracking()
-                .Where(a => a.ChatRoomId == id);
-
-            if (!string.IsNullOrWhiteSpace(status))
-            {
-                var normalizedStatus = status.Trim();
-                query = query.Where(a => a.Status == normalizedStatus);
-            }
-
-            var approvals = await query
-                .OrderBy(a => a.CreatedAt)
-                .Select(a => new PendingApprovalResponse(
-                    a.Id,
-                    a.ChatRoomId,
-                    a.BotDefinitionId,
-                    a.BotName,
-                    a.Title,
-                    a.Rationale,
-                    a.Impact,
-                    a.Status,
-                    a.Comment,
-                    a.CreatedAt,
-                    a.ResolvedAt))
-                .ToListAsync(ct);
-
-            return Results.Ok(approvals);
+            return Results.Ok(await ListApprovalsAsync(db.PendingApprovals.Where(a => a.ChatRoomId == id), status, ct));
         });
+
+        // Cross-room view, e.g. every approval still waiting for a human decision.
+        routes.MapGet("/api/approvals", async (string? status, MafBotDbContext db, CancellationToken ct) =>
+            Results.Ok(await ListApprovalsAsync(db.PendingApprovals, status, ct)));
 
         return routes;
     }
 
-    private static IResult? ValidateRoomRequest(RoomUpsertRequest request)
+    private static Task<List<PendingApprovalResponse>> ListApprovalsAsync(
+        IQueryable<PendingApproval> query,
+        string? status,
+        CancellationToken ct)
+    {
+        if (!string.IsNullOrWhiteSpace(status))
+        {
+            var normalizedStatus = status.Trim();
+            query = query.Where(a => a.Status == normalizedStatus);
+        }
+
+        return query
+            .AsNoTracking()
+            .OrderBy(a => a.CreatedAt)
+            .Select(a => new PendingApprovalResponse(
+                a.Id,
+                a.ChatRoomId,
+                a.BotDefinitionId,
+                a.BotName,
+                a.Title,
+                a.Rationale,
+                a.Impact,
+                a.Status,
+                a.Comment,
+                a.CreatedAt,
+                a.ResolvedAt))
+            .ToListAsync(ct);
+    }
+
+    public const int MaxRoomRulesLength = 4000;
+
+    /// <summary>
+    /// Audits a rules change: first 200 characters, redacted, or "(cleared)". No entry when unchanged. When a run is
+    /// active in the room, the entry carries its RunId (the change applies from the next run).
+    /// </summary>
+    internal static void AuditRulesChange(MafBotDbContext db, Guid roomId, string oldRules, string newRules, HttpContext httpContext)
+    {
+        if (oldRules == newRules)
+        {
+            return;
+        }
+
+        var detail = newRules.Length > 0
+            ? SecretRedactor.Redact(newRules[..Math.Min(newRules.Length, 200)])
+            : "(cleared)";
+        db.AuditEntries.Add(AuditLog.Create(
+            "room.instructions_changed",
+            roomId,
+            botName: null,
+            target: "rules",
+            outcome: "updated",
+            detail: detail,
+            clientIp: httpContext.Connection.RemoteIpAddress?.ToString(),
+            runId: httpContext.RequestServices.GetService<InMemoryRunRegistry>()?.ActiveRunId(roomId)));
+    }
+
+    private static IResult? ValidateRoomRequest(RoomUpsertRequest request, RunLimits limits)
     {
         if (string.IsNullOrWhiteSpace(request.Name))
         {
@@ -354,7 +409,33 @@ public static class RoomsEndpoints
 
         if (request.MaxConsecutiveTurns is < 0 or > 20)
         {
-            return Results.BadRequest(new { error = "MaxConsecutiveTurns must be 0 (unlimited) or between 1 and 20." });
+            return Results.BadRequest(new { error = "MaxConsecutiveTurns must be 0 (use the global limit) or between 1 and 20." });
+        }
+
+        if (request.MaxConsecutiveTurns > limits.MaxTurnsPerRun)
+        {
+            return Results.BadRequest(new
+            {
+                error = $"MaxConsecutiveTurns cannot exceed the global limit of {limits.MaxTurnsPerRun} turns per run (Limits:MaxTurnsPerRun)."
+            });
+        }
+
+        if (request.Rules?.Trim().Length > MaxRoomRulesLength)
+        {
+            return Results.BadRequest(new { error = $"Room rules cannot exceed {MaxRoomRulesLength} characters." });
+        }
+
+        if (request.MaxTokensPerRun is < 0)
+        {
+            return Results.BadRequest(new { error = "MaxTokensPerRun must be 0 (use the global limit) or a positive number." });
+        }
+
+        if (request.MaxTokensPerRun > limits.MaxTokensPerRun)
+        {
+            return Results.BadRequest(new
+            {
+                error = $"MaxTokensPerRun cannot exceed the global limit of {limits.MaxTokensPerRun} tokens per run (Limits:MaxTokensPerRun)."
+            });
         }
 
         return null;
@@ -399,13 +480,19 @@ public static class RoomsEndpoints
                 rb.DisplayOrder))
             .ToList(),
         room.MemorySummary,
-        room.MemoryUpdatedAt);
+        room.MemoryUpdatedAt,
+        room.MentionOnly,
+        room.MaxTokensPerRun,
+        room.Rules);
 
     public sealed record RoomUpsertRequest(
         string Name,
         int? MaxConsecutiveTurns,
         IReadOnlyList<Guid>? BotIds,
-        string? PluginBindingsJson = null);
+        string? PluginBindingsJson = null,
+        bool? MentionOnly = null,
+        int? MaxTokensPerRun = null,
+        string? Rules = null);
 
     public sealed record UpdateRoomBotsRequest(IReadOnlyList<Guid> BotIds);
 
@@ -430,7 +517,10 @@ public static class RoomsEndpoints
         DateTimeOffset CreatedAt,
         IReadOnlyList<RoomBotSummary> Bots,
         string MemorySummary,
-        DateTimeOffset? MemoryUpdatedAt);
+        DateTimeOffset? MemoryUpdatedAt,
+        bool MentionOnly = false,
+        int? MaxTokensPerRun = null,
+        string Rules = "");
 
     public sealed record ChatMessageResponse(
         Guid Id,

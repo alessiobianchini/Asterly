@@ -8,13 +8,15 @@ public interface IGroupChatOrchestrator
     IAsyncEnumerable<OrchestratorEvent> RunRoomTurnAsync(
         Guid roomId,
         string userMessage,
-        CancellationToken ct = default);
+        CancellationToken ct = default,
+        bool replaceActiveRun = false);
 
     Task<bool> ResolveApprovalAsync(
         Guid approvalId,
         bool approved,
         string? comment,
-        CancellationToken ct = default);
+        CancellationToken ct = default,
+        string? clientIp = null);
 
     bool CancelRoomRun(Guid roomId);
 }

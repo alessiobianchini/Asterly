@@ -78,6 +78,18 @@ public class ChatRoom
     public int MaxConsecutiveTurns { get; set; } = 6;
     public string PluginBindingsJson { get; set; } = "[]";
     public bool IsDirect { get; set; }
+
+    /// <summary>When true the room replies only to explicit @mentions; no autonomous speaker selection.</summary>
+    public bool MentionOnly { get; set; }
+
+    /// <summary>Per-run token budget for this room; null/0 = global cap. Can only lower "Limits:MaxTokensPerRun".</summary>
+    public int? MaxTokensPerRun { get; set; }
+
+    /// <summary>
+    /// Room rules/instructions every bot taking a turn must follow (empty = none).
+    /// Precedence: platform rules &gt; room rules &gt; bot prompt.
+    /// </summary>
+    public string Rules { get; set; } = string.Empty;
     public Guid? DirectBotId { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 
@@ -161,4 +173,37 @@ public class PluginRegistryEntry
     public bool IsEnabled { get; set; } = true;
     public string ConfigJson { get; set; } = "{}";
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+/// <summary>
+/// Append-only audit record (approval decisions, tool executions). Deliberately has no foreign keys,
+/// so entries survive room deletion and message clearing.
+/// </summary>
+public class AuditEntry
+{
+    public Guid Id { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+
+    /// <summary>e.g. "approval.resolved", "approval.expired", "approval.cancelled", "tool.call".</summary>
+    public string Action { get; set; } = string.Empty;
+    public Guid? ChatRoomId { get; set; }
+
+    /// <summary>The run (AG-UI runId) the entry belongs to; null for actions outside a run or older entries.</summary>
+    public Guid? RunId { get; set; }
+
+    public string? BotName { get; set; }
+
+    /// <summary>Approval title or tool name.</summary>
+    public string Target { get; set; } = string.Empty;
+
+    /// <summary>Approved / Rejected / Expired / Cancelled for approvals; done / failed for tools.</summary>
+    public string Outcome { get; set; } = string.Empty;
+
+    /// <summary>Redacted tool arguments or the approval comment.</summary>
+    public string Detail { get; set; } = string.Empty;
+
+    /// <summary>Authenticated identity (filled once authentication exists) or "system" for automatic outcomes.</summary>
+    public string? Actor { get; set; }
+    public string? OsUser { get; set; }
+    public string? ClientIp { get; set; }
 }
