@@ -1,3 +1,5 @@
+using Microsoft.AspNetCore.Hosting;
+using System.Net.Http.Json;
 using MAFBot.Api.Data;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
@@ -224,6 +226,143 @@ public class PersistenceTests
     }
 
     [Fact]
+    public async Task AppStartup_AddsAuditTableToExistingDatabaseThatLacksIt()
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), $"mafbot-legacy-{Guid.NewGuid():N}.db");
+        try
+        {
+            // Simulate a database created before the audit log existed.
+            var legacyOptions = new DbContextOptionsBuilder<MafBotDbContext>().UseSqlite($"Data Source={dbPath}").Options;
+            await using (var legacyDb = new MafBotDbContext(legacyOptions))
+            {
+                await legacyDb.Database.EnsureCreatedAsync();
+                await legacyDb.Database.ExecuteSqlRawAsync("DROP TABLE \"AuditEntries\";");
+            }
+
+            SqliteConnection.ClearAllPools();
+
+            await using var factory = new WebApplicationFactory<Program>()
+                .WithWebHostBuilder(builder =>
+                {
+                    builder.ConfigureAppConfiguration((_, config) =>
+                    {
+                        config.AddInMemoryCollection(new Dictionary<string, string?>
+                        {
+                            ["ConnectionStrings:DefaultConnection"] = $"Data Source={dbPath}"
+                        });
+                    });
+                });
+
+            using var client = factory.CreateAuthenticatedClient();
+            using var scope = factory.Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<MafBotDbContext>();
+
+            // The EF model must round-trip through the hand-written DDL.
+            var entry = new AuditEntry
+            {
+                Id = Guid.NewGuid(),
+                Action = "approval.resolved",
+                ChatRoomId = Guid.NewGuid(),
+                Target = "Deploy",
+                Outcome = "Approved",
+                Detail = "ok",
+                OsUser = "tester",
+                ClientIp = "127.0.0.1"
+            };
+            db.AuditEntries.Add(entry);
+            await db.SaveChangesAsync();
+
+            var loaded = await db.AuditEntries.AsNoTracking().SingleAsync(a => a.Id == entry.Id);
+            Assert.Equal("Approved", loaded.Outcome);
+            Assert.Equal(entry.ChatRoomId, loaded.ChatRoomId);
+            Assert.Equal(System.Net.HttpStatusCode.OK, (await client.GetAsync("/api/audit")).StatusCode);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            if (File.Exists(dbPath))
+            {
+                File.Delete(dbPath);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task AppStartup_AddsRoomRulesColumnToExistingDatabase()
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), $"mafbot-legacy-rules-{Guid.NewGuid():N}.db");
+        try
+        {
+            var legacyOptions = new DbContextOptionsBuilder<MafBotDbContext>().UseSqlite($"Data Source={dbPath}").Options;
+            var roomId = Guid.NewGuid();
+            await using (var legacyDb = new MafBotDbContext(legacyOptions))
+            {
+                await legacyDb.Database.EnsureCreatedAsync();
+                legacyDb.ChatRooms.Add(new ChatRoom { Id = roomId, Name = "old-room" });
+                await legacyDb.SaveChangesAsync();
+                // Simulate a database created before room rules existed.
+                await legacyDb.Database.ExecuteSqlRawAsync("ALTER TABLE \"ChatRooms\" DROP COLUMN \"Rules\";");
+            }
+
+            SqliteConnection.ClearAllPools();
+
+            await using var factory = new WebApplicationFactory<Program>()
+                .WithWebHostBuilder(builder => builder.UseSetting("ConnectionStrings:DefaultConnection", $"Data Source={dbPath}"));
+            using var client = factory.CreateAuthenticatedClient();
+
+            var room = await client.GetFromJsonAsync<System.Text.Json.JsonElement>($"/api/rooms/{roomId}");
+            Assert.Equal(string.Empty, room.GetProperty("rules").GetString());
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            if (File.Exists(dbPath))
+            {
+                File.Delete(dbPath);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task AppStartup_AddsAuditRunIdColumnToExistingDatabase_KeepingOldEntries()
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), $"mafbot-legacy-audit-{Guid.NewGuid():N}.db");
+        try
+        {
+            var legacyOptions = new DbContextOptionsBuilder<MafBotDbContext>().UseSqlite($"Data Source={dbPath}").Options;
+            await using (var legacyDb = new MafBotDbContext(legacyOptions))
+            {
+                await legacyDb.Database.EnsureCreatedAsync();
+                // Simulate a database whose audit table predates RunId.
+                await legacyDb.Database.ExecuteSqlRawAsync("DROP INDEX IF EXISTS \"IX_AuditEntries_RunId\";");
+                await legacyDb.Database.ExecuteSqlRawAsync("ALTER TABLE \"AuditEntries\" DROP COLUMN \"RunId\";");
+                await legacyDb.Database.ExecuteSqlRawAsync(
+                    "INSERT INTO \"AuditEntries\" (\"Id\", \"CreatedAt\", \"Action\", \"Target\", \"Outcome\", \"Detail\") " +
+                    "VALUES ('6a1f0c1e-0000-0000-0000-000000000001', 0, 'tool.call', 'legacy', 'done', 'none');");
+            }
+
+            SqliteConnection.ClearAllPools();
+
+            await using var factory = new WebApplicationFactory<Program>()
+                .WithWebHostBuilder(builder => builder.UseSetting("ConnectionStrings:DefaultConnection", $"Data Source={dbPath}"));
+            using var client = factory.CreateAuthenticatedClient();
+
+            var entries = await client.GetFromJsonAsync<List<System.Text.Json.JsonElement>>("/api/audit");
+            var legacy = Assert.Single(entries!, e => e.GetProperty("target").GetString() == "legacy");
+            Assert.Equal(System.Text.Json.JsonValueKind.Null, legacy.GetProperty("runId").ValueKind);
+            Assert.Empty((await client.GetFromJsonAsync<List<System.Text.Json.JsonElement>>($"/api/audit?runId={Guid.NewGuid()}"))!);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            if (File.Exists(dbPath))
+            {
+                File.Delete(dbPath);
+            }
+        }
+    }
+
+    [Fact]
     public async Task AppStartup_RegistersSqliteAndSeedsDefaultData()
     {
         var dbPath = Path.Combine(Path.GetTempPath(), $"mafbot-test-{Guid.NewGuid():N}.db");
@@ -241,7 +380,7 @@ public class PersistenceTests
                     });
                 });
 
-            using var client = factory.CreateClient();
+            using var client = factory.CreateAuthenticatedClient();
             using var scope = factory.Services.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<MafBotDbContext>();
 

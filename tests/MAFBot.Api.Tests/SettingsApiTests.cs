@@ -484,7 +484,7 @@ public class SettingsApiTests
 
         public IServiceProvider Services => _factory.Services;
 
-        public HttpClient CreateClient() => _factory.CreateClient();
+        public HttpClient CreateClient() => _factory.CreateAuthenticatedClient();
 
         public async ValueTask DisposeAsync()
         {

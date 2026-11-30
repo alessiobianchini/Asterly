@@ -15,6 +15,7 @@ public class MafBotDbContext(DbContextOptions<MafBotDbContext> options) : DbCont
     public DbSet<ChatMessage> ChatMessages => Set<ChatMessage>();
     public DbSet<PendingApproval> PendingApprovals => Set<PendingApproval>();
     public DbSet<PluginRegistryEntry> PluginRegistryEntries => Set<PluginRegistryEntry>();
+    public DbSet<AuditEntry> AuditEntries => Set<AuditEntry>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
@@ -74,6 +75,13 @@ public class MafBotDbContext(DbContextOptions<MafBotDbContext> options) : DbCont
                 .WithMany()
                 .HasForeignKey(m => m.BotDefinitionId)
                 .OnDelete(DeleteBehavior.SetNull);
+        });
+
+        modelBuilder.Entity<AuditEntry>(entity =>
+        {
+            entity.HasKey(a => a.Id);
+            entity.HasIndex(a => a.CreatedAt);
+            entity.HasIndex(a => a.RunId);
         });
 
         modelBuilder.Entity<PendingApproval>(entity =>

@@ -5,6 +5,8 @@ using MAFBot.Api.Data;
 using MAFBot.Api.Endpoints;
 using MAFBot.Api.Orchestration;
 using MAFBot.Api.Plugins;
+using MAFBot.Api.Security;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -33,15 +35,35 @@ public static class MafBotHost
 
         EnsureSqliteDirectoryExists(connectionString);
 
+        // Secrets at rest: Data Protection keyring next to the database, in a folder restricted to the
+        // current user and, on Windows, with the keys themselves protected by DPAPI.
+        var keysPath = ResolveKeysPath(builder.Configuration, connectionString);
+        RestrictedDirectory.Ensure(keysPath);
+        var dataProtection = builder.Services.AddDataProtection()
+            .SetApplicationName("MAFBot")
+            .PersistKeysToFileSystem(new DirectoryInfo(keysPath));
+        if (OperatingSystem.IsWindows())
+        {
+            dataProtection.ProtectKeysWithDpapi();
+        }
+
+        builder.Services.AddSingleton<SecretProtector>();
+        builder.AddMafBotAccessControl(keysPath);
+
         builder.Services.AddProblemDetails();
         builder.Services.AddDbContext<MafBotDbContext>(options =>
             options.UseSqlite(connectionString)
-                .AddInterceptors(new SqliteBusyTimeoutInterceptor()));
+                .AddInterceptors(new SqliteBusyTimeoutInterceptor(), SecretProtectionInterceptor.Instance));
         builder.Services.AddHttpClient();
+        // LLM calls: no handler-level retries (the orchestrator retries only before the first token); the connect
+        // timeout comes from Resilience:ConnectTimeoutSeconds, the 10-minute cap bounds a whole streamed answer.
+        var llmConnectTimeout = ResilienceOptions.Read(builder.Configuration).ConnectTimeout;
         builder.Services.AddHttpClient(nameof(MultiProviderLlmClientFactory), client =>
         {
             client.Timeout = TimeSpan.FromMinutes(10);
-        }).ConfigureAdditionalHttpMessageHandlers((handlers, _) => handlers.Clear());
+        })
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { ConnectTimeout = llmConnectTimeout })
+            .ConfigureAdditionalHttpMessageHandlers((handlers, _) => handlers.Clear());
         builder.Services.AddSingleton<IBotPluginProvider, GitHubPluginProvider>();
         builder.Services.AddSingleton<IBotPluginProvider, AzureDevOpsPluginProvider>();
         builder.Services.AddSingleton<IBotPluginProvider, CliAgentPluginProvider>();
@@ -55,6 +77,7 @@ public static class MafBotHost
         builder.Services.AddSingleton<IRuntimeAgentFactory, RuntimeAgentFactory>();
         builder.Services.AddSingleton<InMemoryRunRegistry>();
         builder.Services.AddSingleton<SpeakerSelector>();
+        builder.Services.AddSingleton<MafBotMetrics>();
         builder.Services.AddScoped<IGroupChatOrchestrator, GroupChatOrchestrator>();
         builder.Services.ConfigureHttpJsonOptions(options =>
             options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
@@ -69,7 +92,9 @@ public static class MafBotHost
                     allowedOrigins.Contains(origin, StringComparer.OrdinalIgnoreCase) ||
                     (isDev && Uri.TryCreate(origin, UriKind.Absolute, out var uri) && uri.IsLoopback))
                     .AllowAnyHeader()
-                    .AllowAnyMethod());
+                    .AllowAnyMethod()
+                    .AllowCredentials()
+                    .WithExposedHeaders(Observability.CorrelationHeader));
         });
 
         var app = builder.Build();
@@ -77,6 +102,10 @@ public static class MafBotHost
         var runRegistry = app.Services.GetRequiredService<InMemoryRunRegistry>();
         app.Lifetime.ApplicationStopping.Register(() => runRegistry.CancelAllRuns());
 
+        app.UseMafBotCorrelationId();
+        // Network guards run on the socket peer, before forwarded headers can rewrite it.
+        app.UseMafBotNetworkGuards();
+        app.UseMafBotForwardedHeaders();
         app.UseExceptionHandler();
         app.UseStatusCodePages();
 
@@ -138,12 +167,64 @@ public static class MafBotHost
                 "MemoryUpdatedAt",
                 "ALTER TABLE \"ChatRooms\" ADD COLUMN \"MemoryUpdatedAt\" INTEGER NULL;",
                 cancellationToken);
+            await EnsureColumnExistsAsync(
+                db,
+                "ChatRooms",
+                "MentionOnly",
+                "ALTER TABLE \"ChatRooms\" ADD COLUMN \"MentionOnly\" INTEGER NOT NULL DEFAULT 0;",
+                cancellationToken);
+            await EnsureColumnExistsAsync(
+                db,
+                "ChatRooms",
+                "MaxTokensPerRun",
+                "ALTER TABLE \"ChatRooms\" ADD COLUMN \"MaxTokensPerRun\" INTEGER NULL;",
+                cancellationToken);
+            await EnsureColumnExistsAsync(
+                db,
+                "ChatRooms",
+                "Rules",
+                "ALTER TABLE \"ChatRooms\" ADD COLUMN \"Rules\" TEXT NOT NULL DEFAULT '';",
+                cancellationToken);
+            // EnsureCreated never adds tables to an existing database; mirror the EF model idempotently.
+            await db.Database.ExecuteSqlRawAsync(
+                """
+                CREATE TABLE IF NOT EXISTS "AuditEntries" (
+                    "Id" TEXT NOT NULL CONSTRAINT "PK_AuditEntries" PRIMARY KEY,
+                    "CreatedAt" INTEGER NOT NULL,
+                    "Action" TEXT NOT NULL,
+                    "ChatRoomId" TEXT NULL,
+                    "BotName" TEXT NULL,
+                    "Target" TEXT NOT NULL,
+                    "Outcome" TEXT NOT NULL,
+                    "Detail" TEXT NOT NULL,
+                    "Actor" TEXT NULL,
+                    "OsUser" TEXT NULL,
+                    "ClientIp" TEXT NULL,
+                    "RunId" TEXT NULL);
+                CREATE INDEX IF NOT EXISTS "IX_AuditEntries_CreatedAt" ON "AuditEntries" ("CreatedAt");
+                """,
+                cancellationToken);
+            // Audit tables created before RunId existed: add the column (old entries stay null), then its index.
+            await EnsureColumnExistsAsync(
+                db,
+                "AuditEntries",
+                "RunId",
+                "ALTER TABLE \"AuditEntries\" ADD COLUMN \"RunId\" TEXT NULL;",
+                cancellationToken);
+            await db.Database.ExecuteSqlRawAsync(
+                "CREATE INDEX IF NOT EXISTS \"IX_AuditEntries_RunId\" ON \"AuditEntries\" (\"RunId\");",
+                cancellationToken);
             if (!connectionString.Contains(":memory:", StringComparison.OrdinalIgnoreCase))
             {
                 await db.Database.ExecuteSqlRawAsync(
                     "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;",
                     cancellationToken);
             }
+            await SecretMigration.RunAsync(
+                db,
+                scope.ServiceProvider.GetRequiredService<SecretProtector>(),
+                app.Logger,
+                cancellationToken);
             var orphanedApprovals = await db.PendingApprovals
                 .Where(a => a.Status == "Pending")
                 .ToListAsync(cancellationToken);
@@ -161,6 +242,10 @@ public static class MafBotHost
             await DbSeeder.SeedAsync(db, cancellationToken);
         }
 
+        app.Logger.LogInformation(
+            "API access token file: {TokenPath}. Open MAFBot from the tray icon, or sign in at /auth/login with that token.",
+            app.Services.GetRequiredService<AccessGate>().TokenPath);
+
         app.UseCors("ViteDev");
 
         var webRoot = app.Environment.WebRootPath;
@@ -171,22 +256,22 @@ public static class MafBotHost
             app.UseStaticFiles();
         }
 
+        app.UseRouting();
+        app.UseRateLimiter();
+        app.UseMafBotAuthentication();
+
         app.MapDefaultEndpoints();
+        app.MapAuthEndpoints();
 
         app.MapGet("/api/health", () => Results.Ok(new { status = "ok" }));
-        app.MapGet("/api/health/ready", async (MafBotDbContext db, CancellationToken ct) =>
-        {
-            var canConnect = await db.Database.CanConnectAsync(ct);
-            return canConnect
-                ? Results.Ok(new { status = "ready", database = "connected" })
-                : Results.Json(new { status = "unready", database = "disconnected" }, statusCode: StatusCodes.Status503ServiceUnavailable);
-        });
+        app.MapReadinessEndpoint();
         app.MapBotsEndpoints();
         app.MapLlmEndpoints();
         app.MapRoomsEndpoints();
         app.MapPluginsEndpoints();
         app.MapSettingsTransferEndpoints();
         app.MapChatAguiEndpoints();
+        app.MapAuditEndpoints();
 
         if (hasStaticSpa)
         {
@@ -233,6 +318,33 @@ public static class MafBotHost
         {
             if (shouldClose) await conn.CloseAsync();
         }
+    }
+
+    /// <summary>
+    /// "DataProtection:KeysPath" when set, otherwise a "&lt;database file&gt;.keys" folder next to the database.
+    /// </summary>
+    private static string ResolveKeysPath(IConfiguration configuration, string connectionString)
+    {
+        var configured = configuration["DataProtection:KeysPath"];
+        if (!string.IsNullOrWhiteSpace(configured))
+        {
+            return Path.GetFullPath(configured);
+        }
+
+        try
+        {
+            var dataSource = new SqliteConnectionStringBuilder(connectionString).DataSource;
+            if (!string.IsNullOrWhiteSpace(dataSource) && !dataSource.Contains(":memory:", StringComparison.OrdinalIgnoreCase))
+            {
+                return Path.GetFullPath(dataSource) + ".keys";
+            }
+        }
+        catch (ArgumentException)
+        {
+            // Fall back below; EF Core reports invalid connection strings at startup.
+        }
+
+        return Path.Combine(AppContext.BaseDirectory, "mafbot.keys");
     }
 
     private static void EnsureSqliteDirectoryExists(string connectionString)
