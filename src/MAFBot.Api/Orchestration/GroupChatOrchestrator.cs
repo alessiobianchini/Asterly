@@ -1223,28 +1223,52 @@ public sealed class GroupChatOrchestrator(
             ? rationale[..MaxRationaleChars] + $"...[truncated at {MaxRationaleChars} characters]"
             : rationale;
 
-    private static readonly System.Text.RegularExpressions.Regex GitHubIssueClaim = new(
-        @"issue\s+(numero\s+)?#?\d+\s+(creata|aperta)|creata\s+(la\s+)?issue(\s+numero\s+\d+)?|ho\s+creato\s+(la\s+|una\s+)?issue|created\s+(the\s+)?issue(\s+#?\d+)?",
-        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+    private sealed record ToolClaimRule(string Claim, System.Text.RegularExpressions.Regex Pattern, string[] VerifyingTools);
+
+    private static System.Text.RegularExpressions.Regex ClaimRegex(string pattern) =>
+        new(pattern, System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    // Phrases where a bot states a tool result as fact. English plus the Italian phrasings users chat in.
+    private static readonly ToolClaimRule[] ToolClaimRules =
+    [
+        new("an issue, ticket or work item",
+            ClaimRegex(
+                @"issue\s+(numero\s+)?#?\d+\s+(creata|aperta)|creata\s+(la\s+)?issue(\s+numero\s+\d+)?|ho\s+creato\s+(la\s+|una\s+)?(issue|ticket)" +
+                @"|\b(created|opened|filed)\s+(?:(?:a|an|the|new|jira|github|azure|devops)\s+){0,3}(issue|ticket|work\s+item|bug)\b" +
+                @"|\b(created|opened|filed)\b[^.\n]{0,40}(?-i:\b[A-Z][A-Z0-9]+-\d+\b)"),
+            ["github_create_issue", "github_list_issues", "jira_create_issue", "jira_get_issue", "jira_search_issues",
+             "devops_create_work_item", "devops_get_work_item", "devops_query_work_items"]),
+        new("a sent notification",
+            ClaimRegex(
+                @"\b(sent|posted|delivered)\s+(?:(?:a|an|the)\s+)?(notification|webhook|alert)\b|\bho\s+inviato\s+(la\s+|una\s+)?notifica"),
+            ["notify_webhook"]),
+        new("a command run or its output",
+            ClaimRegex(
+                @"\bI\s+(?:have\s+)?(?:ran|run|executed)\s+(?:`|the\s+(?:command|script)\b)|\b(?:command|script)\s+(?:output|returned|printed)\b" +
+                @"|\bexit\s+code\s+\d+|\bho\s+eseguito\s+(il\s+)?comando"),
+            ["terminal_exec", "terminal_exec_critical", "cli_run_agent"]),
+    ];
 
     /// <summary>
-    /// Returns a visible warning when a bot claims to have created/read a GitHub issue but no matching
-    /// tool call completed in the same turn (guards against fabricated tool results).
+    /// Returns a visible warning when a bot states a tool result (an issue created, a notification sent, a
+    /// command run) but no tool of that kind completed in the same turn (guards against fabricated results).
     /// </summary>
     public static string? UnverifiedToolClaimNotice(string content, IReadOnlyList<TurnToolCall> toolCalls)
     {
-        if (string.IsNullOrWhiteSpace(content) || !GitHubIssueClaim.IsMatch(content))
+        if (string.IsNullOrWhiteSpace(content))
         {
             return null;
         }
 
-        var verified = toolCalls.Any(c =>
-            c.Status == "done" &&
-            (c.Name == "github_create_issue" || c.Name == "github_list_issues"));
+        var unverified = ToolClaimRules
+            .Where(rule => rule.Pattern.IsMatch(content) &&
+                           !toolCalls.Any(c => c.Status == "done" && rule.VerifyingTools.Contains(c.Name)))
+            .Select(rule => $"{rule.Claim} (expected a completed {string.Join(", ", rule.VerifyingTools)} call)")
+            .ToList();
 
-        return verified
+        return unverified.Count == 0
             ? null
-            : "⚠️ System note: this message refers to a GitHub issue, but no github_create_issue or github_list_issues call completed successfully in this turn. The result is not verified.";
+            : $"⚠️ System note: this message refers to {string.Join("; and to ", unverified)}, but no such tool call completed successfully in this turn. The result is not verified.";
     }
 
     private static string? GetStringArg(IDictionary<string, object?>? args, string key)
