@@ -1178,7 +1178,7 @@ public sealed class GroupChatOrchestrator(
         CreatedAt = DateTimeOffset.UtcNow
     };
 
-    private static (string Title, string Rationale, string Impact) ExtractApprovalDetails(
+    internal static (string Title, string Rationale, string Impact) ExtractApprovalDetails(
         ToolApprovalRequestContent request,
         string botName)
     {
@@ -1195,18 +1195,33 @@ public sealed class GroupChatOrchestrator(
             if (rationale is null)
             {
                 // Show every argument (e.g. issue title and body, shell command) in readable form, secrets masked.
-                var serialized = SecretRedactor.RedactArguments(args, indented: true);
-                rationale = serialized.Length > 4000 ? serialized[..4000] + "..." : serialized;
+                rationale = SecretRedactor.RedactArguments(args, indented: true);
             }
             impact ??= $"Executes tool '{toolName}' with the specified parameters.";
         }
 
-        // Approval details are persisted and shown in the UI: mask secrets embedded in free text too.
+        if (fnCall?.Exception is not null)
+        {
+            // The model's tool-call JSON could not be parsed (typically cut off mid-stream): warn the approver.
+            title = $"Incomplete arguments: {title ?? $"Approve {toolName} ({botName})"}";
+            rationale = $"Warning: the arguments of '{toolName}' could not be parsed and may be incomplete. Reject unless you are sure."
+                + (rationale is null ? string.Empty : "\n\n" + rationale);
+        }
+
+        // Approval details are persisted and shown in the UI: mask secrets embedded in free text too
+        // (before truncating, so a cut cannot hide a secret from the redactor).
         return (
             SecretRedactor.Redact(title ?? $"Approve {botName} action"),
-            SecretRedactor.Redact(rationale ?? $"Tool '{toolName}' requires human approval."),
+            TruncateRationale(SecretRedactor.Redact(rationale ?? $"Tool '{toolName}' requires human approval.")),
             SecretRedactor.Redact(impact ?? "Proceeds with the proposed action."));
     }
+
+    private const int MaxRationaleChars = 4000;
+
+    private static string TruncateRationale(string rationale) =>
+        rationale.Length > MaxRationaleChars
+            ? rationale[..MaxRationaleChars] + $"...[truncated at {MaxRationaleChars} characters]"
+            : rationale;
 
     private static readonly System.Text.RegularExpressions.Regex GitHubIssueClaim = new(
         @"issue\s+(numero\s+)?#?\d+\s+(creata|aperta)|creata\s+(la\s+)?issue(\s+numero\s+\d+)?|ho\s+creato\s+(la\s+|una\s+)?issue|created\s+(the\s+)?issue(\s+#?\d+)?",
