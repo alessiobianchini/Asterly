@@ -36,7 +36,7 @@ public sealed class CliAgentPluginProvider : IBotPluginProvider
             : 120;
 
         var runCliCore = AIFunctionFactory.Create(
-            async (string promptOrArgs, string? workingDirectory, CancellationToken ct) =>
+            async (string promptOrArgs, string? workingDirectory = null, CancellationToken ct = default) =>
             {
                 if (!IsAllowedCommand(command))
                 {
