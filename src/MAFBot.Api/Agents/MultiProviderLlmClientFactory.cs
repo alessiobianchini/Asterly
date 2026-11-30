@@ -1,4 +1,5 @@
 using System.ClientModel;
+using System.ClientModel.Primitives;
 using System.Collections.Concurrent;
 using MAFBot.Api.Agents.Providers;
 using MAFBot.Api.Data;
@@ -23,7 +24,7 @@ public sealed class MultiProviderLlmClientFactory(IHttpClientFactory? httpClient
         ArgumentException.ThrowIfNullOrWhiteSpace(endpoint.ModelId);
 
         var baseUrl = endpoint.BaseUrl.Trim();
-        var apiKey = endpoint.ApiKey?.Trim() ?? string.Empty;
+        var apiKey = SecretProtector.Readable(endpoint.ApiKey)?.Trim() ?? string.Empty;
         var modelId = endpoint.ModelId.Trim();
         var apiVersion = endpoint.ApiVersion?.Trim() ?? string.Empty;
 
@@ -55,17 +56,20 @@ public sealed class MultiProviderLlmClientFactory(IHttpClientFactory? httpClient
                     key.BaseUrl,
                     key.ApiKey,
                     key.ModelId),
-                _ => CreateOpenAiCompatibleClient(key.BaseUrl, key.ApiKey, key.ModelId)
+                _ => CreateOpenAiCompatibleClient(httpClient, key.BaseUrl, key.ApiKey, key.ModelId)
             };
         });
     }
 
-    private static IChatClient CreateOpenAiCompatibleClient(string baseUrl, string apiKey, string modelId)
+    private static IChatClient CreateOpenAiCompatibleClient(HttpClient httpClient, string baseUrl, string apiKey, string modelId)
     {
         var effectiveKey = string.IsNullOrWhiteSpace(apiKey) ? "no-key" : apiKey;
         var options = new OpenAIClientOptions
         {
-            Endpoint = new Uri(baseUrl)
+            Endpoint = new Uri(baseUrl),
+            // Same HttpClient (connect timeout) as the other providers; retries are done once, by the orchestrator.
+            Transport = new HttpClientPipelineTransport(httpClient),
+            RetryPolicy = new ClientRetryPolicy(maxRetries: 0)
         };
 
         var client = new OpenAIClient(new ApiKeyCredential(effectiveKey), options);

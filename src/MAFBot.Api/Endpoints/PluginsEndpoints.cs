@@ -198,7 +198,8 @@ public static class PluginsEndpoints
         plugin.EndpointOrCommand,
         plugin.IsEnabled,
         PluginConfigHelper.RedactConfigJson(plugin.ConfigJson),
-        plugin.CreatedAt);
+        plugin.CreatedAt,
+        SecretProtector.HasUnreadableSecret(plugin.ConfigJson));
 
     public sealed record PluginUpsertRequest(
         string Name,
@@ -214,5 +215,6 @@ public static class PluginsEndpoints
         string EndpointOrCommand,
         bool IsEnabled,
         string ConfigJson,
-        DateTimeOffset CreatedAt);
+        DateTimeOffset CreatedAt,
+        bool SecretUnreadable = false);
 }

@@ -1,0 +1,304 @@
+using System.Net;
+using System.Text.Encodings.Web;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.RateLimiting;
+
+namespace MAFBot.Api.Security;
+
+/// <summary>
+/// Access control for the local API: loopback-only binding and clients, Host check (DNS rebinding),
+/// token/cookie authentication with an Origin check (CSRF), security headers, rate limiting and
+/// opt-in forwarded headers.
+/// </summary>
+public static class AccessControl
+{
+    public const string ChatRateLimitPolicy = "chat";
+    private const string AllowRemoteKey = "Access:AllowRemote";
+
+    private const string ContentSecurityPolicy =
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +
+        "font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+
+    /// <summary>
+    /// Returns an error when <paramref name="urls"/> (';'-separated) binds a non-loopback address
+    /// and remote access is not allowed; null when the bindings are acceptable.
+    /// </summary>
+    public static string? ValidateBindings(string? urls, bool allowRemote)
+    {
+        if (allowRemote || string.IsNullOrWhiteSpace(urls))
+        {
+            return null;
+        }
+
+        foreach (var url in urls.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || !IsLoopbackHost(uri.Host))
+            {
+                return $"Refusing to listen on '{url}': MAFBot accepts only loopback addresses (127.0.0.1, ::1, localhost) " +
+                       $"unless {AllowRemoteKey} is true.";
+            }
+        }
+
+        return null;
+    }
+
+    internal static void AddMafBotAccessControl(this WebApplicationBuilder builder, string keysPath)
+    {
+        var configuration = builder.Configuration;
+        var allowRemote = configuration.GetValue<bool>(AllowRemoteKey);
+
+        var kestrelUrls = configuration.GetSection("Kestrel:Endpoints").GetChildren().Select(e => e["Url"]);
+        var urls = string.Join(';', new[] { builder.WebHost.GetSetting(WebHostDefaults.ServerUrlsKey), configuration["urls"] }
+            .Concat(kestrelUrls)
+            .Where(u => !string.IsNullOrWhiteSpace(u)));
+        if (ValidateBindings(urls, allowRemote) is { } bindingError)
+        {
+            throw new InvalidOperationException(bindingError);
+        }
+
+        builder.Services.AddSingleton(new AccessGate(Path.Combine(keysPath, "access-token")));
+
+        var chatPermits = PositiveOr(configuration.GetValue<int?>("RateLimiting:ChatPermitsPerMinute"), 20);
+        var apiPermits = PositiveOr(configuration.GetValue<int?>("RateLimiting:ApiPermitsPerMinute"), 300);
+        builder.Services.AddRateLimiter(options =>
+        {
+            options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+            options.OnRejected = async (context, ct) =>
+            {
+                var retryAfter = context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var value) ? value : TimeSpan.FromMinutes(1);
+                var seconds = Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds));
+                context.HttpContext.Response.Headers.RetryAfter = seconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                await context.HttpContext.Response.WriteAsJsonAsync(new { error = $"Too many requests. Retry in {seconds} s." }, ct);
+            };
+            options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
+                IsProtectedApi(context.Request.Path)
+                    ? RateLimitPartition.GetFixedWindowLimiter(ClientKey(context), _ => PerMinute(apiPermits))
+                    : RateLimitPartition.GetNoLimiter(string.Empty));
+            options.AddPolicy(ChatRateLimitPolicy, context =>
+                RateLimitPartition.GetFixedWindowLimiter(ClientKey(context), _ => PerMinute(chatPermits)));
+        });
+    }
+
+    /// <summary>Security headers plus loopback/Host checks. Runs before forwarded headers, on the socket peer.</summary>
+    internal static void UseMafBotNetworkGuards(this WebApplication app)
+    {
+        var allowRemote = app.Configuration.GetValue<bool>(AllowRemoteKey);
+        app.Use(async (context, next) =>
+        {
+            context.Response.OnStarting(() =>
+            {
+                var headers = context.Response.Headers;
+                headers.XContentTypeOptions = "nosniff";
+                headers.XFrameOptions = "DENY";
+                headers["Referrer-Policy"] = "no-referrer";
+                headers.ContentSecurityPolicy = ContentSecurityPolicy;
+                headers["Cross-Origin-Opener-Policy"] = "same-origin";
+                if (context.Request.Path.StartsWithSegments("/api") || context.Request.Path.StartsWithSegments("/auth"))
+                {
+                    headers.CacheControl = "no-store";
+                }
+
+                return Task.CompletedTask;
+            });
+
+            if (!allowRemote)
+            {
+                var remote = context.Connection.RemoteIpAddress;
+                if (remote is not null && !IPAddress.IsLoopback(remote.IsIPv4MappedToIPv6 ? remote.MapToIPv4() : remote))
+                {
+                    await WriteErrorAsync(context, StatusCodes.Status403Forbidden, $"Remote access is disabled ({AllowRemoteKey}).");
+                    return;
+                }
+
+                if (!IsLoopbackHost(context.Request.Host.Host))
+                {
+                    await WriteErrorAsync(context, StatusCodes.Status400BadRequest, "Invalid Host header.");
+                    return;
+                }
+            }
+
+            await next();
+        });
+    }
+
+    /// <summary>X-Forwarded-For/Proto only from the proxies listed in ForwardedHeaders:KnownProxies/KnownNetworks.</summary>
+    internal static void UseMafBotForwardedHeaders(this WebApplication app)
+    {
+        var proxies = app.Configuration.GetSection("ForwardedHeaders:KnownProxies").Get<string[]>() ?? [];
+        var networks = app.Configuration.GetSection("ForwardedHeaders:KnownNetworks").Get<string[]>() ?? [];
+        if (proxies.Length == 0 && networks.Length == 0)
+        {
+            return;
+        }
+
+        var options = new ForwardedHeadersOptions { ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto };
+        options.KnownProxies.Clear();
+        options.KnownIPNetworks.Clear();
+        foreach (var proxy in proxies)
+        {
+            options.KnownProxies.Add(IPAddress.Parse(proxy));
+        }
+
+        foreach (var network in networks)
+        {
+            options.KnownIPNetworks.Add(System.Net.IPNetwork.Parse(network));
+        }
+
+        app.UseForwardedHeaders(options);
+    }
+
+    /// <summary>Requires the access token (Bearer header or cookie) on /api, except health checks.</summary>
+    internal static void UseMafBotAuthentication(this WebApplication app)
+    {
+        var allowedOrigins = app.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
+        app.Use(async (context, next) =>
+        {
+            if (!IsProtectedApi(context.Request.Path))
+            {
+                await next();
+                return;
+            }
+
+            var gate = context.RequestServices.GetRequiredService<AccessGate>();
+            var authorization = context.Request.Headers.Authorization.ToString();
+            if (authorization.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+            {
+                if (gate.IsValid(authorization["Bearer ".Length..].Trim()))
+                {
+                    await next();
+                    return;
+                }
+            }
+            else if (context.Request.Cookies.TryGetValue(AccessGate.CookieName, out var cookie) && gate.IsValid(cookie))
+            {
+                // The cookie is ambient: a state-changing request must come from this app's own pages.
+                if (!HttpMethods.IsGet(context.Request.Method) &&
+                    !HttpMethods.IsHead(context.Request.Method) &&
+                    !HttpMethods.IsOptions(context.Request.Method) &&
+                    !IsSameOriginRequest(context.Request, allowedOrigins))
+                {
+                    await WriteErrorAsync(context, StatusCodes.Status403Forbidden, "Cross-site request blocked.");
+                    return;
+                }
+
+                await next();
+                return;
+            }
+
+            await WriteErrorAsync(
+                context,
+                StatusCodes.Status401Unauthorized,
+                "Authentication required. Open MAFBot from the tray icon, or sign in at /auth/login.");
+        });
+    }
+
+    internal static void MapAuthEndpoints(this WebApplication app)
+    {
+        app.MapGet("/auth/login", (string? code, AccessGate gate, HttpContext context) =>
+        {
+            if (gate.TryRedeemLoginCode(code))
+            {
+                AppendAccessCookie(context, gate.Token);
+                return Results.Redirect("/");
+            }
+
+            return LoginPage(code is null ? null : "This sign-in link has expired or was already used.", StatusCodes.Status200OK);
+        }).RequireRateLimiting(ChatRateLimitPolicy);
+
+        app.MapPost("/auth/login", async (AccessGate gate, HttpContext context) =>
+        {
+            var form = await context.Request.ReadFormAsync(context.RequestAborted);
+            if (gate.IsValid(form["token"].ToString().Trim()))
+            {
+                AppendAccessCookie(context, gate.Token);
+                return Results.Redirect("/");
+            }
+
+            return LoginPage("Invalid access token.", StatusCodes.Status401Unauthorized);
+        }).DisableAntiforgery().RequireRateLimiting(ChatRateLimitPolicy);
+
+        app.MapPost("/auth/logout", (HttpContext context) =>
+        {
+            context.Response.Cookies.Delete(AccessGate.CookieName, new CookieOptions { Path = "/" });
+            return Results.NoContent();
+        });
+    }
+
+    private static void AppendAccessCookie(HttpContext context, string token) =>
+        context.Response.Cookies.Append(AccessGate.CookieName, token, new CookieOptions
+        {
+            HttpOnly = true,
+            SameSite = SameSiteMode.Strict,
+            Secure = context.Request.IsHttps,
+            Path = "/",
+            IsEssential = true,
+            Expires = DateTimeOffset.UtcNow.AddDays(30)
+        });
+
+    private static IResult LoginPage(string? error, int statusCode)
+    {
+        var errorHtml = error is null ? string.Empty : $"<p role=\"alert\"><strong>{HtmlEncoder.Default.Encode(error)}</strong></p>";
+        var html = $$"""
+            <!doctype html>
+            <html lang="en">
+            <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign in - MAFBot</title></head>
+            <body>
+            <main>
+            <h1>Sign in to MAFBot</h1>
+            {{errorHtml}}
+            <p>Open MAFBot from the tray icon to sign in automatically, or paste the access token stored in the
+            <code>access-token</code> file of the MAFBot keys folder (next to the database).</p>
+            <form method="post" action="/auth/login">
+            <label for="token">Access token</label>
+            <input id="token" name="token" type="password" autocomplete="off" required autofocus>
+            <button type="submit">Sign in</button>
+            </form>
+            </main>
+            </body>
+            </html>
+            """;
+        return Results.Content(html, "text/html; charset=utf-8", statusCode: statusCode);
+    }
+
+    private static bool IsSameOriginRequest(HttpRequest request, IReadOnlyCollection<string> allowedOrigins)
+    {
+        var origin = request.Headers.Origin.ToString();
+        if (string.IsNullOrEmpty(origin))
+        {
+            // Old clients without Origin: rely on Fetch Metadata when present.
+            return !string.Equals(request.Headers["Sec-Fetch-Site"].ToString(), "cross-site", StringComparison.OrdinalIgnoreCase);
+        }
+
+        var self = $"{request.Scheme}://{request.Host}";
+        return string.Equals(origin, self, StringComparison.OrdinalIgnoreCase) ||
+               allowedOrigins.Contains(origin, StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static bool IsProtectedApi(PathString path) =>
+        path.StartsWithSegments("/api") && !path.StartsWithSegments("/api/health");
+
+    private static bool IsLoopbackHost(string host)
+    {
+        var trimmed = host.Trim('[', ']');
+        return string.Equals(trimmed, "localhost", StringComparison.OrdinalIgnoreCase) ||
+               (IPAddress.TryParse(trimmed, out var address) && IPAddress.IsLoopback(address));
+    }
+
+    private static string ClientKey(HttpContext context) => context.Connection.RemoteIpAddress?.ToString() ?? "local";
+
+    private static FixedWindowRateLimiterOptions PerMinute(int permits) => new()
+    {
+        PermitLimit = permits,
+        Window = TimeSpan.FromMinutes(1),
+        QueueLimit = 0
+    };
+
+    private static int PositiveOr(int? value, int fallback) => value is > 0 ? value.Value : fallback;
+
+    private static Task WriteErrorAsync(HttpContext context, int statusCode, string error)
+    {
+        context.Response.StatusCode = statusCode;
+        return context.Response.WriteAsJsonAsync(new { error });
+    }
+}

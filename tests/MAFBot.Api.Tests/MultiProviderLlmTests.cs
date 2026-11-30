@@ -79,6 +79,75 @@ public class MultiProviderLlmTests
         Assert.IsType<OllamaChatClient>(factory.CreateClient(ollama));
     }
 
+    private sealed class SingleHandlerHttpClientFactory(HttpMessageHandler handler) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(handler, disposeHandler: false);
+    }
+
+    [Fact]
+    public async Task OpenAiCompatibleClient_UsesFactoryHttpClient_WithoutSdkRetries_AndExposesRetryAfter()
+    {
+        var calls = 0;
+        var handler = new RecordingHandler(_ =>
+        {
+            Interlocked.Increment(ref calls);
+            var response = new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+            {
+                Content = new StringContent("""{"error":{"message":"rate limited"}}""", Encoding.UTF8, "application/json")
+            };
+            response.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(7));
+            return Task.FromResult(response);
+        });
+        var factory = new MultiProviderLlmClientFactory(new SingleHandlerHttpClientFactory(handler));
+        var client = factory.CreateClient(new LlmEndpoint
+        {
+            Id = Guid.NewGuid(),
+            Name = "compat",
+            Provider = LlmProviderKind.OpenAiCompatible,
+            BaseUrl = "https://llm.example.test/v1",
+            ApiKey = "k",
+            ModelId = "m"
+        });
+
+        var ex = await Assert.ThrowsAnyAsync<Exception>(async () =>
+        {
+            await foreach (var _ in client.GetStreamingResponseAsync([new AiChatMessage(ChatRole.User, "Hi")]))
+            {
+            }
+        });
+
+        // One request: the SDK's own retry policy is off, so retries are counted and bounded by the orchestrator only.
+        Assert.Equal(1, calls);
+        var failure = MAFBot.Api.Orchestration.LlmResilience.Classify(ex);
+        Assert.NotNull(failure);
+        Assert.Equal(429, failure.StatusCode);
+        Assert.Equal(TimeSpan.FromSeconds(7), failure.RetryAfter);
+    }
+
+    [Fact]
+    public async Task CustomProviderClient_HttpError_CarriesStatusAndRetryAfter()
+    {
+        using var httpClient = new HttpClient(new RecordingHandler(_ =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) { Content = new StringContent("overloaded") };
+            response.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(3));
+            return Task.FromResult(response);
+        }));
+        var client = new AnthropicChatClient(httpClient, "https://api.anthropic.com", "ant-secret", "claude-sonnet-4-20250514");
+
+        var ex = await Assert.ThrowsAsync<HttpRequestException>(async () =>
+        {
+            await foreach (var _ in client.GetStreamingResponseAsync([new AiChatMessage(ChatRole.User, "Hi")]))
+            {
+            }
+        });
+
+        var failure = MAFBot.Api.Orchestration.LlmResilience.Classify(ex);
+        Assert.NotNull(failure);
+        Assert.Equal(503, failure.StatusCode);
+        Assert.Equal(TimeSpan.FromSeconds(3), failure.RetryAfter);
+    }
+
     [Fact]
     public async Task AnthropicChatClient_StreamsTextAndToolCalls()
     {
@@ -444,6 +513,446 @@ public class MultiProviderLlmTests
     }
 
     [Fact]
+    public async Task ApiResponsesAndExport_NeverLeakSecretsUnlessIncludeSecretsIsSet()
+    {
+        var handler = new RecordingHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
+        await using var fixture = new TestApiFixture(handler);
+        using var client = fixture.CreateClient();
+
+        const string endpointKey = "sk-endpoint-secret-123";
+        const string botKey = "sk-bot-override-secret-456";
+        const string pluginToken = "ghp_plugin_secret_789";
+
+        var epResp = await client.PostAsJsonAsync("/api/endpoints", new
+        {
+            name = "secret-ep",
+            provider = "OpenAiCompatible",
+            baseUrl = "https://llm.example.com/v1",
+            apiKey = endpointKey,
+            modelId = "m1",
+            isDefault = false
+        });
+        Assert.Equal(HttpStatusCode.Created, epResp.StatusCode);
+        var epId = (await epResp.Content.ReadFromJsonAsync<JsonElement>(JsonOptions)).GetProperty("id").GetGuid();
+
+        var botResp = await client.PostAsJsonAsync("/api/bots", new
+        {
+            name = "SecretBot",
+            roleDescription = "role",
+            systemPrompt = "You are SecretBot.",
+            apiKeyOverride = botKey
+        });
+        Assert.Equal(HttpStatusCode.Created, botResp.StatusCode);
+        var botId = (await botResp.Content.ReadFromJsonAsync<JsonElement>(JsonOptions)).GetProperty("id").GetGuid();
+
+        var pluginResp = await client.PostAsJsonAsync("/api/plugins", new
+        {
+            name = "GitHubSecret",
+            kind = "builtin:github",
+            endpointOrCommand = "https://api.github.com",
+            isEnabled = true,
+            configJson = $$"""{"owner":"acme","repo":"maf","token":"{{pluginToken}}"}"""
+        });
+        Assert.Equal(HttpStatusCode.Created, pluginResp.StatusCode);
+        var pluginId = (await pluginResp.Content.ReadFromJsonAsync<JsonElement>(JsonOptions)).GetProperty("id").GetGuid();
+
+        string[] urls =
+        [
+            "/api/endpoints", $"/api/endpoints/{epId}",
+            "/api/bots", $"/api/bots/{botId}",
+            "/api/plugins", $"/api/plugins/{pluginId}",
+            "/api/settings/export", "/api/settings/export?includeSecrets=false"
+        ];
+        foreach (var url in urls)
+        {
+            var raw = await client.GetStringAsync(url);
+            Assert.DoesNotContain(endpointKey, raw);
+            Assert.DoesNotContain(botKey, raw);
+            Assert.DoesNotContain(pluginToken, raw);
+        }
+
+        var fullExport = await client.GetStringAsync("/api/settings/export?includeSecrets=true");
+        Assert.Contains(endpointKey, fullExport);
+        Assert.Contains(botKey, fullExport);
+        Assert.Contains(pluginToken, fullExport);
+    }
+
+    [Fact]
+    public async Task ApprovalsApi_ListsApprovalsAcrossRooms_FilteredByStatusOldestFirst()
+    {
+        var handler = new RecordingHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
+        await using var fixture = new TestApiFixture(handler);
+        using var client = fixture.CreateClient();
+
+        var roomA = (await (await client.PostAsJsonAsync("/api/rooms", new { name = "room-a" }))
+            .Content.ReadFromJsonAsync<JsonElement>(JsonOptions)).GetProperty("id").GetGuid();
+        var roomB = (await (await client.PostAsJsonAsync("/api/rooms", new { name = "room-b" }))
+            .Content.ReadFromJsonAsync<JsonElement>(JsonOptions)).GetProperty("id").GetGuid();
+
+        var now = DateTimeOffset.UtcNow;
+        PendingApproval Make(Guid roomId, string status, int minutesAgo) => new()
+        {
+            Id = Guid.NewGuid(),
+            ChatRoomId = roomId,
+            BotName = "Deployer",
+            Title = $"{status}-{minutesAgo}",
+            Rationale = "r",
+            Impact = "i",
+            Status = status,
+            CreatedAt = now.AddMinutes(-minutesAgo)
+        };
+
+        using (var scope = fixture.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<MafBotDbContext>();
+            db.PendingApprovals.AddRange(
+                Make(roomB, "Pending", 1),
+                Make(roomA, "Pending", 5),
+                Make(roomA, "Approved", 10));
+            await db.SaveChangesAsync();
+        }
+
+        var pending = await client.GetFromJsonAsync<List<JsonElement>>("/api/approvals?status=Pending", JsonOptions);
+        Assert.NotNull(pending);
+        Assert.Equal(["Pending-5", "Pending-1"], pending.Select(a => a.GetProperty("title").GetString()));
+        Assert.Equal([roomA, roomB], pending.Select(a => a.GetProperty("chatRoomId").GetGuid()));
+
+        var all = await client.GetFromJsonAsync<List<JsonElement>>("/api/approvals", JsonOptions);
+        Assert.Equal(3, all!.Count);
+    }
+
+    [Fact]
+    public async Task AuditApi_ListsNewestFirst_FiltersByRoom_ClampsLimit_AndSurvivesRoomDeletion()
+    {
+        var handler = new RecordingHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
+        await using var fixture = new TestApiFixture(handler);
+        using var client = fixture.CreateClient();
+
+        var roomId = (await (await client.PostAsJsonAsync("/api/rooms", new { name = "audited" }))
+            .Content.ReadFromJsonAsync<JsonElement>(JsonOptions)).GetProperty("id").GetGuid();
+        var otherRoomId = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+
+        using (var scope = fixture.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<MafBotDbContext>();
+            db.AuditEntries.AddRange(
+                new AuditEntry { Id = Guid.NewGuid(), CreatedAt = now.AddMinutes(-3), Action = "tool.call", ChatRoomId = roomId, Target = "old", Outcome = "done", Detail = "{}" },
+                new AuditEntry { Id = Guid.NewGuid(), CreatedAt = now.AddMinutes(-1), Action = "approval.resolved", ChatRoomId = roomId, Target = "new", Outcome = "Approved", Detail = "" },
+                new AuditEntry { Id = Guid.NewGuid(), CreatedAt = now.AddMinutes(-2), Action = "tool.call", ChatRoomId = otherRoomId, Target = "other", Outcome = "done", Detail = "{}" });
+            await db.SaveChangesAsync();
+        }
+
+        var all = await client.GetFromJsonAsync<List<JsonElement>>("/api/audit", JsonOptions);
+        Assert.Equal(["new", "other", "old"], all!.Select(e => e.GetProperty("target").GetString()));
+
+        var limited = await client.GetFromJsonAsync<List<JsonElement>>("/api/audit?limit=0", JsonOptions);
+        Assert.Single(limited!);
+
+        // Append-only: deleting the room keeps its audit trail.
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/api/rooms/{roomId}")).StatusCode);
+        var forRoom = await client.GetFromJsonAsync<List<JsonElement>>($"/api/audit?roomId={roomId}", JsonOptions);
+        Assert.Equal(["new", "old"], forRoom!.Select(e => e.GetProperty("target").GetString()));
+    }
+
+    [Fact]
+    public async Task AuditApi_FiltersByRunId_AndReturnsIt()
+    {
+        var handler = new RecordingHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
+        await using var fixture = new TestApiFixture(handler);
+        using var client = fixture.CreateClient();
+        var runA = Guid.NewGuid();
+        var runB = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+
+        using (var scope = fixture.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<MafBotDbContext>();
+            db.AuditEntries.AddRange(
+                new AuditEntry { Id = Guid.NewGuid(), CreatedAt = now.AddMinutes(-3), Action = "tool.call", RunId = runA, Target = "a1", Outcome = "done", Detail = "{}" },
+                new AuditEntry { Id = Guid.NewGuid(), CreatedAt = now.AddMinutes(-2), Action = "run.limit_reached", RunId = runA, Target = "a2", Outcome = "x", Detail = "{}" },
+                new AuditEntry { Id = Guid.NewGuid(), CreatedAt = now.AddMinutes(-1), Action = "tool.call", RunId = runB, Target = "b1", Outcome = "done", Detail = "{}" },
+                new AuditEntry { Id = Guid.NewGuid(), CreatedAt = now, Action = "room.instructions_changed", Target = "none", Outcome = "updated", Detail = "x" });
+            await db.SaveChangesAsync();
+        }
+
+        var forA = (await client.GetFromJsonAsync<List<JsonElement>>($"/api/audit?runId={runA}", JsonOptions))!;
+        Assert.Equal(["a2", "a1"], forA.Select(e => e.GetProperty("target").GetString()));
+        Assert.All(forA, e => Assert.Equal(runA, e.GetProperty("runId").GetGuid()));
+
+        var all = await client.GetFromJsonAsync<List<JsonElement>>("/api/audit", JsonOptions);
+        Assert.Equal(4, all!.Count);
+        Assert.Equal(JsonValueKind.Null, all[0].GetProperty("runId").ValueKind);
+    }
+
+    [Theory]
+    [InlineData(6, -1, "MaxTokensPerRun")]
+    [InlineData(6, 6000, "5000")]
+    [InlineData(15, null, "10")]
+    [InlineData(-1, null, "MaxConsecutiveTurns")]
+    public async Task RoomsApi_RejectsLimitsThatAreNegativeOrAboveTheGlobalCap(int turns, int? tokens, string expectedInError)
+    {
+        var handler = new RecordingHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
+        await using var fixture = new TestApiFixture(handler, new Dictionary<string, string?>
+        {
+            ["Limits:MaxTurnsPerRun"] = "10",
+            ["Limits:MaxTokensPerRun"] = "5000"
+        });
+        using var client = fixture.CreateClient();
+
+        var createResp = await client.PostAsJsonAsync("/api/rooms", new { name = "limited", maxConsecutiveTurns = turns, maxTokensPerRun = tokens });
+        Assert.Equal(HttpStatusCode.BadRequest, createResp.StatusCode);
+        Assert.Contains(expectedInError, await createResp.Content.ReadAsStringAsync());
+
+        var okResp = await client.PostAsJsonAsync("/api/rooms", new { name = "ok-room", maxConsecutiveTurns = 8, maxTokensPerRun = 4000 });
+        Assert.Equal(HttpStatusCode.Created, okResp.StatusCode);
+        var created = await okResp.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+        Assert.Equal(4000, created.GetProperty("maxTokensPerRun").GetInt32());
+        var roomId = created.GetProperty("id").GetGuid();
+
+        var updateResp = await client.PutAsJsonAsync($"/api/rooms/{roomId}", new { name = "ok-room", maxConsecutiveTurns = turns, maxTokensPerRun = tokens });
+        Assert.Equal(HttpStatusCode.BadRequest, updateResp.StatusCode);
+
+        // 0 resets the room token limit to the global cap (stored as null).
+        var resetResp = await client.PutAsJsonAsync($"/api/rooms/{roomId}", new { name = "ok-room", maxTokensPerRun = 0 });
+        Assert.Equal(JsonValueKind.Null, (await resetResp.Content.ReadFromJsonAsync<JsonElement>(JsonOptions)).GetProperty("maxTokensPerRun").ValueKind);
+    }
+
+    [Fact]
+    public async Task SettingsTransfer_RoundTripsRoomTokenBudget_AndAcceptsOldBundlesWithoutIt()
+    {
+        var handler = new RecordingHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
+        await using var fixture = new TestApiFixture(handler, new Dictionary<string, string?>
+        {
+            ["Limits:MaxTokensPerRun"] = "5000"
+        });
+        using var client = fixture.CreateClient();
+
+        Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/rooms", new { name = "budgeted", maxTokensPerRun = 4000 })).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/rooms", new { name = "kept", maxTokensPerRun = 3000 })).StatusCode);
+
+        var export = await client.GetFromJsonAsync<JsonElement>("/api/settings/export", JsonOptions);
+        var exportedRoom = export.GetProperty("rooms").EnumerateArray().First(r => r.GetProperty("name").GetString() == "budgeted");
+        Assert.Equal(4000, exportedRoom.GetProperty("maxTokensPerRun").GetInt32());
+
+        // Old bundles have no maxTokensPerRun: new rooms get the global cap (null), existing rooms keep their value.
+        // Values above the global cap are clamped to it, like maxConsecutiveTurns.
+        var importResp = await client.PostAsJsonAsync("/api/settings/import", new
+        {
+            mode = "merge",
+            bundle = new
+            {
+                schemaVersion = 1,
+                exportedAt = DateTimeOffset.UtcNow,
+                includesSecrets = false,
+                rooms = new object[]
+                {
+                    new { name = "old-file-room", maxConsecutiveTurns = 4, botNames = Array.Empty<string>(), pluginBindings = Array.Empty<string>() },
+                    new { name = "kept", maxConsecutiveTurns = 4, botNames = Array.Empty<string>(), pluginBindings = Array.Empty<string>() },
+                    new { name = "new-budget", maxConsecutiveTurns = 4, maxTokensPerRun = 2500, botNames = Array.Empty<string>(), pluginBindings = Array.Empty<string>() },
+                    new { name = "over-cap", maxConsecutiveTurns = 4, maxTokensPerRun = 9000, botNames = Array.Empty<string>(), pluginBindings = Array.Empty<string>() }
+                }
+            }
+        });
+        Assert.Equal(HttpStatusCode.OK, importResp.StatusCode);
+
+        var rooms = await client.GetFromJsonAsync<List<JsonElement>>("/api/rooms", JsonOptions);
+        JsonElement Budget(string name) => rooms!.First(r => r.GetProperty("name").GetString() == name).GetProperty("maxTokensPerRun");
+        Assert.Equal(JsonValueKind.Null, Budget("old-file-room").ValueKind);
+        Assert.Equal(3000, Budget("kept").GetInt32());
+        Assert.Equal(2500, Budget("new-budget").GetInt32());
+        Assert.Equal(5000, Budget("over-cap").GetInt32());
+    }
+
+    [Fact]
+    public async Task RoomsApi_Rules_PersistKeepClearAndAreValidated()
+    {
+        var handler = new RecordingHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
+        await using var fixture = new TestApiFixture(handler);
+        using var client = fixture.CreateClient();
+
+        var created = await (await client.PostAsJsonAsync("/api/rooms", new { name = "ruled", rules = "  Answer in Italian.  " }))
+            .Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+        Assert.Equal("Answer in Italian.", created.GetProperty("rules").GetString());
+        var roomId = created.GetProperty("id").GetGuid();
+
+        // Omitted on update: kept.
+        var kept = await (await client.PutAsJsonAsync($"/api/rooms/{roomId}", new { name = "ruled-renamed" }))
+            .Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+        Assert.Equal("Answer in Italian.", kept.GetProperty("rules").GetString());
+
+        var tooLong = await client.PutAsJsonAsync($"/api/rooms/{roomId}", new { name = "ruled-renamed", rules = new string('x', 4001) });
+        Assert.Equal(HttpStatusCode.BadRequest, tooLong.StatusCode);
+        Assert.Contains("4000", await tooLong.Content.ReadAsStringAsync());
+
+        // Empty string clears them.
+        var cleared = await (await client.PutAsJsonAsync($"/api/rooms/{roomId}", new { name = "ruled-renamed", rules = "" }))
+            .Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+        Assert.Equal(string.Empty, cleared.GetProperty("rules").GetString());
+
+        var plain = await (await client.PostAsJsonAsync("/api/rooms", new { name = "unruled" })).Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+        Assert.Equal(string.Empty, plain.GetProperty("rules").GetString());
+    }
+
+    [Fact]
+    public async Task RoomsApi_RulesChanges_AreAuditedRedactedAndTruncated()
+    {
+        var handler = new RecordingHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
+        await using var fixture = new TestApiFixture(handler);
+        using var client = fixture.CreateClient();
+
+        async Task<List<AuditEntry>> RulesAuditAsync(Guid roomId)
+        {
+            using var scope = fixture.Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<MafBotDbContext>();
+            return (await db.AuditEntries.AsNoTracking()
+                    .Where(a => a.Action == "room.instructions_changed" && a.ChatRoomId == roomId)
+                    .ToListAsync())
+                .OrderBy(a => a.CreatedAt)
+                .ToList();
+        }
+
+        // Create with rules: audited.
+        var roomId = (await (await client.PostAsJsonAsync("/api/rooms", new { name = "audited-rules", rules = "Answer in Italian." }))
+            .Content.ReadFromJsonAsync<JsonElement>(JsonOptions)).GetProperty("id").GetGuid();
+        var entry = Assert.Single(await RulesAuditAsync(roomId));
+        Assert.Equal("rules", entry.Target);
+        Assert.Equal("updated", entry.Outcome);
+        Assert.Equal("Answer in Italian.", entry.Detail);
+
+        // Same text (also after trimming) or rules omitted: no new entry.
+        await client.PutAsJsonAsync($"/api/rooms/{roomId}", new { name = "audited-rules", rules = "  Answer in Italian.  " });
+        await client.PutAsJsonAsync($"/api/rooms/{roomId}", new { name = "audited-rules-renamed" });
+        Assert.Single(await RulesAuditAsync(roomId));
+
+        // Changed text with an embedded secret: redacted, first 200 characters only.
+        var secretRules = "Deploy with api_key=supersecretvalue123 only.\n" + new string('x', 300);
+        await client.PutAsJsonAsync($"/api/rooms/{roomId}", new { name = "audited-rules", rules = secretRules });
+        var changed = (await RulesAuditAsync(roomId))[^1];
+        Assert.DoesNotContain("supersecretvalue123", changed.Detail);
+        Assert.StartsWith("Deploy with api_key=***", changed.Detail);
+        Assert.Equal(MAFBot.Api.Plugins.SecretRedactor.Redact(secretRules[..200]), changed.Detail);
+
+        // Cleared.
+        await client.PutAsJsonAsync($"/api/rooms/{roomId}", new { name = "audited-rules", rules = "" });
+        var all = await RulesAuditAsync(roomId);
+        Assert.Equal(3, all.Count);
+        Assert.Equal("(cleared)", all[^1].Detail);
+
+        // Create without rules: nothing to audit.
+        var plainId = (await (await client.PostAsJsonAsync("/api/rooms", new { name = "no-rules" }))
+            .Content.ReadFromJsonAsync<JsonElement>(JsonOptions)).GetProperty("id").GetGuid();
+        Assert.Empty(await RulesAuditAsync(plainId));
+    }
+
+    [Fact]
+    public async Task SettingsTransfer_RoundTripsRoomRules_AndOldBundlesKeepThem()
+    {
+        var handler = new RecordingHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
+        await using var fixture = new TestApiFixture(handler);
+        using var client = fixture.CreateClient();
+
+        Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/rooms", new { name = "ruled", rules = "Be brief." })).StatusCode);
+        var export = await client.GetFromJsonAsync<JsonElement>("/api/settings/export", JsonOptions);
+        Assert.Equal("Be brief.", export.GetProperty("rooms").EnumerateArray().First(r => r.GetProperty("name").GetString() == "ruled").GetProperty("rules").GetString());
+
+        var import = await client.PostAsJsonAsync("/api/settings/import", new
+        {
+            mode = "merge",
+            bundle = new
+            {
+                schemaVersion = 1,
+                exportedAt = DateTimeOffset.UtcNow,
+                includesSecrets = false,
+                rooms = new object[]
+                {
+                    new { name = "ruled", maxConsecutiveTurns = 4, botNames = Array.Empty<string>(), pluginBindings = Array.Empty<string>() },
+                    new { name = "imported-ruled", maxConsecutiveTurns = 4, rules = "Use English.", botNames = Array.Empty<string>(), pluginBindings = Array.Empty<string>() }
+                }
+            }
+        });
+        Assert.Equal(HttpStatusCode.OK, import.StatusCode);
+
+        var rooms = await client.GetFromJsonAsync<List<JsonElement>>("/api/rooms", JsonOptions);
+        string? RulesOf(string name) => rooms!.First(r => r.GetProperty("name").GetString() == name).GetProperty("rules").GetString();
+        Assert.Equal("Be brief.", RulesOf("ruled"));
+        Assert.Equal("Use English.", RulesOf("imported-ruled"));
+    }
+
+    [Fact]
+    public async Task SettingsImport_AuditsRoomRulesOnlyWhenCreatedWithRulesOrChanged()
+    {
+        var handler = new RecordingHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
+        await using var fixture = new TestApiFixture(handler);
+        using var client = fixture.CreateClient();
+
+        Guid IdOf(List<JsonElement> rooms, string name) => rooms.First(r => r.GetProperty("name").GetString() == name).GetProperty("id").GetGuid();
+        await client.PostAsJsonAsync("/api/rooms", new { name = "changed", rules = "Be brief." });
+        await client.PostAsJsonAsync("/api/rooms", new { name = "same", rules = "Keep it." });
+        await client.PostAsJsonAsync("/api/rooms", new { name = "omitted", rules = "Old bundle keeps me." });
+        await client.PostAsJsonAsync("/api/rooms", new { name = "cleared", rules = "Remove me." });
+
+        var import = await client.PostAsJsonAsync("/api/settings/import", new
+        {
+            mode = "merge",
+            bundle = new
+            {
+                schemaVersion = 1,
+                exportedAt = DateTimeOffset.UtcNow,
+                includesSecrets = false,
+                rooms = new object[]
+                {
+                    new { name = "changed", maxConsecutiveTurns = 4, rules = "Use token=abcdef123456 in English.", botNames = Array.Empty<string>(), pluginBindings = Array.Empty<string>() },
+                    new { name = "same", maxConsecutiveTurns = 4, rules = "  Keep it.  ", botNames = Array.Empty<string>(), pluginBindings = Array.Empty<string>() },
+                    new { name = "omitted", maxConsecutiveTurns = 4, botNames = Array.Empty<string>(), pluginBindings = Array.Empty<string>() },
+                    new { name = "cleared", maxConsecutiveTurns = 4, rules = "", botNames = Array.Empty<string>(), pluginBindings = Array.Empty<string>() },
+                    new { name = "new-ruled", maxConsecutiveTurns = 4, rules = "Imported rules.", botNames = Array.Empty<string>(), pluginBindings = Array.Empty<string>() },
+                    new { name = "new-plain", maxConsecutiveTurns = 4, botNames = Array.Empty<string>(), pluginBindings = Array.Empty<string>() }
+                }
+            }
+        });
+        Assert.Equal(HttpStatusCode.OK, import.StatusCode);
+
+        var rooms = (await client.GetFromJsonAsync<List<JsonElement>>("/api/rooms", JsonOptions))!;
+        using var scope = fixture.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<MafBotDbContext>();
+        var entries = await db.AuditEntries.AsNoTracking().Where(a => a.Action == "room.instructions_changed").ToListAsync();
+        List<string> DetailsOf(string name) => entries.Where(e => e.ChatRoomId == IdOf(rooms, name)).OrderBy(e => e.CreatedAt).Select(e => e.Detail).ToList();
+
+        Assert.Equal(["Be brief.", "Use token=*** in English."], DetailsOf("changed"));
+        Assert.Equal(["Keep it."], DetailsOf("same"));
+        Assert.Equal(["Old bundle keeps me."], DetailsOf("omitted"));
+        Assert.Equal(["Remove me.", "(cleared)"], DetailsOf("cleared"));
+        Assert.Equal(["Imported rules."], DetailsOf("new-ruled"));
+        Assert.Empty(DetailsOf("new-plain"));
+        Assert.All(entries, e => Assert.Equal(("rules", "updated"), (e.Target, e.Outcome)));
+    }
+
+    [Fact]
+    public async Task RoomsApi_CreateAndUpdate_PersistsMentionOnly()
+    {
+        var handler = new RecordingHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
+        await using var fixture = new TestApiFixture(handler);
+        using var client = fixture.CreateClient();
+
+        var createResp = await client.PostAsJsonAsync("/api/rooms", new { name = "mention-room", mentionOnly = true });
+        Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
+        var created = await createResp.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+        Assert.True(created.GetProperty("mentionOnly").GetBoolean());
+        var roomId = created.GetProperty("id").GetGuid();
+
+        var fetched = await client.GetFromJsonAsync<JsonElement>($"/api/rooms/{roomId}", JsonOptions);
+        Assert.True(fetched.GetProperty("mentionOnly").GetBoolean());
+
+        // Omitting mentionOnly on update keeps the stored value.
+        var keepResp = await client.PutAsJsonAsync($"/api/rooms/{roomId}", new { name = "renamed" });
+        Assert.True((await keepResp.Content.ReadFromJsonAsync<JsonElement>(JsonOptions)).GetProperty("mentionOnly").GetBoolean());
+
+        var offResp = await client.PutAsJsonAsync($"/api/rooms/{roomId}", new { name = "renamed", mentionOnly = false });
+        Assert.False((await offResp.Content.ReadFromJsonAsync<JsonElement>(JsonOptions)).GetProperty("mentionOnly").GetBoolean());
+    }
+
+    [Fact]
     public async Task SettingsTransfer_ExportAndImport_PreservesSecretsAndResolvesNames()
     {
         var handler = new RecordingHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
@@ -685,16 +1194,23 @@ public class MultiProviderLlmTests
     {
         private readonly SqliteConnection _connection;
         private readonly HttpMessageHandler _handler;
+        private readonly IReadOnlyDictionary<string, string?> _settings;
 
-        public TestApiFixture(HttpMessageHandler handler)
+        public TestApiFixture(HttpMessageHandler handler, IReadOnlyDictionary<string, string?>? settings = null)
         {
             _handler = handler;
+            _settings = settings ?? new Dictionary<string, string?>();
             _connection = new SqliteConnection("Data Source=:memory:");
             _connection.Open();
         }
 
         protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
         {
+            foreach (var (key, value) in _settings)
+            {
+                builder.UseSetting(key, value);
+            }
+
             builder.ConfigureServices(services =>
             {
                 services.RemoveAll<DbContextOptions<MafBotDbContext>>();
@@ -702,6 +1218,12 @@ public class MultiProviderLlmTests
                 services.RemoveAll<IHttpClientFactory>();
                 services.AddSingleton<IHttpClientFactory>(new HandlerHttpClientFactory(_handler));
             });
+        }
+
+        protected override void ConfigureClient(HttpClient client)
+        {
+            base.ConfigureClient(client);
+            TestAuth.Authorize(client, Services);
         }
 
         public override async ValueTask DisposeAsync()

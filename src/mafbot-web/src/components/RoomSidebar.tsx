@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom'
-import { Hash, Settings } from 'lucide-react'
-import type { BotResponse, RoomResponse } from '../types/api'
+import { Hash, Settings, ShieldAlert } from 'lucide-react'
+import type { BotResponse, PendingApprovalResponse, RoomResponse } from '../types/api'
 import { BotAvatar } from './BotAvatar'
 
 export interface RoomSidebarProps {
@@ -9,6 +9,7 @@ export interface RoomSidebarProps {
   allBots: BotResponse[]
   onSelectRoom: (roomId: string) => void
   onSelectBot: (botId: string) => void
+  pendingApprovals?: PendingApprovalResponse[]
 }
 
 export function RoomSidebar({
@@ -17,13 +18,14 @@ export function RoomSidebar({
   allBots,
   onSelectRoom,
   onSelectBot,
+  pendingApprovals = [],
 }: RoomSidebarProps) {
   const groupRooms = rooms.filter((r) => !r.isDirect)
   const activeRoom = rooms.find((r) => r.id === activeRoomId) ?? null
   const enabledBots = allBots.filter((b) => b.isEnabled)
 
   return (
-    <aside className="flex w-72 shrink-0 flex-col border-r border-slate-200 bg-slate-50">
+    <aside className="flex w-56 shrink-0 flex-col lg:w-72 border-r border-slate-200 bg-slate-50">
       <div className="border-b border-slate-200 px-4 py-3">
         <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
           Chats
@@ -31,6 +33,30 @@ export function RoomSidebar({
       </div>
 
       <div className="flex-1 space-y-5 overflow-y-auto p-3">
+        {pendingApprovals.length > 0 && (
+          <section>
+            <nav className="space-y-0.5" aria-label="Pending approvals">
+              <div className="mb-1.5 flex items-center gap-1.5 px-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                <ShieldAlert className="h-3.5 w-3.5 text-amber-500" aria-hidden="true" />
+                Pending approvals ({pendingApprovals.length})
+              </div>
+              {pendingApprovals.map((approval) => (
+                <button
+                  key={approval.id}
+                  type="button"
+                  onClick={() => onSelectRoom(approval.chatRoomId)}
+                  className="flex w-full flex-col rounded-lg px-2.5 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-100"
+                >
+                  <span className="truncate font-medium">{approval.title}</span>
+                  <span className="truncate text-slate-500">
+                    {approval.botName} · {rooms.find((r) => r.id === approval.chatRoomId)?.name ?? 'Unknown room'}
+                  </span>
+                </button>
+              ))}
+            </nav>
+          </section>
+        )}
+
         <section>
           <div className="mb-1.5 px-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
             Rooms

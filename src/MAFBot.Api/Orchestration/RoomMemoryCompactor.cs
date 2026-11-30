@@ -56,15 +56,29 @@ internal static class RoomMemoryCompactor
         IReadOnlyList<DataChatMessage> slice,
         IChatClient client,
         ILogger logger,
-        CancellationToken runCt)
+        CancellationToken runCt,
+        RunTokenMeter? tokenMeter = null,
+        LlmCallPolicy? llmPolicy = null,
+        string endpointName = "default")
     {
         string summary;
         try
         {
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(runCt);
             timeoutCts.CancelAfter(CompactionTimeout);
-            var response = await client.GetResponseAsync(BuildPrompt(room.MemorySummary, slice), cancellationToken: timeoutCts.Token);
+            var prompt = BuildPrompt(room.MemorySummary, slice);
+            // Retried under the run's policy, all within CompactionTimeout so a slow endpoint never blocks the chat.
+            var response = await LlmResilience.GetResponseWithRetryAsync(
+                client, prompt, endpointName, llmPolicy ?? LlmCallPolicy.Default, timeoutCts.Token);
             summary = (response.Text ?? string.Empty).Trim();
+            if (tokenMeter is not null)
+            {
+                var providerTokens = RunTokenMeter.ProviderTokens(response.Usage);
+                var tokens = tokenMeter.Add(providerTokens, prompt.Sum(m => (long)(m.Text?.Length ?? 0)) + (response.Text?.Length ?? 0));
+                logger.LogInformation(
+                    "Room memory compaction for room {RoomId} used {Tokens} tokens ({Source}).",
+                    room.Id, tokens, providerTokens is null ? "estimated" : "provider");
+            }
         }
         catch (Exception ex) when (!runCt.IsCancellationRequested)
         {

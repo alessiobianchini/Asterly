@@ -217,7 +217,7 @@ public class PluginProvidersTests
                 builder.UseSetting("ConnectionStrings:DefaultConnection", $"Data Source={dbPath}");
             });
 
-            var client = factory.CreateClient();
+            var client = factory.CreateAuthenticatedClient();
             var badResp = await client.PostAsJsonAsync("/api/plugins", new
             {
                 name = "BadGitHub",
@@ -265,7 +265,7 @@ public class PluginProvidersTests
                 });
             });
 
-            var client = factory.CreateClient();
+            var client = factory.CreateAuthenticatedClient();
             var createResp = await client.PostAsJsonAsync("/api/plugins", new
             {
                 name = "GitHub",

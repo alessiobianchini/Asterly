@@ -1,0 +1,357 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+using MAFBot.Api.Orchestration;
+using MAFBot.Api.Security;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+namespace MAFBot.Api.Tests;
+
+/// <summary>
+/// Access control: local token + cookie, CSRF/Host/loopback checks, security headers, rate limiting, forwarded headers.
+/// </summary>
+public sealed class AccessControlTests : IDisposable
+{
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private readonly string _root = Path.Combine(Path.GetTempPath(), $"mafbot-access-{Guid.NewGuid():N}");
+
+    public AccessControlTests() => Directory.CreateDirectory(_root);
+
+    public void Dispose()
+    {
+        SqliteConnection.ClearAllPools();
+        try
+        {
+            Directory.Delete(_root, recursive: true);
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+    }
+
+    [Fact]
+    public async Task Api_WithoutCredentials_Returns401_ButHealthStaysPublic()
+    {
+        await using var factory = CreateHost();
+        using var client = factory.CreateClient();
+
+        var response = await client.GetAsync("/api/rooms");
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Contains("sign in", await response.Content.ReadAsStringAsync(), StringComparison.OrdinalIgnoreCase);
+
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/health")).StatusCode);
+
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "not-the-token");
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/rooms")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Api_WithBearerToken_Succeeds_AndTokenIsStoredInTheRestrictedKeyFolder()
+    {
+        await using var factory = CreateHost();
+        using var client = factory.CreateClient();
+        var token = factory.Services.GetRequiredService<AccessGate>().Token;
+
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/rooms")).StatusCode);
+
+        Assert.True(token.Length >= 32);
+        Assert.Equal(token, (await File.ReadAllTextAsync(Path.Combine(KeysPath, "access-token"))).Trim());
+
+        // The token survives restarts.
+        await factory.DisposeAsync();
+        await using var restarted = CreateHost();
+        Assert.Equal(token, restarted.Services.GetRequiredService<AccessGate>().Token);
+    }
+
+    [Fact]
+    public async Task LoginCode_SetsHttpOnlyStrictCookie_AndIsSingleUse()
+    {
+        await using var factory = CreateHost();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
+        var code = factory.Services.GetRequiredService<AccessGate>().IssueLoginCode();
+
+        var login = await client.GetAsync($"/auth/login?code={code}");
+        Assert.Equal(HttpStatusCode.Redirect, login.StatusCode);
+        Assert.Equal("/", login.Headers.Location?.OriginalString);
+        var setCookie = Assert.Single(login.Headers.GetValues("Set-Cookie"));
+        Assert.Contains("httponly", setCookie, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("samesite=strict", setCookie, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("path=/", setCookie, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(code, setCookie);
+
+        var cookie = setCookie.Split(';')[0];
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/rooms");
+        request.Headers.Add("Cookie", cookie);
+        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(request)).StatusCode);
+
+        // The code cannot be replayed.
+        var replay = await client.GetAsync($"/auth/login?code={code}");
+        Assert.NotEqual(HttpStatusCode.Redirect, replay.StatusCode);
+        Assert.False(replay.Headers.Contains("Set-Cookie"));
+    }
+
+    [Fact]
+    public async Task LoginForm_AcceptsOnlyTheAccessToken()
+    {
+        await using var factory = CreateHost();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
+        var token = factory.Services.GetRequiredService<AccessGate>().Token;
+
+        var page = await client.GetAsync("/auth/login");
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        Assert.Contains("<form", await page.Content.ReadAsStringAsync());
+
+        var wrong = await client.PostAsync("/auth/login", new FormUrlEncodedContent([new("token", "wrong")]));
+        Assert.Equal(HttpStatusCode.Unauthorized, wrong.StatusCode);
+        Assert.False(wrong.Headers.Contains("Set-Cookie"));
+
+        var ok = await client.PostAsync("/auth/login", new FormUrlEncodedContent([new("token", token)]));
+        Assert.Equal(HttpStatusCode.Redirect, ok.StatusCode);
+        Assert.Contains(AccessGate.CookieName, Assert.Single(ok.Headers.GetValues("Set-Cookie")));
+    }
+
+    [Theory]
+    [InlineData("https://evil.example", HttpStatusCode.Forbidden)]
+    [InlineData("http://localhost", HttpStatusCode.Created)]
+    [InlineData("http://localhost:5173", HttpStatusCode.Created)] // Cors:AllowedOrigins (Vite dev server)
+    [InlineData(null, HttpStatusCode.Created)]
+    public async Task CookieAuth_RejectsCrossOriginStateChanges(string? origin, HttpStatusCode expected)
+    {
+        await using var factory = CreateHost();
+        using var client = factory.CreateClient();
+        var token = factory.Services.GetRequiredService<AccessGate>().Token;
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/rooms") { Content = JsonContent.Create(new { name = $"room-{Guid.NewGuid():N}" }) };
+        request.Headers.Add("Cookie", $"{AccessGate.CookieName}={token}");
+        if (origin is not null)
+        {
+            request.Headers.Add("Origin", origin);
+        }
+
+        Assert.Equal(expected, (await client.SendAsync(request)).StatusCode);
+    }
+
+    [Fact]
+    public async Task CookieAuth_RejectsCrossSiteFetchWithoutOrigin()
+    {
+        await using var factory = CreateHost();
+        using var client = factory.CreateClient();
+        var token = factory.Services.GetRequiredService<AccessGate>().Token;
+
+        using var request = new HttpRequestMessage(HttpMethod.Delete, $"/api/rooms/{Guid.NewGuid()}");
+        request.Headers.Add("Cookie", $"{AccessGate.CookieName}={token}");
+        request.Headers.Add("Sec-Fetch-Site", "cross-site");
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.SendAsync(request)).StatusCode);
+    }
+
+    [Fact]
+    public async Task ForeignHostHeader_IsRejected_AgainstDnsRebinding()
+    {
+        await using var factory = CreateHost();
+        using var client = factory.CreateClient();
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/health");
+        request.Headers.Host = "attacker.example";
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.SendAsync(request)).StatusCode);
+    }
+
+    [Theory]
+    [InlineData(null, HttpStatusCode.Forbidden)]
+    [InlineData("true", HttpStatusCode.OK)]
+    public async Task NonLoopbackClient_IsRejected_UnlessRemoteAccessIsAllowed(string? allowRemote, HttpStatusCode expected)
+    {
+        await using var factory = CreateHost(
+            new Dictionary<string, string?> { ["Access:AllowRemote"] = allowRemote },
+            remoteIp: IPAddress.Parse("192.168.1.50"));
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", factory.Services.GetRequiredService<AccessGate>().Token);
+
+        Assert.Equal(expected, (await client.GetAsync("/api/rooms")).StatusCode);
+    }
+
+    [Theory]
+    [InlineData("http://127.0.0.1:5288", false, true)]
+    [InlineData("http://localhost:5288;https://[::1]:7000", false, true)]
+    [InlineData("http://0.0.0.0:5288", false, false)]
+    [InlineData("http://*:5288", false, false)]
+    [InlineData("http://+:5288", false, false)]
+    [InlineData("http://192.168.1.10:5288", false, false)]
+    [InlineData("http://0.0.0.0:5288", true, true)]
+    [InlineData(null, false, true)]
+    public void BindingValidation_AllowsOnlyLoopbackUnlessRemoteIsAllowed(string? urls, bool allowRemote, bool valid)
+    {
+        var error = AccessControl.ValidateBindings(urls, allowRemote);
+        Assert.Equal(valid, error is null);
+        if (!valid)
+        {
+            Assert.Contains("Access:AllowRemote", error);
+        }
+    }
+
+    [Fact]
+    public async Task Startup_RefusesNonLoopbackBindingWithoutAllowRemote()
+    {
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => MafBotHost.BuildWebApplicationAsync(
+        [
+            "--urls", "http://0.0.0.0:5999",
+            "--ConnectionStrings:DefaultConnection", $"Data Source={DbPath}",
+            "--DataProtection:KeysPath", KeysPath
+        ]));
+        Assert.Contains("Access:AllowRemote", ex.Message);
+    }
+
+    [Fact]
+    public async Task Responses_CarrySecurityHeaders_AndApiResponsesAreNotCached()
+    {
+        await using var factory = CreateHost();
+        using var client = factory.CreateClient();
+
+        var response = await client.GetAsync("/api/health");
+        Assert.Equal("nosniff", Assert.Single(response.Headers.GetValues("X-Content-Type-Options")));
+        Assert.Equal("DENY", Assert.Single(response.Headers.GetValues("X-Frame-Options")));
+        Assert.Equal("no-referrer", Assert.Single(response.Headers.GetValues("Referrer-Policy")));
+        var csp = Assert.Single(response.Headers.GetValues("Content-Security-Policy"));
+        Assert.Contains("default-src 'self'", csp);
+        Assert.Contains("frame-ancestors 'none'", csp);
+        Assert.Contains("object-src 'none'", csp);
+        Assert.True(response.Headers.CacheControl?.NoStore);
+    }
+
+    [Fact]
+    public async Task RateLimiting_Chat_Returns429WithRetryAfterAndReadableMessage()
+    {
+        await using var factory = CreateHost(new Dictionary<string, string?> { ["RateLimiting:ChatPermitsPerMinute"] = "2" });
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", factory.Services.GetRequiredService<AccessGate>().Token);
+        var roomId = Guid.NewGuid();
+
+        // Empty messages are rejected by the endpoint, but still count against the chat limit.
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync($"/api/rooms/{roomId}/chat", new { message = "" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync($"/api/rooms/{roomId}/chat", new { message = "" })).StatusCode);
+        var limited = await client.PostAsJsonAsync($"/api/rooms/{roomId}/chat", new { message = "" });
+        Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
+        Assert.True(limited.Headers.RetryAfter?.Delta > TimeSpan.Zero);
+        Assert.Matches(@"^Too many requests\. Retry in \d+ s\.$", (await limited.Content.ReadFromJsonAsync<JsonElement>(JsonOptions)).GetProperty("error").GetString());
+
+        // Approval decisions share the chat budget; other API calls do not.
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await client.PostAsJsonAsync($"/api/approvals/{Guid.NewGuid()}/resolve", new { approved = true })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/rooms")).StatusCode);
+    }
+
+    [Fact]
+    public async Task RateLimiting_Api_Returns429_ButNeverLimitsHealthChecks()
+    {
+        await using var factory = CreateHost(new Dictionary<string, string?> { ["RateLimiting:ApiPermitsPerMinute"] = "3" });
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", factory.Services.GetRequiredService<AccessGate>().Token);
+
+        for (var i = 0; i < 3; i++)
+        {
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/rooms")).StatusCode);
+        }
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await client.GetAsync("/api/rooms")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/health")).StatusCode);
+    }
+
+    [Theory]
+    [InlineData(null, "127.0.0.1")]          // default: X-Forwarded-For is ignored, the audit IP cannot be spoofed
+    [InlineData("127.0.0.1", "203.0.113.9")] // opt-in: trusted proxy
+    public async Task ForwardedHeaders_AreHonouredOnlyFromConfiguredProxies(string? knownProxy, string expectedClientIp)
+    {
+        var orchestrator = new RecordingOrchestrator();
+        await using var factory = CreateHost(
+            new Dictionary<string, string?> { ["ForwardedHeaders:KnownProxies:0"] = knownProxy },
+            remoteIp: IPAddress.Loopback,
+            configureServices: services =>
+            {
+                services.RemoveAll<IGroupChatOrchestrator>();
+                services.AddSingleton<IGroupChatOrchestrator>(orchestrator);
+            });
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", factory.Services.GetRequiredService<AccessGate>().Token);
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/approvals/{Guid.NewGuid()}/resolve")
+        {
+            Content = JsonContent.Create(new { approved = true })
+        };
+        request.Headers.Add("X-Forwarded-For", "203.0.113.9");
+        await client.SendAsync(request);
+
+        Assert.Equal(expectedClientIp, orchestrator.LastClientIp);
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    private string DbPath => Path.Combine(_root, "mafbot.db");
+
+    private string KeysPath => Path.Combine(_root, "keys");
+
+    private WebApplicationFactory<Program> CreateHost(
+        IDictionary<string, string?>? settings = null,
+        IPAddress? remoteIp = null,
+        Action<IServiceCollection>? configureServices = null) =>
+        new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("ConnectionStrings:DefaultConnection", $"Data Source={DbPath}");
+            builder.UseSetting("DataProtection:KeysPath", KeysPath);
+            foreach (var (key, value) in settings ?? new Dictionary<string, string?>())
+            {
+                if (value is not null)
+                {
+                    builder.UseSetting(key, value);
+                }
+            }
+
+            builder.ConfigureServices(services =>
+            {
+                if (remoteIp is not null)
+                {
+                    services.AddSingleton<IStartupFilter>(new RemoteIpStartupFilter(remoteIp));
+                }
+
+                configureServices?.Invoke(services);
+            });
+        });
+
+    /// <summary>TestServer has no remote address; simulate one before the app pipeline runs.</summary>
+    private sealed class RemoteIpStartupFilter(IPAddress remoteIp) : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use((context, nextMiddleware) =>
+            {
+                context.Connection.RemoteIpAddress = remoteIp;
+                return nextMiddleware(context);
+            });
+            next(app);
+        };
+    }
+
+    private sealed class RecordingOrchestrator : IGroupChatOrchestrator
+    {
+        public string? LastClientIp { get; private set; }
+
+        public IAsyncEnumerable<OrchestratorEvent> RunRoomTurnAsync(Guid roomId, string userMessage, CancellationToken ct = default, bool replaceActiveRun = false) =>
+            throw new NotSupportedException();
+
+        public Task<bool> ResolveApprovalAsync(Guid approvalId, bool approved, string? comment, CancellationToken ct = default, string? clientIp = null)
+        {
+            LastClientIp = clientIp;
+            return Task.FromResult(false);
+        }
+
+        public bool CancelRoomRun(Guid roomId) => false;
+    }
+}

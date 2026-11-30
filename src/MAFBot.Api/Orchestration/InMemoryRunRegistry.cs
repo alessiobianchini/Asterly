@@ -5,7 +5,7 @@ namespace MAFBot.Api.Orchestration;
 /// <summary>
 /// Result of a Human-in-the-Loop approval decision.
 /// </summary>
-public sealed record ApprovalResolution(bool Approved, string? Comment);
+public sealed record ApprovalResolution(bool Approved, string? Comment, bool Expired = false);
 
 /// <summary>
 /// Tracks active room orchestration runs for cancellation and pending HITL approval waiters.
@@ -14,20 +14,28 @@ public sealed class InMemoryRunRegistry
 {
     private readonly Lock _runLock = new();
     private readonly Dictionary<Guid, CancellationTokenSource> _activeRuns = new();
+    private readonly Dictionary<Guid, Guid> _activeRunIds = new();
     private readonly ConcurrentDictionary<Guid, TaskCompletionSource<ApprovalResolution>> _pendingApprovals = new();
 
     /// <summary>
-    /// Registers a new active run for <paramref name="roomId"/>, cancelling any prior active run for that room.
+    /// Registers a new active run for <paramref name="roomId"/>. When a run is already active it is cancelled and
+    /// replaced if <paramref name="replace"/> is true; otherwise nothing changes and null is returned (room busy).
     /// </summary>
-    public CancellationTokenSource RegisterRun(Guid roomId)
+    public CancellationTokenSource? TryRegisterRun(Guid roomId, bool replace, Guid runId)
     {
-        var cts = new CancellationTokenSource();
         CancellationTokenSource? previous;
+        CancellationTokenSource cts;
 
         lock (_runLock)
         {
-            _activeRuns.TryGetValue(roomId, out previous);
+            if (_activeRuns.TryGetValue(roomId, out previous) && !replace)
+            {
+                return null;
+            }
+
+            cts = new CancellationTokenSource();
             _activeRuns[roomId] = cts;
+            _activeRunIds[roomId] = runId;
         }
 
         if (previous is not null)
@@ -42,6 +50,26 @@ public sealed class InMemoryRunRegistry
         }
 
         return cts;
+    }
+
+    /// <summary>The id of the run active in <paramref name="roomId"/>, or null when none is.</summary>
+    public Guid? ActiveRunId(Guid roomId)
+    {
+        lock (_runLock)
+        {
+            return _activeRunIds.TryGetValue(roomId, out var runId) ? runId : null;
+        }
+    }
+
+    public int ActiveRunCount
+    {
+        get
+        {
+            lock (_runLock)
+            {
+                return _activeRuns.Count;
+            }
+        }
     }
 
     /// <summary>
@@ -113,6 +141,7 @@ public sealed class InMemoryRunRegistry
             if (_activeRuns.TryGetValue(roomId, out var current) && ReferenceEquals(current, cts))
             {
                 _activeRuns.Remove(roomId);
+                _activeRunIds.Remove(roomId);
             }
 
             cts.Dispose();

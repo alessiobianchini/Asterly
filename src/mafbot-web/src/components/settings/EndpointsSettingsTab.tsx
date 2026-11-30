@@ -6,6 +6,7 @@ import {
   discoverEndpointModels,
   updateEndpoint,
 } from '../../api/client'
+import { SecretUnreadableBadge } from './SecretUnreadableBadge'
 import type {
   LlmEndpointResponse,
   LlmEndpointUpsertRequest,
@@ -405,7 +406,9 @@ export function EndpointsSettingsTab({
               disabled={form.clearApiKey}
               onChange={(e) => setForm((f) => ({ ...f, apiKey: e.target.value, clearApiKey: false }))}
               placeholder={
-                editingId && editingEndpoint?.hasApiKey
+                editingId && editingEndpoint?.secretUnreadable
+                  ? 'Stored key cannot be decrypted: re-enter API key'
+                  : editingId && editingEndpoint?.hasApiKey
                   ? 'Leave blank to keep existing API key'
                   : activeDescriptor.requiresApiKey
                     ? 'Enter API key...'
@@ -478,6 +481,7 @@ export function EndpointsSettingsTab({
                           Default
                         </span>
                       )}
+                      {ep.secretUnreadable && <SecretUnreadableBadge label="Unreadable key: re-enter API key" />}
                       {ep.hasApiKey && (
                         <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">
                           <KeyRound className="h-3 w-3" />
