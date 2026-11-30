@@ -1,0 +1,79 @@
+using MAFBot.Api.Plugins;
+
+namespace MAFBot.Api.Tests;
+
+public class CliAgentArgumentTests
+{
+    [Theory]
+    [InlineData("-p \"fix the bug in D:\\Git\\x\"", new[] { "-p", "fix the bug in D:\\Git\\x" })]
+    [InlineData("-p 'fix the bug'", new[] { "-p", "fix the bug" })]
+    [InlineData("--version", new[] { "--version" })]
+    [InlineData("  a   b  ", new[] { "a", "b" })]
+    [InlineData("-p \"\"", new[] { "-p", "" })]
+    [InlineData("", new string[0])]
+    public void TokenizeArguments_GroupsQuotedWords(string input, string[] expected)
+    {
+        Assert.Equal(expected, CliAgentPluginProvider.TokenizeArguments(input));
+    }
+
+    [Fact]
+    public void BuildArguments_Agy_WrapsFreeTextAsSinglePrompt()
+    {
+        var args = CliAgentPluginProvider.BuildArguments("agy", "Fix BUG A in MafBotHost.cs");
+
+        Assert.Equal(new[] { "-p", "Fix BUG A in MafBotHost.cs" }, args);
+    }
+
+    [Fact]
+    public void BuildArguments_Agy_KeepsExplicitFlagsAndQuotedPrompt()
+    {
+        var args = CliAgentPluginProvider.BuildArguments("agy", "-p \"Fix BUG A\"");
+
+        Assert.Equal(new[] { "-p", "Fix BUG A" }, args);
+    }
+
+    [Fact]
+    public async Task ExecuteProcess_NonZeroExit_ThrowsWithExitCodeAndStderr()
+    {
+        var (shell, args) = FakeCli("echo partial output& echo something broke 1>&2& exit /b 3", "echo partial output; echo something broke 1>&2; exit 3");
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            CliAgentPluginProvider.ExecuteProcessAsync(shell, args, Path.GetTempPath(), 30, CancellationToken.None));
+
+        Assert.StartsWith($"CLI '{shell}' exited with code 3", ex.Message);
+        Assert.Contains("[stderr] something broke", ex.Message);
+        Assert.Contains("partial output", ex.Message);
+    }
+
+    [Fact]
+    public async Task ExecuteProcess_Timeout_Throws()
+    {
+        var (shell, args) = FakeCli("ping -n 30 127.0.0.1 >nul", "sleep 30");
+
+        var ex = await Assert.ThrowsAsync<TimeoutException>(() =>
+            CliAgentPluginProvider.ExecuteProcessAsync(shell, args, Path.GetTempPath(), 1, CancellationToken.None));
+
+        Assert.Equal($"CLI '{shell}' timed out after 1s.", ex.Message);
+    }
+
+    [Fact]
+    public async Task ExecuteProcess_Success_ReturnsOutput()
+    {
+        var (shell, args) = FakeCli("echo all good", "echo all good");
+
+        var output = await CliAgentPluginProvider.ExecuteProcessAsync(shell, args, Path.GetTempPath(), 30, CancellationToken.None);
+
+        Assert.Equal("all good", output);
+    }
+
+    private static (string Shell, IReadOnlyList<string> Args) FakeCli(string windowsScript, string posixScript) =>
+        OperatingSystem.IsWindows() ? ("cmd.exe", ["/c", windowsScript]) : ("/bin/sh", ["-c", posixScript]);
+
+    [Fact]
+    public void BuildArguments_Claude_StillPassesWholeTextAsPrompt()
+    {
+        var args = CliAgentPluginProvider.BuildArguments("claude", "do a thing");
+
+        Assert.Equal(new[] { "-p", "do a thing" }, args);
+    }
+}
