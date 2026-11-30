@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using MAFBot.Api.Plugins;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -41,16 +42,35 @@ public sealed class SecretProtectionInterceptor : SaveChangesInterceptor, IMater
         {
             case LlmEndpoint endpoint:
                 endpoint.ApiKey = protector.Unprotect(endpoint.ApiKey) ?? string.Empty;
+                RegisterKnownSecrets(endpoint.ApiKey, isJson: false);
                 break;
             case BotDefinition bot:
                 bot.ApiKeyOverride = protector.Unprotect(bot.ApiKeyOverride);
+                RegisterKnownSecrets(bot.ApiKeyOverride, isJson: false);
                 break;
             case PluginRegistryEntry plugin:
                 plugin.ConfigJson = protector.UnprotectConfigJson(plugin.ConfigJson);
+                RegisterKnownSecrets(plugin.ConfigJson, isJson: true);
                 break;
         }
 
         return entity;
+    }
+
+    /// <summary>Lets <see cref="SecretRedactor"/> mask these exact values in audit entries, approvals and errors.</summary>
+    private static void RegisterKnownSecrets(string? plain, bool isJson)
+    {
+        if (isJson)
+        {
+            foreach (var value in SecretProtector.SecretValues(plain))
+            {
+                SecretRedactor.RegisterKnownSecret(value);
+            }
+        }
+        else
+        {
+            SecretRedactor.RegisterKnownSecret(plain);
+        }
     }
 
     public override InterceptionResult<int> SavingChanges(DbContextEventData eventData, InterceptionResult<int> result)
@@ -118,6 +138,7 @@ public sealed class SecretProtectionInterceptor : SaveChangesInterceptor, IMater
             }
 
             var plain = (string?)property.CurrentValue;
+            RegisterKnownSecrets(plain, isJson);
             var stored = isJson ? protector.ProtectConfigJson(plain) : protector.Protect(plain);
             if (!string.Equals(stored, plain, StringComparison.Ordinal))
             {
