@@ -553,6 +553,22 @@ describe('ChatPage', () => {
             timestamp: '2026-11-27T10:15:03Z',
           },
           {
+            type: 'TOOL_CALL_START',
+            toolCallId: 'tc-2',
+            toolCallName: 'cli_run_agent',
+            parentMessageId: 'msg-tc-1',
+            timestamp: '2026-11-27T10:15:03Z',
+          },
+          {
+            type: 'TOOL_CALL_END',
+            toolCallId: 'tc-2',
+            toolCallName: 'cli_run_agent',
+            parentMessageId: 'msg-tc-1',
+            status: 'failed',
+            error: "CLI 'agy' exited with code 1: boom",
+            timestamp: '2026-11-27T10:15:03Z',
+          },
+          {
             type: 'TEXT_MESSAGE_CONTENT',
             messageId: 'msg-tc-1',
             delta: 'Found latest docs.',
@@ -584,6 +600,7 @@ describe('ChatPage', () => {
     fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' })
 
     expect(await screen.findByText('Used web_search')).toBeInTheDocument()
+    expect(await screen.findByText("Failed: cli_run_agent (CLI 'agy' exited with code 1: boom)")).toBeInTheDocument()
     expect(await screen.findByText('Found latest docs.')).toBeInTheDocument()
   })
 
