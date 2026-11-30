@@ -25,6 +25,7 @@ import type {
   PluginResponse,
 } from '../../types/api'
 import { BotAvatar } from '../BotAvatar'
+import { SecretUnreadableBadge } from './SecretUnreadableBadge'
 
 const PRESET_ICONS: { value: string; label: string; Icon?: LucideIcon }[] = [
   { value: 'Bot', label: 'Bot', Icon: Bot },
@@ -592,7 +593,9 @@ export function BotsSettingsTab({
                   disabled={form.clearApiKeyOverride}
                   onChange={(e) => setForm((f) => ({ ...f, apiKeyOverride: e.target.value }))}
                   placeholder={
-                    editingBot?.hasApiKeyOverride
+                    editingBot?.secretUnreadable
+                      ? 'Stored key cannot be decrypted: re-enter API key'
+                      : editingBot?.hasApiKeyOverride
                       ? 'Leave blank to keep existing override'
                       : 'sk-...'
                   }
@@ -719,6 +722,7 @@ export function BotsSettingsTab({
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-semibold text-slate-900">{bot.name}</span>
+                      {bot.secretUnreadable && <SecretUnreadableBadge label="Unreadable key: re-enter API key" />}
                       <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
                         {bot.approvalPolicy}
                       </span>

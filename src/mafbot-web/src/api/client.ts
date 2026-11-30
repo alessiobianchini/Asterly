@@ -19,6 +19,61 @@ import type {
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? ''
 
+/** Dispatched on window when the API answers 401: the access cookie is missing or expired. */
+export const AUTH_REQUIRED_EVENT = 'mafbot:auth-required'
+
+/** An HTTP error answer from the API; `status` lets callers react to e.g. 409 (room busy). */
+export class ApiError extends Error {
+  readonly status: number
+
+  constructor(message: string, status: number) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+  }
+}
+
+/** The request never got an HTTP answer: the backend is stopped or unreachable. */
+export class BackendUnreachableError extends Error {
+  constructor() {
+    super('Cannot reach the MAFBot backend. Check that it is running; retrying automatically.')
+    this.name = 'BackendUnreachableError'
+  }
+}
+
+/** fetch that turns network failures (not aborts or timeouts) into {@link BackendUnreachableError}. */
+async function fetchOrUnreachable(input: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(input, init)
+  } catch (err) {
+    if (err instanceof TypeError) {
+      throw new BackendUnreachableError()
+    }
+    throw err
+  }
+}
+
+async function toApiError(response: Response): Promise<Error> {
+  let errorMessage = `HTTP ${response.status}`
+  try {
+    const data = (await response.json()) as { error?: string; detail?: string; title?: string }
+    errorMessage = data.error ?? data.detail ?? data.title ?? errorMessage
+  } catch {
+    // Ignore JSON parse failures on non-JSON error responses.
+  }
+
+  if (response.status === 429 && errorMessage === 'HTTP 429') {
+    const retryAfter = response.headers.get('Retry-After')
+    errorMessage = retryAfter ? `Too many requests. Retry in ${retryAfter} s.` : 'Too many requests. Try again shortly.'
+  }
+
+  if (response.status === 401 && typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(AUTH_REQUIRED_EVENT))
+  }
+
+  return new ApiError(errorMessage, response.status)
+}
+
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const signal =
     init?.signal ??
@@ -26,9 +81,10 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
       ? AbortSignal.timeout(30_000)
       : undefined)
 
-  const response = await fetch(`${API_BASE}${path}`, {
+  const response = await fetchOrUnreachable(`${API_BASE}${path}`, {
     ...init,
     signal,
+    credentials: 'include',
     headers: {
       'Content-Type': 'application/json',
       ...(init?.headers ?? {}),
@@ -36,14 +92,7 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   })
 
   if (!response.ok) {
-    let errorMessage = `HTTP ${response.status}`
-    try {
-      const data = (await response.json()) as { error?: string; detail?: string; title?: string }
-      errorMessage = data.error ?? data.detail ?? data.title ?? errorMessage
-    } catch {
-      // Ignore JSON parse failures on non-JSON error responses.
-    }
-    throw new Error(errorMessage)
+    throw await toApiError(response)
   }
 
   if (response.status === 204) {
@@ -114,6 +163,12 @@ export function fetchRoomApprovals(
 ): Promise<PendingApprovalResponse[]> {
   const query = status ? `?status=${encodeURIComponent(status)}` : ''
   return requestJson<PendingApprovalResponse[]>(`/api/rooms/${roomId}/approvals${query}`, { signal })
+}
+
+/** Approvals across all rooms, oldest first. */
+export function fetchApprovals(status?: string, signal?: AbortSignal): Promise<PendingApprovalResponse[]> {
+  const query = status ? `?status=${encodeURIComponent(status)}` : ''
+  return requestJson<PendingApprovalResponse[]>(`/api/approvals${query}`, { signal })
 }
 
 export function fetchBots(): Promise<BotResponse[]> {
@@ -250,26 +305,21 @@ export async function openRoomChatStream(
   roomId: string,
   message: string,
   signal: AbortSignal,
+  replaceActiveRun = false,
 ): Promise<Response> {
-  const response = await fetch(`${API_BASE}/api/rooms/${roomId}/chat`, {
+  const response = await fetchOrUnreachable(`${API_BASE}/api/rooms/${roomId}/chat`, {
     method: 'POST',
+    credentials: 'include',
     headers: {
       'Content-Type': 'application/json',
       Accept: 'text/event-stream',
     },
-    body: JSON.stringify({ message }),
+    body: JSON.stringify({ message, replaceActiveRun }),
     signal,
   })
 
   if (!response.ok) {
-    let errorMessage = `HTTP ${response.status}`
-    try {
-      const data = (await response.json()) as { error?: string }
-      errorMessage = data.error ?? errorMessage
-    } catch {
-      // Ignore JSON parse failures.
-    }
-    throw new Error(errorMessage)
+    throw await toApiError(response)
   }
 
   return response

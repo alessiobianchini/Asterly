@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { Pencil, PlugZap, Plus, Trash2 } from 'lucide-react'
 import { createPlugin, deletePlugin, testPlugin, updatePlugin } from '../../api/client'
 import type { PluginResponse, PluginUpsertRequest } from '../../types/api'
+import { SecretUnreadableBadge } from './SecretUnreadableBadge'
 
 function parseConfigObject(configJson: string): Record<string, unknown> | null {
   try {
@@ -757,6 +758,7 @@ export function PluginsSettingsTab({ plugins, onPluginsChange }: PluginsSettings
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <span className="font-semibold text-slate-900">{plugin.name}</span>
+                  {plugin.secretUnreadable && <SecretUnreadableBadge label="Unreadable secret: re-enter token" />}
                   <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
                     {plugin.kind}
                   </span>
