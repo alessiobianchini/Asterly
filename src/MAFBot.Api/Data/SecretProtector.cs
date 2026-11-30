@@ -67,6 +67,22 @@ public sealed class SecretProtector(IDataProtectionProvider provider)
         return found;
     }
 
+    /// <summary>The string values under secret-looking keys of a plugin config.</summary>
+    public static IReadOnlyList<string> SecretValues(string? configJson)
+    {
+        var values = new List<string>();
+        TransformSecrets(configJson, value =>
+        {
+            if (!string.IsNullOrEmpty(value))
+            {
+                values.Add(value);
+            }
+
+            return value;
+        });
+        return values;
+    }
+
     /// <summary>Removes secrets that could not be decrypted, so they are exported as absent.</summary>
     public static string RemoveUnreadableSecrets(string? configJson)
     {
