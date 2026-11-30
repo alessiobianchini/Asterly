@@ -33,44 +33,89 @@ public sealed class LocalTerminalPluginProvider : IBotPluginProvider
             ? Math.Min(parsedTimeout, 300)
             : 60;
 
-        var execTool = AIFunctionFactory.Create(
-            async (string command, string? workingDirectory, CancellationToken ct) =>
+        async Task<string> ExecuteAsync(string command, string? workingDirectory, bool readOnlyOnly, CancellationToken ct)
+        {
+            if (!IsAllowedShell(shell))
             {
-                if (!IsAllowedShell(shell))
-                {
-                    return $"Shell '{shell}' is not in the allowed list ({string.Join(", ", AllowedShells)}).";
-                }
+                return $"Shell '{shell}' is not in the allowed list ({string.Join(", ", AllowedShells)}).";
+            }
 
-                if (string.IsNullOrWhiteSpace(command))
-                {
-                    return "Terminal command cannot be empty.";
-                }
+            if (string.IsNullOrWhiteSpace(command))
+            {
+                return "Terminal command cannot be empty.";
+            }
 
-                var allowedRoots = CliAgentPluginProvider.ParseAllowedWorkspaces(allowedWorkspacesRaw);
-                if (allowedRoots.Count == 0)
-                {
-                    return "Terminal plugin has no 'allowedWorkspaces' configured.";
-                }
+            if (readOnlyOnly && !TerminalCommandClassifier.IsReadOnly(command))
+            {
+                return "This command is not read-only, so it cannot run through 'terminal_exec'. " +
+                    "Use 'terminal_exec_critical' (requires human approval) for commands that modify files, repositories or systems.";
+            }
 
-                var targetDir = string.IsNullOrWhiteSpace(workingDirectory)
-                    ? allowedRoots[0]
-                    : Path.GetFullPath(workingDirectory.Trim());
+            var allowedRoots = CliAgentPluginProvider.ParseAllowedWorkspaces(allowedWorkspacesRaw);
+            if (allowedRoots.Count == 0)
+            {
+                return "Terminal plugin has no 'allowedWorkspaces' configured.";
+            }
 
-                if (!Directory.Exists(targetDir))
-                {
-                    return $"Working directory '{targetDir}' does not exist.";
-                }
+            var targetDir = string.IsNullOrWhiteSpace(workingDirectory)
+                ? allowedRoots[0]
+                : Path.GetFullPath(workingDirectory.Trim());
 
-                // Resolve symlinks/junctions before verifying workspace containment.
-                var resolvedTarget = Directory.ResolveLinkTarget(targetDir, returnFinalTarget: true)?.FullName ?? targetDir;
-                if (!CliAgentPluginProvider.IsPathWithinAllowedRoots(targetDir, allowedRoots) ||
-                    !CliAgentPluginProvider.IsPathWithinAllowedRoots(resolvedTarget, allowedRoots))
-                {
-                    return $"Working directory '{targetDir}' is outside configured allowedWorkspaces.";
-                }
+            // Check containment lexically first, so no filesystem access happens outside allowed roots.
+            if (!CliAgentPluginProvider.IsPathWithinAllowedRoots(targetDir, allowedRoots))
+            {
+                return $"Working directory '{targetDir}' is outside configured allowedWorkspaces.";
+            }
 
-                return await ExecuteShellAsync(shell, command, resolvedTarget, timeoutSeconds, ct);
-            },
+            if (!Directory.Exists(targetDir))
+            {
+                return $"Working directory '{targetDir}' does not exist.";
+            }
+
+            // Resolve symlinks/junctions and re-verify containment on the final target.
+            string resolvedTarget;
+            try
+            {
+                resolvedTarget = Directory.ResolveLinkTarget(targetDir, returnFinalTarget: true)?.FullName ?? targetDir;
+            }
+            catch (IOException)
+            {
+                return $"Working directory '{targetDir}' could not be resolved.";
+            }
+
+            if (!CliAgentPluginProvider.IsPathWithinAllowedRoots(resolvedTarget, allowedRoots))
+            {
+                return $"Working directory '{targetDir}' is outside configured allowedWorkspaces.";
+            }
+
+            if (readOnlyOnly && TerminalCommandClassifier.ReferencesOutsideWorkspace(command, resolvedTarget, allowedRoots, shell))
+            {
+                return "This command references paths or variables outside the allowed workspaces, so it cannot run through 'terminal_exec'. " +
+                    "Use workspace-relative paths, or 'terminal_exec_critical' (requires human approval).";
+            }
+
+            return await ExecuteShellAsync(shell, command, resolvedTarget, timeoutSeconds, ct);
+        }
+
+        if (bot.ApprovalPolicy == ApprovalPolicy.CriticalOnly)
+        {
+            // Read-only commands run autonomously; anything else needs a human decision.
+            var readOnlyTool = AIFunctionFactory.Create(
+                (string command, string? workingDirectory = null, CancellationToken ct = default) =>
+                    ExecuteAsync(command, workingDirectory, readOnlyOnly: true, ct),
+                name: "terminal_exec",
+                description: $"Runs a READ-ONLY local terminal command using '{shell}' inside an allowed workspace (git status/log/diff, ls, cat, grep, Select-String...). Commands that modify anything are rejected: use terminal_exec_critical for those.");
+            var criticalTool = new ApprovalRequiredAIFunction(AIFunctionFactory.Create(
+                (string command, string? workingDirectory = null, CancellationToken ct = default) =>
+                    ExecuteAsync(command, workingDirectory, readOnlyOnly: false, ct),
+                name: "terminal_exec_critical",
+                description: $"Runs a state-changing local terminal command using '{shell}' inside an allowed workspace. Requires human approval."));
+            return [readOnlyTool, criticalTool];
+        }
+
+        var execTool = AIFunctionFactory.Create(
+            (string command, string? workingDirectory = null, CancellationToken ct = default) =>
+                ExecuteAsync(command, workingDirectory, readOnlyOnly: false, ct),
             name: "terminal_exec",
             description: $"Executes a local terminal command using '{shell}' inside an allowed workspace directory.");
 

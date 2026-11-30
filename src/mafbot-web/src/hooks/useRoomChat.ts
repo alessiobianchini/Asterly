@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
+  ApiError,
+  BackendUnreachableError,
   clearRoomMessages,
   fetchRoomApprovals,
   fetchRoomMessages,
@@ -29,6 +31,13 @@ function parseToolCallsJson(raw?: string): ChatMessageToolCall[] | undefined {
   }
 }
 
+const CONNECTION_LOST_MESSAGE = 'Lost connection to the MAFBot backend. Reconnecting...'
+const RECOVERY_POLL_MS = 3000
+
+function toViewMessages(list: ChatMessageResponse[]): ChatMessageResponse[] {
+  return list.map((m) => ({ ...m, toolCalls: m.toolCalls ?? parseToolCallsJson(m.toolCallsJson) }))
+}
+
 export interface AgentActivity {
   botId: string
   botName: string
@@ -47,7 +56,15 @@ export interface UseRoomChatResult {
   orchestratorStatus: string | null
   agentActivities: AgentActivity[]
   error: string | null
-  sendMessage: (content: string) => Promise<void>
+  /** Explicit reason when the last run stopped on a turn/token limit. */
+  runNotice: string | null
+  /** True after the server refused a message because another run (e.g. another tab) is active in this room. */
+  roomBusy: boolean
+  /** True while the backend cannot be reached; the hook keeps retrying and reloads the room when it is back. */
+  connectionLost: boolean
+  sendMessage: (content: string, replaceActiveRun?: boolean) => Promise<void>
+  /** Re-sends the message refused as "room busy", explicitly replacing (cancelling) the active run. */
+  replaceRun: () => Promise<void>
   stopRun: () => Promise<void>
   resolveApprovalItem: (
     approvalId: string,
@@ -65,6 +82,11 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
   const [orchestratorStatus, setOrchestratorStatus] = useState<string | null>(null)
   const [agentActivities, setAgentActivities] = useState<AgentActivity[]>([])
   const [error, setError] = useState<string | null>(null)
+  const [runNotice, setRunNotice] = useState<string | null>(null)
+  const [roomBusy, setRoomBusy] = useState(false)
+  // 'reconnecting': backend unreachable; 'following': backend back but a run we lost the stream of is still active.
+  const [recovery, setRecovery] = useState<'reconnecting' | 'following' | null>(null)
+  const busyContentRef = useRef<string | null>(null)
   const activeRoomIdRef = useRef<string | null>(roomId)
   const historyAbortRef = useRef<AbortController | null>(null)
   const streamAbortRef = useRef<AbortController | null>(null)
@@ -85,6 +107,9 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
         setOrchestratorStatus(null)
         setAgentActivities([])
         setError(null)
+        setRunNotice(null)
+        setRoomBusy(false)
+        setRecovery(null)
       })
       return
     }
@@ -102,6 +127,9 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
         setOrchestratorStatus(null)
         setAgentActivities([])
         setError(null)
+        setRunNotice(null)
+        setRoomBusy(false)
+        setRecovery(null)
         return Promise.all([
           fetchRoomMessages(targetRoomId, controller.signal),
           fetchRoomApprovals(targetRoomId, undefined, controller.signal),
@@ -121,6 +149,9 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
       .catch((err: unknown) => {
         if (cancelled || activeRoomIdRef.current !== targetRoomId) return
         setError(err instanceof Error ? err.message : 'Failed to load room history.')
+        if (err instanceof BackendUnreachableError) {
+          setRecovery('reconnecting')
+        }
       })
       .finally(() => {
         if (!cancelled && activeRoomIdRef.current === targetRoomId) {
@@ -138,6 +169,62 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
       streamAbortRef.current = null
     }
   }, [roomId])
+
+  const approvalsRef = useRef(approvals)
+  useEffect(() => {
+    approvalsRef.current = approvals
+  }, [approvals])
+
+  // Keep approvals fresh (e.g. new request raised from another tab or after a reload).
+  useEffect(() => {
+    if (!roomId) return
+    const targetRoomId = roomId
+    const sig = (list: PendingApprovalResponse[]) => list.map((a) => `${a.id}:${a.status}`).join('|')
+    const timer = setInterval(() => {
+      fetchRoomApprovals(targetRoomId)
+        .then((latest) => {
+          if (activeRoomIdRef.current !== targetRoomId) return
+          // Compare before setState so an unchanged list causes no render at all.
+          if (sig(approvalsRef.current) === sig(latest)) return
+          setApprovals(latest)
+        })
+        .catch(() => {})
+    }, 4000)
+    return () => clearInterval(timer)
+  }, [roomId])
+
+  // Backend unreachable or live stream lost: poll until it answers, then reload messages and approvals from the
+  // server (the source of truth); keep refreshing while a run we no longer stream is still active there.
+  useEffect(() => {
+    if (!recovery || !roomId) return
+    const targetRoomId = roomId
+    const timer = setInterval(() => {
+      Promise.all([
+        fetchRoomRunStatus(targetRoomId),
+        fetchRoomMessages(targetRoomId),
+        fetchRoomApprovals(targetRoomId),
+      ])
+        .then(([status, loadedMessages, loadedApprovals]) => {
+          if (activeRoomIdRef.current !== targetRoomId) return
+          setMessages(toViewMessages(loadedMessages))
+          setApprovals(loadedApprovals)
+          setError(null)
+          if (status.isRunning) {
+            setRecovery('following')
+            setOrchestratorStatus('A run is still in progress on the server; refreshing...')
+          } else {
+            setRecovery(null)
+            setOrchestratorStatus(null)
+          }
+        })
+        .catch(() => {
+          if (activeRoomIdRef.current !== targetRoomId) return
+          setRecovery('reconnecting')
+          setError(CONNECTION_LOST_MESSAGE)
+        })
+    }, RECOVERY_POLL_MS)
+    return () => clearInterval(timer)
+  }, [recovery, roomId])
 
   const handleAguiEvent = useCallback((event: AguiEvent, targetRoomId: string) => {
     if (activeRoomIdRef.current !== targetRoomId) {
@@ -259,7 +346,13 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
               ? {
                   ...m,
                   toolCalls: (m.toolCalls ?? []).map((tc) =>
-                    tc.id === event.toolCallId ? { ...tc, status: 'done' } : tc,
+                    tc.id === event.toolCallId
+                      ? {
+                          ...tc,
+                          status: event.status === 'failed' ? 'failed' : 'done',
+                          error: event.error ?? undefined,
+                        }
+                      : tc,
                   ),
                 }
               : m,
@@ -305,6 +398,9 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
         break
 
       case 'RUN_FINISHED':
+        if (event.limitReached) {
+          setRunNotice(event.reason)
+        }
         setOrchestratorStatus(null)
         setAgentActivities([])
         setIsStreaming(false)
@@ -320,7 +416,7 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
   }, [])
 
   const sendMessage = useCallback(
-    async (content: string) => {
+    async (content: string, replaceActiveRun = false) => {
       const targetRoomId = roomId
       const trimmed = content.trim()
       if (!targetRoomId || !trimmed || streamAbortRef.current !== null) {
@@ -328,6 +424,9 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
       }
 
       setError(null)
+      setRunNotice(null)
+      setRoomBusy(false)
+      busyContentRef.current = null
       setIsStreaming(true)
       setOrchestratorStatus('Sending...')
       setAgentActivities([])
@@ -348,7 +447,7 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
       streamAbortRef.current = controller
 
       try {
-        const response = await openRoomChatStream(targetRoomId, trimmed, controller.signal)
+        const response = await openRoomChatStream(targetRoomId, trimmed, controller.signal, replaceActiveRun)
         if (!response.body) {
           throw new Error('Streaming response body is empty.')
         }
@@ -356,6 +455,7 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
         const reader = response.body.getReader()
         const decoder = new TextDecoder()
         let buffer = ''
+        let runEnded = false
 
         try {
           while (true) {
@@ -392,12 +492,17 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
               try {
                 const parsed = JSON.parse(rawJson) as AguiEvent
                 handleAguiEvent(parsed, targetRoomId)
+                runEnded ||= parsed.type === 'RUN_FINISHED' || parsed.type === 'RUN_ERROR'
               } catch {
                 // Skip malformed SSE frame without aborting the stream.
               }
             }
 
             if (done) {
+              // The server always ends a run with RUN_FINISHED/RUN_ERROR: an earlier end means the stream was cut.
+              if (!runEnded && activeRoomIdRef.current === targetRoomId) {
+                setRecovery('following')
+              }
               break
             }
           }
@@ -409,9 +514,21 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
         if (activeRoomIdRef.current !== targetRoomId) {
           return
         }
-        if (!(err instanceof DOMException && err.name === 'AbortError')) {
+        if (err instanceof BackendUnreachableError || err instanceof TypeError) {
+          // Network failure before or during the stream: the server may still be running the turn.
+          setMessages((prev) => prev.map((m) => (m.isStreaming ? { ...m, isStreaming: false } : m)))
+          setError(err instanceof BackendUnreachableError ? err.message : CONNECTION_LOST_MESSAGE)
+          setRecovery('reconnecting')
+        } else if (!(err instanceof DOMException && err.name === 'AbortError')) {
           setMessages((prev) => prev.filter((m) => m.id !== optimisticId))
           setError(err instanceof Error ? err.message : 'Chat stream failed.')
+          if (err instanceof ApiError && err.status === 409) {
+            busyContentRef.current = trimmed
+            setRoomBusy(true)
+          }
+        } else {
+          // Aborted by the user: drop leftover streaming placeholders ("Thinking...").
+          setMessages((prev) => prev.filter((m) => !m.isStreaming))
         }
       } finally {
         if (streamAbortRef.current === controller) {
@@ -426,6 +543,12 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
     },
     [roomId, handleAguiEvent],
   )
+
+  const replaceRun = useCallback(async () => {
+    const content = busyContentRef.current
+    if (!content) return
+    await sendMessage(content, true)
+  }, [sendMessage])
 
   const stopRun = useCallback(async () => {
     const targetRoomId = roomId
@@ -457,6 +580,7 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
     }
 
     if (activeRoomIdRef.current === targetRoomId) {
+      setMessages((prev) => prev.filter((m) => !m.isStreaming))
       setIsStreaming(false)
       setOrchestratorStatus(null)
       setAgentActivities([])
@@ -554,7 +678,11 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
     orchestratorStatus,
     agentActivities,
     error,
+    runNotice,
+    roomBusy,
+    connectionLost: recovery === 'reconnecting',
     sendMessage,
+    replaceRun,
     stopRun,
     resolveApprovalItem,
     clearMessages,

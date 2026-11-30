@@ -20,7 +20,8 @@ public sealed class OpenAiCompatibleClientFactory : ILlmClientFactory
         ArgumentException.ThrowIfNullOrWhiteSpace(endpoint.ModelId);
 
         var baseUrl = endpoint.BaseUrl.Trim();
-        var apiKey = string.IsNullOrWhiteSpace(endpoint.ApiKey) ? "no-key" : endpoint.ApiKey;
+        var readableKey = SecretProtector.Readable(endpoint.ApiKey);
+        var apiKey = string.IsNullOrWhiteSpace(readableKey) ? "no-key" : readableKey;
         var modelId = endpoint.ModelId.Trim();
 
         return _cache.GetOrAdd((baseUrl, apiKey, modelId), static key =>

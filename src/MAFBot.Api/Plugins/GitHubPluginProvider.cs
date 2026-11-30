@@ -24,7 +24,7 @@ public sealed class GitHubPluginProvider(IHttpClientFactory httpClientFactory) :
         var token = config.GetValueOrDefault("token", string.Empty);
 
         var listIssues = AIFunctionFactory.Create(
-            async (string? state, string? repo, CancellationToken ct) =>
+            async (string? state = null, string? repo = null, CancellationToken ct = default) =>
             {
                 var (owner, repoName, err) = ResolveRepo(defaultOwner, defaultRepo, repo);
                 if (err is not null) return err;
@@ -57,7 +57,7 @@ public sealed class GitHubPluginProvider(IHttpClientFactory httpClientFactory) :
             description: "Lists issues/stories from the configured GitHub repository.");
 
         var getRepoInfo = AIFunctionFactory.Create(
-            async (string? repo, CancellationToken ct) =>
+            async (string? repo = null, CancellationToken ct = default) =>
             {
                 var (owner, repoName, err) = ResolveRepo(defaultOwner, defaultRepo, repo);
                 if (err is not null) return err;
@@ -85,7 +85,7 @@ public sealed class GitHubPluginProvider(IHttpClientFactory httpClientFactory) :
             description: "Gets metadata and open issue count for the configured GitHub repository.");
 
         var createIssueCore = AIFunctionFactory.Create(
-            async (string title, string body, string? repo, CancellationToken ct) =>
+            async (string title, string body, string? repo = null, CancellationToken ct = default) =>
             {
                 var (owner, repoName, err) = ResolveRepo(defaultOwner, defaultRepo, repo);
                 if (err is not null) return err;

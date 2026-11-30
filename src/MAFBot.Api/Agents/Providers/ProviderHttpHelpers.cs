@@ -118,9 +118,15 @@ internal static class ProviderHttpHelpers
 
         var body = await response.Content.ReadAsStringAsync(ct);
         var detail = string.IsNullOrWhiteSpace(body) ? response.ReasonPhrase : body;
-        throw new HttpRequestException(
+        var ex = new HttpRequestException(
             $"{providerName} request failed with HTTP {(int)response.StatusCode}: {detail}",
             inner: null,
             statusCode: response.StatusCode);
+        if (Orchestration.LlmResilience.RetryAfter(response) is { } retryAfter)
+        {
+            ex.Data[Orchestration.LlmResilience.RetryAfterDataKey] = retryAfter;
+        }
+
+        throw ex;
     }
 }

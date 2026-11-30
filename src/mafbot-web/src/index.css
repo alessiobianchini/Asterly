@@ -68,11 +68,52 @@
     --color-slate-100: #263549;
     --color-slate-200: #334155;
     --color-slate-300: #475569;
+
+    /* Text inversion: darker shades → lighter values to preserve hierarchy
+       on dark surfaces. Contrast ratios on #0f172a (page bg): */
+    --color-slate-400: #8291a7;  /*  5.6:1 (4.6:1 on slate-50) – muted labels, timestamps */
+    --color-slate-500: #94a3b8;  /*  7.0:1 – secondary text, captions   */
+    --color-slate-600: #cbd5e1;  /* 12.5:1 – body text, form inputs     */
+    --color-slate-700: #e2e8f0;  /* 14.2:1 – headings, primary content  */
+    --color-slate-800: #f1f5f9;  /* 15.8:1 – titles                     */
+    --color-slate-900: #f8fafc;  /* 17.4:1 – max emphasis               */
     --color-indigo-50: #312e81;
     --color-indigo-100: #3730a3;
     --color-rose-50: #3b1a24;
     --color-rose-100: #4c1d24;
     --color-emerald-50: #0b3b32;
     --color-amber-50: #3b2f14;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  /* --color-white is remapped to a dark surface; keep text on solid brand backgrounds white. */
+  .text-white,
+  .hover\:text-white:hover {
+    color: #ffffff;
+  }
+
+  /* Active/selected items use bg-indigo-50 (dark indigo here): use a light indigo text. */
+  .text-indigo-700,
+  .text-indigo-600 {
+    color: #c7d2fe;
+  }
+
+  /* Error badges/banners sit on bg-rose-50/100 (dark rose here): 9.9:1 instead of 2.3:1. */
+  .text-rose-700,
+  .text-rose-800 {
+    color: #fecdd3;
+  }
+
+  /* Warning banners (e.g. "Run stopped") on bg-amber-50 (dark amber here). Scoped: amber-100 stays light. */
+  .bg-amber-50.text-amber-800,
+  .bg-amber-50 .text-amber-800 {
+    color: #fde68a;
+  }
+
+  /* Solid brand buttons keep a readable label on indigo-600. */
+  .bg-indigo-600 .text-indigo-600,
+  .bg-indigo-600.text-indigo-600 {
+    color: #ffffff;
   }
 }

@@ -69,8 +69,10 @@ export function ApprovalCard({
 
       <div className="mt-3 space-y-1.5 text-xs text-slate-700">
         <div>
-          <span className="font-semibold text-slate-900">Rationale: </span>
-          <span>{approval.rationale}</span>
+          <span className="font-semibold text-slate-900">Details: </span>
+          <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-md bg-white/60 p-2 font-mono text-xs text-slate-800">
+            {approval.rationale}
+          </pre>
         </div>
         <div>
           <span className="font-semibold text-slate-900">Impact: </span>
