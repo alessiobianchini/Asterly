@@ -594,7 +594,7 @@ public sealed class GroupChatOrchestrator(
                     }
                 }
 
-                var finalContent = StripLeadingSpeakerPrefixes(contentBuilder.ToString(), speakerNames).Trim();
+                var finalContent = StripLeadingSpeakerPrefixes(ReasoningSanitizer.Strip(contentBuilder.ToString()), speakerNames).Trim();
                 if (string.IsNullOrWhiteSpace(finalContent) && turnToolCalls.Count > 0)
                 {
                     // Never persist whitespace-only messages: give tool-only turns a visible placeholder.

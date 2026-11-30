@@ -167,6 +167,7 @@ public static class ChatAguiEndpoints
             messageId = e.MessageId,
             botId = e.BotId,
             botName = e.BotName,
+            content = e.Content,
             timestamp = e.Timestamp
         },
         OrchestratorStatusEvent e => new
