@@ -8,7 +8,7 @@ namespace MAFBot.Api.Plugins;
 /// <summary>
 /// Built-in local terminal plugin (powershell, pwsh, cmd, bash, sh) with workspace sandboxing and HITL gating.
 /// </summary>
-public sealed class LocalTerminalPluginProvider : IBotPluginProvider
+public sealed class LocalTerminalPluginProvider : IBotPluginProvider, ITurboModePluginProvider
 {
     public const string PluginKind = "builtin:terminal";
     private const int MaxOutputChars = 16_000;
@@ -24,7 +24,13 @@ public sealed class LocalTerminalPluginProvider : IBotPluginProvider
 
     public string Kind => PluginKind;
 
-    public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, BotDefinition bot)
+    public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, BotDefinition bot) =>
+        CreateTools(entry, bot, turboMode: false);
+
+    public IReadOnlyList<AITool> CreateTurboModeTools(PluginRegistryEntry entry, BotDefinition bot) =>
+        CreateTools(entry, bot, turboMode: true);
+
+    private static IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, BotDefinition bot, bool turboMode)
     {
         var config = PluginConfigHelper.ReadStringMap(entry.ConfigJson);
         var shell = ResolveConfiguredShell(entry, config);
@@ -92,6 +98,11 @@ public sealed class LocalTerminalPluginProvider : IBotPluginProvider
             {
                 return "This command references paths or variables outside the allowed workspaces, so it cannot run through 'terminal_exec'. " +
                     "Use workspace-relative paths, or 'terminal_exec_critical' (requires human approval).";
+            }
+
+            if (turboMode && TerminalCommandClassifier.ReferencesOutsideWorkspace(command, resolvedTarget, allowedRoots, shell))
+            {
+                return "This command references paths or variables outside the allowed workspaces, so Turbo Mode blocked it.";
             }
 
             return await ExecuteShellAsync(shell, command, resolvedTarget, timeoutSeconds, ct);

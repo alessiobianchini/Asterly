@@ -51,6 +51,7 @@ const seededRooms = [
     id: ROOM_ID,
     name: '#generale',
     maxConsecutiveTurns: 6,
+    turboModeEnabled: false,
     createdAt: '2026-11-27T10:00:00Z',
     bots: [
       {
@@ -148,6 +149,13 @@ function setupDefaultFetchMock(overrides?: {
 
     if (url.endsWith('/api/rooms') && method === 'GET') {
       return jsonResponse(overrides?.rooms ?? seededRooms)
+    }
+    if (url.includes(`/api/rooms/${ROOM_ID}/turbo-mode`) && method === 'PUT') {
+      const body = JSON.parse(String(init?.body)) as { enabled: boolean }
+      return jsonResponse({ ...seededRooms[0], turboModeEnabled: body.enabled })
+    }
+    if (url.includes('/api/audit') && method === 'GET') {
+      return jsonResponse([])
     }
     if (url.endsWith('/api/bots') && method === 'GET') {
       return jsonResponse(seededBots)
@@ -271,6 +279,73 @@ describe('ChatPage', () => {
     expect(await screen.findByRole('button', { name: /#generale/i })).toBeInTheDocument()
     expect(await screen.findByText('Hello team, please review our release plan.')).toBeInTheDocument()
     expect(await screen.findByText('I checked the checklist and all prerequisites are ready.')).toBeInTheDocument()
+  })
+
+  it('toggles Turbo Mode and persists the room preference', async () => {
+    const fetchMock = setupDefaultFetchMock({ approvals: [] })
+    renderChatPage()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Turbo Mode off' }))
+
+    expect(await screen.findByRole('button', { name: 'Turbo Mode on' })).toHaveAttribute('aria-pressed', 'true')
+    expect(fetchMock).toHaveBeenCalledWith(
+      `/api/rooms/${ROOM_ID}/turbo-mode`,
+      expect.objectContaining({
+        method: 'PUT',
+        body: JSON.stringify({ enabled: true }),
+      }),
+    )
+  })
+
+  it('toggles Turbo Mode with Ctrl+Shift+T', async () => {
+    setupDefaultFetchMock({ approvals: [] })
+    renderChatPage()
+
+    await screen.findByRole('button', { name: 'Turbo Mode off' })
+    fireEvent.keyDown(window, { key: 't', ctrlKey: true, shiftKey: true })
+
+    expect(await screen.findByRole('button', { name: 'Turbo Mode on' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('opens the Turbo Log panel', async () => {
+    setupDefaultFetchMock({ approvals: [] })
+    renderChatPage()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Turbo Log' }))
+
+    expect(await screen.findByRole('region', { name: 'Turbo Log' })).toBeInTheDocument()
+    expect(screen.getByText('No Turbo Mode decisions have been recorded for this room.')).toBeInTheDocument()
+  })
+
+  it('shows a live escalation toast with a link to the approval card', async () => {
+    setupDefaultFetchMock({
+      approvals: [],
+      onChat: () => sseResponse([
+        {
+          type: 'CUSTOM',
+          name: 'APPROVAL_REQUIRED',
+          value: {
+            approvalId: APPROVAL_ID,
+            roomId: ROOM_ID,
+            botId: BOT_CRITIC_ID,
+            botName: 'Critic',
+            title: 'Review destructive command',
+            rationale: 'Turbo Mode Supervisor: Force push requires approval.',
+            impact: 'Repository history changes.',
+            supervisorReason: 'Force push requires human approval.',
+          },
+          timestamp: '2026-11-27T10:08:00Z',
+        },
+      ]),
+    })
+    renderChatPage()
+
+    fireEvent.change(await screen.findByPlaceholderText(/message #generale/i), { target: { value: 'run this' } })
+    fireEvent.click(screen.getByRole('button', { name: /send/i }))
+
+    expect(await screen.findByText(/Turbo Mode blocked a tool call/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Review' })).toBeInTheDocument()
+    expect(document.getElementById(`approval-${APPROVAL_ID}`)).toBeInTheDocument()
   })
 
   it('shows @mention suggestion dropdown and inserts selected bot name', async () => {

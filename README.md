@@ -39,6 +39,12 @@ Plugin providers live under `src/MAFBot.Api/Plugins`:
 - `SqlReadOnlyPluginProvider`
 - `WebSearchPluginProvider`
 
+### Turbo Mode
+
+Turbo Mode is a room-level preference, off by default. Toggle it in the chat header or with `Ctrl+Shift+T`. In Turbo Mode, tool calls pass through a deterministic supervisor: routine calls can proceed automatically, while destructive commands, secret paths, non-allowlisted external mutations, unknown operations, repeated calls, and excessive tool volume pause for the existing approval flow. `api.github.com` is allowlisted by default; adjust `AllowedExternalHosts` if external mutations should always require approval. Every decision is recorded in the room's **Turbo Log**; approvals remain available from the chat timeline.
+
+Supervisor limits and deny lists are configurable under `TurboMode:Supervisor` in `appsettings.json`. Numeric limits must be between 1 and 100000; defaults include 50 tool calls per run and escalation on the fourth identical call within 60 seconds. Room preferences are included in settings export/import bundles.
+
 ## Prerequisites
 
 - [.NET 11 SDK](https://dotnet.microsoft.com/)

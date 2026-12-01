@@ -1,6 +1,7 @@
 import type {
   BotResponse,
   BotUpsertRequest,
+  AuditEntryResponse,
   ChatMessageResponse,
   DiscoverModelsResponse,
   LlmEndpointResponse,
@@ -11,8 +12,8 @@ import type {
   PluginUpsertRequest,
   ResolveApprovalRequest,
   ResolveApprovalResponse,
-  RoomResponse,
   RoomUpsertRequest,
+  RoomResponse,
   SettingsExportBundle,
   SettingsImportResult,
 } from '../types/api'
@@ -124,6 +125,17 @@ export function updateRoom(roomId: string, request: RoomUpsertRequest): Promise<
     method: 'PUT',
     body: JSON.stringify(request),
   })
+}
+
+export function updateRoomTurboMode(roomId: string, enabled: boolean): Promise<RoomResponse> {
+  return requestJson<RoomResponse>(`/api/rooms/${roomId}/turbo-mode`, {
+    method: 'PUT',
+    body: JSON.stringify({ enabled }),
+  })
+}
+
+export function fetchAuditEntries(roomId: string): Promise<AuditEntryResponse[]> {
+  return requestJson<AuditEntryResponse[]>(`/api/audit?roomId=${encodeURIComponent(roomId)}&limit=200`)
 }
 
 export function deleteRoom(roomId: string): Promise<void> {

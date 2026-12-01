@@ -17,7 +17,8 @@ public sealed class RuntimeAgentFactory(
         BotDefinition bot,
         LlmEndpoint endpoint,
         IReadOnlyList<PluginRegistryEntry>? enabledPlugins = null,
-        IReadOnlyList<string>? additionalPluginBindings = null)
+        IReadOnlyList<string>? additionalPluginBindings = null,
+        bool turboMode = false)
     {
         ArgumentNullException.ThrowIfNull(bot);
         ArgumentNullException.ThrowIfNull(endpoint);
@@ -71,8 +72,21 @@ public sealed class RuntimeAgentFactory(
                         string.Equals(p.Kind, plugin.Kind, StringComparison.OrdinalIgnoreCase));
                     if (provider is not null)
                     {
-                        tools.AddRange(provider.CreateTools(plugin, bot));
+                        tools.AddRange(turboMode && provider is ITurboModePluginProvider turboProvider
+                            ? turboProvider.CreateTurboModeTools(plugin, bot)
+                            : provider.CreateTools(plugin, bot));
                     }
+                }
+            }
+        }
+
+        if (turboMode)
+        {
+            for (var index = 0; index < tools.Count; index++)
+            {
+                if (tools[index] is AIFunction function && tools[index] is not ApprovalRequiredAIFunction)
+                {
+                    tools[index] = new ApprovalRequiredAIFunction(function);
                 }
             }
         }

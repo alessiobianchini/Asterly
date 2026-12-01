@@ -5,8 +5,8 @@ import { RoomSidebar } from './RoomSidebar'
 import type { PendingApprovalResponse, RoomResponse } from '../types/api'
 
 const rooms: RoomResponse[] = [
-  { id: 'room-1', name: 'release', maxConsecutiveTurns: 6, pluginBindingsJson: '[]', createdAt: '2026-11-30T10:00:00Z', bots: [] },
-  { id: 'room-2', name: 'ops', maxConsecutiveTurns: 6, pluginBindingsJson: '[]', createdAt: '2026-11-30T10:00:00Z', bots: [] },
+  { id: 'room-1', name: 'release', maxConsecutiveTurns: 6, pluginBindingsJson: '[]', createdAt: '2026-11-30T10:00:00Z', bots: [], turboModeEnabled: false },
+  { id: 'room-2', name: 'ops', maxConsecutiveTurns: 6, pluginBindingsJson: '[]', createdAt: '2026-11-30T10:00:00Z', bots: [], turboModeEnabled: false },
 ]
 
 const pending: PendingApprovalResponse[] = [
