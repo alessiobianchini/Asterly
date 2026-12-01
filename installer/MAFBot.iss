@@ -1,6 +1,6 @@
-#define MyAppName "MAFBot"
+#define MyAppName "Asterly"
 #define MyAppVersion "1.4.1"
-#define MyAppPublisher "MAFBot"
+#define MyAppPublisher "Asterly"
 #define MyAppExeName "MAFBot.exe"
 
 [Setup]
@@ -17,6 +17,7 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayIcon={app}\{#MyAppExeName}
+SetupIconFile=..\src\MAFBot.Desktop\Assets\asterly.ico
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"

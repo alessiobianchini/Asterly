@@ -37,7 +37,7 @@ export class ApiError extends Error {
 /** The request never got an HTTP answer: the backend is stopped or unreachable. */
 export class BackendUnreachableError extends Error {
   constructor() {
-    super('Cannot reach the MAFBot backend. Check that it is running; retrying automatically.')
+    super('Cannot reach the Asterly backend. Check that it is running; retrying automatically.')
     this.name = 'BackendUnreachableError'
   }
 }
