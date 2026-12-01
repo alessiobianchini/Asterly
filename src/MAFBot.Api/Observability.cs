@@ -13,6 +13,8 @@ namespace MAFBot.Api;
 internal static partial class Observability
 {
     public const string CorrelationHeader = "X-Correlation-Id";
+    public const string HealthProbeClientName = "MAFBot.HealthProbe";
+    internal static readonly TimeSpan HealthProbeTimeout = TimeSpan.FromSeconds(2);
     private static readonly DateTimeOffset StartedAt = DateTimeOffset.UtcNow;
 
     private static readonly string Version =
@@ -49,22 +51,72 @@ internal static partial class Observability
             MafBotDbContext db,
             SecretProtector protector,
             InMemoryRunRegistry runs,
+            IHttpClientFactory httpClientFactory,
             CancellationToken ct) =>
         {
             var database = await db.Database.CanConnectAsync(ct) ? "connected" : "disconnected";
             var keyring = KeyringStatus(protector);
-            var ready = database == "connected" && keyring == "ok";
+            var llmEndpoint = database == "connected"
+                ? await LlmEndpointStatusAsync(db, httpClientFactory, ct)
+                : "not_checked";
+            var ready = database == "connected" && keyring == "ok" && llmEndpoint == "reachable";
             var body = new
             {
                 status = ready ? "ready" : "unready",
                 database,
                 keyring,
+                llmEndpoint,
                 activeRuns = runs.ActiveRunCount,
                 version = Version,
                 uptimeSeconds = (long)(DateTimeOffset.UtcNow - StartedAt).TotalSeconds
             };
             return ready ? Results.Ok(body) : Results.Json(body, statusCode: StatusCodes.Status503ServiceUnavailable);
         });
+
+    private static async Task<string> LlmEndpointStatusAsync(
+        MafBotDbContext db,
+        IHttpClientFactory httpClientFactory,
+        CancellationToken ct)
+    {
+        var baseUrl = await db.LlmEndpoints
+            .OrderByDescending(endpoint => endpoint.IsDefault)
+            .ThenBy(endpoint => endpoint.Name)
+            .Select(endpoint => endpoint.BaseUrl)
+            .FirstOrDefaultAsync(ct);
+        if (string.IsNullOrWhiteSpace(baseUrl) ||
+            !Uri.TryCreate(baseUrl, UriKind.Absolute, out var endpointUri) ||
+            (endpointUri.Scheme != Uri.UriSchemeHttp && endpointUri.Scheme != Uri.UriSchemeHttps))
+        {
+            return "not_configured";
+        }
+
+        var probeUri = new UriBuilder(endpointUri)
+        {
+            UserName = string.Empty,
+            Password = string.Empty,
+            Query = string.Empty,
+            Fragment = string.Empty
+        }.Uri;
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(HealthProbeTimeout);
+        using var request = new HttpRequestMessage(HttpMethod.Head, probeUri);
+
+        try
+        {
+            using var client = httpClientFactory.CreateClient(HealthProbeClientName);
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            return "reachable";
+        }
+        catch (HttpRequestException)
+        {
+            return "unreachable";
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return "unreachable";
+        }
+    }
 
     private static string KeyringStatus(SecretProtector protector)
     {

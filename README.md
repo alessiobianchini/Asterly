@@ -16,6 +16,9 @@ It supports multi-bot rooms with `@mention` routing, inter-bot delegation, multi
 | Test Suite | `tests/MAFBot.Api.Tests` | Backend integration and unit tests covering AG-UI streaming, room/bot persistence, plugin providers, and cancellation. |
 | Packaging | `installer/` | PowerShell build script (`build-standalone.ps1`) and Inno Setup script (`MAFBot.iss`) for Windows distribution. |
 
+See [Architecture and security](docs/architecture-security.md) for the application flow, approval behavior,
+terminal safety checks, and audit log.
+
 ### Supported LLM Providers
 
 Configured per endpoint under `/api/endpoints` (or **Settings > LLM Endpoints**), with model discovery and streaming tool-call support:
@@ -25,6 +28,14 @@ Configured per endpoint under `/api/endpoints` (or **Settings > LLM Endpoints**)
 - `Anthropic` (Claude Messages API `/v1/messages`)
 - `GoogleGemini` (Gemini `v1beta` `generateContent` / `streamGenerateContent`)
 - `Ollama` (native `/api/chat` and `/api/tags`)
+
+### Observability and Health
+
+Every request receives an `X-Correlation-Id` response header and a matching structured-log scope. A valid incoming ID is preserved; invalid or missing IDs are replaced with a generated ID.
+
+- `GET /api/health` is the lightweight liveness response.
+- `GET /api/health/ready` checks SQLite connectivity, the data-protection keyring, and the configured default LLM endpoint. The endpoint probe sends an unauthenticated `HEAD` request with a two-second timeout; any HTTP response means the endpoint is reachable. The response exposes only coarse component statuses, never endpoint URLs or credentials. Readiness returns `503` if a dependency is unavailable or no endpoint is configured.
+- The `MAFBot` OpenTelemetry meter exports `mafbot.runs.started`, `mafbot.runs.finished`, `mafbot.run.duration`, `mafbot.turns.completed`, `mafbot.errors`, `mafbot.approvals`, and `mafbot.llm.tokens`, alongside tool-call and LLM resilience counters. Metric dimensions are limited to bounded outcome/source categories; identifiers and message content are not labels.
 
 ### Built-in Plugin Providers
 
@@ -43,7 +54,7 @@ Plugin providers live under `src/MAFBot.Api/Plugins`:
 
 Turbo Mode is a room-level preference, off by default. Toggle it in the chat header or with `Ctrl+Shift+T`. In Turbo Mode, tool calls pass through a deterministic supervisor: Tier 0/1 calls can proceed automatically, while Tier 2/3 calls, secret paths, repeated calls, and excessive tool volume pause for the existing approval flow. External mutations require approval even when their host appears in the legacy `AllowedExternalHosts` setting. Every decision is recorded in the room's **Turbo Log**; approvals remain available from the chat timeline.
 
-Supervisor limits and deny lists are configurable under `TurboMode:Supervisor` in `appsettings.json`. Numeric limits must be between 1 and 100000; defaults include 50 tool calls per run and escalation on the fourth identical call within 60 seconds. Room preferences are included in settings export/import bundles.
+Supervisor limits and deny lists are configurable under `TurboMode:Supervisor` in `appsettings.json`. Numeric limits must be between 1 and 100000; defaults include 50 tool calls per run and escalation on the fourth identical call within 60 seconds. Room preferences are included in settings export/import bundles. See [configuration](docs/configuration.md) for all supervisor and application settings.
 
 Approval risk tiers and supported tools are listed in [`APPROVAL_CLASSIFICATION.md`](APPROVAL_CLASSIFICATION.md). Optional per-tool tier overrides are configured under `Approvals:ApprovalOverrides` (for example `"write_file": "Tier0"`). Values must be `Tier0` through `Tier3`; tier 2/3 tool names and unsafe call contexts cannot be demoted. Normal mode prompts for tier 1+ for bots using the existing `CriticalOnly` policy; explicitly configured `None` continues to opt out of normal prompts. Turbo Mode auto-approves tiers 0/1 and escalates tiers 2/3 through the existing HITL flow regardless of bot policy.
 
@@ -89,9 +100,18 @@ pnpm --dir src/mafbot-web build
 ## CI and Releases
 
 - **CI (`.github/workflows/ci.yml`)**: Runs on pushes to `main` / `feat/**` and pull requests targeting `main`. Executes `oxlint`, `vitest`, `vite build`, `dotnet build`, and `dotnet test`.
-- **Desktop Release (`.github/workflows/release-desktop.yml`)**: Runs on `v*.*.*` tag pushes (or `workflow_dispatch`). Builds `publish/MAFBot-win-x64.zip`, uploads the workflow artifact, and publishes a GitHub Release on tag pushes.
+- **Desktop Release (`.github/workflows/release-desktop.yml`)**: Runs on `v*.*.*` tag pushes or `workflow_dispatch`. Builds the Windows setup installer and standalone ZIP, uploads both as workflow artifacts, and publishes a GitHub Release with generated notes on tag pushes. Manual dispatch builds artifacts but does not publish a release.
 
-To cut a release:
+To build locally, use a Windows machine with the prerequisites above. The script builds the web client, publishes
+the self-contained executable under `publish/MAFBot-win-x64/`, and compiles `publish/MAFBot-Setup.exe` when Inno
+Setup 6 is installed:
+
+```powershell
+.\installer\build-standalone.ps1 -Version 1.0.0
+```
+
+To publish a release, verify the changes on `main`, create an annotated `vX.Y.Z` tag, and push it. The tag must match
+that format; the workflow takes its version from the tag and publishes the ZIP and installer to GitHub Releases.
 
 ```powershell
 git tag -a v1.0.0 -m "Release v1.0.0"
