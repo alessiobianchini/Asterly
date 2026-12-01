@@ -26,13 +26,20 @@ export function RoomSidebar({
 
   return (
     <aside className="flex w-56 shrink-0 flex-col lg:w-72 border-r border-slate-200 bg-slate-50">
-      <div className="border-b border-slate-200 px-4 py-3">
-        <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-          Chats
-        </span>
+      <div className="flex items-center gap-2.5 border-b border-slate-200 px-4 py-3">
+        <img src="/brand-mark.svg" alt="" className="h-8 w-8 shrink-0" />
+        <div className="min-w-0">
+          <div className="text-base font-semibold leading-tight text-slate-900">Asterly</div>
+          <div className="truncate text-[10px] font-medium uppercase tracking-wider text-slate-500">
+            Multi-agent workspace
+          </div>
+        </div>
       </div>
 
       <div className="flex-1 space-y-5 overflow-y-auto p-3">
+        <div className="px-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+          Chats
+        </div>
         {pendingApprovals.length > 0 && (
           <section>
             <nav className="space-y-0.5" aria-label="Pending approvals">

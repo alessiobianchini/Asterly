@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Drawing.Drawing2D;
 using System.Net;
 using System.Net.Sockets;
 using MAFBot.Api;
@@ -42,7 +41,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         Directory.CreateDirectory(logsDir);
         _logFile = Path.Combine(logsDir, "desktop.log");
 
-        _trayIcon = CreateBrandIcon();
+        _trayIcon = LoadBrandIcon();
 
         _statusItem = new ToolStripMenuItem("Status: Starting...") { Enabled = false };
         _startupItem = new ToolStripMenuItem("Start with Windows")
@@ -52,7 +51,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         };
         _startupItem.Click += (_, _) => ToggleAutoStart(_startupItem.Checked);
 
-        _openItem = new ToolStripMenuItem("Open MAFBot", null, (_, _) => Program.OpenBrowser(BuildSignInUrl()))
+        _openItem = new ToolStripMenuItem("Open Asterly", null, (_, _) => Program.OpenBrowser(BuildSignInUrl()))
         {
             Enabled = false,
             Font = new Font(SystemFonts.MenuFont ?? Control.DefaultFont, FontStyle.Bold)
@@ -74,7 +73,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _notifyIcon = new NotifyIcon
         {
             Icon = _trayIcon,
-            Text = "MAFBot — Multi-Agent Workspace",
+            Text = "Asterly — Multi-Agent Workspace",
             ContextMenuStrip = menu,
             Visible = true
         };
@@ -111,11 +110,15 @@ internal sealed class TrayApplicationContext : ApplicationContext
                     {
                         builder.WebHost.UseWebRoot(webRoot);
                     }
+                    var configuredWikiRoot = builder.Configuration["Wiki:RootPath"];
                     builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
                     {
                         ["ConnectionStrings:DefaultConnection"] = $"Data Source={dbPath}",
                         ["Cors:AllowedOrigins:0"] = _url,
-                        ["Cors:AllowedOrigins:1"] = "http://localhost:5173"
+                        ["Cors:AllowedOrigins:1"] = "http://localhost:5173",
+                        ["Wiki:RootPath"] = string.IsNullOrWhiteSpace(configuredWikiRoot)
+                            ? Path.Combine(_dataDir, "wiki")
+                            : configuredWikiRoot
                     });
                 },
                 _cts.Token);
@@ -143,7 +146,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             UpdateStatus($"Status: Running ({_url})");
             _notifyIcon.ShowBalloonTip(
                 2500,
-                "MAFBot Ready",
+                "Asterly Ready",
                 $"Running at {_url}. Double-click the tray icon to open.",
                 ToolTipIcon.Info);
         }
@@ -157,7 +160,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             UpdateStatus("Status: Error (see desktop.log)");
             _notifyIcon.ShowBalloonTip(
                 4000,
-                "MAFBot Error",
+                "Asterly Error",
                 $"Failed to start local server: {ex.Message}",
                 ToolTipIcon.Error);
         }
@@ -240,8 +243,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 SetUpdateMenuItemText($"Update Available ({result.LatestTag})...");
                 _notifyIcon.ShowBalloonTip(
                     5000,
-                    $"MAFBot {result.LatestTag} Available",
-                    "Click here or open the tray menu to update MAFBot.",
+                    $"Asterly {result.LatestTag} Available",
+                    "Click here or open the tray menu to update Asterly.",
                     ToolTipIcon.Info);
             }
         }
@@ -281,8 +284,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
             {
                 SetUpdateMenuItemText("Check for Updates...");
                 MessageBox.Show(
-                    $"MAFBot v{current.ToString(3)} is up to date.",
-                    "MAFBot Updates",
+                    $"Asterly v{current.ToString(3)} is up to date.",
+                    "Asterly Updates",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information);
             }
@@ -293,7 +296,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             LogError("Manual update check failed", ex);
             MessageBox.Show(
                 $"Could not check for updates: {ex.Message}",
-                "MAFBot Updates",
+                "Asterly Updates",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Warning);
         }
@@ -315,8 +318,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
         {
             var current = GitHubUpdateService.GetCurrentVersion();
             var answer = MessageBox.Show(
-                $"MAFBot {update.LatestTag} is available (current: v{current.ToString(3)}).\n\nDownload and install the update now?",
-                "MAFBot Update Available",
+                $"Asterly {update.LatestTag} is available (current: v{current.ToString(3)}).\n\nDownload and install the update now?",
+                "Asterly Update Available",
                 MessageBoxButtons.YesNo,
                 MessageBoxIcon.Information);
 
@@ -346,7 +349,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             LogError("Update download failed", ex);
             MessageBox.Show(
                 $"Failed to download update: {ex.Message}",
-                "MAFBot Update Error",
+                "Asterly Update Error",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
         }
@@ -424,30 +427,13 @@ internal sealed class TrayApplicationContext : ApplicationContext
         }
     }
 
-    private static Icon CreateBrandIcon()
+    private static Icon LoadBrandIcon()
     {
-        using var bmp = new Bitmap(32, 32);
-        using var g = Graphics.FromImage(bmp);
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.Clear(Color.Transparent);
-
-        using var bgBrush = new SolidBrush(Color.FromArgb(79, 70, 229)); // Indigo 600
-        using var path = new GraphicsPath();
-        const int radius = 7;
-        path.AddArc(1, 1, radius * 2, radius * 2, 180, 90);
-        path.AddArc(30 - radius * 2, 1, radius * 2, radius * 2, 270, 90);
-        path.AddArc(30 - radius * 2, 30 - radius * 2, radius * 2, radius * 2, 0, 90);
-        path.AddArc(1, 30 - radius * 2, radius * 2, radius * 2, 90, 90);
-        path.CloseFigure();
-        g.FillPath(bgBrush, path);
-
-        using var font = new Font("Segoe UI", 16, FontStyle.Bold, GraphicsUnit.Pixel);
-        using var textBrush = new SolidBrush(Color.White);
-        var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-        g.DrawString("M", font, textBrush, new RectangleF(0, 1, 32, 32), sf);
-
-        var handle = bmp.GetHicon();
-        return (Icon)Icon.FromHandle(handle).Clone();
+        const string resourceName = "MAFBot.Desktop.Assets.asterly.ico";
+        using var stream = typeof(TrayApplicationContext).Assembly.GetManifestResourceStream(resourceName)
+            ?? throw new InvalidOperationException($"Embedded brand icon '{resourceName}' was not found.");
+        using var icon = new Icon(stream);
+        return (Icon)icon.Clone();
     }
 
     /// <summary>

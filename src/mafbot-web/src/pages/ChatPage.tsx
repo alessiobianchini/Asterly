@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { Activity, Check, Copy, Download, Eraser, Loader2, Paperclip, RotateCcw, Search, Send, Settings, ShieldAlert, Square, Wrench, Zap } from 'lucide-react'
+import { Activity, BookOpen, Check, Copy, Download, Eraser, Loader2, Paperclip, RotateCcw, Search, Send, Settings, ShieldAlert, Square, Wrench, Zap } from 'lucide-react'
 import {
   fetchAuditEntries,
   fetchBots,
@@ -344,7 +344,7 @@ export function ChatPage() {
           <div className="flex min-w-0 items-center gap-3">
             <div>
               <h1 className="text-base font-semibold text-slate-900">
-                {activeRoom ? activeRoom.name : 'MAFBot'}
+                {activeRoom ? activeRoom.name : 'Asterly'}
               </h1>
               {activeRoom?.isDirect && activeRoom.bots[0]?.roleDescription && (
                 <p className="text-xs text-slate-500">{activeRoom.bots[0].roleDescription}</p>
@@ -477,6 +477,13 @@ export function ChatPage() {
                 </button>
               </>
             )}
+            <Link
+              to="/wiki"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+              Wiki
+            </Link>
             <Link
               to="/settings"
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
@@ -886,6 +893,9 @@ export function ChatPage() {
               </button>
             )}
           </form>
+          <p className="mt-1.5 pl-12 text-[11px] text-slate-400">
+            Tip: include <code className="font-mono text-slate-500">@wiki</code> and a topic to add matching wiki pages to the chat context.
+          </p>
         </footer>
       </div>
     </div>
