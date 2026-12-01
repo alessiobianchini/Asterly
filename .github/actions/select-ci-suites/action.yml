@@ -1,0 +1,88 @@
+name: Select CI suites
+description: Selects affected checks while keeping every required job visible.
+inputs:
+  event-name:
+    description: GitHub event name.
+    required: true
+  push-before-sha:
+    description: Previous commit SHA for push events.
+    required: false
+    default: ''
+  pull-request-base-sha:
+    description: Base commit SHA for pull request events.
+    required: false
+    default: ''
+  target-sha:
+    description: Commit SHA being validated.
+    required: true
+outputs:
+  backend:
+    description: Whether to run backend build, tests, and coverage.
+    value: ${{ steps.select.outputs.backend }}
+  web:
+    description: Whether to run web lint, token audit, unit tests, and build.
+    value: ${{ steps.select.outputs.web }}
+  e2e:
+    description: Whether to run end-to-end browser tests.
+    value: ${{ steps.select.outputs.e2e }}
+  ui_audit:
+    description: Whether to run accessibility and visual regression tests.
+    value: ${{ steps.select.outputs.uiAudit }}
+runs:
+  using: composite
+  steps:
+    - id: select
+      shell: pwsh
+      env:
+        EVENT_NAME: ${{ inputs.event-name }}
+        PUSH_BEFORE_SHA: ${{ inputs.push-before-sha }}
+        PULL_REQUEST_BASE_SHA: ${{ inputs.pull-request-base-sha }}
+        TARGET_SHA: ${{ inputs.target-sha }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        & .github/scripts/Test-CiSuiteSelection.ps1
+
+        if ($env:EVENT_NAME -eq 'pull_request') {
+          $base = $env:PULL_REQUEST_BASE_SHA
+          $range = "$base...$env:TARGET_SHA"
+        } else {
+          $base = $env:PUSH_BEFORE_SHA
+          $range = "$base..$env:TARGET_SHA"
+        }
+
+        if ([string]::IsNullOrWhiteSpace($base) -or $base -match '^0+$') {
+          $changedPaths = @()
+        } else {
+          $changedPaths = @(git diff --name-only $range)
+          if ($LASTEXITCODE -ne 0) { throw "Unable to determine changed paths for '$range'." }
+        }
+
+        $selection = (& .github/scripts/select-ci-suites.ps1 -Paths $changedPaths | ConvertFrom-Json)
+        "backend=$($selection.Backend.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+        "web=$($selection.Web.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+        "e2e=$($selection.E2E.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+        "uiAudit=$($selection.UiAudit.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+
+        $reasons = $selection.Reasons -join ' '
+        $backendStatus = if ($selection.Backend) { 'Run' } else { 'Skipped: no changed paths affect backend tests.' }
+        $webStatus = if ($selection.Web) { 'Run' } else { 'Skipped: no changed paths affect web checks.' }
+        $e2eStatus = if ($selection.E2E) { 'Run' } else { 'Skipped: no changed paths affect end-to-end checks.' }
+        $uiStatus = if ($selection.UiAudit) { 'Run' } else { 'Skipped: no changed paths affect UI audit checks.' }
+        $packageStatus = if ($selection.Packaging) { 'Affected; release packaging remains a full gate.' } else { 'Release packaging remains a full gate.' }
+        @"
+        ## CI suite selection
+
+        Changed paths: $($changedPaths.Count)
+
+        | Suite | Outcome |
+        |---|---|
+        | Backend | $backendStatus |
+        | Web lint, token audit, unit tests, build | $webStatus |
+        | End-to-end | $e2eStatus |
+        | UI accessibility and visual regression | $uiStatus |
+        | Windows packaging | $packageStatus |
+
+        Selection reason: $reasons
+
+        The release workflow is not path-filtered: manual and tag-triggered releases always run the full Windows packaging build.
+        "@ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
