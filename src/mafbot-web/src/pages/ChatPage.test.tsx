@@ -466,6 +466,23 @@ describe('ChatPage', () => {
     ])
   })
 
+  it('shows MCP discovery failures instead of silently running without tools', async () => {
+    setupDefaultFetchMock({
+      approvals: [],
+      onChat: () =>
+        sseResponse([
+          { type: 'RUN_ERROR', threadId: ROOM_ID, runId: 'run-2', message: "Could not load tools from MCP server 'Docs'. Check its connection and plugin settings.", timestamp: '2026-11-30T10:00:00Z' },
+        ]),
+    })
+    renderChatPage()
+
+    const input = await screen.findByPlaceholderText(/message #generale/i)
+    fireEvent.change(input, { target: { value: 'Use the docs' } })
+    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' })
+
+    expect(await screen.findByRole('alert')).toHaveTextContent("Could not load tools from MCP server 'Docs'")
+  })
+
   it('streams AG-UI bot responses when sending a message', async () => {
     setupDefaultFetchMock({ approvals: [] })
     renderChatPage()
