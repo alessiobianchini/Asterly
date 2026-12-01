@@ -387,6 +387,11 @@ public static partial class SettingsTransferEndpoints
                 return Results.BadRequest(new { error = "Every exported room must have a non-empty name." });
             }
 
+            if (room.Name.Trim().Length > RoomsEndpoints.MaxRoomNameLength)
+            {
+                return Results.BadRequest(new { error = $"Room names cannot exceed {RoomsEndpoints.MaxRoomNameLength} characters." });
+            }
+
             if (room.Rules?.Trim().Length > RoomsEndpoints.MaxRoomRulesLength)
             {
                 return Results.BadRequest(new { error = $"Room '{room.Name}' rules exceed {RoomsEndpoints.MaxRoomRulesLength} characters." });

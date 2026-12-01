@@ -74,6 +74,8 @@ public class ChatAguiEndpointsTests
 
         var msgEnd = Assert.Single(events, e => e.GetProperty("type").GetString() == "TEXT_MESSAGE_END");
         Assert.Equal(messageId, msgEnd.GetProperty("messageId").GetGuid());
+        // The final, saved text: lets the client replace what it streamed (e.g. after reasoning was stripped).
+        Assert.Equal("Hello from Researcher!", msgEnd.GetProperty("content").GetString());
 
         var runFinished = Assert.Single(events, e => e.GetProperty("type").GetString() == "RUN_FINISHED");
         Assert.Equal(room.Id, runFinished.GetProperty("threadId").GetGuid());

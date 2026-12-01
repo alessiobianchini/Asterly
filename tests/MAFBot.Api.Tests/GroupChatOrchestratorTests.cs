@@ -171,6 +171,34 @@ public partial class GroupChatOrchestratorTests
     }
 
     [Fact]
+    public async Task RunRoomTurnAsync_StripsReasoningFromTheSavedAndFinalMessage()
+    {
+        var (db, conn) = await CreateSqliteDbAsync();
+        await using var _ = conn;
+        await using var __ = db;
+
+        var endpoint = CreateDefaultEndpoint();
+        var reviewer = CreateBot("Reviewer", endpoint);
+        var room = await SeedRoomAsync(db, endpoint, 1, reviewer);
+        var fakeClient = new ScriptedChatClient(
+            selectorResponses: ["DONE"],
+            botResponses: new Dictionary<string, Queue<string>>
+            {
+                ["Reviewer"] = new(["<think>The user wants a review.</think>Review complete."])
+            });
+
+        var events = new List<OrchestratorEvent>();
+        await foreach (var evt in CreateOrchestrator(db, fakeClient).RunRoomTurnAsync(room.Id, "@Reviewer check this"))
+        {
+            events.Add(evt);
+        }
+
+        Assert.Equal("Review complete.", Assert.Single(events.OfType<BotMessageEndEvent>()).Content);
+        var saved = await db.ChatMessages.SingleAsync(m => m.Role == "assistant");
+        Assert.Equal("Review complete.", saved.Content);
+    }
+
+    [Fact]
     public async Task RunRoomTurnAsync_RoomRules_ReachEveryBotAfterPlatformRules()
     {
         var (db, conn) = await CreateSqliteDbAsync();

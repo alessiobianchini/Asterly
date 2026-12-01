@@ -335,6 +335,32 @@ describe('ChatPage', () => {
     expect(notice).toHaveTextContent('Token limit reached (12000/10000, estimated)')
   })
 
+  it.each(['Approval rejected', 'Approval expired'])('tells the user why the run stopped: %s', async (reason) => {
+    setupDefaultFetchMock({
+      approvals: [],
+      onChat: () =>
+        sseResponse([
+          { type: 'RUN_STARTED', threadId: ROOM_ID, runId: 'run-2', timestamp: '2026-11-30T10:00:00Z' },
+          {
+            type: 'RUN_FINISHED',
+            threadId: ROOM_ID,
+            runId: 'run-2',
+            reason,
+            turnsCompleted: 1,
+            timestamp: '2026-11-30T10:00:05Z',
+          },
+        ]),
+    })
+    renderChatPage()
+
+    const input = await screen.findByPlaceholderText(/message #generale/i)
+    fireEvent.change(input, { target: { value: 'Delete the temp file' } })
+    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' })
+
+    const notice = await screen.findByRole('status', { name: /run stopped/i })
+    expect(notice).toHaveTextContent(`${reason}. The bot did not continue.`)
+  })
+
   it('shows "Room is busy" on 409 and replaces the active run only when the user asks', async () => {
     const chatBodies: unknown[] = []
     setupDefaultFetchMock({
@@ -376,6 +402,51 @@ describe('ChatPage', () => {
     expect(await screen.findByText('Please summarize the status')).toBeInTheDocument()
     expect(await screen.findByText('Streamed reply from Researcher.')).toBeInTheDocument()
   })
+
+  it('explains why nothing is sent in a mention-only room when the message has no @mention', async () => {
+    const onChat = vi.fn(() => new Response('', { status: 200 }))
+    setupDefaultFetchMock({ approvals: [], rooms: [{ ...seededRooms[0], mentionOnly: true }], onChat })
+    renderChatPage()
+
+    const input = await screen.findByPlaceholderText(/replies only to @mentions/i)
+    fireEvent.change(input, { target: { value: 'Does anyone know?' } })
+    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' })
+
+    expect(await screen.findByText(/only replies to @mentions/i)).toBeInTheDocument()
+    expect(onChat).not.toHaveBeenCalled()
+  })
+
+  it.each(['@Nobody are you there?', 'mail me at a@Researcher.dev'])(
+    'treats "%s" as having no room-bot mention in a mention-only room',
+    async (text) => {
+      const onChat = vi.fn(() => new Response('', { status: 200 }))
+      setupDefaultFetchMock({ approvals: [], rooms: [{ ...seededRooms[0], mentionOnly: true }], onChat })
+      renderChatPage()
+
+      const input = await screen.findByPlaceholderText(/replies only to @mentions/i)
+      fireEvent.change(input, { target: { value: text } })
+      fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' })
+
+      expect(await screen.findByText(/only replies to @mentions/i)).toBeInTheDocument()
+      expect(onChat).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each(['(@researcher) can you check?', 'Thoughts, @Critic?'])(
+    'sends "%s" in a mention-only room because it mentions a room bot',
+    async (text) => {
+      const onChat = vi.fn(() => sseResponse([]))
+      setupDefaultFetchMock({ approvals: [], rooms: [{ ...seededRooms[0], mentionOnly: true }], onChat })
+      renderChatPage()
+
+      const input = await screen.findByPlaceholderText(/replies only to @mentions/i)
+      fireEvent.change(input, { target: { value: text } })
+      fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' })
+
+      await waitFor(() => expect(onChat).toHaveBeenCalled())
+      expect(screen.queryByText(/only replies to @mentions/i)).not.toBeInTheDocument()
+    },
+  )
 
   it('interleaves approvals chronologically with messages by createdAt', async () => {
     const midApproval = [
@@ -482,6 +553,22 @@ describe('ChatPage', () => {
             timestamp: '2026-11-27T10:15:03Z',
           },
           {
+            type: 'TOOL_CALL_START',
+            toolCallId: 'tc-2',
+            toolCallName: 'cli_run_agent',
+            parentMessageId: 'msg-tc-1',
+            timestamp: '2026-11-27T10:15:03Z',
+          },
+          {
+            type: 'TOOL_CALL_END',
+            toolCallId: 'tc-2',
+            toolCallName: 'cli_run_agent',
+            parentMessageId: 'msg-tc-1',
+            status: 'failed',
+            error: "CLI 'agy' exited with code 1: boom",
+            timestamp: '2026-11-27T10:15:03Z',
+          },
+          {
             type: 'TEXT_MESSAGE_CONTENT',
             messageId: 'msg-tc-1',
             delta: 'Found latest docs.',
@@ -513,6 +600,7 @@ describe('ChatPage', () => {
     fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' })
 
     expect(await screen.findByText('Used web_search')).toBeInTheDocument()
+    expect(await screen.findByText("Failed: cli_run_agent (CLI 'agy' exited with code 1: boom)")).toBeInTheDocument()
     expect(await screen.findByText('Found latest docs.')).toBeInTheDocument()
   })
 
