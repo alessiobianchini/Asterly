@@ -126,6 +126,7 @@ export interface RoomResponse {
   maxTokensPerRun?: number | null
   /** Rules every bot in the room must follow (empty = none). */
   rules?: string
+  turboModeEnabled: boolean
 }
 
 export interface RoomUpsertRequest {
@@ -237,6 +238,7 @@ export type AguiEvent =
         title: string
         rationale: string
         impact: string
+        supervisorReason?: string
       }
       timestamp: string
     }
@@ -271,6 +273,21 @@ export type AguiEvent =
       error?: string | null
       timestamp: string
     }
+
+export interface AuditEntryResponse {
+  id: string
+  createdAt: string
+  action: string
+  chatRoomId: string | null
+  runId: string | null
+  botName: string | null
+  target: string
+  outcome: string
+  detail: string
+  actor: string | null
+  osUser: string | null
+  clientIp: string | null
+}
 
 export interface SettingsExportBundle {
   schemaVersion: number

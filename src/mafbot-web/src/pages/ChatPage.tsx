@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { Check, Copy, Download, Eraser, Loader2, Paperclip, RotateCcw, Search, Send, Settings, Square, Wrench } from 'lucide-react'
+import { Activity, Check, Copy, Download, Eraser, Loader2, Paperclip, RotateCcw, Search, Send, Settings, ShieldAlert, Square, Wrench, Zap } from 'lucide-react'
 import {
+  fetchAuditEntries,
   fetchBots,
   fetchRooms,
   openDirectRoom,
+  updateRoomTurboMode,
 } from '../api/client'
 import { ApprovalCard } from '../components/ApprovalCard'
 import { BotAvatar } from '../components/BotAvatar'
@@ -12,7 +14,7 @@ import { MarkdownContent } from '../components/MarkdownContent'
 import { RoomSidebar } from '../components/RoomSidebar'
 import { usePendingApprovals } from '../hooks/usePendingApprovals'
 import { useRoomChat } from '../hooks/useRoomChat'
-import type { BotResponse, RoomResponse } from '../types/api'
+import type { AuditEntryResponse, BotResponse, RoomResponse } from '../types/api'
 
 export function ChatPage() {
   const [rooms, setRooms] = useState<RoomResponse[]>([])
@@ -24,8 +26,13 @@ export function ChatPage() {
   const [mentionQuery, setMentionQuery] = useState<string | null>(null)
   const [highlightedMentionIndex, setHighlightedMentionIndex] = useState(0)
   const [pageError, setPageError] = useState<string | null>(null)
+  const [turboAuditEntries, setTurboAuditEntries] = useState<AuditEntryResponse[]>([])
+  const [turboAuditError, setTurboAuditError] = useState<string | null>(null)
+  const [turboAuditRoomId, setTurboAuditRoomId] = useState<string | null>(null)
+  const [isTurboAuditOpen, setIsTurboAuditOpen] = useState(false)
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
   const messagesEndRef = useRef<HTMLDivElement | null>(null)
+  const turboAuditRequestId = useRef(0)
 
   useEffect(() => {
     let cancelled = false
@@ -76,6 +83,7 @@ export function ChatPage() {
     agentActivities,
     error: chatError,
     runNotice,
+    turboEscalation,
     roomBusy,
     replaceRun,
     sendMessage,
@@ -181,6 +189,55 @@ export function ChatPage() {
       await action()
     } catch (err: unknown) {
       setPageError(err instanceof Error ? err.message : fallbackMessage)
+    }
+  }
+
+  const handleToggleTurboMode = useCallback(async () => {
+    if (!activeRoom) return
+    setPageError(null)
+    try {
+      const updated = await updateRoomTurboMode(activeRoom.id, !activeRoom.turboModeEnabled)
+      setRooms((prev) => prev.map((room) => room.id === updated.id ? updated : room))
+    } catch (err: unknown) {
+      setPageError(err instanceof Error ? err.message : 'Failed to update Turbo Mode.')
+    }
+  }, [activeRoom])
+
+  useEffect(() => {
+    function handleTurboShortcut(event: globalThis.KeyboardEvent) {
+      if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 't' && activeRoom) {
+        event.preventDefault()
+        void handleToggleTurboMode()
+      }
+    }
+
+    window.addEventListener('keydown', handleTurboShortcut)
+    return () => window.removeEventListener('keydown', handleTurboShortcut)
+  }, [activeRoom, handleToggleTurboMode])
+
+  async function loadTurboAudit(roomId: string) {
+    const requestId = ++turboAuditRequestId.current
+    setTurboAuditError(null)
+    try {
+      const entries = await fetchAuditEntries(roomId)
+      if (requestId !== turboAuditRequestId.current) return
+      setTurboAuditEntries(entries.filter((entry) =>
+        entry.action.startsWith('turbo.'),
+      ))
+    } catch (err: unknown) {
+      if (requestId !== turboAuditRequestId.current) return
+      setTurboAuditError(err instanceof Error ? err.message : 'Failed to load Turbo Log.')
+    }
+  }
+
+  async function handleToggleTurboAudit() {
+    if (!activeRoom) return
+    const isVisibleForActiveRoom = isTurboAuditOpen && turboAuditRoomId === activeRoom.id
+    const shouldOpen = !isVisibleForActiveRoom
+    setIsTurboAuditOpen(shouldOpen)
+    if (shouldOpen) {
+      setTurboAuditRoomId(activeRoom.id)
+      await loadTurboAudit(activeRoom.id)
     }
   }
 
@@ -348,6 +405,38 @@ export function ChatPage() {
                 </div>
                 <button
                   type="button"
+                  aria-pressed={activeRoom.turboModeEnabled}
+                  aria-label={`Turbo Mode ${activeRoom.turboModeEnabled ? 'on' : 'off'}`}
+                  onClick={() => void handleToggleTurboMode()}
+                  title="Toggle Turbo Mode (Ctrl+Shift+T)"
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium focus-visible:outline-2 focus-visible:outline-indigo-600 ${
+                    activeRoom.turboModeEnabled
+                      ? 'border-amber-300 bg-amber-50 text-amber-800'
+                      : 'border-slate-200 text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <Zap className="h-3.5 w-3.5" />
+                  Turbo
+                  {activeRoom.turboModeEnabled && (
+                    <span aria-live="polite" className="animate-pulse rounded bg-amber-200 px-1.5 py-0.5 text-[10px] font-bold tracking-wide">
+                      TURBO
+                    </span>
+                  )}
+                  <span className="sr-only" aria-live="polite">
+                    Turbo Mode {activeRoom.turboModeEnabled ? 'enabled' : 'disabled'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleToggleTurboAudit()}
+                  title="Open Turbo Log"
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  <Activity className="h-3.5 w-3.5" />
+                  Turbo Log
+                </button>
+                <button
+                  type="button"
                   onClick={handleExportMarkdown}
                   disabled={messages.length === 0}
                   title="Export chat as Markdown"
@@ -378,6 +467,49 @@ export function ChatPage() {
           </div>
         </header>
 
+        {isTurboAuditOpen && turboAuditRoomId === activeRoom?.id && (
+          <section aria-label="Turbo Log" className="max-h-56 overflow-y-auto border-b border-slate-200 bg-slate-50 px-6 py-3">
+            <div className="mb-2 flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-slate-800">Turbo Log</h2>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => activeRoom && void loadTurboAudit(activeRoom.id)}
+                  className="rounded px-2 py-1 text-xs text-slate-600 hover:bg-slate-200 focus-visible:outline-2 focus-visible:outline-indigo-600"
+                >
+                  Refresh
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsTurboAuditOpen(false)}
+                  className="rounded px-2 py-1 text-xs text-slate-600 hover:bg-slate-200 focus-visible:outline-2 focus-visible:outline-indigo-600"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+            {turboAuditError && <p role="alert" className="text-xs text-rose-700">{turboAuditError}</p>}
+            {!turboAuditError && turboAuditEntries.length === 0 && (
+              <p className="text-xs text-slate-500">No Turbo Mode decisions have been recorded for this room.</p>
+            )}
+            <ol className="space-y-2">
+              {turboAuditEntries.map((entry) => (
+                <li key={entry.id} className="rounded-md border border-slate-200 bg-white px-3 py-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <time dateTime={entry.createdAt} className="text-slate-500">{new Date(entry.createdAt).toLocaleString()}</time>
+                    <strong className={entry.outcome === 'escalate' ? 'text-amber-800' : 'text-emerald-700'}>
+                      {entry.outcome}
+                    </strong>
+                    <span className="font-medium text-slate-800">{entry.target}</span>
+                    {entry.botName && <span className="text-slate-500">by {entry.botName}</span>}
+                  </div>
+                  <p className="mt-1 whitespace-pre-wrap break-words text-slate-600">{entry.detail}</p>
+                </li>
+              ))}
+            </ol>
+          </section>
+        )}
+
         <main className="flex-1 space-y-4 overflow-y-auto px-6 py-4">
           {combinedError && (
             <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-2 text-xs text-rose-700">
@@ -403,6 +535,26 @@ export function ChatPage() {
             >
               <span className="font-semibold">Run stopped: </span>
               {runNotice}
+            </div>
+          )}
+
+          {turboEscalation && (
+            <div role="status" aria-live="polite" className="flex items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-xs text-amber-900">
+              <span className="inline-flex items-center gap-2">
+                <ShieldAlert className="h-4 w-4 shrink-0" />
+                Turbo Mode blocked a tool call: {turboEscalation.reason}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  const approvalCard = document.getElementById(`approval-${turboEscalation.approvalId}`)
+                  approvalCard?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                  approvalCard?.focus()
+                }}
+                className="shrink-0 rounded border border-amber-400 px-2 py-1 font-semibold hover:bg-amber-100 focus-visible:outline-2 focus-visible:outline-amber-700"
+              >
+                Review
+              </button>
             </div>
           )}
 

@@ -146,6 +146,12 @@ public static class MafBotHost
             await EnsureColumnExistsAsync(
                 db,
                 "ChatRooms",
+                "TurboModeEnabled",
+                "ALTER TABLE \"ChatRooms\" ADD COLUMN \"TurboModeEnabled\" INTEGER NOT NULL DEFAULT 0;",
+                cancellationToken);
+            await EnsureColumnExistsAsync(
+                db,
+                "ChatRooms",
                 "DirectBotId",
                 "ALTER TABLE \"ChatRooms\" ADD COLUMN \"DirectBotId\" TEXT NULL;",
                 cancellationToken);

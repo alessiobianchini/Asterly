@@ -26,7 +26,7 @@ function openNewRoomForm() {
 describe('RoomsSettingsTab run limits', () => {
   it('sends the per-room token budget', async () => {
     const created: RoomResponse = {
-      id: 'room-1', name: 'budgeted', maxConsecutiveTurns: 6, createdAt: '2026-11-30T10:00:00Z', bots: [], maxTokensPerRun: 4000,
+      id: 'room-1', name: 'budgeted', maxConsecutiveTurns: 6, createdAt: '2026-11-30T10:00:00Z', bots: [], maxTokensPerRun: 4000, turboModeEnabled: false,
     }
     vi.mocked(createRoom).mockResolvedValue(created)
     const onRoomsChange = openNewRoomForm()
@@ -40,7 +40,7 @@ describe('RoomsSettingsTab run limits', () => {
 
   it('sends the room rules', async () => {
     const created: RoomResponse = {
-      id: 'room-2', name: 'budgeted', maxConsecutiveTurns: 6, createdAt: '2026-11-30T10:00:00Z', bots: [], rules: 'Answer in Italian.',
+      id: 'room-2', name: 'budgeted', maxConsecutiveTurns: 6, createdAt: '2026-11-30T10:00:00Z', bots: [], rules: 'Answer in Italian.', turboModeEnabled: false,
     }
     vi.mocked(createRoom).mockResolvedValue(created)
     const onRoomsChange = openNewRoomForm()

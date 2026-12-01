@@ -1516,6 +1516,113 @@ public partial class GroupChatOrchestratorTests
     }
 
     [Fact]
+    public async Task RunRoomTurnAsync_TurboMode_AutoApprovesRoutineToolAndAuditsSupervisorDecision()
+    {
+        var (db, conn) = await CreateSqliteDbAsync();
+        await using var _ = conn;
+        await using var __ = db;
+
+        var endpoint = CreateDefaultEndpoint();
+        var bot = CreateBot("BotA", endpoint, policy: ApprovalPolicy.None);
+        var room = await SeedRoomAsync(db, endpoint, 1, bot);
+        room.TurboModeEnabled = true;
+        var plugin = new PluginRegistryEntry
+        {
+            Id = Guid.NewGuid(),
+            Name = "echo",
+            Kind = EchoToolProvider.PluginKind,
+            IsEnabled = true,
+            ConfigJson = "{}"
+        };
+        db.PluginRegistryEntries.Add(plugin);
+        room.PluginBindingsJson = $$"""["{{plugin.Id}}"]""";
+        await db.SaveChangesAsync();
+
+        var call = new FunctionCallContent("call-echo-turbo", EchoToolProvider.ToolName, new Dictionary<string, object?>
+        {
+            ["query"] = "check build status",
+            ["apiKey"] = "secret"
+        });
+        var fakeClient = new ScriptedChatClient(
+            selectorResponses: [],
+            botResponses: new Dictionary<string, Queue<string>> { ["BotA"] = new(["Status checked."]) },
+            botToolCalls: new Dictionary<string, Queue<FunctionCallContent>> { ["BotA"] = new([call]) });
+        var orchestrator = CreateOrchestrator(db, fakeClient, pluginProviders: [new EchoToolProvider()]);
+        var events = new List<OrchestratorEvent>();
+
+        await foreach (var evt in orchestrator.RunRoomTurnAsync(room.Id, "@BotA check status"))
+        {
+            events.Add(evt);
+        }
+
+        Assert.Empty(events.OfType<ApprovalRequiredEvent>());
+        var decision = await db.AuditEntries.AsNoTracking().SingleAsync(entry => entry.Action == "turbo.supervisor");
+        Assert.Equal("allow", decision.Outcome);
+        Assert.Equal(EchoToolProvider.ToolName, decision.Target);
+        Assert.DoesNotContain("secret", decision.Detail);
+        var completedCall = await db.AuditEntries.AsNoTracking().SingleAsync(entry => entry.Action == "tool.call");
+        Assert.Equal("done", completedCall.Outcome);
+    }
+
+    [Fact]
+    public async Task RunRoomTurnAsync_TurboMode_EscalatesDestructiveToolAndWaitsForHumanDecision()
+    {
+        var (db, conn) = await CreateSqliteDbAsync();
+        await using var _ = conn;
+        await using var __ = db;
+
+        var endpoint = CreateDefaultEndpoint();
+        var bot = CreateBot("BotA", endpoint, policy: ApprovalPolicy.None);
+        var room = await SeedRoomAsync(db, endpoint, 1, bot);
+        room.TurboModeEnabled = true;
+        var plugin = new PluginRegistryEntry
+        {
+            Id = Guid.NewGuid(),
+            Name = "echo",
+            Kind = EchoToolProvider.PluginKind,
+            IsEnabled = true,
+            ConfigJson = "{}"
+        };
+        db.PluginRegistryEntries.Add(plugin);
+        room.PluginBindingsJson = $$"""["{{plugin.Id}}"]""";
+        await db.SaveChangesAsync();
+
+        var call = new FunctionCallContent("call-echo-danger", EchoToolProvider.ToolName, new Dictionary<string, object?>
+        {
+            ["query"] = "DELETE FROM users"
+        });
+        var fakeClient = new ScriptedChatClient(
+            selectorResponses: [],
+            botResponses: new Dictionary<string, Queue<string>> { ["BotA"] = new(["I will not delete the data."]) },
+            botToolCalls: new Dictionary<string, Queue<FunctionCallContent>> { ["BotA"] = new([call]) });
+        var orchestrator = CreateOrchestrator(db, fakeClient, pluginProviders: [new EchoToolProvider()]);
+        await using var enumerator = orchestrator.RunRoomTurnAsync(room.Id, "@BotA inspect").GetAsyncEnumerator();
+        ApprovalRequiredEvent? escalation = null;
+        while (await enumerator.MoveNextAsync())
+        {
+            if (enumerator.Current is ApprovalRequiredEvent required)
+            {
+                escalation = required;
+                break;
+            }
+        }
+
+        Assert.NotNull(escalation);
+        Assert.Contains("database mutation", escalation.SupervisorReason, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(await db.AuditEntries.Where(entry => entry.Action == "tool.call").ToListAsync());
+        var resolutionTask = orchestrator.ResolveApprovalAsync(escalation.ApprovalId, false, "Rejected");
+        Assert.True(await resolutionTask);
+        while (await enumerator.MoveNextAsync())
+        {
+        }
+
+        var decision = await db.AuditEntries.AsNoTracking().SingleAsync(entry => entry.Action == "turbo.supervisor");
+        Assert.Equal("escalate", decision.Outcome);
+        var approval = await db.PendingApprovals.AsNoTracking().SingleAsync(entry => entry.Id == escalation.ApprovalId);
+        Assert.Equal("Rejected", approval.Status);
+    }
+
+    [Fact]
     public async Task ResolveApprovalAsync_RecordsDecisionWithClientIpInAuditLog()
     {
         var (db, conn) = await CreateSqliteDbAsync();

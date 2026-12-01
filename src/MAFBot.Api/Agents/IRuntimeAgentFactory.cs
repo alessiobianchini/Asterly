@@ -12,5 +12,6 @@ public interface IRuntimeAgentFactory
         BotDefinition bot,
         LlmEndpoint endpoint,
         IReadOnlyList<PluginRegistryEntry>? enabledPlugins = null,
-        IReadOnlyList<string>? additionalPluginBindings = null);
+        IReadOnlyList<string>? additionalPluginBindings = null,
+        bool turboMode = false);
 }

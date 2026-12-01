@@ -58,6 +58,7 @@ export interface UseRoomChatResult {
   error: string | null
   /** Explicit reason when the last run stopped on a turn/token limit. */
   runNotice: string | null
+  turboEscalation: { approvalId: string; reason: string } | null
   /** True after the server refused a message because another run (e.g. another tab) is active in this room. */
   roomBusy: boolean
   /** True while the backend cannot be reached; the hook keeps retrying and reloads the room when it is back. */
@@ -83,6 +84,7 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
   const [agentActivities, setAgentActivities] = useState<AgentActivity[]>([])
   const [error, setError] = useState<string | null>(null)
   const [runNotice, setRunNotice] = useState<string | null>(null)
+  const [turboEscalation, setTurboEscalation] = useState<{ approvalId: string; reason: string } | null>(null)
   const [roomBusy, setRoomBusy] = useState(false)
   // 'reconnecting': backend unreachable; 'following': backend back but a run we lost the stream of is still active.
   const [recovery, setRecovery] = useState<'reconnecting' | 'following' | null>(null)
@@ -108,6 +110,7 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
         setAgentActivities([])
         setError(null)
         setRunNotice(null)
+        setTurboEscalation(null)
         setRoomBusy(false)
         setRecovery(null)
       })
@@ -128,6 +131,7 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
         setAgentActivities([])
         setError(null)
         setRunNotice(null)
+        setTurboEscalation(null)
         setRoomBusy(false)
         setRecovery(null)
         return Promise.all([
@@ -366,6 +370,9 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
           setOrchestratorStatus(detail ? `${event.value.status}: ${detail}` : event.value.status)
         } else if (event.name === 'APPROVAL_REQUIRED') {
           const val = event.value
+          if (val.supervisorReason) {
+            setTurboEscalation({ approvalId: val.approvalId, reason: val.supervisorReason })
+          }
           setAgentActivities((prev) =>
             prev.map((a) =>
               a.botId === val.botId
@@ -595,6 +602,7 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
         return
       }
 
+      setTurboEscalation((current) => current?.approvalId === approvalId ? null : current)
       setApprovals((prev) =>
         prev.map((a) =>
           a.id === approvalId
@@ -679,6 +687,7 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
     agentActivities,
     error,
     runNotice,
+    turboEscalation,
     roomBusy,
     connectionLost: recovery === 'reconnecting',
     sendMessage,

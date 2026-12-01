@@ -66,7 +66,8 @@ public sealed record ApprovalRequiredEvent(
     string Title,
     string Rationale,
     string Impact,
-    DateTimeOffset Timestamp) : OrchestratorEvent(RoomId, Timestamp);
+    DateTimeOffset Timestamp,
+    string? SupervisorReason = null) : OrchestratorEvent(RoomId, Timestamp);
 
 /// <summary>
 /// The only event of a run refused because the room already has an active run (and replacing it was not requested).

@@ -192,7 +192,8 @@ public static class ChatAguiEndpoints
                 botName = e.BotName,
                 title = e.Title,
                 rationale = e.Rationale,
-                impact = e.Impact
+                impact = e.Impact,
+                supervisorReason = e.SupervisorReason
             },
             timestamp = e.Timestamp
         },
