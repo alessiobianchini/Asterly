@@ -78,6 +78,7 @@ public class ChatRoom
     public int MaxConsecutiveTurns { get; set; } = 50;
     public string PluginBindingsJson { get; set; } = "[]";
     public bool IsDirect { get; set; }
+    public bool IsArchived { get; set; }
     public bool TurboModeEnabled { get; set; }
 
     /// <summary>When true the room replies only to explicit @mentions; no autonomous speaker selection.</summary>

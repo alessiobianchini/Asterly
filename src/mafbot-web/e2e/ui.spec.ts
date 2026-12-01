@@ -110,10 +110,10 @@ for (const colorScheme of ['light', 'dark'] as const) {
         await page.getByRole('button', { name: 'Show chats' }).click()
         await assertContained(page)
         await assertAccessible(page)
-        await page.getByRole('navigation', { name: 'Chat rooms', exact: true }).getByRole('button', { name: '#release' }).click()
+        await page.getByRole('navigation', { name: 'Chat rooms', exact: true }).getByRole('button', { name: /^#release/ }).click()
         await expect(page.getByRole('button', { name: 'Show chats' })).toHaveAttribute('aria-expanded', 'false')
       } else {
-        await page.getByRole('navigation', { name: 'Chat rooms', exact: true }).getByRole('button', { name: '#release' }).hover()
+        await page.getByRole('navigation', { name: 'Chat rooms', exact: true }).getByRole('button', { name: /^#release/ }).hover()
         await assertAccessible(page)
       }
       await page.getByRole('button', { name: 'Clear', exact: true }).hover()

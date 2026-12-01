@@ -1,11 +1,22 @@
 param(
     [string]$Runtime = "win-x64",
     [string]$Configuration = "Release",
-    [string]$Version = "1.4.1"
+    [string]$Version = ""
 )
 
 $ErrorActionPreference = "Stop"
 $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
+if ([string]::IsNullOrWhiteSpace($Version)) {
+    $versionNode = Select-Xml -Path (Join-Path $RepoRoot "Directory.Build.props") -XPath "/Project/PropertyGroup/Version" |
+        Select-Object -First 1
+    if (-not $versionNode) {
+        throw "Release version is missing from Directory.Build.props."
+    }
+    $Version = $versionNode.Node.InnerText.Trim()
+}
+if ($Version -notmatch "^\d+\.\d+\.\d+$") {
+    throw "Version must use the semantic version format X.Y.Z."
+}
 $WebDir = Join-Path $RepoRoot "src\mafbot-web"
 $DesktopDir = Join-Path $RepoRoot "src\MAFBot.Desktop"
 $DesktopWwwRoot = Join-Path $DesktopDir "wwwroot"

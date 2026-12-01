@@ -72,12 +72,45 @@ public static class RoomsEndpoints
             return Results.Ok(ToResponse(updated!));
         });
 
+        group.MapPut("/{id:guid}/archive", async (
+            Guid id,
+            ArchiveRoomRequest request,
+            MafBotDbContext db,
+            CancellationToken ct) =>
+        {
+            if (request.IsArchived is not bool isArchived)
+            {
+                return Results.BadRequest(new { error = "IsArchived is required." });
+            }
+
+            var room = await LoadRoomWithBotsAsync(db, id, asNoTracking: false, ct);
+            if (room is null)
+            {
+                return Results.NotFound();
+            }
+
+            if (room.IsDirect)
+            {
+                return Results.BadRequest(new { error = "Direct chats cannot be archived." });
+            }
+
+            room.IsArchived = isArchived;
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(ToResponse(room));
+        });
+
         group.MapPost("/", async (RoomUpsertRequest request, MafBotDbContext db, IConfiguration configuration, HttpContext httpContext, CancellationToken ct) =>
         {
             var validationError = ValidateRoomRequest(request, RunLimits.Read(configuration));
             if (validationError is not null)
             {
                 return validationError;
+            }
+
+            var normalizedName = request.Name.Trim();
+            if (await HasDuplicateRoomNameAsync(db, normalizedName, excludedRoomId: null, ct))
+            {
+                return Results.Conflict(new { error = $"A room named '{normalizedName}' already exists." });
             }
 
             var distinctBotIds = request.BotIds?.Distinct().ToList() ?? [];
@@ -98,7 +131,7 @@ public static class RoomsEndpoints
             var room = new ChatRoom
             {
                 Id = Guid.NewGuid(),
-                Name = request.Name.Trim(),
+                Name = normalizedName,
                 MaxConsecutiveTurns = request.MaxConsecutiveTurns ?? 50,
                 MentionOnly = request.MentionOnly ?? false,
                 MaxTokensPerRun = request.MaxTokensPerRun is > 0 ? request.MaxTokensPerRun : null,
@@ -179,7 +212,13 @@ public static class RoomsEndpoints
                 return validationError;
             }
 
-            room.Name = request.Name.Trim();
+            var normalizedName = request.Name.Trim();
+            if (await HasDuplicateRoomNameAsync(db, normalizedName, excludedRoomId: id, ct))
+            {
+                return Results.Conflict(new { error = $"A room named '{normalizedName}' already exists." });
+            }
+
+            room.Name = normalizedName;
             if (request.MaxConsecutiveTurns.HasValue)
             {
                 room.MaxConsecutiveTurns = request.MaxConsecutiveTurns.Value;
@@ -440,6 +479,22 @@ public static class RoomsEndpoints
 
     internal const int MaxRoomNameLength = 100;
 
+    private static async Task<bool> HasDuplicateRoomNameAsync(
+        MafBotDbContext db,
+        string normalizedName,
+        Guid? excludedRoomId,
+        CancellationToken ct)
+    {
+        var query = db.ChatRooms.Where(room => !room.IsDirect);
+        if (excludedRoomId.HasValue)
+        {
+            query = query.Where(room => room.Id != excludedRoomId.Value);
+        }
+
+        var existingNames = await query.Select(room => room.Name).ToListAsync(ct);
+        return existingNames.Any(name => string.Equals(name, normalizedName, StringComparison.OrdinalIgnoreCase));
+    }
+
     private static IResult? ValidateRoomRequest(RoomUpsertRequest request, RunLimits limits)
     {
         if (string.IsNullOrWhiteSpace(request.Name))
@@ -529,7 +584,8 @@ public static class RoomsEndpoints
         room.MentionOnly,
         room.MaxTokensPerRun,
         room.Rules,
-        room.TurboModeEnabled);
+        room.TurboModeEnabled,
+        room.IsArchived);
 
     public sealed record RoomUpsertRequest(
         string Name,
@@ -545,6 +601,8 @@ public static class RoomsEndpoints
     public sealed record UpdateRoomPluginsRequest(IReadOnlyList<string> PluginIds);
 
     public sealed record TurboModeRequest(bool? Enabled);
+
+    public sealed record ArchiveRoomRequest(bool? IsArchived);
 
     public sealed record RoomBotSummary(
         Guid Id,
@@ -569,7 +627,8 @@ public static class RoomsEndpoints
         bool MentionOnly = false,
         int? MaxTokensPerRun = null,
         string Rules = "",
-        bool TurboModeEnabled = false);
+        bool TurboModeEnabled = false,
+        bool IsArchived = false);
 
     public sealed record ChatMessageResponse(
         Guid Id,
