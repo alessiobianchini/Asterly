@@ -410,6 +410,58 @@ public partial class GroupChatOrchestratorTests
         Assert.Contains("Issue created.", Assert.Single(events.OfType<BotMessageEndEvent>()).Content);
     }
 
+    [Fact]
+    public async Task RunRoomTurnAsync_StreamHangsAfterTool_StopsWithoutRepeatingWrite()
+    {
+        var provider = new CountingWriteToolProvider();
+        var client = new FlakyChatClient(
+            FlakyChatClient.ToolCall("call-1", CountingWriteToolProvider.ToolName),
+            FlakyChatClient.Hang());
+
+        var (events, _) = await RunFlakyAsync(client, ResilienceConfig(streamIdleTimeoutSeconds: 0.3), [provider], (db, room) =>
+        {
+            db.PluginRegistryEntries.Add(new PluginRegistryEntry
+            {
+                Id = Guid.NewGuid(),
+                Name = "writer",
+                Kind = CountingWriteToolProvider.PluginKind,
+                IsEnabled = true,
+                ConfigJson = "{}"
+            });
+            room.PluginBindingsJson = """["writer"]""";
+        }).WaitAsync(TimeSpan.FromSeconds(15));
+
+        Assert.Equal(1, provider.Invocations);
+        Assert.Equal(2, client.StreamingCalls);
+        Assert.Single(events.OfType<ToolCallEndEvent>());
+        Assert.Contains("stopped sending data", Assert.Single(events.OfType<RunErrorEvent>()).Error);
+        Assert.DoesNotContain(events.OfType<OrchestratorStatusEvent>(), e => e.Status == "retrying");
+    }
+
+    [Fact]
+    public async Task RunRoomTurnAsync_UnavailableBoundMcpServer_ReportsDiscoveryFailure()
+    {
+        var client = new FlakyChatClient(FlakyChatClient.Text("Must not run without the configured tools."));
+        var (events, _) = await RunFlakyAsync(client, ResilienceConfig(), [new MAFBot.Api.Plugins.McpPluginProvider()], (db, room) =>
+        {
+            db.PluginRegistryEntries.Add(new PluginRegistryEntry
+            {
+                Id = Guid.NewGuid(),
+                Name = "unavailable-server",
+                Kind = MAFBot.Api.Plugins.McpPluginProvider.PluginKind,
+                EndpointOrCommand = $"missing-mcp-{Guid.NewGuid():N}",
+                IsEnabled = true,
+                ConfigJson = "{}"
+            });
+            room.PluginBindingsJson = """["unavailable-server"]""";
+        });
+
+        var error = Assert.Single(events.OfType<RunErrorEvent>()).Error;
+        Assert.Contains("unavailable-server", error);
+        Assert.Contains("MCP", error);
+        Assert.Equal(0, client.StreamingCalls);
+    }
+
     private sealed class CountingWriteToolProvider(TimeSpan delay = default) : MAFBot.Api.Plugins.IBotPluginProvider
     {
         public const string PluginKind = "test:writer";
