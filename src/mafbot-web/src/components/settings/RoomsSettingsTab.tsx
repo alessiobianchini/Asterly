@@ -201,14 +201,14 @@ export function RoomsSettingsTab({
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold text-slate-900">Chat Rooms</h2>
           <p className="text-sm text-slate-500">
             Configure rooms, assigned bots, shared room plugins, and turn limits.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => void handleCreateSquadRoom()}
@@ -242,7 +242,7 @@ export function RoomsSettingsTab({
           onSubmit={handleSubmit}
           className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
         >
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
             <h3 className="text-base font-semibold text-slate-900">
               {editingId ? `Edit ${editingRoom?.name ?? 'Room'}` : 'Add Chat Room'}
             </h3>
@@ -353,6 +353,7 @@ export function RoomsSettingsTab({
                   >
                     <input
                       type="checkbox"
+                      aria-label={`Assign bot ${bot.name} to room`}
                       checked={form.botIds.includes(bot.id)}
                       onChange={() => toggleBot(bot.id)}
                     />
@@ -470,7 +471,7 @@ export function RoomsSettingsTab({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     aria-label={`Edit ${room.name}`}

@@ -86,12 +86,13 @@ export function ApprovalCard({
         )}
       </div>
 
-      {error && <p className="mt-2 text-xs text-rose-600">{error}</p>}
+      {error && <p role="alert" className="mt-2 text-xs text-rose-700">{error}</p>}
 
       {isPending && (
         <div className="mt-3 space-y-2 border-t border-amber-200 pt-3">
           <input
             type="text"
+            aria-label={`Comment on ${approval.title}`}
             value={comment}
             onChange={(e) => setComment(e.target.value)}
             placeholder="Optional comment..."
