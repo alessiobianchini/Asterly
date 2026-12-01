@@ -25,6 +25,7 @@ public class TurboSupervisorTests
     [InlineData("jira_update_issue", "issue", "ABC-12")]
     [InlineData("notifier_send", "message", "Finished")]
     [InlineData("mcp_delete_record", "id", "42")]
+    [InlineData("mcp_read_workspace", "query", "status")]
     [InlineData("database_execute", "query", "TRUNCATE TABLE logs")]
     [InlineData("shell", "command", "git push origin main --force-with-lease")]
     [InlineData("terminal_exec", "command", "rm -rf ..\\secrets")]
@@ -46,7 +47,7 @@ public class TurboSupervisorTests
     [InlineData("terminal_exec", "command", "git status --short")]
     [InlineData("terminal_exec_critical", "command", "npm test")]
     [InlineData("terminal_exec_critical", "command", "Set-Content notes.txt text")]
-    [InlineData("github_search", "query", "open issues")]
+    [InlineData("github_list_issues", "query", "open issues")]
     [InlineData("run_tests", "tests", "backend")]
     [InlineData("file_create", "path", "src/new-file.cs")]
     public void Evaluate_AutoApprovesRoutineCalls(string toolName, string key, string value)
@@ -111,10 +112,10 @@ public class TurboSupervisorTests
         var arguments = new Dictionary<string, object?> { ["query"] = "open issues" };
         var start = DateTimeOffset.UtcNow;
 
-        Assert.True(supervisor.Evaluate("github_search", arguments, start).AutoApprove);
-        Assert.True(supervisor.Evaluate("github_search", arguments, start.AddSeconds(5)).AutoApprove);
-        Assert.True(supervisor.Evaluate("github_search", arguments, start.AddSeconds(10)).AutoApprove);
-        var repeated = supervisor.Evaluate("github_search", arguments, start.AddSeconds(15));
+        Assert.True(supervisor.Evaluate("github_list_issues", arguments, start).AutoApprove);
+        Assert.True(supervisor.Evaluate("github_list_issues", arguments, start.AddSeconds(5)).AutoApprove);
+        Assert.True(supervisor.Evaluate("github_list_issues", arguments, start.AddSeconds(10)).AutoApprove);
+        var repeated = supervisor.Evaluate("github_list_issues", arguments, start.AddSeconds(15));
 
         Assert.False(repeated.AutoApprove);
         Assert.Contains("Repeated tool call", repeated.Reason);
@@ -131,8 +132,8 @@ public class TurboSupervisorTests
         var arguments = new Dictionary<string, object?> { ["query"] = "open issues" };
         var start = DateTimeOffset.UtcNow;
 
-        Assert.True(supervisor.Evaluate("github_search", arguments, start).AutoApprove);
-        Assert.True(supervisor.Evaluate("github_search", arguments, start.AddSeconds(31)).AutoApprove);
+        Assert.True(supervisor.Evaluate("github_list_issues", arguments, start).AutoApprove);
+        Assert.True(supervisor.Evaluate("github_list_issues", arguments, start.AddSeconds(31)).AutoApprove);
     }
 
     [Fact]
@@ -140,9 +141,9 @@ public class TurboSupervisorTests
     {
         var supervisor = new TurboSupervisor(new TurboSupervisorOptions { MaxToolCallsPerRun = 2 });
 
-        Assert.True(supervisor.Evaluate("github_search", new Dictionary<string, object?>(), DateTimeOffset.UtcNow).AutoApprove);
-        Assert.True(supervisor.Evaluate("github_search", new Dictionary<string, object?> { ["q"] = "one" }, DateTimeOffset.UtcNow.AddSeconds(1)).AutoApprove);
-        var runaway = supervisor.Evaluate("github_search", new Dictionary<string, object?> { ["q"] = "two" }, DateTimeOffset.UtcNow.AddSeconds(2));
+        Assert.True(supervisor.Evaluate("github_list_issues", new Dictionary<string, object?>(), DateTimeOffset.UtcNow).AutoApprove);
+        Assert.True(supervisor.Evaluate("github_list_issues", new Dictionary<string, object?> { ["q"] = "one" }, DateTimeOffset.UtcNow.AddSeconds(1)).AutoApprove);
+        var runaway = supervisor.Evaluate("github_list_issues", new Dictionary<string, object?> { ["q"] = "two" }, DateTimeOffset.UtcNow.AddSeconds(2));
 
         Assert.False(runaway.AutoApprove);
         Assert.Contains("run tool-call limit", runaway.Reason, StringComparison.OrdinalIgnoreCase);

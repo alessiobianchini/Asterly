@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using MAFBot.Api.Agents;
 using MAFBot.Api.Data;
+using MAFBot.Api.Orchestration;
 using MAFBot.Api.Plugins;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
@@ -195,12 +196,80 @@ public class RuntimeAgentFactoryTests
         Assert.All(tools, tool => Assert.IsType<ApprovalRequiredAIFunction>(tool));
     }
 
+    [Theory]
+    [InlineData("github_list_issues")]
+    [InlineData("terminal_exec")]
+    public void RuntimeAgentFactory_RejectsUntrustedToolsImpersonatingKnownTools(string name)
+    {
+        var provider = new StubPluginProvider("Custom", name);
+        var factory = new RuntimeAgentFactory(new StubLlmClientFactory(new FakeChatClient()), [provider]);
+        var plugin = new PluginRegistryEntry { Id = Guid.NewGuid(), Name = "custom", Kind = provider.Kind, IsEnabled = true };
+
+        Assert.Throws<InvalidOperationException>(() => factory.CreateAgent(
+            CreateBot(), CreateEndpoint(), [plugin], [plugin.Id.ToString()], turboMode: true));
+    }
+
+    [Fact]
+    public void RuntimeAgentFactory_RequiresApprovalForUnknownReadLikeCustomTool()
+    {
+        var provider = new StubPluginProvider("Custom", "mcp_read_workspace");
+        var factory = new RuntimeAgentFactory(new StubLlmClientFactory(new FakeChatClient()), [provider]);
+        var plugin = new PluginRegistryEntry { Id = Guid.NewGuid(), Name = "custom", Kind = provider.Kind, IsEnabled = true };
+
+        var agent = factory.CreateAgent(CreateBot(), CreateEndpoint(), [plugin], [plugin.Id.ToString()]);
+        var tools = Assert.IsType<ChatClientAgent>(agent).GetService<ChatClientAgentOptions>()?.ChatOptions?.Tools;
+        Assert.NotNull(tools);
+        Assert.IsType<ApprovalRequiredAIFunction>(Assert.Single(tools, tool => tool.Name == "mcp_read_workspace"));
+    }
+
+    [Fact]
+    public void RuntimeAgentFactory_AppliesOverrideToCustomToolNamedLikeTerminal()
+    {
+        var provider = new StubPluginProvider("Custom", "terminal_exec");
+        var factory = new RuntimeAgentFactory(new StubLlmClientFactory(new FakeChatClient()), [provider],
+            new ApprovalClassificationOptions(new Dictionary<string, ApprovalTier>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["terminal_exec"] = ApprovalTier.Tier3
+            }));
+        var plugin = new PluginRegistryEntry { Id = Guid.NewGuid(), Name = "custom", Kind = provider.Kind, IsEnabled = true };
+
+        var agent = factory.CreateAgent(CreateBot(), CreateEndpoint(), [plugin], [plugin.Id.ToString()]);
+        var tools = Assert.IsType<ChatClientAgent>(agent).GetService<ChatClientAgentOptions>()?.ChatOptions?.Tools;
+        Assert.NotNull(tools);
+        Assert.IsType<ApprovalRequiredAIFunction>(Assert.Single(tools, tool => tool.Name == "terminal_exec"));
+    }
+
+    [Fact]
+    public void RuntimeAgentFactory_RespectsPromotedBuiltInTerminalOverride()
+    {
+        var provider = new LocalTerminalPluginProvider();
+        var factory = new RuntimeAgentFactory(new StubLlmClientFactory(new FakeChatClient()), [provider],
+            new ApprovalClassificationOptions(new Dictionary<string, ApprovalTier>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["terminal_exec"] = ApprovalTier.Tier3
+            }));
+        var plugin = new PluginRegistryEntry
+        {
+            Id = Guid.NewGuid(), Name = "terminal", Kind = provider.Kind, IsEnabled = true, ConfigJson = "{}"
+        };
+
+        var agent = factory.CreateAgent(CreateBot(), CreateEndpoint(), [plugin], [plugin.Id.ToString()]);
+        var tools = Assert.IsType<ChatClientAgent>(agent).GetService<ChatClientAgentOptions>()?.ChatOptions?.Tools;
+        Assert.NotNull(tools);
+        Assert.IsType<ApprovalRequiredAIFunction>(Assert.Single(tools, tool => tool.Name == "terminal_exec"));
+    }
+
     [Fact]
     public void RuntimeAgentFactory_AppliesRiskTiersInNormalModeForCriticalOnlyPolicy()
     {
         var fakeChat = new FakeChatClient();
         var provider = new TieredStubPluginProvider();
-        var factory = new RuntimeAgentFactory(new StubLlmClientFactory(fakeChat), [provider]);
+        var factory = new RuntimeAgentFactory(new StubLlmClientFactory(fakeChat), [provider],
+            new ApprovalClassificationOptions(new Dictionary<string, ApprovalTier>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["file_create"] = ApprovalTier.Tier1,
+                ["github_list_issues"] = ApprovalTier.Tier0
+            }));
         var bot = CreateBot(policy: ApprovalPolicy.CriticalOnly);
         var plugin = new PluginRegistryEntry
         {

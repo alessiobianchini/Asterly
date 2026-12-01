@@ -1575,7 +1575,11 @@ public partial class GroupChatOrchestratorTests
             selectorResponses: [],
             botResponses: new Dictionary<string, Queue<string>> { ["BotA"] = new(["Status checked."]) },
             botToolCalls: new Dictionary<string, Queue<FunctionCallContent>> { ["BotA"] = new([call]) });
-        var orchestrator = CreateOrchestrator(db, fakeClient, pluginProviders: [new EchoToolProvider()]);
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            [$"Approvals:ApprovalOverrides:{EchoToolProvider.ToolName}"] = "Tier0"
+        }).Build();
+        var orchestrator = CreateOrchestrator(db, fakeClient, pluginProviders: [new EchoToolProvider()], configuration: configuration);
         var events = new List<OrchestratorEvent>();
 
         await foreach (var evt in orchestrator.RunRoomTurnAsync(room.Id, "@BotA check status"))

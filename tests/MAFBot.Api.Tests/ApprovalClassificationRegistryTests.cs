@@ -6,6 +6,32 @@ namespace MAFBot.Api.Tests;
 public class ApprovalClassificationRegistryTests
 {
     [Theory]
+    [InlineData("mcp_read_workspace")]
+    [InlineData("custom_get_status")]
+    [InlineData("file_read_everything")]
+    [InlineData("terminal_exec_custom")]
+    public void Classify_UnknownReadLikeToolsRequireApproval(string name)
+    {
+        var arguments = new Dictionary<string, object?> { ["command"] = "git status --short" };
+        Assert.Equal(ApprovalTier.Tier3, ApprovalClassificationRegistry.Classify(name, arguments));
+        Assert.True(ApprovalClassificationRegistry.RequiresApproval(name, null, ApprovalMode.Normal));
+        Assert.True(ApprovalClassificationRegistry.RequiresApproval(name, arguments, ApprovalMode.Turbo));
+    }
+
+    [Fact]
+    public void Classify_UnknownToolMayBeExplicitlyOverridden()
+    {
+        var overrides = new Dictionary<string, ApprovalTier>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["mcp_read_workspace"] = ApprovalTier.Tier1
+        };
+
+        Assert.Equal(ApprovalTier.Tier1, ApprovalClassificationRegistry.Classify("mcp_read_workspace", overrides: overrides));
+        Assert.Equal(ApprovalTier.Tier3, ApprovalClassificationRegistry.Classify(
+            "mcp_read_workspace", new Dictionary<string, object?> { ["path"] = "../outside" }, overrides));
+    }
+
+    [Theory]
     [InlineData("read_file", null, ApprovalMode.Normal, false)]
     [InlineData("write_file", null, ApprovalMode.Normal, true)]
     [InlineData("file_delete", null, ApprovalMode.Normal, true)]
