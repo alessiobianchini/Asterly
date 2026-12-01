@@ -27,7 +27,7 @@ function renderInline(text: string, onWikiLink?: (target: string) => void, wikiL
       parts.push(
         <code
           key={key++}
-          className="rounded bg-slate-200/80 px-1 py-0.5 font-mono text-[0.85em] text-slate-900"
+          className="rounded bg-slate-200/80 px-1 py-0.5 font-mono text-code text-slate-900"
         >
           {token.slice(1, -1)}
         </code>,
@@ -125,19 +125,19 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
   }
 
   return (
-    <div className="my-2 overflow-hidden rounded-lg border border-slate-700 bg-slate-900 text-slate-100">
-      <div className="flex items-center justify-between border-b border-slate-700 bg-slate-800 px-3 py-1 text-[11px] text-slate-300">
+    <div className="maf-code my-2 overflow-hidden rounded-lg border">
+      <div className="maf-code-header flex items-center justify-between border-b px-3 py-1 text-caption">
         <span className="font-mono">{lang || 'code'}</span>
         <button
           type="button"
           onClick={() => void handleCopy()}
-          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-slate-700"
+          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5"
         >
-          {copied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+          {copied ? <Check className="maf-code-success h-3 w-3" /> : <Copy className="h-3 w-3" />}
           {copied ? 'Copied' : 'Copy'}
         </button>
       </div>
-      <pre className="overflow-x-auto p-3 font-mono text-xs leading-relaxed">
+      <pre tabIndex={0} aria-label={`${lang || 'Code'} code block`} className="overflow-x-auto p-3 font-mono text-xs leading-relaxed">
         <code>{code}</code>
       </pre>
     </div>

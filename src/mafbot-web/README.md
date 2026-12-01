@@ -2,6 +2,15 @@
 
 This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
 
+## UI quality checks
+
+Run `pnpm lint`, `pnpm audit:tokens`, `pnpm test`, and `pnpm build` for frontend
+checks. The browser accessibility/responsive/streaming suite requires
+`pnpm exec playwright install chromium`, then `pnpm test:browser`. Visual
+baselines are captured on Windows/Chromium; CI runs that suite on Windows too.
+See [AUDIT_REPORT.md](AUDIT_REPORT.md) for coverage, token ownership, baseline
+maintenance, and remaining audit work.
+
 Currently, two official plugins are available:
 
 - [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)

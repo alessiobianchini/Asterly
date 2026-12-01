@@ -1,0 +1,271 @@
+import AxeBuilder from '@axe-core/playwright'
+import { expect, test, type Locator, type Page } from '@playwright/test'
+
+declare global {
+  interface Window {
+    pushChunk: (event: unknown) => void
+    closeStream: () => void
+  }
+}
+
+const bot = {
+  id: 'bot-1', name: 'Researcher', roleDescription: 'Research and evidence',
+  systemPrompt: 'Research carefully.', isEnabled: true, avatarIcon: 'Search', avatarColor: '#6366f1',
+  llmEndpointId: null, hasApiKeyOverride: false, approvalPolicy: 'CriticalOnly',
+  pluginBindingsJson: '[]', mcpServerIdsJson: '[]', createdAt: '2026-01-01T10:00:00Z',
+}
+const room = {
+  id: 'room-1', name: '#release', maxConsecutiveTurns: 6, turboModeEnabled: false,
+  bots: [bot], pluginBindingsJson: '[]', createdAt: '2026-01-01T10:00:00Z',
+}
+const approval = {
+  id: 'approval-1', chatRoomId: room.id, botDefinitionId: bot.id, botName: bot.name,
+  title: 'Deploy release', rationale: 'Deploy after reviewing the release checklist.',
+  impact: 'Service restart', status: 'Pending', createdAt: '2026-01-01T10:01:00Z',
+}
+
+async function seed(page: Page, approvalStatus = 'Pending') {
+  await page.route('**/api/**', async (route) => {
+    const path = new URL(route.request().url()).pathname
+    if (!path.startsWith('/api/')) return route.continue()
+    let data: unknown = []
+    if (path === '/api/rooms') data = [room]
+    if (path === '/api/bots') data = [bot]
+    if (path === '/api/endpoints') data = [{
+      id: 'endpoint-1', name: 'Local endpoint', provider: 'OpenAiCompatible',
+      baseUrl: 'http://localhost:1234/v1', modelId: 'test-model', hasApiKey: false,
+      isDefault: true, createdAt: bot.createdAt,
+    }]
+    if (path === '/api/plugins') data = [{
+      id: 'plugin-1', name: 'Filesystem', kind: 'Native', endpointOrCommand: 'filesystem',
+      isEnabled: true, configJson: '{}', createdAt: bot.createdAt,
+    }]
+    if (path.endsWith('/status')) data = { isRunning: false }
+    if (path.endsWith('/approvals')) data = [{ ...approval, status: approvalStatus }]
+    if (path.endsWith('/messages')) data = Array.from({ length: 16 }, (_, index) => ({
+      id: `message-${index}`, chatRoomId: room.id, role: index % 2 ? 'assistant' : 'user',
+      botDefinitionId: index % 2 ? bot.id : null, senderName: index % 2 ? bot.name : 'User',
+      content: index === 15 ? `A long link: https://example.com/${'long-path'.repeat(30)}\n\`\`\`ts\nconst result = '${'long-code'.repeat(30)}'\n\`\`\`` : `Release message ${index}. ${'Review the checklist and deployment plan. '.repeat(5)}`,
+      createdAt: `2026-01-01T10:00:${String(index).padStart(2, '0')}Z`,
+    }))
+    await route.fulfill({ json: data })
+  })
+}
+
+async function assertAccessible(page: Page) {
+  const result = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()
+  expect(result.violations.map(({ id, nodes }) => ({ id, nodes: nodes.map(({ target, failureSummary }) => ({ target, failureSummary })) }))).toEqual([])
+}
+
+async function assertContained(page: Page) {
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+}
+
+async function assertSolidContrast(locator: Locator) {
+  const ratio = await locator.evaluate((element) => {
+    const context = document.createElement('canvas').getContext('2d')
+    if (!context) throw new Error('Canvas color conversion unavailable')
+    const luminance = (color: string) => {
+      context.fillStyle = color
+      context.fillRect(0, 0, 1, 1)
+      const channels = [...context.getImageData(0, 0, 1, 1).data].slice(0, 3).map((channel) => {
+        const value = channel / 255
+        return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+      })
+      return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722
+    }
+    const style = getComputedStyle(element)
+    const foreground = luminance(style.color)
+    const background = luminance(style.backgroundColor)
+    return (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05)
+  })
+  expect(ratio, 'Solid status badge text must meet WCAG AA').toBeGreaterThanOrEqual(4.5)
+}
+
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`${colorScheme} approval status badges have readable contrast`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme })
+    for (const status of ['Pending', 'Approved', 'Rejected']) {
+      await seed(page, status)
+      await page.goto('/')
+      await expect(page.getByText(status, { exact: true })).toBeVisible()
+      await assertSolidContrast(page.getByText(status, { exact: true }))
+      await page.unrouteAll({ behavior: 'wait' })
+    }
+  })
+
+  for (const width of [320, 375, 768, 1024, 1440]) {
+    test(`${colorScheme} ${width}px chat and settings audit`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme })
+      await page.setViewportSize({ width, height: 900 })
+      await seed(page)
+      await page.goto('/')
+      await expect(page.getByRole('heading', { name: '#release' })).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Export', exact: true })).toBeEnabled()
+      await expect(page.getByRole('button', { name: 'Export', exact: true })).toHaveCSS('opacity', '1')
+      await assertContained(page)
+      await assertAccessible(page)
+      if (width !== 320) await expect(page).toHaveScreenshot(`chat-${colorScheme}-${width}.png`, { fullPage: true })
+      if (width < 640) {
+        await page.getByRole('button', { name: 'Show chats' }).click()
+        await assertContained(page)
+        await assertAccessible(page)
+        await page.getByRole('navigation', { name: 'Chat rooms', exact: true }).getByRole('button', { name: '#release' }).click()
+        await expect(page.getByRole('button', { name: 'Show chats' })).toHaveAttribute('aria-expanded', 'false')
+      } else {
+        await page.getByRole('navigation', { name: 'Chat rooms', exact: true }).getByRole('button', { name: '#release' }).hover()
+        await assertAccessible(page)
+      }
+      await page.getByRole('button', { name: 'Clear', exact: true }).hover()
+      await assertAccessible(page)
+      await page.goto('/settings')
+      await expect(page.getByRole('heading', { name: 'Bots', exact: true })).toBeVisible()
+      for (const [tab, add] of [['Bots', 'New Bot'], ['Rooms', 'New Room'], ['LLM Endpoints', 'New Endpoint'], ['Plugins & MCP', 'Add Plugin']] as const) {
+        await page.getByRole('tab', { name: tab, exact: true }).click()
+        await assertContained(page)
+        await assertAccessible(page)
+        if (width !== 320) await expect(page).toHaveScreenshot(`${tab.replaceAll(/[^a-z]/gi, '')}-${colorScheme}-${width}.png`, { fullPage: true })
+        await page.getByRole('button', { name: add, exact: true }).click()
+        await assertContained(page)
+        await assertAccessible(page)
+        if (width !== 320) await expect(page).toHaveScreenshot(`${tab.replaceAll(/[^a-z]/gi, '')}-editor-${colorScheme}-${width}.png`, { fullPage: true })
+      }
+    })
+  }
+}
+
+test('keyboard focus, scroll pause/resume, and reduced motion', async ({ page }) => {
+  await seed(page)
+  await page.goto('/')
+  const viewport = page.getByRole('main', { name: 'Conversation' })
+  await expect(page.getByRole('heading', { name: '#release' })).toBeVisible()
+  await expect.poll(() => viewport.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(1)
+  await viewport.evaluate((el) => { el.scrollTop -= 200 })
+  const jump = page.getByRole('button', { name: 'Scroll to bottom' })
+  await expect(jump).toBeVisible()
+  await jump.click()
+  await expect(jump).toBeHidden()
+  await expect.poll(() => viewport.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(1)
+  await page.getByRole('link', { name: 'Settings', exact: true }).focus()
+  await page.keyboard.press('Tab')
+  const outline = await page.evaluate(() => getComputedStyle(document.activeElement!).outlineStyle)
+  expect(outline).toBe('solid')
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill('@Res')
+  await expect(page.getByRole('option', { name: /Researcher/ })).toHaveAttribute('aria-selected', 'true')
+  await assertAccessible(page)
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toHaveValue('@Researcher ')
+})
+
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`${colorScheme} continuous responsive sweep`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme })
+    await seed(page)
+    const widths = [...new Set([640, 641, 1024, 1025, ...Array.from({ length: 41 }, (_, index) => 320 + index * 32)])]
+    for (const section of ['chat', 'Bots', 'Rooms', 'LLM Endpoints', 'Plugins & MCP']) {
+      if (section === 'chat') {
+        await page.goto('/')
+        await expect(page.getByRole('button', { name: 'Export', exact: true })).toBeEnabled()
+      } else {
+        if (section === 'Bots') await page.goto('/settings')
+        await page.getByRole('tab', { name: section, exact: true }).click()
+        await expect(page.getByRole('heading', { name: section === 'Rooms' ? 'Chat Rooms' : section, exact: true })).toBeVisible()
+      }
+      for (const width of widths) {
+        await page.setViewportSize({ width, height: 640 })
+        await assertContained(page)
+        if (section === 'chat') {
+          expect(await page.getByRole('button', { name: /chats$/ }).isVisible()).toBe(width <= 640)
+        }
+      }
+    }
+  })
+
+  for (const width of [375, 1440]) {
+    test(`${colorScheme} ${width}px follows streamed tokens without moving history or page chrome`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme })
+      await page.setViewportSize({ width, height: 900 })
+      await seed(page)
+      await page.addInitScript(() => {
+        const originalFetch = window.fetch
+        window.fetch = (input, init) => {
+          if (typeof input === 'string' && input.endsWith('/chat')) {
+            return Promise.resolve(new Response(new ReadableStream({
+              start(controller) {
+                window.pushChunk = (event) => controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`))
+                window.closeStream = () => controller.close()
+              },
+            }), { headers: { 'Content-Type': 'text/event-stream' } }))
+          }
+          return originalFetch(input, init)
+        }
+      })
+      await page.goto('/')
+      const viewport = page.getByRole('main', { name: 'Conversation' })
+      const distanceFromBottom = () => viewport.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)
+      const composer = page.getByRole('textbox', { name: 'Message', exact: true })
+      await expect(page.getByRole('button', { name: 'Export', exact: true })).toBeEnabled()
+      await composer.fill('Please continue')
+      await page.getByRole('button', { name: 'Send', exact: true }).click()
+      await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
+      await page.getByRole('button', { name: 'Stop', exact: true }).focus()
+      await expect.poll(distanceFromBottom).toBeLessThanOrEqual(1)
+      await expect.poll(() => page.evaluate(() => typeof window.pushChunk)).toBe('function')
+      const push = (event: unknown) => page.evaluate((chunk) => window.pushChunk(chunk), event)
+      await push({ type: 'RUN_STARTED', threadId: room.id, runId: 'run-1' })
+      await push({ type: 'TEXT_MESSAGE_START', messageId: 'stream-1', role: 'assistant', botId: bot.id, botName: bot.name })
+      await expect(viewport.getByText('Thinking...', { exact: true })).toBeVisible()
+      await expect.poll(distanceFromBottom).toBeLessThanOrEqual(1)
+      await push({ type: 'TEXT_MESSAGE_CONTENT', messageId: 'stream-1', delta: 'First tokens. '.repeat(200) })
+      await expect(viewport.getByText(/First tokens/)).toBeVisible()
+      await expect.poll(distanceFromBottom).toBeLessThanOrEqual(1)
+      const headerBefore = await page.getByRole('banner').boundingBox()
+      const footerBefore = await page.getByRole('contentinfo').boundingBox()
+      await push({ type: 'TEXT_MESSAGE_CONTENT', messageId: 'stream-1', delta: 'More tokens. '.repeat(100) })
+      await expect(viewport.getByText(/More tokens/)).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeFocused()
+      await expect.poll(distanceFromBottom).toBeLessThanOrEqual(1)
+      expect(await page.getByRole('banner').boundingBox()).toEqual(headerBefore)
+      expect(await page.getByRole('contentinfo').boundingBox()).toEqual(footerBefore)
+      const spinner = page.locator('.animate-spin').first()
+      expect(await spinner.evaluate((el) => parseFloat(getComputedStyle(el).animationDuration))).toBeLessThan(0.001)
+      await assertContained(page)
+      await assertAccessible(page)
+      await viewport.evaluate((el) => { el.scrollTop -= 200 })
+      await expect(page.getByRole('button', { name: 'Scroll to bottom' })).toBeVisible()
+      const readingPosition = await viewport.evaluate((el) => el.scrollTop)
+      await push({ type: 'TEXT_MESSAGE_CONTENT', messageId: 'stream-1', delta: 'Tokens while paused. '.repeat(100) })
+      await expect(viewport.getByText(/Tokens while paused/)).toBeAttached()
+      expect(await viewport.evaluate((el) => el.scrollTop)).toBe(readingPosition)
+      await viewport.evaluate((el) => { el.scrollTop = el.scrollHeight - el.clientHeight - 40 })
+      await expect(page.getByRole('button', { name: 'Scroll to bottom' })).toBeHidden()
+      await push({ type: 'TEXT_MESSAGE_CONTENT', messageId: 'stream-1', delta: 'Resumed tokens. '.repeat(100) })
+      await expect(viewport.getByText(/Resumed tokens/)).toBeVisible()
+      await expect.poll(distanceFromBottom).toBeLessThanOrEqual(1)
+      await push({ type: 'TEXT_MESSAGE_END', messageId: 'stream-1' })
+      await push({ type: 'RUN_FINISHED', threadId: room.id, runId: 'run-1', reason: 'Completed' })
+      await page.evaluate(() => window.closeStream())
+      await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible()
+      await expect(composer).toBeFocused()
+    })
+  }
+
+  test(`${colorScheme} sign-in and settings error states`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme })
+    await page.setViewportSize({ width: 375, height: 900 })
+    await seed(page)
+    await page.route('**/api/rooms', (route) => route.fulfill({ status: 401, json: { error: 'Session expired' } }))
+    await page.goto('/')
+    await expect(page.getByRole('heading', { name: 'Sign-in required' })).toBeVisible()
+    await assertAccessible(page)
+    await assertContained(page)
+    await expect(page).toHaveScreenshot(`sign-in-${colorScheme}-375.png`, { fullPage: true })
+    await page.unroute('**/api/rooms')
+    await page.route('**/api/bots', (route) => route.fulfill({ status: 500, json: { error: 'Settings unavailable' } }))
+    await page.goto('/settings')
+    await expect(page.getByRole('alert')).toHaveText('Settings unavailable')
+    await assertAccessible(page)
+    await assertContained(page)
+    await expect(page).toHaveScreenshot(`settings-error-${colorScheme}-375.png`, { fullPage: true })
+  })
+}

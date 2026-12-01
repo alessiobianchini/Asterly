@@ -458,7 +458,7 @@ export function WikiPageView() {
           </label>
           {search.trim() && (
             <section aria-label="Search results">
-              <h2 className="mb-1 px-2 text-[11px] font-semibold uppercase tracking-wide text-slate-400">Search results</h2>
+              <h2 className="mb-1 px-2 text-caption font-semibold uppercase tracking-wide text-slate-400">Search results</h2>
               {searchResults.map((item) => (
                 <button key={item.path} type="button" onClick={() => choosePath(item.path)}
                   className="block w-full truncate rounded-md px-2 py-1.5 text-left text-sm text-slate-700 hover:bg-white">
@@ -471,7 +471,7 @@ export function WikiPageView() {
 
           {recent.length > 0 && (
             <section aria-label="Recent pages">
-              <h2 className="mb-1 px-2 text-[11px] font-semibold uppercase tracking-wide text-slate-400">Recent</h2>
+              <h2 className="mb-1 px-2 text-caption font-semibold uppercase tracking-wide text-slate-400">Recent</h2>
               {recent.map((item) => (
                 <button key={item.path} type="button" onClick={() => choosePath(item.path)}
                   className="block w-full truncate rounded-md px-2 py-1.5 text-left text-sm text-slate-700 hover:bg-white">
@@ -482,7 +482,7 @@ export function WikiPageView() {
           )}
 
           <section aria-label="Wiki page tree">
-            <h2 className="mb-1 px-2 text-[11px] font-semibold uppercase tracking-wide text-slate-400">Pages</h2>
+            <h2 className="mb-1 px-2 text-caption font-semibold uppercase tracking-wide text-slate-400">Pages</h2>
             {tree.length ? (
               <TreeItems
                 nodes={tree}

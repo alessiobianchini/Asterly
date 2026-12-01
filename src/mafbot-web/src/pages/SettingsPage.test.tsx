@@ -3,6 +3,27 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { SettingsPage } from './SettingsPage'
 
+it('navigates settings tabs using arrows, Home and End with a linked tabpanel', async () => {
+  const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('[]'))
+  const view = render(<MemoryRouter><SettingsPage /></MemoryRouter>)
+  await screen.findByRole('heading', { name: 'Bots' })
+  const bots = screen.getByRole('tab', { name: 'Bots' })
+  bots.focus()
+  fireEvent.keyDown(bots, { key: 'ArrowRight' })
+  const rooms = screen.getByRole('tab', { name: 'Rooms' })
+  expect(rooms).toHaveFocus()
+  expect(rooms).toHaveAttribute('aria-selected', 'true')
+  expect(screen.getByRole('tabpanel', { name: 'Rooms' })).toBeInTheDocument()
+  fireEvent.keyDown(rooms, { key: 'End' })
+  expect(screen.getByRole('tab', { name: 'Plugins & MCP' })).toHaveFocus()
+  fireEvent.keyDown(screen.getByRole('tab', { name: 'Plugins & MCP' }), { key: 'Home' })
+  expect(bots).toHaveFocus()
+  fireEvent.keyDown(bots, { key: 'ArrowLeft' })
+  expect(screen.getByRole('tab', { name: 'Plugins & MCP' })).toHaveFocus()
+  view.unmount()
+  fetchMock.mockRestore()
+})
+
 const BOT_1_ID = '22222222-2222-2222-2222-222222222222'
 const ENDPOINT_1_ID = '55555555-5555-5555-5555-555555555555'
 const PLUGIN_1_ID = '66666666-6666-6666-6666-666666666666'

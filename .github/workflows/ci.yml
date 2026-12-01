@@ -93,6 +93,9 @@ jobs:
       - name: Lint
         run: pnpm --dir src/mafbot-web lint
 
+      - name: Audit design token usage
+        run: pnpm --dir src/mafbot-web audit:tokens
+
       - name: Test
         run: pnpm --dir src/mafbot-web test -- --run
 
@@ -107,3 +110,39 @@ jobs:
 
       - name: Browser end-to-end tests
         run: pnpm --dir src/mafbot-web test:e2e
+
+  frontend-browser:
+    name: UI Accessibility & Visual Regression
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+          cache-dependency-path: 'src/mafbot-web/pnpm-lock.yaml'
+
+      - name: Install dependencies
+        run: pnpm --dir src/mafbot-web install --frozen-lockfile
+
+      - name: Install Chromium
+        run: pnpm --dir src/mafbot-web exec playwright install chromium
+
+      - name: Browser audit
+        run: pnpm --dir src/mafbot-web test:browser
+
+      - name: Upload browser failure evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-audit-results
+          path: src/mafbot-web/test-results
+          retention-days: 7
