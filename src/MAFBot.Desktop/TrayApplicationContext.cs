@@ -111,11 +111,15 @@ internal sealed class TrayApplicationContext : ApplicationContext
                     {
                         builder.WebHost.UseWebRoot(webRoot);
                     }
+                    var configuredWikiRoot = builder.Configuration["Wiki:RootPath"];
                     builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
                     {
                         ["ConnectionStrings:DefaultConnection"] = $"Data Source={dbPath}",
                         ["Cors:AllowedOrigins:0"] = _url,
-                        ["Cors:AllowedOrigins:1"] = "http://localhost:5173"
+                        ["Cors:AllowedOrigins:1"] = "http://localhost:5173",
+                        ["Wiki:RootPath"] = string.IsNullOrWhiteSpace(configuredWikiRoot)
+                            ? Path.Combine(_dataDir, "wiki")
+                            : configuredWikiRoot
                     });
                 },
                 _cts.Token);
