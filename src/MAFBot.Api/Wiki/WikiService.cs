@@ -256,6 +256,7 @@ public sealed class WikiService(
             resolvedTitle = ValidatePage(resolvedTitle, oldPage.Content).Title;
 
             var pages = await ReadAllPagesAsync(cancellationToken);
+            var renamedContent = RewriteLinks(oldPage.Content, oldPage, resolvedTitle, normalizedNewPath);
             var changedPages = pages
                 .Where(page => !string.Equals(page.Path, normalizedOldPath, StringComparison.OrdinalIgnoreCase))
                 .Select(page => (Page: page, Content: RewriteLinks(page.Content, oldPage, resolvedTitle, normalizedNewPath)))
@@ -264,7 +265,7 @@ public sealed class WikiService(
 
             Directory.CreateDirectory(Path.GetDirectoryName(newFilePath)!);
             var updatedAt = _timeProvider.GetUtcNow();
-            await WritePageAsync(newFilePath, resolvedTitle, oldPage.Content, oldPage.CreatedAt, updatedAt, cancellationToken);
+            await WritePageAsync(newFilePath, resolvedTitle, renamedContent, oldPage.CreatedAt, updatedAt, cancellationToken);
             if (!samePath)
             {
                 File.Delete(oldFilePath);
