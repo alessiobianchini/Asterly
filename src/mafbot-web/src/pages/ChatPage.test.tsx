@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { ChatPage } from './ChatPage'
 import type { PendingApprovalResponse } from '../types/api'
@@ -502,6 +502,49 @@ describe('ChatPage', () => {
 
     expect(await screen.findByText('Please summarize the status')).toBeInTheDocument()
     expect(await screen.findByText('Streamed reply from Researcher.')).toBeInTheDocument()
+  })
+
+  it.each(['completion', 'stop'])('restores composer focus after stream %s, but not during streaming', async (ending) => {
+    const stream = new TransformStream<Uint8Array, Uint8Array>()
+    const writer = stream.writable.getWriter()
+    const encoder = new TextEncoder()
+    const pushEvent = async (event: unknown) => act(async () => {
+      await writer.write(encoder.encode(`data: ${JSON.stringify(event)}\n\n`))
+    })
+    setupDefaultFetchMock({
+      approvals: [],
+      onChat: () => new Response(stream.readable, {
+        headers: { 'Content-Type': 'text/event-stream' },
+      }),
+    })
+    renderChatPage()
+
+    const input = await screen.findByRole('textbox', { name: 'Message' })
+    await waitFor(() => expect(input).toHaveFocus())
+    fireEvent.change(input, { target: { value: 'Continue the conversation' } })
+    const send = screen.getByRole('button', { name: 'Send' })
+    send.focus()
+    fireEvent.click(send)
+
+    const stop = await screen.findByRole('button', { name: 'Stop' })
+    stop.focus()
+    await pushEvent({
+      type: 'RUN_STARTED', threadId: ROOM_ID, runId: 'focus-run',
+    })
+    await screen.findByRole('status', { name: 'Active agents' })
+    expect(input).toBeDisabled()
+    expect(stop).toHaveFocus()
+
+    if (ending === 'stop') {
+      fireEvent.click(stop)
+    } else {
+      await pushEvent({
+        type: 'RUN_FINISHED', threadId: ROOM_ID, runId: 'focus-run', reason: 'Completed',
+      })
+    }
+    await waitFor(() => expect(input).not.toBeDisabled())
+    await act(async () => { await writer.close() })
+    await waitFor(() => expect(input).toHaveFocus())
   })
 
   it('stops an active stream and returns to the message composer', async () => {

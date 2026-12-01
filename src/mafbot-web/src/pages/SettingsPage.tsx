@@ -142,9 +142,10 @@ export function SettingsPage() {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
+      <a href="#settings-content" className="maf-skip-link">Skip to settings</a>
       <header className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4 px-6 py-4">
-          <div className="flex items-center gap-4">
+          <div className="flex min-w-0 flex-wrap items-center gap-4">
             <Link
               to="/"
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
@@ -208,7 +209,7 @@ export function SettingsPage() {
         </div>
 
         <div className="mx-auto max-w-5xl px-6">
-          <nav role="tablist" aria-label="Settings sections" className="flex gap-1">
+          <nav role="tablist" aria-label="Settings sections" className="flex flex-wrap gap-1">
             {tabs.map(({ id, label, Icon }) => {
               const selected = activeTab === id
               return (
@@ -216,8 +217,23 @@ export function SettingsPage() {
                   key={id}
                   type="button"
                   role="tab"
+                  id={`settings-tab-${id}`}
+                  aria-controls="settings-content"
                   aria-selected={selected}
+                  tabIndex={selected ? 0 : -1}
                   onClick={() => setActiveTab(id)}
+                  onKeyDown={(event) => {
+                    const index = tabs.findIndex((tab) => tab.id === id)
+                    const nextIndex = event.key === 'ArrowRight' ? (index + 1) % tabs.length
+                      : event.key === 'ArrowLeft' ? (index - 1 + tabs.length) % tabs.length
+                        : event.key === 'Home' ? 0
+                          : event.key === 'End' ? tabs.length - 1 : null
+                    if (nextIndex === null) return
+                    event.preventDefault()
+                    const nextTab = tabs[nextIndex].id
+                    setActiveTab(nextTab)
+                    document.getElementById(`settings-tab-${nextTab}`)?.focus()
+                  }}
                   className={`inline-flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-medium transition ${
                     selected
                       ? 'border-indigo-600 text-indigo-600'
@@ -233,7 +249,8 @@ export function SettingsPage() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-5xl px-6 py-6">
+      <main className="mx-auto max-w-5xl px-4 py-6 sm:px-6">
+        <div id="settings-content" role="tabpanel" aria-labelledby={`settings-tab-${activeTab}`} tabIndex={0}>
         {transferNotice && (
           <div
             role="status"
@@ -287,6 +304,7 @@ export function SettingsPage() {
             )}
           </>
         )}
+        </div>
       </main>
     </div>
   )

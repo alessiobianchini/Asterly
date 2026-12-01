@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { Activity, BookOpen, Check, Copy, Download, Eraser, Loader2, Paperclip, RotateCcw, Search, Send, Settings, ShieldAlert, Square, Wrench, Zap } from 'lucide-react'
+import { Activity, ArrowDown, BookOpen, Check, Copy, Download, Eraser, Loader2, Paperclip, RotateCcw, Search, Send, Settings, ShieldAlert, Square, Wrench, Zap } from 'lucide-react'
 import {
   fetchAuditEntries,
   fetchBots,
@@ -14,6 +14,7 @@ import { MarkdownContent } from '../components/MarkdownContent'
 import { RoomSidebar } from '../components/RoomSidebar'
 import { usePendingApprovals } from '../hooks/usePendingApprovals'
 import { useRoomChat } from '../hooks/useRoomChat'
+import { useChatAutoScroll } from '../hooks/useChatAutoScroll'
 import type { AuditEntryResponse, BotResponse, RoomResponse } from '../types/api'
 
 /** Same rule as the server (SpeakerSelector.ExtractMentionedBots): "@Name", case-insensitive, not inside a word. */
@@ -45,7 +46,7 @@ export function ChatPage() {
   const [turboAuditRoomId, setTurboAuditRoomId] = useState<string | null>(null)
   const [isTurboAuditOpen, setIsTurboAuditOpen] = useState(false)
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
-  const messagesEndRef = useRef<HTMLDivElement | null>(null)
+  const { viewportRef, contentRef, handleScroll, scrollToBottom, isFollowing } = useChatAutoScroll(activeRoomId)
   const turboAuditRequestId = useRef(0)
 
   useEffect(() => {
@@ -106,10 +107,6 @@ export function ChatPage() {
     clearMessages,
   } = useRoomChat(activeRoomId)
 
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView?.({ behavior: 'smooth' })
-  }, [messages.length, approvals.length])
-
   const mentionCandidates = useMemo(() => {
     if (mentionQuery === null || !activeRoom) return []
     const q = mentionQuery.toLowerCase()
@@ -140,7 +137,7 @@ export function ChatPage() {
 
   useEffect(() => {
     if (!isStreaming && activeRoomId) {
-      inputRef.current?.focus()
+      inputRef.current?.focus({ preventScroll: true })
     }
   }, [isStreaming, activeRoomId])
 
@@ -329,7 +326,8 @@ export function ChatPage() {
   const combinedError = pageError ?? chatError
 
   return (
-    <div className="flex h-screen bg-white text-slate-900">
+    <div className="flex h-dvh flex-col bg-white text-slate-900 sm:flex-row">
+      <a href="#conversation" className="maf-skip-link">Skip to conversation</a>
       <RoomSidebar
         rooms={rooms}
         activeRoomId={activeRoomId}
@@ -339,9 +337,9 @@ export function ChatPage() {
         pendingApprovals={pendingApprovals}
       />
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-slate-200 px-4 py-3 lg:px-6">
-          <div className="flex min-w-0 items-center gap-3">
+          <div className="flex min-w-0 flex-wrap items-center gap-3">
             <div>
               <h1 className="text-base font-semibold text-slate-900">
                 {activeRoom ? activeRoom.name : 'Asterly'}
@@ -409,7 +407,7 @@ export function ChatPage() {
             )}
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             {activeRoom && (
               <>
                 <div className="relative hidden sm:block">
@@ -438,7 +436,7 @@ export function ChatPage() {
                   <Zap className="h-3.5 w-3.5" />
                   Turbo
                   {activeRoom.turboModeEnabled && (
-                    <span aria-live="polite" className="animate-pulse rounded bg-amber-200 px-1.5 py-0.5 text-[10px] font-bold tracking-wide">
+                    <span aria-live="polite" className="animate-pulse rounded bg-amber-200 px-1.5 py-0.5 text-micro font-bold tracking-wide">
                       TURBO
                     </span>
                   )}
@@ -537,7 +535,8 @@ export function ChatPage() {
           </section>
         )}
 
-        <main className="flex-1 space-y-4 overflow-y-auto px-6 py-4">
+        <main id="conversation" aria-label="Conversation" tabIndex={-1} ref={viewportRef} onScroll={handleScroll} className="maf-conversation min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6">
+          <div ref={contentRef} className="space-y-4">
           {mentionHint && (
             <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-800">
               {mentionHint}
@@ -580,7 +579,7 @@ export function ChatPage() {
                 type="button"
                 onClick={() => {
                   const approvalCard = document.getElementById(`approval-${turboEscalation.approvalId}`)
-                  approvalCard?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                  approvalCard?.scrollIntoView({ behavior: 'instant', block: 'center' })
                   approvalCard?.focus()
                 }}
                 className="shrink-0 rounded border border-amber-400 px-2 py-1 font-semibold hover:bg-amber-100 focus-visible:outline-2 focus-visible:outline-amber-700"
@@ -637,7 +636,7 @@ export function ChatPage() {
                   />
                 )}
                 <div
-                  className={`max-w-2xl rounded-2xl px-4 py-2.5 text-sm shadow-xs ${
+                  className={`min-w-0 max-w-2xl rounded-2xl px-4 py-2.5 text-sm shadow-xs ${
                     isUser
                       ? 'bg-indigo-600 text-white'
                       : 'border border-slate-200 bg-slate-50 text-slate-900'
@@ -682,7 +681,7 @@ export function ChatPage() {
                         <span
                           key={tc.id}
                           title={tc.error}
-                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-caption font-medium ${
                             tc.status === 'running'
                               ? 'bg-indigo-100 text-indigo-700'
                               : tc.status === 'failed'
@@ -725,10 +724,16 @@ export function ChatPage() {
             )
           })}
 
-          <div ref={messagesEndRef} />
+          </div>
         </main>
 
-        <footer className="relative border-t border-slate-200 bg-white px-6 py-3">
+        <footer className="relative border-t border-slate-200 bg-white px-4 py-3 sm:px-6">
+          {!isFollowing && (
+            <button type="button" onClick={scrollToBottom} className="mb-2 inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700 shadow-xs">
+              <ArrowDown className="h-4 w-4" aria-hidden="true" />
+              Scroll to bottom
+            </button>
+          )}
           {isStreaming && (
             <div
               role="status"
@@ -785,6 +790,7 @@ export function ChatPage() {
           )}
           {mentionQuery !== null && mentionCandidates.length > 0 && (
             <div
+              id="bot-mentions"
               role="listbox"
               aria-label="Bot mentions"
               className="absolute bottom-full left-6 mb-2 w-64 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-lg"
@@ -792,8 +798,10 @@ export function ChatPage() {
               {mentionCandidates.map((bot, idx) => (
                 <button
                   key={bot.id}
+                  id={`mention-${bot.id}`}
                   type="button"
                   role="option"
+                  tabIndex={-1}
                   aria-selected={idx === highlightedMentionIndex}
                   onClick={() => insertMention(bot.name)}
                   className={`flex w-full items-center gap-2.5 px-3 py-2 text-left text-xs ${
@@ -810,7 +818,7 @@ export function ChatPage() {
                   />
                   <div className="min-w-0">
                     <div className="font-semibold">@{bot.name}</div>
-                    <div className="truncate text-[11px] text-slate-500">
+                    <div className="truncate text-caption text-slate-500">
                       {bot.roleDescription}
                     </div>
                   </div>
@@ -822,14 +830,15 @@ export function ChatPage() {
           <form onSubmit={handleSubmit} className="flex items-end gap-2">
             <label
               title="Attach text or code file"
-              className={`inline-flex h-10 cursor-pointer items-center justify-center rounded-xl border border-slate-300 px-3 text-slate-600 hover:bg-slate-50 ${
+              className={`relative inline-flex h-11 cursor-pointer items-center justify-center rounded-xl border border-slate-300 px-3 text-slate-600 hover:bg-slate-50 ${
                 !activeRoom || isStreaming ? 'pointer-events-none opacity-50' : ''
               }`}
             >
               <Paperclip className="h-4 w-4" />
               <input
                 type="file"
-                className="hidden"
+                aria-label="Attach text or code file"
+                className="absolute inset-0 w-full cursor-pointer opacity-0"
                 accept=".txt,.md,.json,.ts,.tsx,.cs,.py,.log,.yaml,.yml,.xml"
                 disabled={!activeRoom || isStreaming}
                 onChange={async (e) => {
@@ -856,6 +865,10 @@ export function ChatPage() {
             </label>
             <textarea
               ref={inputRef}
+              aria-label="Message"
+              aria-autocomplete="list"
+              aria-controls={mentionCandidates.length > 0 ? 'bot-mentions' : undefined}
+              aria-activedescendant={mentionCandidates.length > 0 ? `mention-${mentionCandidates[highlightedMentionIndex]?.id ?? mentionCandidates[0].id}` : undefined}
               rows={1}
               value={inputValue}
               onChange={(e) => handleInputChange(e.target.value)}
@@ -870,7 +883,7 @@ export function ChatPage() {
                   : 'Select a room or bot...'
               }
               disabled={!activeRoom || isStreaming}
-              className="max-h-32 min-h-[40px] flex-1 resize-none rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none disabled:bg-slate-50"
+              className="max-h-32 min-h-11 min-w-0 flex-1 resize-none rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none disabled:bg-slate-50"
             />
 
             {isStreaming ? (
@@ -893,7 +906,7 @@ export function ChatPage() {
               </button>
             )}
           </form>
-          <p className="mt-1.5 pl-12 text-[11px] text-slate-400">
+          <p className="mt-1.5 pl-12 text-caption text-slate-400">
             Tip: include <code className="font-mono text-slate-500">@wiki</code> and a topic to add matching wiki pages to the chat context.
           </p>
         </footer>
