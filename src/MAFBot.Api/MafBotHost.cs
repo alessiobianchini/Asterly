@@ -56,6 +56,16 @@ public static class MafBotHost
             options.UseSqlite(connectionString)
                 .AddInterceptors(new SqliteBusyTimeoutInterceptor(), SecretProtectionInterceptor.Instance));
         builder.Services.AddHttpClient();
+        builder.Services.AddHttpClient(Observability.HealthProbeClientName, client =>
+            {
+                client.Timeout = Observability.HealthProbeTimeout;
+            })
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+            {
+                AllowAutoRedirect = false,
+                ConnectTimeout = Observability.HealthProbeTimeout
+            })
+            .ConfigureAdditionalHttpMessageHandlers((handlers, _) => handlers.Clear());
         // LLM calls: no handler-level retries (the orchestrator retries only before the first token); the connect
         // timeout comes from Resilience:ConnectTimeoutSeconds, the 10-minute cap bounds a whole streamed answer.
         var llmConnectTimeout = ResilienceOptions.Read(builder.Configuration).ConnectTimeout;

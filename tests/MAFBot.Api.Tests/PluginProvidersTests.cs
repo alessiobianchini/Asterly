@@ -197,12 +197,13 @@ public class PluginProvidersTests
         var httpFactory = new StubHttpClientFactory(_ => new HttpResponseMessage(HttpStatusCode.OK));
         var factory = new RuntimeAgentFactory(
             new OpenAiCompatibleClientFactory(),
-            [new WebSearchPluginProvider(httpFactory), new McpPluginProvider()]);
+            [new WebSearchPluginProvider(httpFactory), new StubMcpPluginProvider()]);
 
         var withAgent = factory.CreateAgent(botWithWeb, endpoint, [webSearch, mcpEntry]);
         var withoutAgent = factory.CreateAgent(botWithoutPlugins, endpoint, [webSearch, mcpEntry]);
 
         Assert.Contains("web_search", withAgent.GetService<ChatOptions>()!.Tools!.Select(t => t.Name));
+        Assert.Contains("mcp_test", withAgent.GetService<ChatOptions>()!.Tools!.Select(t => t.Name));
         Assert.Empty(withoutAgent.GetService<ChatOptions>()!.Tools!);
     }
 
@@ -295,6 +296,74 @@ public class PluginProvidersTests
         }
     }
 
+    [Theory]
+    [InlineData("github", "GitHub")]
+    [InlineData("jira", "Jira")]
+    [InlineData("devops", "Azure DevOps")]
+    public async Task TestConnection_ResilienceTimeout_ReturnsReadableProviderFailure(string kind, string providerName)
+    {
+        var factory = new StubHttpClientFactory(_ => throw new Polly.Timeout.TimeoutRejectedException());
+        IBotPluginProvider provider = kind switch
+        {
+            "github" => new GitHubPluginProvider(factory),
+            "jira" => new JiraPluginProvider(factory),
+            _ => new AzureDevOpsPluginProvider(factory)
+        };
+        var entry = new PluginRegistryEntry
+        {
+            EndpointOrCommand = "https://example.test",
+            ConfigJson = """{"organization":"acme"}"""
+        };
+
+        var result = await provider.TestConnectionAsync(entry, CancellationToken.None);
+
+        Assert.False(result.Ok);
+        Assert.Contains(providerName, result.Message);
+        Assert.Contains("timed out", result.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData("github", "github_list_issues", "GitHub")]
+    [InlineData("github", "github_create_issue", "GitHub")]
+    [InlineData("jira", "jira_get_issue", "Jira")]
+    [InlineData("jira", "jira_create_issue", "Jira")]
+    [InlineData("devops", "devops_get_work_item", "Azure DevOps")]
+    [InlineData("devops", "devops_create_work_item", "Azure DevOps")]
+    public async Task ProviderTool_HttpFailure_IsReportedAsFailure(string kind, string toolName, string providerName)
+    {
+        var factory = new StubHttpClientFactory(_ => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+        IBotPluginProvider provider = kind switch
+        {
+            "github" => new GitHubPluginProvider(factory),
+            "jira" => new JiraPluginProvider(factory),
+            _ => new AzureDevOpsPluginProvider(factory)
+        };
+        var entry = new PluginRegistryEntry
+        {
+            EndpointOrCommand = "https://example.test",
+            ConfigJson = """{"owner":"acme","repo":"repo","organization":"acme","project":"proj","projectKey":"PROJ"}"""
+        };
+        var tool = Assert.IsAssignableFrom<AIFunction>(provider.CreateTools(entry, new BotDefinition { ApprovalPolicy = ApprovalPolicy.None })
+            .Single(t => t.Name == toolName));
+        var args = new AIFunctionArguments(new Dictionary<string, object?>
+        {
+            ["title"] = "title",
+            ["body"] = "body",
+            ["summary"] = "summary",
+            ["description"] = "description",
+            ["projectKey"] = "PROJ",
+            ["issueType"] = "Story",
+            ["issueKey"] = "PROJ-1",
+            ["id"] = 1,
+            ["type"] = "Task"
+        });
+
+        var error = await Assert.ThrowsAsync<HttpRequestException>(() => tool.InvokeAsync(args).AsTask());
+
+        Assert.Contains(providerName, error.Message);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, error.StatusCode);
+    }
+
     [Fact]
     public void McpPluginProvider_SplitCommandLine_PreservesQuotedPathsWithSpaces()
     {
@@ -308,6 +377,15 @@ public class PluginProvidersTests
 
     private sealed record PluginDto(Guid Id, string Name, string Kind, string EndpointOrCommand, bool IsEnabled, string ConfigJson);
     private sealed record TestResultDto(bool Ok, string Message);
+
+    private sealed class StubMcpPluginProvider : IBotPluginProvider
+    {
+        public string Kind => McpPluginProvider.PluginKind;
+        public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, BotDefinition bot) =>
+            [AIFunctionFactory.Create(() => "ok", "mcp_test")];
+        public Task<PluginTestResult> TestConnectionAsync(PluginRegistryEntry entry, CancellationToken ct) =>
+            Task.FromResult(new PluginTestResult(true, "ok"));
+    }
 
     private sealed class StubHttpClientFactory(Func<HttpRequestMessage, HttpResponseMessage> handler) : IHttpClientFactory
     {
