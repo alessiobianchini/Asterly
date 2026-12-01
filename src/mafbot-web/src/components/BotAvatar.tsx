@@ -14,6 +14,7 @@ import {
   Wrench,
   type LucideIcon,
 } from 'lucide-react'
+import tokens from '../tokens.json'
 
 const ICON_MAP: Record<string, LucideIcon> = {
   bot: Bot,
@@ -40,13 +41,13 @@ export interface BotAvatarProps {
 }
 
 const SIZE_CLASSES: Record<'sm' | 'md' | 'lg', { container: string; icon: string; text: string }> = {
-  sm: { container: 'h-6 w-6', icon: 'h-3.5 w-3.5', text: 'text-[10px]' },
+  sm: { container: 'h-6 w-6', icon: 'h-3.5 w-3.5', text: 'text-micro' },
   md: { container: 'h-8 w-8', icon: 'h-4 w-4', text: 'text-xs' },
   lg: { container: 'h-10 w-10', icon: 'h-5 w-5', text: 'text-sm' },
 }
 
 export function BotAvatar({ name, avatarIcon, avatarColor, size = 'md' }: BotAvatarProps) {
-  const color = avatarColor?.trim() || '#6366f1'
+  const color = avatarColor?.trim() || tokens.avatar.indigo
   const normalizedIcon = avatarIcon?.trim().toLowerCase() ?? ''
   const IconComponent = ICON_MAP[normalizedIcon]
   const classes = SIZE_CLASSES[size]
