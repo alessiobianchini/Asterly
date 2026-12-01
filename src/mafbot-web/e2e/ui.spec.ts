@@ -207,6 +207,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await composer.fill('Please continue')
       await page.getByRole('button', { name: 'Send', exact: true }).click()
       await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
+      await page.getByRole('button', { name: 'Stop', exact: true }).focus()
       await expect.poll(distanceFromBottom).toBeLessThanOrEqual(1)
       await expect.poll(() => page.evaluate(() => typeof (window as StreamingWindow).pushChunk)).toBe('function')
       const push = (event: unknown) => page.evaluate((chunk) => (window as StreamingWindow).pushChunk(chunk), event)
@@ -221,6 +222,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       const footerBefore = await page.getByRole('contentinfo').boundingBox()
       await push({ type: 'TEXT_MESSAGE_CONTENT', messageId: 'stream-1', delta: 'More tokens. '.repeat(100) })
       await expect(viewport.getByText(/More tokens/)).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeFocused()
       await expect.poll(distanceFromBottom).toBeLessThanOrEqual(1)
       expect(await page.getByRole('banner').boundingBox()).toEqual(headerBefore)
       expect(await page.getByRole('contentinfo').boundingBox()).toEqual(footerBefore)
@@ -243,6 +245,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await push({ type: 'RUN_FINISHED', threadId: room.id, runId: 'run-1', reason: 'Completed' })
       await page.evaluate(() => (window as StreamingWindow).closeStream())
       await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible()
+      await expect(composer).toBeFocused()
     })
   }
 
