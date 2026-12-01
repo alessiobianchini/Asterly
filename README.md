@@ -16,6 +16,9 @@ It supports multi-bot rooms with `@mention` routing, inter-bot delegation, multi
 | Test Suite | `tests/MAFBot.Api.Tests` | Backend integration and unit tests covering AG-UI streaming, room/bot persistence, plugin providers, and cancellation. |
 | Packaging | `installer/` | PowerShell build script (`build-standalone.ps1`) and Inno Setup script (`MAFBot.iss`) for Windows distribution. |
 
+See [Architecture and security](docs/architecture-security.md) for the application flow, approval behavior,
+terminal safety checks, and audit log.
+
 ### Supported LLM Providers
 
 Configured per endpoint under `/api/endpoints` (or **Settings > LLM Endpoints**), with model discovery and streaming tool-call support:
@@ -41,9 +44,11 @@ Plugin providers live under `src/MAFBot.Api/Plugins`:
 
 ### Turbo Mode
 
-Turbo Mode is a room-level preference, off by default. Toggle it in the chat header or with `Ctrl+Shift+T`. In Turbo Mode, tool calls pass through a deterministic supervisor: routine calls can proceed automatically, while destructive commands, secret paths, non-allowlisted external mutations, unknown operations, repeated calls, and excessive tool volume pause for the existing approval flow. `api.github.com` is allowlisted by default; adjust `AllowedExternalHosts` if external mutations should always require approval. Every decision is recorded in the room's **Turbo Log**; approvals remain available from the chat timeline.
-
-Supervisor limits and deny lists are configurable under `TurboMode:Supervisor` in `appsettings.json`. Numeric limits must be between 1 and 100000; defaults include 50 tool calls per run and escalation on the fourth identical call within 60 seconds. Room preferences are included in settings export/import bundles.
+Turbo Mode is off by default and can be toggled in the chat header or with `Ctrl+Shift+T`. It uses a deterministic
+supervisor to auto-approve routine approval-gated tool calls and escalate calls it cannot classify as safe. Decisions
+appear in the room's **Turbo Log**; approvals remain available from the chat timeline. Room preferences are included
+in settings export/import bundles. See [configuration](docs/configuration.md) for all supervisor and application
+settings.
 
 ## Prerequisites
 
@@ -87,9 +92,18 @@ pnpm --dir src/mafbot-web build
 ## CI and Releases
 
 - **CI (`.github/workflows/ci.yml`)**: Runs on pushes to `main` / `feat/**` and pull requests targeting `main`. Executes `oxlint`, `vitest`, `vite build`, `dotnet build`, and `dotnet test`.
-- **Desktop Release (`.github/workflows/release-desktop.yml`)**: Runs on `v*.*.*` tag pushes (or `workflow_dispatch`). Builds `publish/MAFBot-win-x64.zip`, uploads the workflow artifact, and publishes a GitHub Release on tag pushes.
+- **Desktop Release (`.github/workflows/release-desktop.yml`)**: Runs on `v*.*.*` tag pushes or `workflow_dispatch`. Builds the Windows setup installer and standalone ZIP, uploads both as workflow artifacts, and publishes a GitHub Release with generated notes on tag pushes. Manual dispatch builds artifacts but does not publish a release.
 
-To cut a release:
+To build locally, use a Windows machine with the prerequisites above. The script builds the web client, publishes
+the self-contained executable under `publish/MAFBot-win-x64/`, and compiles `publish/MAFBot-Setup.exe` when Inno
+Setup 6 is installed:
+
+```powershell
+.\installer\build-standalone.ps1 -Version 1.0.0
+```
+
+To publish a release, verify the changes on `main`, create an annotated `vX.Y.Z` tag, and push it. The tag must match
+that format; the workflow takes its version from the tag and publishes the ZIP and installer to GitHub Releases.
 
 ```powershell
 git tag -a v1.0.0 -m "Release v1.0.0"
