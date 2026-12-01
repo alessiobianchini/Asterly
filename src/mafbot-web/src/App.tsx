@@ -3,6 +3,7 @@ import { AuthGate } from './components/AuthGate'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { ChatPage } from './pages/ChatPage'
 import { SettingsPage } from './pages/SettingsPage'
+import { WikiPageView } from './pages/WikiPage'
 
 function App() {
   return (
@@ -12,6 +13,7 @@ function App() {
           <Routes>
             <Route path="/" element={<ChatPage />} />
             <Route path="/settings" element={<SettingsPage />} />
+            <Route path="/wiki" element={<WikiPageView />} />
           </Routes>
         </BrowserRouter>
       </AuthGate>
