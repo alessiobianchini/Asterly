@@ -40,7 +40,8 @@ public sealed class JiraPluginProvider(IHttpClientFactory httpClientFactory) : I
                     $"{baseUrl}/rest/api/3/search/jql?jql={Uri.EscapeDataString(effectiveJql)}&maxResults=10",
                     ct);
                 var body = await resp.Content.ReadAsStringAsync(ct);
-                return resp.IsSuccessStatusCode ? body : $"Jira API error ({(int)resp.StatusCode}): {body}";
+                return resp.IsSuccessStatusCode ? body : throw new HttpRequestException(
+                    $"Jira API error ({(int)resp.StatusCode}): {SecretRedactor.Redact(body)}", null, resp.StatusCode);
             },
             name: "jira_search_issues",
             description: "Searches Jira issues/stories using JQL.");
@@ -56,7 +57,8 @@ public sealed class JiraPluginProvider(IHttpClientFactory httpClientFactory) : I
                 using var client = CreateClient(email, token);
                 using var resp = await client.GetAsync($"{baseUrl}/rest/api/3/issue/{Uri.EscapeDataString(issueKey)}", ct);
                 var body = await resp.Content.ReadAsStringAsync(ct);
-                return resp.IsSuccessStatusCode ? body : $"Jira API error ({(int)resp.StatusCode}): {body}";
+                return resp.IsSuccessStatusCode ? body : throw new HttpRequestException(
+                    $"Jira API error ({(int)resp.StatusCode}): {SecretRedactor.Redact(body)}", null, resp.StatusCode);
             },
             name: "jira_get_issue",
             description: "Gets full details of a Jira issue/story by key (e.g. PROJ-123).");
@@ -102,7 +104,8 @@ public sealed class JiraPluginProvider(IHttpClientFactory httpClientFactory) : I
                 using var content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
                 using var resp = await client.PostAsync($"{baseUrl}/rest/api/3/issue", content, ct);
                 var body = await resp.Content.ReadAsStringAsync(ct);
-                return resp.IsSuccessStatusCode ? body : $"Jira API error ({(int)resp.StatusCode}): {body}";
+                return resp.IsSuccessStatusCode ? body : throw new HttpRequestException(
+                    $"Jira API error ({(int)resp.StatusCode}): {SecretRedactor.Redact(body)}", null, resp.StatusCode);
             },
             name: "jira_create_issue",
             description: "Creates a new Jira story/issue in the configured project.");
@@ -130,6 +133,10 @@ public sealed class JiraPluginProvider(IHttpClientFactory httpClientFactory) : I
             return resp.IsSuccessStatusCode
                 ? new PluginTestResult(true, $"Connected to Jira ({(int)resp.StatusCode}).")
                 : new PluginTestResult(false, $"Jira returned HTTP {(int)resp.StatusCode}.");
+        }
+        catch (Polly.Timeout.TimeoutRejectedException) when (!ct.IsCancellationRequested)
+        {
+            return new PluginTestResult(false, "Connecting to Jira timed out.");
         }
         catch (Exception ex) when (ex is HttpRequestException || (ex is TaskCanceledException && !ct.IsCancellationRequested))
         {
