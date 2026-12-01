@@ -46,7 +46,7 @@ total timeout would cut the long-lived SSE streams MCP uses. What applies instea
 - Asterly never retries an MCP tool call. Per the SDK documentation (ModelContextProtocol 2.4.0), when an SSE stream
   drops the client reconnects up to 5 times with `Last-Event-ID` to resume that stream; it is documented as resuming,
   not re-sending the request. This was not verified against a live server.
-- MCP tools are approval-gated only when the bot's policy is `Always`.
+- MCP tools are approval-gated according to the bot policy and tool classification; Turbo Mode supervises every tool call.
 - The Asterly cancellation budgets apply to both HTTP and stdio transports. Automated transport tests exercise HTTP;
   stdio process shutdown on timeout and SSE resume against a live MCP server have not been independently verified.
 

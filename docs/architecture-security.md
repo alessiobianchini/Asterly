@@ -39,8 +39,8 @@ Each bot has an approval policy, defaulting to `CriticalOnly`:
 
 | Policy | Behavior |
 | --- | --- |
-| `None` | Bot replies and tool calls proceed without human approval. Plugin-specific validation still applies. |
-| `CriticalOnly` | Replies proceed without approval; operations explicitly marked critical by the tool provider are approval-gated. For the local terminal, allowlisted read-only commands use `terminal_exec`, while other commands use `terminal_exec_critical`. |
+| `None` | In normal mode, bot replies and tool calls proceed without human approval. Plugin-specific validation still applies; Turbo Mode applies its supervisor regardless of policy. |
+| `CriticalOnly` | Replies proceed without approval; tools are approval-gated according to their classification and provider rules. For the local terminal, allowlisted read-only commands use `terminal_exec`, while other commands use `terminal_exec_critical`. |
 | `Always` | Each bot reply and tool call is approval-gated. |
 
 Approval requests wait up to `Approvals:TimeoutMinutes` (120 minutes by default); an unanswered request expires
@@ -65,9 +65,10 @@ configuration accordingly.
 
 Turbo Mode is a room-level opt-in. When an otherwise approval-gated tool call reaches the supervisor, it auto-approves
 only calls it classifies as routine; calls involving destructive patterns, protected paths, path traversal, unknown
-operations, untrusted external mutations, excessive tool volume, or repeated calls are escalated to the normal
+operations, external mutations, excessive tool volume, or repeated calls are escalated to the normal
 approval flow. This is a deterministic check, not a general-purpose command sandbox. See
-[configuration](configuration.md) for supervisor settings.
+[configuration](configuration.md) for supervisor settings and [approval classification](../APPROVAL_CLASSIFICATION.md)
+for the tier matrix and limitations.
 
 MAFBot writes approval outcomes, executed tool calls, Turbo supervisor decisions, run-limit events, and room
 security-relevant changes to the append-only `AuditEntries` table. There is no API to edit or delete audit entries.

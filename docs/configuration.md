@@ -10,6 +10,7 @@ environment variables using double underscores, for example `Limits__MaxTokensPe
 | `ConnectionStrings:DefaultConnection` | `Data Source=mafbot.db` | SQLite connection string. |
 | `DataProtection:KeysPath` | `<database file>.keys` beside the database | Optional Data Protection key-ring directory. |
 | `Approvals:TimeoutMinutes` | `120` | Minutes before an unanswered approval expires; must be positive. |
+| `Approvals:ApprovalOverrides` | `{}` | Per-tool tier overrides; see [approval classification](../APPROVAL_CLASSIFICATION.md). Invalid tiers fail application startup. |
 | `Limits:MaxTurnsPerRun` | `50` | Global maximum bot turns per run. A room may set a lower cap. |
 | `Limits:MaxTokensPerRun` | `200000` | Global per-run token budget across model calls. A room may set a lower budget. Provider usage is used when available; otherwise MAFBot estimates at four characters per token. |
 | `TurboMode:Supervisor:MaxToolCallsPerRun` | `50` | Turbo tool calls allowed before further calls require approval. |
@@ -17,7 +18,7 @@ environment variables using double underscores, for example `Limits__MaxTokensPe
 | `TurboMode:Supervisor:RepeatedCallWindowSeconds` | `60` | Time window used to count repeated calls. |
 | `TurboMode:Supervisor:BlockedCommands` | `rm -rf`, `git reset --hard`, `git push --force`, `sudo`, `drop table`, `delete from`, `truncate table` | Additional command patterns to block from automatic approval. Configured values are added to the defaults. |
 | `TurboMode:Supervisor:BlockedPaths` | `.env`, `*.secret`, `*.pem`, `id_rsa` | Additional protected path patterns. Configured values are added to the defaults. |
-| `TurboMode:Supervisor:AllowedExternalHosts` | `localhost`, `127.0.0.1`, `::1`, `api.github.com` | Hosts Turbo Mode may treat as trusted for external mutations. A non-empty configured list replaces the defaults. |
+| `TurboMode:Supervisor:AllowedExternalHosts` | `localhost`, `127.0.0.1`, `::1`, `api.github.com` | Legacy setting retained for compatibility; external mutations require approval regardless of this list. |
 | `Resilience:ConnectTimeoutSeconds` | `10` | LLM connection timeout. |
 | `Resilience:ResponseTimeoutSeconds` | `120` | Maximum wait for the first LLM response update. |
 | `Resilience:MaxAttempts` | `3` | Maximum attempts for retryable LLM failures; capped at 10. |
