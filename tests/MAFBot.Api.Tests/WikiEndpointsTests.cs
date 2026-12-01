@@ -116,6 +116,37 @@ public sealed class WikiEndpointsTests
     }
 
     [Fact]
+    public async Task Wiki_Rename_RewritesSelfLinksUsingOldTitleAndPath()
+    {
+        await using var fixture = new WikiApiFixture();
+        using var client = fixture.CreateClient();
+
+        var create = await client.PostAsJsonAsync("/api/wiki/pages", new
+        {
+            path = "guides/start",
+            title = "Start",
+            content = "See [[Start]] and [[guides/start|this page]]."
+        });
+        Assert.Equal(HttpStatusCode.Created, create.StatusCode);
+
+        var rename = await client.PostAsJsonAsync("/api/wiki/rename", new
+        {
+            oldPath = "guides/start",
+            newPath = "reference/getting-started",
+            newTitle = "Getting Started"
+        });
+        Assert.Equal(HttpStatusCode.OK, rename.StatusCode);
+
+        var pageResponse = await client.GetAsync("/api/wiki/page?path=reference%2Fgetting-started");
+        var page = await pageResponse.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+        var content = page.GetProperty("content").GetString();
+        Assert.Contains("[[Getting Started]]", content);
+        Assert.Contains("[[reference/getting-started|this page]]", content);
+        Assert.DoesNotContain("[[Start]]", content);
+        Assert.DoesNotContain("[[guides/start|this page]]", content);
+    }
+
+    [Fact]
     public async Task Wiki_RejectsPathsOutsideConfiguredRoot()
     {
         await using var fixture = new WikiApiFixture();
