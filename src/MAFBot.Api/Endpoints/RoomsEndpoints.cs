@@ -99,7 +99,7 @@ public static class RoomsEndpoints
             {
                 Id = Guid.NewGuid(),
                 Name = request.Name.Trim(),
-                MaxConsecutiveTurns = request.MaxConsecutiveTurns ?? 6,
+                MaxConsecutiveTurns = request.MaxConsecutiveTurns ?? 50,
                 MentionOnly = request.MentionOnly ?? false,
                 MaxTokensPerRun = request.MaxTokensPerRun is > 0 ? request.MaxTokensPerRun : null,
                 Rules = request.Rules?.Trim() ?? string.Empty,
@@ -438,6 +438,8 @@ public static class RoomsEndpoints
             runId: httpContext.RequestServices.GetService<InMemoryRunRegistry>()?.ActiveRunId(roomId)));
     }
 
+    internal const int MaxRoomNameLength = 100;
+
     private static IResult? ValidateRoomRequest(RoomUpsertRequest request, RunLimits limits)
     {
         if (string.IsNullOrWhiteSpace(request.Name))
@@ -445,9 +447,14 @@ public static class RoomsEndpoints
             return Results.BadRequest(new { error = "Room name is required." });
         }
 
-        if (request.MaxConsecutiveTurns is < 0 or > 20)
+        if (request.Name.Trim().Length > MaxRoomNameLength)
         {
-            return Results.BadRequest(new { error = "MaxConsecutiveTurns must be 0 (use the global limit) or between 1 and 20." });
+            return Results.BadRequest(new { error = $"Room name cannot exceed {MaxRoomNameLength} characters." });
+        }
+
+        if (request.MaxConsecutiveTurns is < 0 or > 100)
+        {
+            return Results.BadRequest(new { error = "MaxConsecutiveTurns must be 0 (use the global limit) or between 1 and 100." });
         }
 
         if (request.MaxConsecutiveTurns > limits.MaxTurnsPerRun)

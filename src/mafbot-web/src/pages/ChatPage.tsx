@@ -16,6 +16,19 @@ import { usePendingApprovals } from '../hooks/usePendingApprovals'
 import { useRoomChat } from '../hooks/useRoomChat'
 import type { AuditEntryResponse, BotResponse, RoomResponse } from '../types/api'
 
+/** Same rule as the server (SpeakerSelector.ExtractMentionedBots): "@Name", case-insensitive, not inside a word. */
+function mentionsAnyBot(text: string, botNames: string[]): boolean {
+  const lower = text.toLowerCase()
+  const isWordChar = (ch: string | undefined) => ch !== undefined && /[\p{L}\p{N}]/u.test(ch)
+  return botNames.some((name) => {
+    const token = `@${name.toLowerCase()}`
+    for (let i = lower.indexOf(token); i >= 0; i = lower.indexOf(token, i + token.length)) {
+      if (!isWordChar(lower[i - 1]) && !isWordChar(lower[i + token.length])) return true
+    }
+    return false
+  })
+}
+
 export function ChatPage() {
   const [rooms, setRooms] = useState<RoomResponse[]>([])
   const [allBots, setAllBots] = useState<BotResponse[]>([])
@@ -25,6 +38,7 @@ export function ChatPage() {
   const [searchQuery, setSearchQuery] = useState('')
   const [mentionQuery, setMentionQuery] = useState<string | null>(null)
   const [highlightedMentionIndex, setHighlightedMentionIndex] = useState(0)
+  const [mentionHint, setMentionHint] = useState<string | null>(null)
   const [pageError, setPageError] = useState<string | null>(null)
   const [turboAuditEntries, setTurboAuditEntries] = useState<AuditEntryResponse[]>([])
   const [turboAuditError, setTurboAuditError] = useState<string | null>(null)
@@ -120,6 +134,7 @@ export function ChatPage() {
 
   function handleInputChange(value: string) {
     setInputValue(value)
+    setMentionHint(null)
     updateMentionState(value)
   }
 
@@ -142,6 +157,11 @@ export function ChatPage() {
   async function handleSubmit(e?: FormEvent) {
     e?.preventDefault()
     if (!inputValue.trim() || isStreaming || !activeRoomId) return
+    if (activeRoom?.mentionOnly && !activeRoom.isDirect && !mentionsAnyBot(inputValue, activeRoom.bots.map((b) => b.name))) {
+      setMentionHint('This room only replies to @mentions. Start your message with @botName, for example @Researcher.')
+      return
+    }
+    setMentionHint(null)
     const text = inputValue
     setInputValue('')
     setMentionQuery(null)
@@ -511,6 +531,11 @@ export function ChatPage() {
         )}
 
         <main className="flex-1 space-y-4 overflow-y-auto px-6 py-4">
+          {mentionHint && (
+            <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-800">
+              {mentionHint}
+            </div>
+          )}
           {combinedError && (
             <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-2 text-xs text-rose-700">
               {combinedError}

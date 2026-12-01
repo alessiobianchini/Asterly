@@ -12,6 +12,7 @@ public sealed class CliAgentPluginProvider : IBotPluginProvider
 {
     public const string PluginKind = "builtin:cli-agent";
     private const int MaxOutputChars = 16_000;
+    private const int MaxErrorChars = 2_000;
 
     private static readonly HashSet<string> AllowedCommands = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -35,7 +36,7 @@ public sealed class CliAgentPluginProvider : IBotPluginProvider
             : 120;
 
         var runCliCore = AIFunctionFactory.Create(
-            async (string promptOrArgs, string? workingDirectory, CancellationToken ct) =>
+            async (string promptOrArgs, string? workingDirectory = null, CancellationToken ct = default) =>
             {
                 if (!IsAllowedCommand(command))
                 {
@@ -130,11 +131,68 @@ public sealed class CliAgentPluginProvider : IBotPluginProvider
             return ["-p", trimmed];
         }
 
-        // Split simple whitespace-delimited arguments for agy/codex/gh without invoking a shell.
-        return trimmed.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        // agy reads prompts only from -p/--print, so free text (no leading flag) is sent as a single -p value.
+        if (string.Equals(command, "agy", StringComparison.OrdinalIgnoreCase)
+            && trimmed.Length > 0
+            && !trimmed.StartsWith('-'))
+        {
+            return ["-p", trimmed];
+        }
+
+        // Split whitespace-delimited arguments for agy/codex/gh without invoking a shell.
+        // Single or double quotes group words into one argument (e.g. -p "fix the bug").
+        return TokenizeArguments(trimmed);
     }
 
-    private static async Task<string> ExecuteProcessAsync(
+    internal static IReadOnlyList<string> TokenizeArguments(string input)
+    {
+        var tokens = new List<string>();
+        var current = new System.Text.StringBuilder();
+        var hasToken = false;
+        char quote = '\0';
+        foreach (var ch in input)
+        {
+            if (quote != '\0')
+            {
+                if (ch == quote)
+                {
+                    quote = '\0';
+                }
+                else
+                {
+                    current.Append(ch);
+                }
+            }
+            else if (ch == '"' || ch == '\'')
+            {
+                quote = ch;
+                hasToken = true;
+            }
+            else if (char.IsWhiteSpace(ch))
+            {
+                if (hasToken)
+                {
+                    tokens.Add(current.ToString());
+                    current.Clear();
+                    hasToken = false;
+                }
+            }
+            else
+            {
+                current.Append(ch);
+                hasToken = true;
+            }
+        }
+
+        if (hasToken)
+        {
+            tokens.Add(current.ToString());
+        }
+
+        return tokens;
+    }
+
+    internal static async Task<string> ExecuteProcessAsync(
         string command,
         IReadOnlyList<string> args,
         string workingDirectory,
@@ -171,7 +229,8 @@ public sealed class CliAgentPluginProvider : IBotPluginProvider
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             try { process.Kill(entireProcessTree: true); } catch { /* ignore */ }
-            return $"CLI '{command}' timed out after {timeoutSeconds}s.";
+            // Throwing (not returning text) makes the tool call end as "failed" in the UI and audit log.
+            throw new TimeoutException($"CLI '{command}' timed out after {timeoutSeconds}s.");
         }
 
         var stdout = await stdoutTask;
@@ -186,8 +245,13 @@ public sealed class CliAgentPluginProvider : IBotPluginProvider
             text = text[..MaxOutputChars] + "\n...[truncated]";
         }
 
-        return string.IsNullOrEmpty(text)
-            ? $"Process exited with code {process.ExitCode}."
-            : text;
+        if (process.ExitCode != 0)
+        {
+            // A non-zero exit is a failed tool call (UI status and audit outcome), not a normal result.
+            var detail = string.IsNullOrEmpty(text) ? "no output" : text.Length > MaxErrorChars ? text[..MaxErrorChars] + "\n...[truncated]" : text;
+            throw new InvalidOperationException($"CLI '{command}' exited with code {process.ExitCode}: {detail}");
+        }
+
+        return string.IsNullOrEmpty(text) ? "Process exited with code 0." : text;
     }
 }

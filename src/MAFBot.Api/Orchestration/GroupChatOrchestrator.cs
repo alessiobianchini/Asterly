@@ -360,6 +360,7 @@ public sealed class GroupChatOrchestrator(
                 long? turnUsageTokens = null;
                 long turnInputChars = nextBot.SystemPrompt?.Length ?? 0;
                 var firstRound = true;
+                var tokenLimitHitMidStream = false;
 
                 while (true)
                 {
@@ -390,6 +391,18 @@ public sealed class GroupChatOrchestrator(
                             var details = usage.Details;
                             turnUsageTokens = (turnUsageTokens ?? 0) +
                                 (details.TotalTokenCount ?? (details.InputTokenCount ?? 0) + (details.OutputTokenCount ?? 0));
+
+                            // Enforce token budget mid-stream: stop streaming as soon as usage reaches the run limit.
+                            if (tokenMeter.Total + turnUsageTokens.Value >= maxTokens)
+                            {
+                                tokenLimitHitMidStream = true;
+                                break;
+                            }
+                        }
+
+                        if (tokenLimitHitMidStream)
+                        {
+                            break;
                         }
 
                         if (!string.IsNullOrEmpty(update.Text))
@@ -484,7 +497,7 @@ public sealed class GroupChatOrchestrator(
                         }
                     }
 
-                    if (approvalRequests.Count == 0)
+                    if (tokenLimitHitMidStream || approvalRequests.Count == 0)
                     {
                         break;
                     }
@@ -633,7 +646,7 @@ public sealed class GroupChatOrchestrator(
                     }
                 }
 
-                var finalContent = StripLeadingSpeakerPrefixes(contentBuilder.ToString(), speakerNames).Trim();
+                var finalContent = StripLeadingSpeakerPrefixes(ReasoningSanitizer.Strip(contentBuilder.ToString()), speakerNames).Trim();
                 if (string.IsNullOrWhiteSpace(finalContent) && turnToolCalls.Count > 0)
                 {
                     // Never persist whitespace-only messages: give tool-only turns a visible placeholder.
@@ -651,6 +664,17 @@ public sealed class GroupChatOrchestrator(
                             string.Empty,
                             DateTimeOffset.UtcNow),
                         runCt);
+
+                    if (tokenLimitHitMidStream)
+                    {
+                        tokenMeter.Add(turnUsageTokens, turnInputChars + contentBuilder.Length);
+                        await FinishOnLimitAsync(
+                            "tokens",
+                            $"Token limit reached ({tokenMeter.Total}/{maxTokens}{(tokenMeter.Estimated ? ", estimated" : string.Empty)})",
+                            tokenMeter.Total,
+                            maxTokens);
+                        return;
+                    }
 
                     await writer.WriteAsync(
                         new RunFinishedEvent(
@@ -1219,7 +1243,7 @@ public sealed class GroupChatOrchestrator(
         CreatedAt = DateTimeOffset.UtcNow
     };
 
-    private static (string Title, string Rationale, string Impact) ExtractApprovalDetails(
+    internal static (string Title, string Rationale, string Impact) ExtractApprovalDetails(
         ToolApprovalRequestContent request,
         string botName)
     {
@@ -1236,41 +1260,80 @@ public sealed class GroupChatOrchestrator(
             if (rationale is null)
             {
                 // Show every argument (e.g. issue title and body, shell command) in readable form, secrets masked.
-                var serialized = SecretRedactor.RedactArguments(args, indented: true);
-                rationale = serialized.Length > 4000 ? serialized[..4000] + "..." : serialized;
+                rationale = SecretRedactor.RedactArguments(args, indented: true);
             }
             impact ??= $"Executes tool '{toolName}' with the specified parameters.";
         }
 
-        // Approval details are persisted and shown in the UI: mask secrets embedded in free text too.
+        if (fnCall?.Exception is not null)
+        {
+            // The model's tool-call JSON could not be parsed (typically cut off mid-stream): warn the approver.
+            title = $"Incomplete arguments: {title ?? $"Approve {toolName} ({botName})"}";
+            rationale = $"Warning: the arguments of '{toolName}' could not be parsed and may be incomplete. Reject unless you are sure."
+                + (rationale is null ? string.Empty : "\n\n" + rationale);
+        }
+
+        // Approval details are persisted and shown in the UI: mask secrets embedded in free text too
+        // (before truncating, so a cut cannot hide a secret from the redactor).
         return (
             SecretRedactor.Redact(title ?? $"Approve {botName} action"),
-            SecretRedactor.Redact(rationale ?? $"Tool '{toolName}' requires human approval."),
+            TruncateRationale(SecretRedactor.Redact(rationale ?? $"Tool '{toolName}' requires human approval.")),
             SecretRedactor.Redact(impact ?? "Proceeds with the proposed action."));
     }
 
-    private static readonly System.Text.RegularExpressions.Regex GitHubIssueClaim = new(
-        @"issue\s+(numero\s+)?#?\d+\s+(creata|aperta)|creata\s+(la\s+)?issue(\s+numero\s+\d+)?|ho\s+creato\s+(la\s+|una\s+)?issue|created\s+(the\s+)?issue(\s+#?\d+)?",
-        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+    private const int MaxRationaleChars = 4000;
+
+    private static string TruncateRationale(string rationale) =>
+        rationale.Length > MaxRationaleChars
+            ? rationale[..MaxRationaleChars] + $"...[truncated at {MaxRationaleChars} characters]"
+            : rationale;
+
+    private sealed record ToolClaimRule(string Claim, System.Text.RegularExpressions.Regex Pattern, string[] VerifyingTools);
+
+    private static System.Text.RegularExpressions.Regex ClaimRegex(string pattern) =>
+        new(pattern, System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    // Phrases where a bot states a tool result as fact. English plus the Italian phrasings users chat in.
+    private static readonly ToolClaimRule[] ToolClaimRules =
+    [
+        new("an issue, ticket or work item",
+            ClaimRegex(
+                @"issue\s+(numero\s+)?#?\d+\s+(creata|aperta)|creata\s+(la\s+)?issue(\s+numero\s+\d+)?|ho\s+creato\s+(la\s+|una\s+)?(issue|ticket)" +
+                @"|\b(created|opened|filed)\s+(?:(?:a|an|the|new|jira|github|azure|devops)\s+){0,3}(issue|ticket|work\s+item|bug)\b" +
+                @"|\b(created|opened|filed)\b[^.\n]{0,40}(?-i:\b[A-Z][A-Z0-9]+-\d+\b)"),
+            ["github_create_issue", "github_list_issues", "jira_create_issue", "jira_get_issue", "jira_search_issues",
+             "devops_create_work_item", "devops_get_work_item", "devops_query_work_items"]),
+        new("a sent notification",
+            ClaimRegex(
+                @"\b(sent|posted|delivered)\s+(?:(?:a|an|the)\s+)?(notification|webhook|alert)\b|\bho\s+inviato\s+(la\s+|una\s+)?notifica"),
+            ["notify_webhook"]),
+        new("a command run or its output",
+            ClaimRegex(
+                @"\bI\s+(?:have\s+)?(?:ran|run|executed)\s+(?:`|the\s+(?:command|script)\b)|\b(?:command|script)\s+(?:output|returned|printed)\b" +
+                @"|\bexit\s+code\s+\d+|\bho\s+eseguito\s+(il\s+)?comando"),
+            ["terminal_exec", "terminal_exec_critical", "cli_run_agent"]),
+    ];
 
     /// <summary>
-    /// Returns a visible warning when a bot claims to have created/read a GitHub issue but no matching
-    /// tool call completed in the same turn (guards against fabricated tool results).
+    /// Returns a visible warning when a bot states a tool result (an issue created, a notification sent, a
+    /// command run) but no tool of that kind completed in the same turn (guards against fabricated results).
     /// </summary>
     public static string? UnverifiedToolClaimNotice(string content, IReadOnlyList<TurnToolCall> toolCalls)
     {
-        if (string.IsNullOrWhiteSpace(content) || !GitHubIssueClaim.IsMatch(content))
+        if (string.IsNullOrWhiteSpace(content))
         {
             return null;
         }
 
-        var verified = toolCalls.Any(c =>
-            c.Status == "done" &&
-            (c.Name == "github_create_issue" || c.Name == "github_list_issues"));
+        var unverified = ToolClaimRules
+            .Where(rule => rule.Pattern.IsMatch(content) &&
+                           !toolCalls.Any(c => c.Status == "done" && rule.VerifyingTools.Contains(c.Name)))
+            .Select(rule => $"{rule.Claim} (expected a completed {string.Join(", ", rule.VerifyingTools)} call)")
+            .ToList();
 
-        return verified
+        return unverified.Count == 0
             ? null
-            : "⚠️ System note: this message refers to a GitHub issue, but no github_create_issue or github_list_issues call completed successfully in this turn. The result is not verified.";
+            : $"⚠️ System note: this message refers to {string.Join("; and to ", unverified)}, but no such tool call completed successfully in this turn. The result is not verified.";
     }
 
     private static string? GetStringArg(IDictionary<string, object?>? args, string key)
