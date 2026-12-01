@@ -18,7 +18,7 @@ public sealed class McpPluginProvider : IBotPluginProvider
     {
         if (string.IsNullOrWhiteSpace(entry.EndpointOrCommand))
         {
-            return [];
+            throw new InvalidOperationException($"MCP server '{entry.Name}' has no endpoint or command. Check its plugin settings.");
         }
 
         try
@@ -26,10 +26,14 @@ public sealed class McpPluginProvider : IBotPluginProvider
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             return LoadToolsAsync(entry, bot, cts.Token).GetAwaiter().GetResult();
         }
-        catch
+        catch (OperationCanceledException ex)
         {
-            // Keep chat runs resilient if an optional external MCP server is temporarily unreachable.
-            return [];
+            throw new TimeoutException($"MCP server '{entry.Name}' timed out while loading tools. Check its connection and try again.", ex);
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException(
+                $"Could not load tools from MCP server '{entry.Name}'. Check its connection and plugin settings: {SecretRedactor.Redact(ex.Message)}", ex);
         }
     }
 
@@ -50,7 +54,11 @@ public sealed class McpPluginProvider : IBotPluginProvider
             var names = tools.Select(t => t.Name).Take(5);
             return new PluginTestResult(true, $"Connected to MCP server ({tools.Count} tools: {string.Join(", ", names)}).");
         }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return new PluginTestResult(false, "MCP connection timed out.");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             return new PluginTestResult(false, $"MCP connection failed: {ex.Message}");
         }
@@ -106,15 +114,25 @@ public sealed class McpPluginProvider : IBotPluginProvider
                     arguments,
                     cancellationToken: timeoutCts.Token);
 
+                if (callResult.IsError == true)
+                {
+                    throw new InvalidOperationException(SecretRedactor.Redact(JsonSerializer.Serialize(callResult.Content)));
+                }
+
                 return JsonSerializer.Serialize(callResult.Content);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 throw;
             }
+            catch (OperationCanceledException ex)
+            {
+                throw new TimeoutException(
+                    $"MCP tool '{name}' timed out. Its outcome is unknown; check the server before retrying.", ex);
+            }
             catch (Exception ex)
             {
-                return $"MCP tool '{name}' failed: {ex.Message}";
+                throw new InvalidOperationException($"MCP tool '{name}' failed: {SecretRedactor.Redact(ex.Message)}", ex);
             }
         }
     }

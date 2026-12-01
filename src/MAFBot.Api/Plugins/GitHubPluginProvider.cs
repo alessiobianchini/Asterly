@@ -38,7 +38,7 @@ public sealed class GitHubPluginProvider(IHttpClientFactory httpClientFactory) :
                 var body = await resp.Content.ReadAsStringAsync(ct);
                 if (!resp.IsSuccessStatusCode)
                 {
-                    return $"GitHub API error ({(int)resp.StatusCode}): {body}";
+                    throw new HttpRequestException($"GitHub API error ({(int)resp.StatusCode}): {SecretRedactor.Redact(body)}", null, resp.StatusCode);
                 }
 
                 using var doc = JsonDocument.Parse(body);
@@ -67,7 +67,7 @@ public sealed class GitHubPluginProvider(IHttpClientFactory httpClientFactory) :
                 var body = await resp.Content.ReadAsStringAsync(ct);
                 if (!resp.IsSuccessStatusCode)
                 {
-                    return $"GitHub API error ({(int)resp.StatusCode}): {body}";
+                    throw new HttpRequestException($"GitHub API error ({(int)resp.StatusCode}): {SecretRedactor.Redact(body)}", null, resp.StatusCode);
                 }
 
                 using var doc = JsonDocument.Parse(body);
@@ -99,7 +99,7 @@ public sealed class GitHubPluginProvider(IHttpClientFactory httpClientFactory) :
                 var respBody = await resp.Content.ReadAsStringAsync(ct);
                 if (!resp.IsSuccessStatusCode)
                 {
-                    return $"GitHub API error ({(int)resp.StatusCode}): {respBody}";
+                    throw new HttpRequestException($"GitHub API error ({(int)resp.StatusCode}): {SecretRedactor.Redact(respBody)}", null, resp.StatusCode);
                 }
 
                 return respBody;
@@ -136,6 +136,10 @@ public sealed class GitHubPluginProvider(IHttpClientFactory httpClientFactory) :
             }
 
             return new PluginTestResult(false, $"GitHub returned HTTP {(int)resp.StatusCode}.");
+        }
+        catch (Polly.Timeout.TimeoutRejectedException) when (!ct.IsCancellationRequested)
+        {
+            return new PluginTestResult(false, "Connecting to GitHub timed out.");
         }
         catch (Exception ex) when (ex is HttpRequestException || (ex is TaskCanceledException && !ct.IsCancellationRequested))
         {

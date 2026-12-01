@@ -29,6 +29,17 @@ jobs:
         with:
           dotnet-version: '11.0.x'
 
+      - name: Setup Aspire CLI bundle
+        shell: pwsh
+        run: |
+          $toolDir = Join-Path $env:RUNNER_TEMP 'aspire-cli'
+          $env:ASPIRE_HOME = Join-Path $env:RUNNER_TEMP 'aspire-home'
+          dotnet tool install Aspire.Cli --version 17.0.0 --tool-path $toolDir
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & (Join-Path $toolDir 'aspire.cmd') setup --install-path $env:ASPIRE_HOME
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "ASPIRE_HOME=$env:ASPIRE_HOME" >> $env:GITHUB_ENV
+
       - name: Restore
         run: dotnet restore MAFBot.sln
 

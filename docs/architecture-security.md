@@ -1,0 +1,78 @@
+# Architecture and security
+
+## Architecture
+
+MAFBot is a single-user Windows desktop application with an embedded ASP.NET Core API and React client:
+
+1. The desktop tray host (`src/MAFBot.Desktop`) starts the API and serves the built web client from its embedded
+   static assets.
+2. The React client (`src/mafbot-web`) calls the API for configuration and room data, and consumes chat runs as
+   AG-UI server-sent events.
+3. The API (`src/MAFBot.Api`) orchestrates room turns, calls the configured LLM provider, and invokes tools exposed
+   by enabled plugins. EF Core persists endpoints, bots, rooms, chat history, pending approvals, and audit entries
+   in SQLite.
+4. The Aspire AppHost (`src/MAFBot.AppHost`) runs the API and Vite development server together during development.
+
+## Security model
+
+MAFBot is designed for one trusted local user; it does not have user roles or per-room authorization.
+
+- **Network boundary:** The API binds to and accepts connections only from loopback by default. It checks both the
+  socket peer and the `Host` header. Set `Access:AllowRemote` to `true` to permit remote access; this disables those
+  loopback checks, so only do so on a network you control. Forwarded headers are ignored unless their proxy or
+  network is explicitly listed in `ForwardedHeaders:KnownProxies` or `ForwardedHeaders:KnownNetworks`.
+- **Authentication:** Each installation creates a random access token in the keys folder beside the database. Protected
+  `/api` routes require that token as a bearer token or the `mafbot_access` cookie; health endpoints are exempt. The
+  desktop sign-in uses a short-lived, single-use code. The cookie is HTTP-only and same-site strict, and state-changing
+  cookie-authenticated requests must pass an origin check. Anyone with the token or a valid cookie has access to all
+  rooms and settings.
+- **Browser and request protections:** The API applies a restrictive Content Security Policy and other security
+  headers, same-origin checks for cookie-authenticated writes, and per-client-IP rate limits. These controls do not
+  make an intentionally remote deployment a multi-user service.
+- **Secrets at rest:** LLM keys and secret-valued plugin settings are protected with ASP.NET Core Data Protection.
+  The key ring is stored in the restricted keys folder; on Windows, the key ring is protected with DPAPI. Keep that
+  folder with the database when backing up or moving an installation, or saved secrets may become unreadable.
+
+### Human approval
+
+Each bot has an approval policy, defaulting to `CriticalOnly`:
+
+| Policy | Behavior |
+| --- | --- |
+| `None` | Bot replies and tool calls proceed without human approval. Plugin-specific validation still applies. |
+| `CriticalOnly` | Replies proceed without approval; operations explicitly marked critical by the tool provider are approval-gated. For the local terminal, allowlisted read-only commands use `terminal_exec`, while other commands use `terminal_exec_critical`. |
+| `Always` | Each bot reply and tool call is approval-gated. |
+
+Approval requests wait up to `Approvals:TimeoutMinutes` (120 minutes by default); an unanswered request expires
+without executing the operation. Stopping a run cancels its pending approval. In Turbo Mode, the supervisor may
+auto-approve a tool call that it classifies as routine; bot replies under `Always` remain approval-gated. Tool
+exposure and approval policy are computed by the application, not by room instructions or model output.
+
+### Local terminal
+
+The terminal plugin supports PowerShell, `pwsh`, `cmd`, `bash`, and `sh`. Its read-only classifier is a conservative
+command allowlist: every command in a pipeline or sequence must start with a recognized inspection command (for
+example `ls`, `cat`, `grep`, `git status`, or `git diff`). It rejects redirection, shell substitution, script blocks,
+unknown commands, and known write options. A command that is not classified as read-only is not allowed through
+`terminal_exec`; use of `terminal_exec_critical` requires approval when the bot policy is `CriticalOnly`.
+
+The plugin requires configured `allowedWorkspaces` and checks its working directory and, for read-only commands,
+referenced paths against those roots, including symlinks. This is **not an operating-system sandbox**: an approved
+critical command runs as the MAFBot process user and can have that user's permissions. Treat workspace and shell
+configuration accordingly.
+
+### Turbo Mode and audit log
+
+Turbo Mode is a room-level opt-in. When an otherwise approval-gated tool call reaches the supervisor, it auto-approves
+only calls it classifies as routine; calls involving destructive patterns, protected paths, path traversal, unknown
+operations, untrusted external mutations, excessive tool volume, or repeated calls are escalated to the normal
+approval flow. This is a deterministic check, not a general-purpose command sandbox. See
+[configuration](configuration.md) for supervisor settings.
+
+MAFBot writes approval outcomes, executed tool calls, Turbo supervisor decisions, run-limit events, and room
+security-relevant changes to the append-only `AuditEntries` table. There is no API to edit or delete audit entries.
+Tool arguments are redacted using secret-like key names and audit details are truncated at 4,000 characters;
+approval comments are not necessarily secret-redacted. Entries include timestamps and may include the room/run, bot,
+actor, OS user, or client IP. The table has no room foreign key, so entries survive room deletion and chat-history
+clearing. The authenticated, read-only `GET /api/audit` endpoint accepts optional `roomId`, `runId`, and `limit`
+filters (default 200, maximum 1,000).
