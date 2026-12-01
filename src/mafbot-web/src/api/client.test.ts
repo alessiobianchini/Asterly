@@ -48,7 +48,7 @@ describe('api client access errors', () => {
   it('explains that the backend is unreachable instead of a raw network error', async () => {
     vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new TypeError('Failed to fetch'))))
 
-    await expect(fetchRooms()).rejects.toThrow('Cannot reach the MAFBot backend')
+    await expect(fetchRooms()).rejects.toThrow('Cannot reach the Asterly backend')
     await expect(openRoomChatStream('room-1', 'hi', new AbortController().signal)).rejects.toBeInstanceOf(BackendUnreachableError)
   })
 

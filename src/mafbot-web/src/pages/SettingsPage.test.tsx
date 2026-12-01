@@ -613,7 +613,7 @@ describe('SettingsPage', () => {
           rooms: [],
         }),
       ],
-      'mafbot-settings.json',
+      'asterly-settings.json',
       { type: 'application/json' },
     )
     Object.defineProperty(file, 'text', {

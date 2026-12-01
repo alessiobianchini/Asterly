@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 /* ---------------------------------------------------------------------------
- * MAFBot design tokens
+ * Asterly design tokens
  *
  * CSS is the source of truth for semantic values; tokens.json catalogs the
  * public variables and stores persisted avatar preset colors. Existing
