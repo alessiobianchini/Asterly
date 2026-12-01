@@ -1,6 +1,6 @@
 # Approval classification
 
-The registry classifies every runtime tool call by its name and, when available, its arguments. Unknown tools default to Tier 3. Turbo Mode uses the same deterministic classifier as normal mode; it does not call an LLM to decide risk.
+The registry classifies runtime tool calls using explicit tool names and, when available, their arguments. Unknown names default to Tier 3; words such as `read` or `search` do not imply safety. Turbo Mode uses the same deterministic classifier as normal mode; it does not call an LLM to decide risk.
 
 ## Approval matrix
 
@@ -42,8 +42,10 @@ The app currently exposes no recursive agent-spawn tool and has no agent-depth m
 }
 ```
 
-Invalid tier names fail application startup. Overrides can promote or demote Tier 0/1 tool names. Known Tier 2/3 tools retain their minimum tier, and contextual hazards such as path traversal or destructive commands always raise the effective tier. Keep configuration under version control only when it contains no secrets.
+Invalid tier names fail application startup. Overrides can classify unknown tools and promote or demote known Tier 0/1 tool names. Known Tier 2/3 tools retain their minimum tier, and contextual hazards such as path traversal or destructive commands always raise the effective tier. Overrides are keyed by name, not provider: they affect every tool with that name. Keep configuration under version control only when it contains no secrets.
+
+A custom or MCP tool whose name matches a low-risk classified tool from another provider is rejected when the agent is created, unless an explicit override is configured for that name. Rename the tool or set an override only after reviewing its behavior.
 
 ## Scope and limits
 
-The current providers do not expose dedicated file-editor, `run_tests`, LSP, or recursive-agent-spawn tools. The registry includes categories for file operations and test tools for integrations that expose them; local terminal commands are classified from their actual command arguments. The repository has no production approval-per-session telemetry, so the proposed 50% friction-reduction target cannot be measured from current data.
+The current providers do not expose dedicated file-editor, `run_tests`, LSP, or recursive-agent-spawn tools. The registry includes explicit names for file operations and test tools; custom providers must configure an override for those names. Local terminal commands are classified from their actual command arguments. Per-tool tier metadata is not exposed by the tool API; that acceptance criterion remains outstanding. The repository has no production approval-per-session telemetry, so the proposed 50% friction-reduction target cannot be measured from current data.

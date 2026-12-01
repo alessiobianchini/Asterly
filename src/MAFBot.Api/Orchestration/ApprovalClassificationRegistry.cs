@@ -106,11 +106,10 @@ public static class ApprovalClassificationRegistry
         var text = FlattenArguments(arguments);
         var command = GetCommand(arguments);
         var normalizedName = toolName.Trim().ToLowerInvariant();
-        var defaultTier = IsTerminalTool(normalizedName)
-            ? ApprovalTier.Tier0
-            : ClassifyToolName(normalizedName);
+        var knownTier = ClassifyToolName(normalizedName);
+        var defaultTier = knownTier ?? ApprovalTier.Tier3;
         var tier = overrides is not null && overrides.TryGetValue(toolName.Trim(), out var overriddenTier)
-            ? defaultTier >= ApprovalTier.Tier2
+            ? knownTier >= ApprovalTier.Tier2
                 ? Max(defaultTier, overriddenTier)
                 : overriddenTier
             : defaultTier;
@@ -190,76 +189,35 @@ public static class ApprovalClassificationRegistry
         };
     }
 
-    private static ApprovalTier ClassifyToolName(string toolName)
+    internal static bool IsKnownLowRiskTool(string toolName) =>
+        ClassifyToolName(toolName.Trim().ToLowerInvariant()) is ApprovalTier.Tier0 or ApprovalTier.Tier1;
+
+    private static ApprovalTier? ClassifyToolName(string toolName)
     {
         if (SensitiveToolName.IsMatch(toolName))
         {
             return ApprovalTier.Tier3;
         }
 
-        if (toolName is "terminal_exec" or "terminal_exec_critical" or "shell")
+        return toolName switch
         {
-            return ApprovalTier.Tier3;
-        }
-
-        if (toolName is "cli_run_agent" or "propose_critical_decision" or "notify_webhook")
-        {
-            return ApprovalTier.Tier3;
-        }
-
-        if (toolName.StartsWith("file_", StringComparison.Ordinal))
-        {
-            if (toolName.Contains("delete", StringComparison.Ordinal) || toolName.Contains("remove", StringComparison.Ordinal))
-            {
-                return ApprovalTier.Tier2;
-            }
-
-            if (toolName.Contains("write", StringComparison.Ordinal) ||
-                toolName.Contains("edit", StringComparison.Ordinal) ||
-                toolName.Contains("create", StringComparison.Ordinal))
-            {
-                return ApprovalTier.Tier1;
-            }
-
-            return ApprovalTier.Tier0;
-        }
-
-        if (toolName.EndsWith("_file", StringComparison.Ordinal) &&
-            (toolName.StartsWith("write_", StringComparison.Ordinal) ||
-             toolName.StartsWith("edit_", StringComparison.Ordinal) ||
-             toolName.StartsWith("create_", StringComparison.Ordinal)))
-        {
-            return ApprovalTier.Tier1;
-        }
-
-        if (toolName.Contains("publish", StringComparison.Ordinal) ||
-            toolName.Contains("deploy", StringComparison.Ordinal) ||
-            toolName.Contains("execute", StringComparison.Ordinal) ||
-            toolName.Contains("mutate", StringComparison.Ordinal) ||
-            toolName.Contains("create", StringComparison.Ordinal) ||
-            toolName.Contains("update", StringComparison.Ordinal) ||
-            toolName.Contains("delete", StringComparison.Ordinal) ||
-            toolName.Contains("remove", StringComparison.Ordinal) ||
-            toolName.Contains("send", StringComparison.Ordinal) ||
-            toolName.Contains("post", StringComparison.Ordinal) ||
-            toolName.Contains("put", StringComparison.Ordinal) ||
-            toolName.Contains("write", StringComparison.Ordinal))
-        {
-            return ApprovalTier.Tier3;
-        }
-
-        if (HasAnyToken(toolName, "search", "grep", "glob", "list", "read", "get", "status", "diff", "log",
-                "typecheck", "diagnostic", "symbol", "lint", "query", "test", "tests", "fetch"))
-        {
-            return ApprovalTier.Tier0;
-        }
-
-        return ApprovalTier.Tier3;
+            "terminal_exec" or "terminal_exec_critical" or "shell" => ApprovalTier.Tier0,
+            "github_list_issues" or "github_get_repo_info" or
+            "jira_search_issues" or "jira_get_issue" or
+            "devops_query_work_items" or "devops_get_work_item" or
+            "web_search" or "web_fetch" or "sql_query_readonly" or
+            "read_file" or "file_read" or "run_tests" => ApprovalTier.Tier0,
+            "write_file" or "edit_file" or "create_file" or
+            "file_write" or "file_edit" or "file_create" => ApprovalTier.Tier1,
+            "file_delete" or "file_remove" => ApprovalTier.Tier2,
+            "github_create_issue" or "jira_create_issue" or "devops_create_work_item" or
+            "cli_run_agent" or "propose_critical_decision" or "notify_webhook" => ApprovalTier.Tier3,
+            _ => null
+        };
     }
 
     private static bool IsTerminalTool(string toolName) =>
-        toolName == "shell" ||
-        toolName.StartsWith("terminal_exec", StringComparison.Ordinal);
+        toolName is "shell" or "terminal_exec" or "terminal_exec_critical";
 
     private static bool IsRoutineWorkspaceWrite(string command) =>
         System.Text.RegularExpressions.Regex.IsMatch(

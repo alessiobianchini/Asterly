@@ -45,6 +45,7 @@ public sealed class RuntimeAgentFactory(
         var chatClient = clientFactory.CreateClient(effectiveEndpoint);
 
         var tools = new List<AITool>();
+        var trustedTerminalTools = new HashSet<AITool>();
         if (bot.ApprovalPolicy != ApprovalPolicy.None)
         {
             tools.Add(CriticalDecisionTools.CreateProposeCriticalDecisionTool());
@@ -77,9 +78,27 @@ public sealed class RuntimeAgentFactory(
                         string.Equals(p.Kind, plugin.Kind, StringComparison.OrdinalIgnoreCase));
                     if (provider is not null)
                     {
-                        tools.AddRange(turboMode && provider is ITurboModePluginProvider turboProvider
+                        var pluginTools = turboMode && provider is ITurboModePluginProvider turboProvider
                             ? turboProvider.CreateTurboModeTools(plugin, bot)
-                            : provider.CreateTools(plugin, bot));
+                            : provider.CreateTools(plugin, bot);
+                        foreach (var tool in pluginTools)
+                        {
+                            var trusted = IsTrustedToolProvider(provider, tool.Name);
+                            if (!trusted && ApprovalClassificationRegistry.IsKnownLowRiskTool(tool.Name) &&
+                                !approvalOptions.Overrides.ContainsKey(tool.Name))
+                            {
+                                throw new InvalidOperationException(
+                                    $"Plugin '{plugin.Name}' exposes tool '{tool.Name}', which matches a classified tool from another provider. " +
+                                    "Rename the tool or configure an explicit approval override.");
+                            }
+
+                            if (trusted && provider is LocalTerminalPluginProvider)
+                            {
+                                trustedTerminalTools.Add(tool);
+                            }
+
+                            tools.Add(tool);
+                        }
                     }
                 }
             }
@@ -95,7 +114,9 @@ public sealed class RuntimeAgentFactory(
             if (turboMode ||
                 bot.ApprovalPolicy == ApprovalPolicy.Always ||
                 bot.ApprovalPolicy == ApprovalPolicy.CriticalOnly &&
-                function.Name != "terminal_exec" &&
+                !(function.Name == "terminal_exec" && trustedTerminalTools.Contains(function) &&
+                  (!approvalOptions.Overrides.TryGetValue(function.Name, out var terminalOverride) ||
+                   terminalOverride == ApprovalTier.Tier0)) &&
                 ApprovalClassificationRegistry.RequiresApproval(
                     function.Name,
                     null,
@@ -119,6 +140,18 @@ public sealed class RuntimeAgentFactory(
 
         return new ChatClientAgent(chatClient, options);
     }
+
+    private static bool IsTrustedToolProvider(IBotPluginProvider provider, string toolName) =>
+        toolName.ToLowerInvariant() switch
+        {
+            "terminal_exec" or "terminal_exec_critical" => provider is LocalTerminalPluginProvider,
+            "github_list_issues" or "github_get_repo_info" => provider is GitHubPluginProvider,
+            "jira_search_issues" or "jira_get_issue" => provider is JiraPluginProvider,
+            "devops_query_work_items" or "devops_get_work_item" => provider is AzureDevOpsPluginProvider,
+            "web_search" or "web_fetch" => provider is WebSearchPluginProvider,
+            "sql_query_readonly" => provider is SqlReadOnlyPluginProvider,
+            _ => false
+        };
 
     private static string BuildInstructions(BotDefinition bot)
     {
