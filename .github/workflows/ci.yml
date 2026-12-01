@@ -23,13 +23,26 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Select affected suites
+        id: suites
+        uses: ./.github/actions/select-ci-suites
+        with:
+          event-name: ${{ github.event_name }}
+          push-before-sha: ${{ github.event.before }}
+          pull-request-base-sha: ${{ github.event.pull_request.base.sha }}
+          target-sha: ${{ github.sha }}
 
       - name: Setup .NET 11
+        if: steps.suites.outputs.backend == 'true'
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '11.0.x'
 
       - name: Setup Aspire CLI bundle
+        if: steps.suites.outputs.backend == 'true'
         shell: pwsh
         run: |
           $toolDir = Join-Path $env:RUNNER_TEMP 'aspire-cli'
@@ -41,15 +54,19 @@ jobs:
           "ASPIRE_HOME=$env:ASPIRE_HOME" >> $env:GITHUB_ENV
 
       - name: Restore
+        if: steps.suites.outputs.backend == 'true'
         run: dotnet restore MAFBot.sln
 
       - name: Build
+        if: steps.suites.outputs.backend == 'true'
         run: dotnet build MAFBot.sln --no-restore --configuration Release
 
       - name: Test and collect coverage
+        if: steps.suites.outputs.backend == 'true'
         run: dotnet test MAFBot.sln --no-build --configuration Release --verbosity normal --collect "XPlat Code Coverage" --results-directory TestResults/coverage
 
       - name: Enforce API line coverage
+        if: steps.suites.outputs.backend == 'true'
         shell: pwsh
         run: |
           $reports = @(Get-ChildItem TestResults/coverage -Recurse -Filter coverage.cobertura.xml)
@@ -69,13 +86,26 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Select affected suites
+        id: suites
+        uses: ./.github/actions/select-ci-suites
+        with:
+          event-name: ${{ github.event_name }}
+          push-before-sha: ${{ github.event.before }}
+          pull-request-base-sha: ${{ github.event.pull_request.base.sha }}
+          target-sha: ${{ github.sha }}
 
       - name: Setup pnpm
+        if: steps.suites.outputs.web == 'true' || steps.suites.outputs.e2e == 'true'
         uses: pnpm/action-setup@v4
         with:
           version: 11
 
       - name: Setup Node.js
+        if: steps.suites.outputs.web == 'true' || steps.suites.outputs.e2e == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -83,33 +113,46 @@ jobs:
           cache-dependency-path: 'src/mafbot-web/pnpm-lock.yaml'
 
       - name: Setup .NET 11 for browser tests
+        if: steps.suites.outputs.e2e == 'true'
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '11.0.x'
 
       - name: Install dependencies
+        if: steps.suites.outputs.web == 'true' || steps.suites.outputs.e2e == 'true'
         run: pnpm --dir src/mafbot-web install --frozen-lockfile
 
       - name: Lint
+        if: steps.suites.outputs.web == 'true'
         run: pnpm --dir src/mafbot-web lint
 
       - name: Audit design token usage
+        if: steps.suites.outputs.web == 'true'
         run: pnpm --dir src/mafbot-web audit:tokens
 
       - name: Test
+        if: steps.suites.outputs.web == 'true'
         run: pnpm --dir src/mafbot-web test -- --run
 
       - name: Build
+        if: steps.suites.outputs.web == 'true'
         run: pnpm --dir src/mafbot-web build
 
       - name: Build API for browser tests
+        if: steps.suites.outputs.e2e == 'true'
         run: dotnet build src/MAFBot.Api/MAFBot.Api.csproj --configuration Release
 
       - name: Install Chromium
+        if: steps.suites.outputs.e2e == 'true'
         run: pnpm --dir src/mafbot-web exec playwright install --with-deps chromium
 
       - name: Browser end-to-end tests
+        if: steps.suites.outputs.e2e == 'true'
         run: pnpm --dir src/mafbot-web test:e2e
+
+      - name: Report frontend suites skipped
+        if: steps.suites.outputs.web != 'true' && steps.suites.outputs.e2e != 'true'
+        run: echo "No frontend or end-to-end suites were selected; see the suite-selection summary."
 
   frontend-browser:
     name: UI Accessibility & Visual Regression
@@ -117,13 +160,26 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Select affected suites
+        id: suites
+        uses: ./.github/actions/select-ci-suites
+        with:
+          event-name: ${{ github.event_name }}
+          push-before-sha: ${{ github.event.before }}
+          pull-request-base-sha: ${{ github.event.pull_request.base.sha }}
+          target-sha: ${{ github.sha }}
 
       - name: Setup pnpm
+        if: steps.suites.outputs.ui_audit == 'true'
         uses: pnpm/action-setup@v4
         with:
           version: 11
 
       - name: Setup Node.js
+        if: steps.suites.outputs.ui_audit == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -131,18 +187,25 @@ jobs:
           cache-dependency-path: 'src/mafbot-web/pnpm-lock.yaml'
 
       - name: Install dependencies
+        if: steps.suites.outputs.ui_audit == 'true'
         run: pnpm --dir src/mafbot-web install --frozen-lockfile
 
       - name: Install Chromium
+        if: steps.suites.outputs.ui_audit == 'true'
         run: pnpm --dir src/mafbot-web exec playwright install chromium
 
       - name: Browser audit
+        if: steps.suites.outputs.ui_audit == 'true'
         run: pnpm --dir src/mafbot-web test:browser
 
       - name: Upload browser failure evidence
-        if: failure()
+        if: failure() && steps.suites.outputs.ui_audit == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: ui-audit-results
           path: src/mafbot-web/test-results
           retention-days: 7
+
+      - name: Report UI audit suite skipped
+        if: steps.suites.outputs.ui_audit != 'true'
+        run: echo "The UI accessibility and visual regression suite was not selected; see the suite-selection summary."
