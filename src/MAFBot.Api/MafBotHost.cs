@@ -273,6 +273,9 @@ public static class MafBotHost
         app.MapChatAguiEndpoints();
         app.MapAuditEndpoints();
 
+        // Unknown API routes must answer 404 JSON instead of falling through to the SPA's index.html.
+        app.MapFallback("/api/{**path}", () => Results.NotFound(new { error = "Not found." }));
+
         if (hasStaticSpa)
         {
             app.MapFallbackToFile("index.html");

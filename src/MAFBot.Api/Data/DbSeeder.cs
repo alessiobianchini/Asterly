@@ -236,7 +236,7 @@ public static class DbSeeder
             var room = new ChatRoom
             {
                 Id = Guid.NewGuid(),
-                Name = "#generale",
+                Name = "#general",
                 MaxConsecutiveTurns = 6
             };
             db.ChatRooms.Add(room);
