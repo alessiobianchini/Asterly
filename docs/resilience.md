@@ -38,9 +38,9 @@ The MCP HTTP transport (`McpPluginProvider`, `HttpClientTransport`) does **not**
 creates its own `HttpClient`. It is deliberately not routed through the factory: the standard handler's 30-second
 total timeout would cut the long-lived SSE streams MCP uses. What applies instead:
 
-- Timeouts in MAFBot: 10 s to list tools, 30 s per tool call (including connecting); the SDK's `ConnectionTimeout`
+- Timeouts in Asterly: 10 s to list tools, 30 s per tool call (including connecting); the SDK's `ConnectionTimeout`
   defaults to 30 s.
-- MAFBot never retries an MCP tool call. Per the SDK documentation (ModelContextProtocol 2.4.0), when an SSE stream
+- Asterly never retries an MCP tool call. Per the SDK documentation (ModelContextProtocol 2.4.0), when an SSE stream
   drops the client reconnects up to 5 times with `Last-Event-ID` to resume that stream; it is documented as resuming,
   not re-sending the request. This was not verified against a live server.
 - MCP tools are approval-gated only when the bot's policy is `Always`.

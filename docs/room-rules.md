@@ -16,7 +16,7 @@ on every turn. Precedence: **platform rules > room rules > bot prompt**.
 ## Who can change them
 
 Any client that passes the API access check can create or change a room's rules (`POST /api/rooms`,
-`PUT /api/rooms/{id}`, settings import). MAFBot is single-user: one per-install access token
+`PUT /api/rooms/{id}`, settings import). Asterly is single-user: one per-install access token
 (`AccessGate`), loopback-only by default (`Access:AllowRemote`). There are no roles; whoever holds the token or the
 login cookie can edit every room.
 
