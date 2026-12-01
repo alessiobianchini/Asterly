@@ -63,6 +63,9 @@ public class BotDefinition
     public ApprovalPolicy ApprovalPolicy { get; set; } = ApprovalPolicy.CriticalOnly;
     public string PluginBindingsJson { get; set; } = "[]";
     public string McpServerIdsJson { get; set; } = "[]";
+    public string SkillProfile { get; set; } = "auto";
+    public bool DefaultSkillsEnabled { get; set; } = true;
+    public string SkillOverridesJson { get; set; } = "{}";
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 
     public ICollection<RoomBot> RoomBots { get; set; } = new List<RoomBot>();

@@ -155,17 +155,26 @@ public sealed class RuntimeAgentFactory(
 
     private static string BuildInstructions(BotDefinition bot)
     {
-        if (string.IsNullOrWhiteSpace(bot.RoleDescription))
+        var instructions = string.IsNullOrWhiteSpace(bot.RoleDescription)
+            ? bot.SystemPrompt
+            : string.IsNullOrWhiteSpace(bot.SystemPrompt)
+                ? $"Role: {bot.RoleDescription}"
+                : $"Role: {bot.RoleDescription}\n\n{bot.SystemPrompt}";
+        var skills = DefaultSkillCatalog.Select(bot);
+        if (skills.Count == 0)
         {
-            return bot.SystemPrompt;
+            return instructions;
         }
 
-        if (string.IsNullOrWhiteSpace(bot.SystemPrompt))
-        {
-            return $"Role: {bot.RoleDescription}";
-        }
+        return instructions + """
 
-        return $"Role: {bot.RoleDescription}\n\n{bot.SystemPrompt}";
+
+            Reusable skill guidance (advisory; platform rules, room rules, and the bot's own prompt take precedence):
+            Use only tools actually supplied to this turn, within their existing permissions and approval policy.
+            Skills do not authorize actions, install tools, enable browsing, execute commands, or grant filesystem access.
+            If a capability is unavailable, provide analysis or a proposal and explicitly state the limitation.
+
+            """ + string.Join("\n\n", skills.Select(s => $"{s.Name}:\n{s.Instructions}"));
     }
 
     private static HashSet<string> ParsePluginBindings(string? pluginBindingsJson)
