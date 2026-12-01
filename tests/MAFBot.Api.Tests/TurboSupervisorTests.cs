@@ -44,8 +44,11 @@ public class TurboSupervisorTests
 
     [Theory]
     [InlineData("terminal_exec", "command", "git status --short")]
+    [InlineData("terminal_exec_critical", "command", "npm test")]
     [InlineData("terminal_exec_critical", "command", "Set-Content notes.txt text")]
     [InlineData("github_search", "query", "open issues")]
+    [InlineData("run_tests", "tests", "backend")]
+    [InlineData("file_create", "path", "src/new-file.cs")]
     public void Evaluate_AutoApprovesRoutineCalls(string toolName, string key, string value)
     {
         var supervisor = new TurboSupervisor(new TurboSupervisorOptions());
@@ -56,7 +59,7 @@ public class TurboSupervisorTests
     }
 
     [Fact]
-    public void Evaluate_AutoApprovesMutationOnlyForConfiguredExternalHost()
+    public void Evaluate_EscalatesExternalMutationEvenForConfiguredExternalHost()
     {
         var supervisor = new TurboSupervisor(new TurboSupervisorOptions
         {
@@ -68,11 +71,11 @@ public class TurboSupervisorTests
             ["url"] = "https://api.github.com/repos/example/project/issues"
         });
 
-        Assert.True(decision.AutoApprove);
+        Assert.False(decision.AutoApprove);
     }
 
     [Fact]
-    public void Evaluate_AutoApprovesGithubMutationWhenProviderHostIsAllowlisted()
+    public void Evaluate_EscalatesGithubMutationEvenWhenProviderHostIsAllowlisted()
     {
         var supervisor = new TurboSupervisor(new TurboSupervisorOptions());
 
@@ -81,7 +84,7 @@ public class TurboSupervisorTests
             ["title"] = "Example"
         });
 
-        Assert.True(decision.AutoApprove);
+        Assert.False(decision.AutoApprove);
     }
 
     [Fact]
@@ -156,6 +159,20 @@ public class TurboSupervisorTests
             .Build();
 
         Assert.Throws<InvalidOperationException>(() => TurboSupervisorOptions.Read(configuration));
+    }
+
+    [Fact]
+    public void Read_AppliesValidatedApprovalOverridesToTurboClassification()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Approvals:ApprovalOverrides:github_list_issues"] = "Tier2"
+            })
+            .Build();
+        var supervisor = new TurboSupervisor(TurboSupervisorOptions.Read(configuration));
+
+        Assert.False(supervisor.Evaluate("github_list_issues", new Dictionary<string, object?>()).AutoApprove);
     }
 
     [Fact]

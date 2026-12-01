@@ -1,5 +1,6 @@
 using System.Text.Json;
 using MAFBot.Api.Data;
+using MAFBot.Api.Orchestration;
 using MAFBot.Api.Plugins;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
@@ -11,8 +12,12 @@ namespace MAFBot.Api.Agents;
 /// </summary>
 public sealed class RuntimeAgentFactory(
     ILlmClientFactory clientFactory,
-    IEnumerable<IBotPluginProvider>? pluginProviders = null) : IRuntimeAgentFactory
+    IEnumerable<IBotPluginProvider>? pluginProviders = null,
+    ApprovalClassificationOptions? approvalOptions = null) : IRuntimeAgentFactory
 {
+    private readonly ApprovalClassificationOptions approvalOptions =
+        approvalOptions ?? new ApprovalClassificationOptions(new Dictionary<string, ApprovalTier>(StringComparer.OrdinalIgnoreCase));
+
     public AIAgent CreateAgent(
         BotDefinition bot,
         LlmEndpoint endpoint,
@@ -80,14 +85,24 @@ public sealed class RuntimeAgentFactory(
             }
         }
 
-        if (turboMode)
+        for (var index = 0; index < tools.Count; index++)
         {
-            for (var index = 0; index < tools.Count; index++)
+            if (tools[index] is not AIFunction function || tools[index] is ApprovalRequiredAIFunction)
             {
-                if (tools[index] is AIFunction function && tools[index] is not ApprovalRequiredAIFunction)
-                {
-                    tools[index] = new ApprovalRequiredAIFunction(function);
-                }
+                continue;
+            }
+
+            if (turboMode ||
+                bot.ApprovalPolicy == ApprovalPolicy.Always ||
+                bot.ApprovalPolicy == ApprovalPolicy.CriticalOnly &&
+                function.Name != "terminal_exec" &&
+                ApprovalClassificationRegistry.RequiresApproval(
+                    function.Name,
+                    null,
+                    ApprovalMode.Normal,
+                    approvalOptions.Overrides))
+            {
+                tools[index] = new ApprovalRequiredAIFunction(function);
             }
         }
 

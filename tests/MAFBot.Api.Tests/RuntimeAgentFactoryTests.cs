@@ -164,7 +164,7 @@ public class RuntimeAgentFactoryTests
         var chatAgent = Assert.IsType<ChatClientAgent>(agent);
         var tools = chatAgent.GetService<ChatClientAgentOptions>()?.ChatOptions?.Tools;
         Assert.NotNull(tools);
-        Assert.Contains(tools, t => t.Name == "room_custom_tool");
+        Assert.IsNotType<ApprovalRequiredAIFunction>(Assert.Single(tools, t => t.Name == "room_custom_tool"));
     }
 
     [Fact]
@@ -195,12 +195,57 @@ public class RuntimeAgentFactoryTests
         Assert.All(tools, tool => Assert.IsType<ApprovalRequiredAIFunction>(tool));
     }
 
+    [Fact]
+    public void RuntimeAgentFactory_AppliesRiskTiersInNormalModeForCriticalOnlyPolicy()
+    {
+        var fakeChat = new FakeChatClient();
+        var provider = new TieredStubPluginProvider();
+        var factory = new RuntimeAgentFactory(new StubLlmClientFactory(fakeChat), [provider]);
+        var bot = CreateBot(policy: ApprovalPolicy.CriticalOnly);
+        var plugin = new PluginRegistryEntry
+        {
+            Id = Guid.NewGuid(),
+            Name = "tiered-tools",
+            Kind = provider.Kind,
+            IsEnabled = true,
+            ConfigJson = "{}"
+        };
+
+        var agent = factory.CreateAgent(
+            bot,
+            CreateEndpoint(),
+            enabledPlugins: [plugin],
+            additionalPluginBindings: [plugin.Id.ToString()]);
+
+        var tools = Assert.IsType<ChatClientAgent>(agent).GetService<ChatClientAgentOptions>()?.ChatOptions?.Tools;
+        Assert.NotNull(tools);
+        Assert.IsType<ApprovalRequiredAIFunction>(Assert.Single(tools, tool => tool.Name == "file_create"));
+        Assert.IsNotType<ApprovalRequiredAIFunction>(Assert.Single(tools, tool => tool.Name == "github_list_issues"));
+        Assert.IsType<ApprovalRequiredAIFunction>(Assert.Single(tools, tool => tool.Name == "github_create_issue"));
+    }
+
     private sealed class StubPluginProvider(string kind, string toolName) : IBotPluginProvider
     {
         public string Kind => kind;
 
         public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, BotDefinition bot) =>
             [AIFunctionFactory.Create(() => "ok", toolName, "Stub room tool")];
+
+        public Task<PluginTestResult> TestConnectionAsync(PluginRegistryEntry entry, CancellationToken ct) =>
+            Task.FromResult(new PluginTestResult(true, "ok"));
+    }
+
+    private sealed class TieredStubPluginProvider : IBotPluginProvider
+    {
+        public string Kind => "TieredStub";
+
+        public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, BotDefinition bot) =>
+        new[]
+        {
+            "file_create",
+            "github_list_issues",
+            "github_create_issue"
+        }.Select(name => AIFunctionFactory.Create(() => "ok", name, "Stub tool")).ToArray();
 
         public Task<PluginTestResult> TestConnectionAsync(PluginRegistryEntry entry, CancellationToken ct) =>
             Task.FromResult(new PluginTestResult(true, "ok"));
