@@ -1,13 +1,17 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Diagnostics.Metrics;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Threading.Channels;
+using MAFBot.Api.Orchestration;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace MAFBot.Api.Tests;
 
@@ -64,7 +68,14 @@ public sealed class ObservabilityTests : IDisposable
     [Fact]
     public async Task Ready_ReportsDatabaseKeyringRunsVersionAndUptime()
     {
-        await using var factory = CreateHost();
+        var probeCalls = 0;
+        await using var factory = CreateHost(services =>
+            services.AddHttpClient("MAFBot.HealthProbe")
+                .ConfigurePrimaryHttpMessageHandler(() => new StubHttpMessageHandler((_, _) =>
+                {
+                    Interlocked.Increment(ref probeCalls);
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized));
+                })));
         using var client = factory.CreateClient();
 
         var response = await client.GetAsync("/api/health/ready");
@@ -73,9 +84,59 @@ public sealed class ObservabilityTests : IDisposable
         Assert.Equal("ready", body.GetProperty("status").GetString());
         Assert.Equal("connected", body.GetProperty("database").GetString());
         Assert.Equal("ok", body.GetProperty("keyring").GetString());
+        Assert.Equal("reachable", body.GetProperty("llmEndpoint").GetString());
+        Assert.Equal(1, probeCalls);
         Assert.Equal(0, body.GetProperty("activeRuns").GetInt32());
         Assert.False(string.IsNullOrWhiteSpace(body.GetProperty("version").GetString()));
         Assert.True(body.GetProperty("uptimeSeconds").GetInt64() >= 0);
+    }
+
+    [Fact]
+    public async Task Ready_Returns503WhenTheLlmEndpointCannotBeReached()
+    {
+        await using var factory = CreateHost(services =>
+            services.AddHttpClient(Observability.HealthProbeClientName)
+                .ConfigurePrimaryHttpMessageHandler(() => new StubHttpMessageHandler((_, _) =>
+                    Task.FromException<HttpResponseMessage>(new HttpRequestException("connection failed")))));
+        using var client = factory.CreateClient();
+
+        var response = await client.GetAsync("/api/health/ready");
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+        Assert.Equal("unready", body.GetProperty("status").GetString());
+        Assert.Equal("unreachable", body.GetProperty("llmEndpoint").GetString());
+        Assert.DoesNotContain("localhost:8000", body.ToString(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void RunTelemetry_RecordsCompletedTurnsAndErrors()
+    {
+        using var services = new ServiceCollection().AddMetrics().BuildServiceProvider();
+        using var listener = new MeterListener();
+        var measurements = new List<string>();
+        listener.InstrumentPublished = (instrument, meterListener) =>
+        {
+            if (instrument.Meter.Name == MafBotMetrics.MeterName)
+            {
+                meterListener.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>((instrument, _, _, _) => measurements.Add(instrument.Name));
+        listener.Start();
+
+        var metrics = new MafBotMetrics(services.GetRequiredService<IMeterFactory>());
+        var writer = new RunTelemetryWriter(
+            Channel.CreateUnbounded<OrchestratorEvent>().Writer,
+            metrics,
+            NullLogger.Instance,
+            Guid.NewGuid());
+
+        writer.TryWrite(new BotMessageEndEvent(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "bot", "reply", DateTimeOffset.UtcNow));
+        writer.TryWrite(new RunErrorEvent(Guid.NewGuid(), "failed", DateTimeOffset.UtcNow));
+
+        Assert.Contains("mafbot.turns.completed", measurements);
+        Assert.Contains("mafbot.errors", measurements);
     }
 
     [Fact]
@@ -105,6 +166,14 @@ public sealed class ObservabilityTests : IDisposable
                 builder.ConfigureServices(configureServices);
             }
         });
+
+    private sealed class StubHttpMessageHandler(
+        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken) => send(request, cancellationToken);
+    }
 
     /// <summary>Encrypts, but can no longer decrypt (keys lost after the data was written).</summary>
     private sealed class KeyringLostProvider : IDataProtectionProvider, IDataProtector
