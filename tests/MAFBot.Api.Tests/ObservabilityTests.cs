@@ -114,7 +114,7 @@ public sealed class ObservabilityTests : IDisposable
     {
         using var services = new ServiceCollection().AddMetrics().BuildServiceProvider();
         using var listener = new MeterListener();
-        var measurements = new List<string>();
+        var measurements = new List<(string Name, long Value, string? Mode)>();
         listener.InstrumentPublished = (instrument, meterListener) =>
         {
             if (instrument.Meter.Name == MafBotMetrics.MeterName)
@@ -122,10 +122,13 @@ public sealed class ObservabilityTests : IDisposable
                 meterListener.EnableMeasurementEvents(instrument);
             }
         };
-        listener.SetMeasurementEventCallback<long>((instrument, _, _, _) => measurements.Add(instrument.Name));
+        listener.SetMeasurementEventCallback<long>((instrument, value, tags, _) =>
+            measurements.Add((instrument.Name, value, tags.ToArray()
+                .FirstOrDefault(tag => tag.Key == "mode").Value as string)));
         listener.Start();
 
         var metrics = new MafBotMetrics(services.GetRequiredService<IMeterFactory>());
+        metrics.ApprovalRequestsPerRun(0, "turbo");
         var writer = new RunTelemetryWriter(
             Channel.CreateUnbounded<OrchestratorEvent>().Writer,
             metrics,
@@ -135,8 +138,9 @@ public sealed class ObservabilityTests : IDisposable
         writer.TryWrite(new BotMessageEndEvent(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "bot", "reply", DateTimeOffset.UtcNow));
         writer.TryWrite(new RunErrorEvent(Guid.NewGuid(), "failed", DateTimeOffset.UtcNow));
 
-        Assert.Contains("mafbot.turns.completed", measurements);
-        Assert.Contains("mafbot.errors", measurements);
+        Assert.Contains(measurements, item => item.Name == "mafbot.turns.completed");
+        Assert.Contains(measurements, item => item.Name == "mafbot.errors");
+        Assert.Contains(("mafbot.run.approval_requests", 0L, "turbo"), measurements);
     }
 
     [Fact]

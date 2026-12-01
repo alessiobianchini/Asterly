@@ -106,12 +106,14 @@ public sealed class RuntimeAgentFactory(
 
         for (var index = 0; index < tools.Count; index++)
         {
-            if (tools[index] is not AIFunction function || tools[index] is ApprovalRequiredAIFunction)
+            if (tools[index] is not AIFunction function)
             {
                 continue;
             }
 
-            if (turboMode ||
+            var wasApprovalRequired = function is ApprovalRequiredAIFunction;
+            var shouldRequireApproval = wasApprovalRequired ||
+                turboMode ||
                 bot.ApprovalPolicy == ApprovalPolicy.Always ||
                 bot.ApprovalPolicy == ApprovalPolicy.CriticalOnly &&
                 !(function.Name == "terminal_exec" && trustedTerminalTools.Contains(function) &&
@@ -121,10 +123,13 @@ public sealed class RuntimeAgentFactory(
                     function.Name,
                     null,
                     ApprovalMode.Normal,
-                    approvalOptions.Overrides))
-            {
-                tools[index] = new ApprovalRequiredAIFunction(function);
-            }
+                    approvalOptions.Overrides);
+            var annotatedFunction = new ApprovalMetadataAIFunction(
+                function,
+                ApprovalClassificationRegistry.GetToolMetadata(function.Name, approvalOptions.Overrides));
+            tools[index] = shouldRequireApproval
+                ? new ApprovalRequiredAIFunction(annotatedFunction)
+                : annotatedFunction;
         }
 
         var options = new ChatClientAgentOptions

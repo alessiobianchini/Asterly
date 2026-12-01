@@ -293,6 +293,58 @@ public class RuntimeAgentFactoryTests
         Assert.IsType<ApprovalRequiredAIFunction>(Assert.Single(tools, tool => tool.Name == "github_create_issue"));
     }
 
+    [Fact]
+    public void RuntimeAgentFactory_ExposesTierMetadataOnEveryTool()
+    {
+        var fakeChat = new FakeChatClient();
+        var provider = new TieredStubPluginProvider();
+        var factory = new RuntimeAgentFactory(
+            new StubLlmClientFactory(fakeChat),
+            [provider],
+            new ApprovalClassificationOptions(new Dictionary<string, ApprovalTier>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["file_create"] = ApprovalTier.Tier1,
+                ["github_list_issues"] = ApprovalTier.Tier0
+            }));
+        var plugin = new PluginRegistryEntry
+        {
+            Id = Guid.NewGuid(),
+            Name = "tiered-tools",
+            Kind = provider.Kind,
+            IsEnabled = true,
+            ConfigJson = "{}"
+        };
+
+        var agent = factory.CreateAgent(
+            CreateBot(policy: ApprovalPolicy.CriticalOnly),
+            CreateEndpoint(),
+            enabledPlugins: [plugin],
+            additionalPluginBindings: [plugin.Id.ToString()]);
+
+        var tools = Assert.IsType<ChatClientAgent>(agent).GetService<ChatClientAgentOptions>()?.ChatOptions?.Tools;
+        Assert.NotNull(tools);
+        var expectedTiers = new Dictionary<string, ApprovalTier>(StringComparer.Ordinal)
+        {
+            ["propose_critical_decision"] = ApprovalTier.Tier3,
+            ["file_create"] = ApprovalTier.Tier1,
+            ["github_list_issues"] = ApprovalTier.Tier0,
+            ["github_create_issue"] = ApprovalTier.Tier3
+        };
+        Assert.Equal(expectedTiers.Keys.Order(), tools.Select(tool => tool.Name).Order());
+        foreach (var tool in tools)
+        {
+            AssertTierMetadata(tool, expectedTiers[tool.Name]);
+        }
+    }
+
+    private static void AssertTierMetadata(AITool tool, ApprovalTier expected)
+    {
+        Assert.NotNull(tool.AdditionalProperties);
+        Assert.True(tool.AdditionalProperties.TryGetValue(ApprovalMetadataAIFunction.MetadataProperty, out var value));
+        var metadata = Assert.IsType<ApprovalToolMetadata>(value);
+        Assert.Equal(expected, metadata.Tier);
+    }
+
     private sealed class StubPluginProvider(string kind, string toolName) : IBotPluginProvider
     {
         public string Kind => kind;
