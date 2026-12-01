@@ -46,8 +46,22 @@ jobs:
       - name: Build
         run: dotnet build MAFBot.sln --no-restore --configuration Release
 
-      - name: Test
-        run: dotnet test MAFBot.sln --no-build --configuration Release --verbosity normal
+      - name: Test and collect coverage
+        run: dotnet test MAFBot.sln --no-build --configuration Release --verbosity normal --collect "XPlat Code Coverage" --results-directory TestResults/coverage
+
+      - name: Enforce API line coverage
+        shell: pwsh
+        run: |
+          $reports = @(Get-ChildItem TestResults/coverage -Recurse -Filter coverage.cobertura.xml)
+          if ($reports.Count -ne 1) { throw "Expected one coverage report, found $($reports.Count)." }
+          [xml]$coverage = Get-Content -Raw $reports[0].FullName
+          $packages = @($coverage.coverage.packages.package | Where-Object { $_.name -eq 'MAFBot.Api' })
+          if ($packages.Count -ne 1) { throw "Expected one MAFBot.Api coverage package, found $($packages.Count)." }
+          $rate = 0.0
+          if (-not [double]::TryParse($packages[0].'line-rate', [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$rate) -or [double]::IsNaN($rate) -or [double]::IsInfinity($rate) -or $rate -lt 0.80 -or $rate -gt 1) {
+            throw "MAFBot.Api line coverage must be at least 80%; got '$($packages[0].'line-rate')'."
+          }
+          Write-Host "MAFBot.Api line coverage: $($rate * 100)% (minimum 80%)"
 
   frontend:
     name: React Lint, Test & Build
@@ -68,6 +82,11 @@ jobs:
           cache: 'pnpm'
           cache-dependency-path: 'src/mafbot-web/pnpm-lock.yaml'
 
+      - name: Setup .NET 11 for browser tests
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+
       - name: Install dependencies
         run: pnpm --dir src/mafbot-web install --frozen-lockfile
 
@@ -79,3 +98,12 @@ jobs:
 
       - name: Build
         run: pnpm --dir src/mafbot-web build
+
+      - name: Build API for browser tests
+        run: dotnet build src/MAFBot.Api/MAFBot.Api.csproj --configuration Release
+
+      - name: Install Chromium
+        run: pnpm --dir src/mafbot-web exec playwright install --with-deps chromium
+
+      - name: Browser end-to-end tests
+        run: pnpm --dir src/mafbot-web test:e2e
