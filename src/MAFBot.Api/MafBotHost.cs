@@ -28,6 +28,7 @@ public static class MafBotHost
 
         builder.AddServiceDefaults();
 
+        var approvalOptions = ApprovalClassificationOptions.Read(builder.Configuration);
         var configuredConnection = builder.Configuration.GetConnectionString("DefaultConnection");
         var connectionString = string.IsNullOrWhiteSpace(configuredConnection)
             ? "Data Source=mafbot.db"
@@ -74,6 +75,7 @@ public static class MafBotHost
         builder.Services.AddSingleton<IBotPluginProvider, SqlReadOnlyPluginProvider>();
         builder.Services.AddSingleton<IBotPluginProvider, NotifierPluginProvider>();
         builder.Services.AddSingleton<ILlmClientFactory, MultiProviderLlmClientFactory>();
+        builder.Services.AddSingleton(approvalOptions);
         builder.Services.AddSingleton<IRuntimeAgentFactory, RuntimeAgentFactory>();
         builder.Services.AddSingleton<InMemoryRunRegistry>();
         builder.Services.AddSingleton<SpeakerSelector>();

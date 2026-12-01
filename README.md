@@ -41,9 +41,11 @@ Plugin providers live under `src/MAFBot.Api/Plugins`:
 
 ### Turbo Mode
 
-Turbo Mode is a room-level preference, off by default. Toggle it in the chat header or with `Ctrl+Shift+T`. In Turbo Mode, tool calls pass through a deterministic supervisor: routine calls can proceed automatically, while destructive commands, secret paths, non-allowlisted external mutations, unknown operations, repeated calls, and excessive tool volume pause for the existing approval flow. `api.github.com` is allowlisted by default; adjust `AllowedExternalHosts` if external mutations should always require approval. Every decision is recorded in the room's **Turbo Log**; approvals remain available from the chat timeline.
+Turbo Mode is a room-level preference, off by default. Toggle it in the chat header or with `Ctrl+Shift+T`. In Turbo Mode, tool calls pass through a deterministic supervisor: Tier 0/1 calls can proceed automatically, while Tier 2/3 calls, secret paths, repeated calls, and excessive tool volume pause for the existing approval flow. External mutations require approval even when their host appears in the legacy `AllowedExternalHosts` setting. Every decision is recorded in the room's **Turbo Log**; approvals remain available from the chat timeline.
 
 Supervisor limits and deny lists are configurable under `TurboMode:Supervisor` in `appsettings.json`. Numeric limits must be between 1 and 100000; defaults include 50 tool calls per run and escalation on the fourth identical call within 60 seconds. Room preferences are included in settings export/import bundles.
+
+Approval risk tiers and supported tools are listed in [`APPROVAL_CLASSIFICATION.md`](APPROVAL_CLASSIFICATION.md). Optional per-tool tier overrides are configured under `Approvals:ApprovalOverrides` (for example `"write_file": "Tier0"`). Values must be `Tier0` through `Tier3`; tier 2/3 tool names and unsafe call contexts cannot be demoted. Normal mode prompts for tier 1+ for bots using the existing `CriticalOnly` policy; explicitly configured `None` continues to opt out of normal prompts. Turbo Mode auto-approves tiers 0/1 and escalates tiers 2/3 through the existing HITL flow regardless of bot policy.
 
 ## Prerequisites
 
