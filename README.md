@@ -29,6 +29,14 @@ Configured per endpoint under `/api/endpoints` (or **Settings > LLM Endpoints**)
 - `GoogleGemini` (Gemini `v1beta` `generateContent` / `streamGenerateContent`)
 - `Ollama` (native `/api/chat` and `/api/tags`)
 
+### Observability and Health
+
+Every request receives an `X-Correlation-Id` response header and a matching structured-log scope. A valid incoming ID is preserved; invalid or missing IDs are replaced with a generated ID.
+
+- `GET /api/health` is the lightweight liveness response.
+- `GET /api/health/ready` checks SQLite connectivity, the data-protection keyring, and the configured default LLM endpoint. The endpoint probe sends an unauthenticated `HEAD` request with a two-second timeout; any HTTP response means the endpoint is reachable. The response exposes only coarse component statuses, never endpoint URLs or credentials. Readiness returns `503` if a dependency is unavailable or no endpoint is configured.
+- The `MAFBot` OpenTelemetry meter exports `mafbot.runs.started`, `mafbot.runs.finished`, `mafbot.run.duration`, `mafbot.turns.completed`, `mafbot.errors`, `mafbot.approvals`, and `mafbot.llm.tokens`, alongside tool-call and LLM resilience counters. Metric dimensions are limited to bounded outcome/source categories; identifiers and message content are not labels.
+
 ### Built-in Plugin Providers
 
 Plugin providers live under `src/MAFBot.Api/Plugins`:
