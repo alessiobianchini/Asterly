@@ -140,6 +140,7 @@ function setupDefaultFetchMock(overrides?: {
   messages?: typeof seededMessages
   onResolve?: (url: string, init?: RequestInit) => void
   onChat?: (url: string, init?: RequestInit) => Response
+  onStop?: (url: string, init?: RequestInit) => void
   rooms?: unknown[]
 }) {
   let currentApprovals: PendingApprovalResponse[] = (overrides?.approvals ?? seededApprovals).map((a) => ({ ...a }))
@@ -228,6 +229,10 @@ function setupDefaultFetchMock(overrides?: {
           timestamp: '2026-11-27T10:07:04Z',
         },
       ])
+    }
+    if (url.includes(`/api/rooms/${ROOM_ID}/stop`) && method === 'POST') {
+      overrides?.onStop?.(url, init)
+      return jsonResponse({ cancelled: true })
     }
 
     return jsonResponse({ error: `Unhandled mock request: ${method} ${url}` }, 404)
@@ -471,11 +476,42 @@ describe('ChatPage', () => {
     renderChatPage()
 
     const input = await screen.findByPlaceholderText(/message #generale/i)
+    await screen.findByText('Hello team, please review our release plan.')
     fireEvent.change(input, { target: { value: 'Please summarize the status' } })
     fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' })
 
     expect(await screen.findByText('Please summarize the status')).toBeInTheDocument()
     expect(await screen.findByText('Streamed reply from Researcher.')).toBeInTheDocument()
+  })
+
+  it('stops an active stream and returns to the message composer', async () => {
+    const onStop = vi.fn()
+    const fetchMock = setupDefaultFetchMock({
+      approvals: [],
+      onStop,
+      onChat: (_url, init) => new Response(new ReadableStream({
+        start(controller) {
+          init?.signal?.addEventListener('abort', () =>
+            controller.error(new DOMException('The operation was aborted.', 'AbortError')),
+          )
+        },
+      })),
+    })
+    renderChatPage()
+
+    const input = await screen.findByPlaceholderText(/message #generale/i)
+    await screen.findByText('Hello team, please review our release plan.')
+    fireEvent.change(input, { target: { value: 'Please stop this run' } })
+    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop' }))
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
+      `/api/rooms/${ROOM_ID}/stop`,
+      expect.objectContaining({ method: 'POST' }),
+    ))
+    expect(onStop).toHaveBeenCalledOnce()
+    expect(await screen.findByRole('button', { name: 'Send' })).toBeInTheDocument()
+    expect(input).toBeEnabled()
   })
 
   it('explains why nothing is sent in a mention-only room when the message has no @mention', async () => {
