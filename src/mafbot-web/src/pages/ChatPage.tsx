@@ -344,7 +344,7 @@ export function ChatPage() {
           <div className="flex min-w-0 items-center gap-3">
             <div>
               <h1 className="text-base font-semibold text-slate-900">
-                {activeRoom ? activeRoom.name : 'MAFBot'}
+                {activeRoom ? activeRoom.name : 'Asterly'}
               </h1>
               {activeRoom?.isDirect && activeRoom.bots[0]?.roleDescription && (
                 <p className="text-xs text-slate-500">{activeRoom.bots[0].roleDescription}</p>

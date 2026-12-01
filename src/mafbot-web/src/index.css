@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 /* ---------------------------------------------------------------------------
- * MAFBot design tokens
+ * Asterly design tokens
  *
  * Semantic tokens (prefixed `--maf-*`) are consumed by new components
  * (Logo, surfaces) and documented here. Tailwind utility classes such as

@@ -1,4 +1,4 @@
-# MAFBot — Multi-Bot Dynamic Chat Platform Design
+# Asterly — Multi-Agent Dynamic Chat Platform Design
 
 **Date:** 2026-11-27
 **Status:** Draft (pending builder check & user approval)
@@ -7,7 +7,7 @@
 
 ## 1. Intent & Why
 
-Build **MAFBot**, a full-stack multi-agent chat platform inspired by **Grok Bot** and powered by **Microsoft Agent Framework (MAF)**. Instead of static, hardcoded bots or single-bot threads, users can create and configure specialized bots at runtime and bring them together into shared chat rooms where they autonomously decide when to speak, collaborate, and ask for human/supervisor approval on critical decisions.
+Build **Asterly**, a full-stack multi-agent chat platform inspired by **Grok Bot** and powered by **Microsoft Agent Framework (MAF)**. Instead of static, hardcoded bots or single-bot threads, users can create and configure specialized bots at runtime and bring them together into shared chat rooms where they autonomously decide when to speak, collaborate, and ask for human/supervisor approval on critical decisions.
 
 ---
 
