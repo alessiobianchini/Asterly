@@ -38,7 +38,8 @@ environment variables using double underscores, for example `Limits__MaxTokensPe
 | `Logging:Console:FormatterOptions:UseUtcTimestamp` | `true` | Emit console timestamps in UTC. |
 | `AllowedHosts` | `*` | ASP.NET Core host filtering. With remote access disabled, MAFBot separately enforces a loopback `Host`. |
 
-All three numeric Turbo supervisor settings must be integers from 1 through 100,000; invalid values stop startup.
+All three numeric Turbo supervisor settings must be integers from 1 through 100,000. They are read when a
+Turbo-enabled room starts a run, and invalid values fail that run explicitly when the settings are read.
 For Limits, missing, invalid, or non-positive values use the defaults above. Room turn and token caps can lower, but
 not raise, the global limits.
 
