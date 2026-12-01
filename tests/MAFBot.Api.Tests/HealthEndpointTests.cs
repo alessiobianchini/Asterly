@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Http.Json;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace MAFBot.Api.Tests;
 
@@ -28,7 +30,11 @@ public class HealthEndpointTests : IClassFixture<WebApplicationFactory<Program>>
     [Fact]
     public async Task GetHealthReady_ReturnsOkWithConnectedDatabase()
     {
-        var client = _factory.CreateClient();
+        using var factory = _factory.WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services =>
+                services.AddHttpClient(Observability.HealthProbeClientName)
+                    .ConfigurePrimaryHttpMessageHandler(() => new StubHttpMessageHandler())));
+        var client = factory.CreateClient();
         var response = await client.GetAsync("/api/health/ready");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
@@ -36,8 +42,17 @@ public class HealthEndpointTests : IClassFixture<WebApplicationFactory<Program>>
         Assert.NotNull(body);
         Assert.Equal("ready", body.Status);
         Assert.Equal("connected", body.Database);
+        Assert.Equal("reachable", body.LlmEndpoint);
     }
 
     private sealed record HealthResponse(string Status);
-    private sealed record ReadyResponse(string Status, string Database);
+    private sealed record ReadyResponse(string Status, string Database, string LlmEndpoint);
+
+    private sealed class StubHttpMessageHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized));
+    }
 }
