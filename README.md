@@ -1,6 +1,8 @@
-# MAFBot
+# Asterly
 
-MAFBot is a multi-agent chat platform and Windows desktop tray application built on .NET 11, Microsoft Agents AI, AG-UI Server-Sent Events (SSE) streaming, SQLite, and React 19.
+![Asterly logo](src/mafbot-web/public/brand-mark.svg)
+
+Asterly is a multi-agent chat platform and Windows desktop tray application built on .NET 11, Microsoft Agents AI, AG-UI Server-Sent Events (SSE) streaming, SQLite, and React 19.
 
 It supports multi-bot rooms with `@mention` routing, inter-bot delegation, multi-provider LLM endpoints, and an extensible plugin runtime.
 
@@ -88,6 +90,8 @@ Build the frontend, sync static assets into `src/MAFBot.Desktop/wwwroot`, and pu
 ```powershell
 .\installer\build-standalone.ps1
 ```
+
+The installed app is branded Asterly; legacy executable and installer artifact filenames remain unchanged for update compatibility.
 
 ## Verification
 
