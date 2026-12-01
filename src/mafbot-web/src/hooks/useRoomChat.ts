@@ -305,7 +305,10 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
           ),
         )
         setMessages((prev) =>
-          prev.map((m) => (m.id === event.messageId ? { ...m, isStreaming: false } : m)),
+          // The final text is what the server saved (reasoning stripped, system notes added).
+          prev.map((m) =>
+            m.id === event.messageId ? { ...m, isStreaming: false, content: event.content ?? m.content } : m,
+          ),
         )
         break
 
@@ -400,6 +403,9 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
       case 'RUN_FINISHED':
         if (event.limitReached) {
           setRunNotice(event.reason)
+        } else if (event.reason === 'Approval rejected' || event.reason === 'Approval expired') {
+          // Without a notice the run just stops: tell the user why nothing else happened.
+          setRunNotice(`${event.reason}. The bot did not continue.`)
         }
         setOrchestratorStatus(null)
         setAgentActivities([])

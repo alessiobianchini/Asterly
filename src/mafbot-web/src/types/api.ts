@@ -215,6 +215,8 @@ export type AguiEvent =
       messageId: string
       botId: string
       botName: string
+      /** Final saved text; absent from older servers. */
+      content?: string
       timestamp: string
     }
   | {

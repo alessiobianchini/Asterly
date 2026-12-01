@@ -243,9 +243,55 @@ public class LocalTerminalPluginProviderTests
     [InlineData("Get-ChildItem Env:", "powershell", true)]
     [InlineData(@"Get-ChildItem HKLM:\SOFTWARE", "powershell", true)]
     [InlineData(@"Get-ChildItem Cert:\", "powershell", true)]
+    // Provider-qualified paths bypass drive names.
+    [InlineData(@"Get-Content FileSystem::C:\Windows\win.ini", "powershell", true)]
+    [InlineData(@"Get-Content Microsoft.PowerShell.Core\FileSystem::C:\Windows\win.ini", "powershell", true)]
+    // A short option with its value attached ("-f<file>").
+    [InlineData("grep -f../../etc/passwd x", "bash", true)]
+    [InlineData(@"findstr -gC:\Windows\win.ini x", "powershell", true)]
+    // Wildcards that can match "..".
+    [InlineData("cat .?/secret", "bash", true)]
+    [InlineData("cat .*/secret", "bash", true)]
+    [InlineData(@"Get-Content .[.]\secret", "powershell", true)]
+    // Ordinary options and wildcards stay allowed.
+    [InlineData("ls **/*.cs", "bash", false)]
+    [InlineData("cat *.md .gitignore", "bash", false)]
+    [InlineData("grep -rn foo src", "bash", false)]
+    [InlineData("Get-ChildItem -Recurse -Filter *.cs", "powershell", false)]
     public void TerminalCommandClassifier_ReferencesOutsideWorkspace(string command, string shell, bool expected)
     {
         Assert.Equal(expected, TerminalCommandClassifier.ReferencesOutsideWorkspace(command, Workspace, [Workspace], shell));
+    }
+
+    [Fact]
+    public void TerminalCommandClassifier_SymlinkInsideWorkspacePointingOutside_IsRejected()
+    {
+        var root = Directory.CreateTempSubdirectory("mafbot-ws-link-");
+        var outside = Directory.CreateTempSubdirectory("mafbot-ws-outside-");
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root.FullName, "src"));
+            try
+            {
+                Directory.CreateSymbolicLink(Path.Combine(root.FullName, "escape"), outside.FullName);
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+            {
+                // Creating symlinks needs Developer Mode or admin rights on Windows: nothing to test here.
+                return;
+            }
+
+            string[] roots = [root.FullName];
+            Assert.True(TerminalCommandClassifier.ReferencesOutsideWorkspace("cat escape/secret.txt", root.FullName, roots, "bash"));
+            Assert.True(TerminalCommandClassifier.ReferencesOutsideWorkspace("ls escape", root.FullName, roots, "bash"));
+            Assert.True(TerminalCommandClassifier.ReferencesOutsideWorkspace("cat ../escape/x", Path.Combine(root.FullName, "src"), roots, "bash"));
+            Assert.False(TerminalCommandClassifier.ReferencesOutsideWorkspace("ls src", root.FullName, roots, "bash"));
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+            outside.Delete(recursive: true);
+        }
     }
 
     [Fact]
