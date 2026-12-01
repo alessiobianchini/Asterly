@@ -7,6 +7,7 @@ using System.Threading.Channels;
 using MAFBot.Api.Agents;
 using MAFBot.Api.Data;
 using MAFBot.Api.Plugins;
+using MAFBot.Api.Wiki;
 using Microsoft.Agents.AI;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
@@ -212,6 +213,10 @@ public sealed class GroupChatOrchestrator(
 
             // Only messages not yet folded into room.MemorySummary enter the live context.
             var history = uncompacted.TakeLast(MaxContextMessages).ToList();
+            var wikiService = scope.ServiceProvider.GetService<IWikiService>();
+            var wikiContext = wikiService is null
+                ? null
+                : await wikiService.GetChatContextAsync(userMessage, runCt);
 
             var enabledPlugins = await db.PluginRegistryEntries
                 .AsNoTracking()
@@ -348,7 +353,13 @@ public sealed class GroupChatOrchestrator(
                     runCt);
 
                 var session = await agent.CreateSessionAsync(runCt);
-                var turnMessages = BuildMeaiMessages(history, nextBot.Name, room.IsDirect ? [] : enabledBots, room.MemorySummary, room.Rules);
+                var turnMessages = BuildMeaiMessages(
+                    history,
+                    nextBot.Name,
+                    room.IsDirect ? [] : enabledBots,
+                    room.MemorySummary,
+                    room.Rules,
+                    wikiContext: wikiContext);
                 var contentBuilder = new StringBuilder();
                 var turnToolCalls = new List<TurnToolCall>();
                 var approvalRejected = false;
@@ -1039,7 +1050,8 @@ public sealed class GroupChatOrchestrator(
         IReadOnlyList<BotDefinition> enabledBots,
         string? memorySummary = null,
         string? roomRules = null,
-        string? rulesNonce = null)
+        string? rulesNonce = null,
+        string? wikiContext = null)
     {
         var window = history.TakeLast(MaxContextMessages).ToList();
         var result = new List<MeaiChatMessage>(window.Count + 1);
@@ -1084,6 +1096,11 @@ public sealed class GroupChatOrchestrator(
         if (!string.IsNullOrWhiteSpace(memorySummary))
         {
             result.Add(new MeaiChatMessage(ChatRole.System, $"Compacted room memory (earlier verified context):\n{memorySummary}"));
+        }
+
+        if (!string.IsNullOrWhiteSpace(wikiContext))
+        {
+            result.Add(new MeaiChatMessage(ChatRole.System, wikiContext));
         }
 
         foreach (var msg in window)
