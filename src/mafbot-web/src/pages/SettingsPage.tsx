@@ -88,7 +88,7 @@ export function SettingsPage() {
       const a = document.createElement('a')
       const dateStr = new Date().toISOString().slice(0, 10)
       a.href = url
-      a.download = `mafbot-settings-${dateStr}.json`
+      a.download = `asterly-settings-${dateStr}.json`
       a.click()
       URL.revokeObjectURL(url)
       setTransferNotice(

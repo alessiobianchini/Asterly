@@ -20,7 +20,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
       <section className="w-full max-w-md space-y-3 rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
         <h1 className="text-lg font-semibold text-slate-900">Sign-in required</h1>
         <p className="text-sm text-slate-600">
-          Your MAFBot session is missing or has expired. Open MAFBot from the tray icon to sign in automatically, or sign
+          Your Asterly session is missing or has expired. Open Asterly from the tray icon to sign in automatically, or sign
           in with the access token stored next to the database.
         </p>
         <a

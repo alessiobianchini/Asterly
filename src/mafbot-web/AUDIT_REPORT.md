@@ -45,8 +45,12 @@ Browser axe assertions require **zero violations** in the scanned
 states; this is not a guarantee about unscanned states or arbitrary user content.
 
 Final local verification passed: `pnpm lint`, `pnpm audit:tokens`, `pnpm test`
-(75 tests), `pnpm build`, and `pnpm test:browser` (21 cases, without updating
+(79 tests), `pnpm build`, and `pnpm test:browser` (21 cases, without updating
 screenshots). The suite retains 76 Windows/Chromium screenshot baselines.
+After merging the Asterly branding and workspace wiki changes from main, ten
+chat/sign-in baselines were intentionally refreshed for the new branding, wiki
+navigation, and composer hint. The other baselines were unchanged. The merged
+backend also passed its Release build and all 455 tests.
 
 ## Component state coverage and remaining debt
 
@@ -58,6 +62,7 @@ screenshots). The suite retains 76 Windows/Chromium screenshot baselines.
 | Approval | Pending populated card, names, focusable review target; existing approve/reject/failure unit tests | Visual baselines for submitting, approved, rejected, and long/error combinations |
 | Auth/error surfaces | Sign-in and settings load error scanned and snapshotted | React ErrorBoundary crash-screen visual baseline and assistive-technology testing |
 | Motion | Reduced-motion streaming spinner and immediate scroll behavior | OS-level WebView verification and all non-reduced animation states |
+| Workspace wiki (merged from main) | Existing functional unit tests; source literals use shared typography tokens | Dedicated responsive, axe, keyboard, and visual coverage is not included in this audit |
 
 Additional #25 debt:
 

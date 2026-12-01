@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace MAFBot.Api.Tests;
 
@@ -84,7 +85,11 @@ public sealed class QaFindingsTests : IAsyncDisposable
     [InlineData("/api/health/ready")]
     public async Task HealthEndpoints_StillWork(string path)
     {
-        using var client = _factory.CreateClient();
+        using var factory = _factory.WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services =>
+                services.AddHttpClient(Observability.HealthProbeClientName)
+                    .ConfigurePrimaryHttpMessageHandler(() => new ReadyLlmProbeHandler())));
+        using var client = factory.CreateClient();
 
         var response = await client.GetAsync(path);
 
@@ -125,6 +130,14 @@ public sealed class QaFindingsTests : IAsyncDisposable
         var response = await client.PutAsJsonAsync($"/api/rooms/{id}", new { name = new string('n', 101) });
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    private sealed class ReadyLlmProbeHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
     }
 
     [Fact]
