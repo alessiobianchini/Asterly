@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, Copy } from 'lucide-react'
+import type { WikiLink } from '../types/api'
 
 function isSafeHttpUrl(raw: string): boolean {
   try {
@@ -10,9 +11,9 @@ function isSafeHttpUrl(raw: string): boolean {
   }
 }
 
-function renderInline(text: string): ReactNode[] {
+function renderInline(text: string, onWikiLink?: (target: string) => void, wikiLinks?: WikiLink[]): ReactNode[] {
   const parts: ReactNode[] = []
-  const regex = /(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\([^)]+\)|@[a-zA-Z0-9_-]{2,32})/g
+  const regex = /(`[^`]+`|\*\*[^*]+\*\*|\[\[[^\]]+\]\]|\[[^\]]+\]\([^)]+\)|@[a-zA-Z0-9_-]{2,32})/g
   let lastIndex = 0
   let match: RegExpExecArray | null
   let key = 0
@@ -37,6 +38,30 @@ function renderInline(text: string): ReactNode[] {
           {token.slice(2, -2)}
         </strong>,
       )
+    } else if (token.startsWith('[[') && token.endsWith(']]')) {
+      const wikiMatch = token.match(/^\[\[([^\]|]+)(?:\|([^\]]+))?\]\]$/)
+      if (!wikiMatch || !onWikiLink) {
+        parts.push(token)
+      } else {
+        const target = wikiMatch[1].trim()
+        const link = wikiLinks?.find((item) => item.target.toLowerCase() === target.toLowerCase())
+        const isBroken = link?.isBroken ?? true
+        parts.push(
+          <button
+            key={key++}
+            type="button"
+            onClick={() => onWikiLink(target)}
+            title={isBroken ? `Create missing wiki page: ${target}` : `Open wiki page: ${target}`}
+            className={`font-medium underline decoration-dotted underline-offset-2 ${
+              isBroken
+                ? 'text-rose-600 hover:text-rose-700'
+                : 'text-indigo-600 hover:text-indigo-700'
+            }`}
+          >
+            {wikiMatch[2]?.trim() || target}
+          </button>,
+        )
+      }
     } else if (token.startsWith('[')) {
       const linkMatch = token.match(/^\[([^\]]+)\]\(([^)]+)\)$/)
       if (linkMatch && isSafeHttpUrl(linkMatch[2].trim())) {
@@ -119,7 +144,15 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
   )
 }
 
-export function MarkdownContent({ content }: { content: string }) {
+export function MarkdownContent({
+  content,
+  onWikiLink,
+  wikiLinks,
+}: {
+  content: string
+  onWikiLink?: (target: string) => void
+  wikiLinks?: WikiLink[]
+}) {
   const segments = content.split(/(```[^\r\n`]*\r?\n[\s\S]*?```)/g)
 
   return (
@@ -142,21 +175,21 @@ export function MarkdownContent({ content }: { content: string }) {
               if (line.startsWith('### ')) {
                 return (
                   <h4 key={lineIdx} className="pt-1 text-sm font-semibold text-slate-900">
-                    {renderInline(line.slice(4))}
+                    {renderInline(line.slice(4), onWikiLink, wikiLinks)}
                   </h4>
                 )
               }
               if (line.startsWith('## ')) {
                 return (
                   <h3 key={lineIdx} className="pt-1 text-base font-semibold text-slate-900">
-                    {renderInline(line.slice(3))}
+                    {renderInline(line.slice(3), onWikiLink, wikiLinks)}
                   </h3>
                 )
               }
               if (line.startsWith('# ')) {
                 return (
                   <h2 key={lineIdx} className="pt-1 text-base font-bold text-slate-900">
-                    {renderInline(line.slice(2))}
+                    {renderInline(line.slice(2), onWikiLink, wikiLinks)}
                   </h2>
                 )
               }
@@ -164,7 +197,7 @@ export function MarkdownContent({ content }: { content: string }) {
                 return (
                   <div key={lineIdx} className="flex gap-2 pl-2">
                     <span className="text-slate-400">&bull;</span>
-                    <span>{renderInline(line.replace(/^\s*[-*]\s+/, ''))}</span>
+                    <span>{renderInline(line.replace(/^\s*[-*]\s+/, ''), onWikiLink, wikiLinks)}</span>
                   </div>
                 )
               }
@@ -174,12 +207,12 @@ export function MarkdownContent({ content }: { content: string }) {
                   return (
                     <div key={lineIdx} className="flex gap-2 pl-2">
                       <span className="font-medium text-slate-500">{numMatch[1]}</span>
-                      <span>{renderInline(numMatch[2])}</span>
+                      <span>{renderInline(numMatch[2], onWikiLink, wikiLinks)}</span>
                     </div>
                   )
                 }
               }
-              return <p key={lineIdx}>{renderInline(line)}</p>
+              return <p key={lineIdx}>{renderInline(line, onWikiLink, wikiLinks)}</p>
             })}
           </div>
         )

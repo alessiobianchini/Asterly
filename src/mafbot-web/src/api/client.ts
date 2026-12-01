@@ -16,6 +16,10 @@ import type {
   RoomResponse,
   SettingsExportBundle,
   SettingsImportResult,
+  WikiPage,
+  WikiPageSummary,
+  WikiRenameResult,
+  WikiWorkspace,
 } from '../types/api'
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? ''
@@ -311,6 +315,61 @@ export function resolveApproval(
     method: 'POST',
     body: JSON.stringify(request),
   })
+}
+
+export function fetchWikiWorkspace(): Promise<WikiWorkspace> {
+  return requestJson<WikiWorkspace>('/api/wiki')
+}
+
+export function fetchWikiPage(path: string): Promise<WikiPage> {
+  return requestJson<WikiPage>(`/api/wiki/page?path=${encodeURIComponent(path)}`)
+}
+
+export function createWikiPage(request: { path: string; title: string; content: string }): Promise<WikiPage> {
+  return requestJson<WikiPage>('/api/wiki/pages', {
+    method: 'POST',
+    body: JSON.stringify(request),
+  })
+}
+
+export function updateWikiPage(
+  path: string,
+  request: { title: string; content: string },
+): Promise<WikiPage> {
+  return requestJson<WikiPage>(`/api/wiki/page?path=${encodeURIComponent(path)}`, {
+    method: 'PUT',
+    body: JSON.stringify(request),
+  })
+}
+
+export function searchWikiPages(query: string): Promise<WikiPageSummary[]> {
+  return requestJson<WikiPageSummary[]>(`/api/wiki/search?q=${encodeURIComponent(query)}`)
+}
+
+export function suggestWikiPages(query: string): Promise<WikiPageSummary[]> {
+  return requestJson<WikiPageSummary[]>(`/api/wiki/suggest?q=${encodeURIComponent(query)}`)
+}
+
+export function fetchWikiBacklinks(path: string): Promise<WikiPageSummary[]> {
+  return requestJson<WikiPageSummary[]>(`/api/wiki/backlinks?path=${encodeURIComponent(path)}`)
+}
+
+export function renameWikiPage(
+  oldPath: string,
+  newPath: string,
+  newTitle: string,
+): Promise<WikiRenameResult> {
+  return requestJson<WikiRenameResult>('/api/wiki/rename', {
+    method: 'POST',
+    body: JSON.stringify({ oldPath, newPath, newTitle }),
+  })
+}
+
+export function deleteWikiPage(path: string): Promise<{ orphanedBacklinks: WikiPageSummary[] }> {
+  return requestJson<{ orphanedBacklinks: WikiPageSummary[] }>(
+    `/api/wiki/page?path=${encodeURIComponent(path)}&confirm=true`,
+    { method: 'DELETE' },
+  )
 }
 
 export async function openRoomChatStream(
