@@ -1,5 +1,5 @@
 #define MyAppName "Asterly"
-#define MyAppVersion "1.4.1"
+#define MyAppVersion "1.8.0"
 #define MyAppPublisher "Asterly"
 #define MyAppExeName "MAFBot.exe"
 

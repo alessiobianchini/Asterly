@@ -19,6 +19,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup .NET 11
         uses: actions/setup-dotnet@v4
@@ -51,8 +53,19 @@ jobs:
         shell: pwsh
         run: |
           $tag = "${{ github.ref_name }}"
-          $ver = if ($tag -match '^v(\d+\.\d+\.\d+)$') { $Matches[1] } else { "1.4.1" }
-          .\installer\build-standalone.ps1 -Version $ver
+          if ($tag.StartsWith("v")) {
+            git fetch origin main
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            git merge-base --is-ancestor $env:GITHUB_SHA origin/main
+            if ($LASTEXITCODE -ne 0) { throw "Release tags must point to a commit on main." }
+          }
+          if ($tag -match '^v(\d+\.\d+\.\d+)$') {
+            .\installer\build-standalone.ps1 -Version $Matches[1]
+          } elseif ($tag.StartsWith("v")) {
+            throw "Release tags must use the format vX.Y.Z."
+          } else {
+            .\installer\build-standalone.ps1
+          }
 
       - name: Archive standalone package
         shell: pwsh

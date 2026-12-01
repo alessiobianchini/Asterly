@@ -26,6 +26,7 @@ import type {
 } from '../../types/api'
 import { BotAvatar } from '../BotAvatar'
 import { SecretUnreadableBadge } from './SecretUnreadableBadge'
+import { findDuplicateName, getDuplicateNameIds } from './settingsValidation'
 import tokens from '../../tokens.json'
 
 const PRESET_ICONS: { value: string; label: string; Icon?: LucideIcon }[] = [
@@ -202,6 +203,7 @@ export function BotsSettingsTab({
   const [error, setError] = useState<string | null>(null)
 
   const editingBot = editingId ? bots.find((b) => b.id === editingId) ?? null : null
+  const duplicateNameIds = getDuplicateNameIds(bots)
   const mcpPlugins = plugins.filter((p) => p.kind.toLowerCase() === 'mcp')
   const toolPlugins = plugins.filter((p) => p.kind.toLowerCase() !== 'mcp')
 
@@ -240,10 +242,17 @@ export function BotsSettingsTab({
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
     setError(null)
-    setIsSaving(true)
 
+    const trimmedName = form.name.trim()
+    const duplicateBot = findDuplicateName(bots, trimmedName, editingId)
+    if (duplicateBot) {
+      setError(`A bot named "${duplicateBot.name}" already exists. Edit that bot or choose a unique name.`)
+      return
+    }
+
+    setIsSaving(true)
     const payload: BotUpsertRequest = {
-      name: form.name.trim(),
+      name: trimmedName,
       roleDescription: form.roleDescription.trim(),
       systemPrompt: form.systemPrompt,
       isEnabled: form.isEnabled,
@@ -725,6 +734,14 @@ export function BotsSettingsTab({
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-semibold text-slate-900">{bot.name}</span>
+                      {duplicateNameIds.has(bot.id) && (
+                        <span
+                          title="Rename this bot or edit the other bot with the same name."
+                          className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800"
+                        >
+                          Duplicate name
+                        </span>
+                      )}
                       {bot.secretUnreadable && <SecretUnreadableBadge label="Unreadable key: re-enter API key" />}
                       <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
                         {bot.approvalPolicy}
@@ -739,11 +756,11 @@ export function BotsSettingsTab({
                           {bot.modelIdOverride}
                         </span>
                       )}
-                      {!bot.isEnabled && (
-                        <span className="rounded-full bg-slate-200 px-2 py-0.5 text-xs font-medium text-slate-600">
-                          Disabled
-                        </span>
-                      )}
+                      <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${
+                        bot.isEnabled ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-200 text-slate-600'
+                      }`}>
+                        {bot.isEnabled ? 'Enabled' : 'Disabled'}
+                      </span>
                       {(() => {
                         const boundIds = new Set([
                           ...parseStringArrayJson(bot.pluginBindingsJson),
@@ -785,17 +802,19 @@ export function BotsSettingsTab({
                     type="button"
                     aria-label={`Edit ${bot.name}`}
                     onClick={() => openEditForm(bot)}
-                    className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900"
                   >
-                    <Pencil className="h-4 w-4" />
+                    <Pencil className="h-3.5 w-3.5" />
+                    Edit
                   </button>
                   <button
                     type="button"
                     aria-label={`Delete ${bot.name}`}
                     onClick={() => void handleDelete(bot)}
-                    className="rounded-lg border border-slate-200 p-2 text-slate-500 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-500 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
                   >
-                    <Trash2 className="h-4 w-4" />
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Delete
                   </button>
                 </div>
               </div>

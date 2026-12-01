@@ -83,6 +83,10 @@ Run the distributed application host to start both the API and the Vite developm
 dotnet run --project src/MAFBot.AppHost
 ```
 
+Rooms can be renamed, archived, restored, and deleted from the sidebar's room-actions menu or **Settings > Rooms**.
+Archived rooms keep their messages and configuration, remain available in the sidebar's **Archived** section, and
+are included in settings exports. Room names are case-insensitively unique.
+
 ### Standalone Windows Build
 
 Build the frontend, sync static assets into `src/MAFBot.Desktop/wwwroot`, and publish a self-contained `MAFBot.exe` under `publish/MAFBot-win-x64/`:
@@ -116,7 +120,7 @@ The browser tests start an isolated API, SQLite database, frontend, and determin
 ## CI and Releases
 
 - **CI (`.github/workflows/ci.yml`)**: Runs on pushes to `main` / `feat/**` and pull requests targeting `main`. Runs backend and frontend builds, lint, unit/integration tests, and Chromium end-to-end tests, enforcing at least 80% line coverage for `MAFBot.Api`.
-- **Desktop Release (`.github/workflows/release-desktop.yml`)**: Runs on `v*.*.*` tag pushes or `workflow_dispatch`. Builds the Windows setup installer and standalone ZIP, uploads both as workflow artifacts, and publishes a GitHub Release with generated notes on tag pushes. Manual dispatch builds artifacts but does not publish a release.
+- **Desktop Release (`.github/workflows/release-desktop.yml`)**: Runs on `v*.*.*` tag pushes or `workflow_dispatch`. Builds the Windows setup installer and standalone ZIP, uploads both as workflow artifacts, and publishes a GitHub Release with generated notes on tag pushes. Manual dispatch builds artifacts but does not publish a release. Release tags must point to `main`; their version overrides the shared version in `Directory.Build.props`, which is used for manual and local builds.
 
 To build locally, use a Windows machine with the prerequisites above. The script builds the web client, publishes
 the self-contained executable under `publish/MAFBot-win-x64/`, and compiles `publish/MAFBot-Setup.exe` when Inno

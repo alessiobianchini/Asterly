@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom'
 import { useRef, useState } from 'react'
-import { Hash, Settings, ShieldAlert } from 'lucide-react'
+import { Archive, Hash, MoreHorizontal, Pencil, Settings, ShieldAlert, Trash2 } from 'lucide-react'
 import type { BotResponse, PendingApprovalResponse, RoomResponse } from '../types/api'
 import { BotAvatar } from './BotAvatar'
 
@@ -10,7 +10,136 @@ export interface RoomSidebarProps {
   allBots: BotResponse[]
   onSelectRoom: (roomId: string) => void
   onSelectBot: (botId: string) => void
+  onEditRoom: (roomId: string) => void
+  onArchiveRoom: (roomId: string, isArchived: boolean) => void
+  onDeleteRoom: (roomId: string) => void
   pendingApprovals?: PendingApprovalResponse[]
+}
+
+interface RoomNavigationItemProps {
+  room: RoomResponse
+  active: boolean
+  canDelete: boolean
+  onSelect: (roomId: string) => void
+  onEdit: (roomId: string) => void
+  onArchive: (roomId: string, isArchived: boolean) => void
+  onDelete: (roomId: string) => void
+}
+
+function RoomNavigationItem({
+  room,
+  active,
+  canDelete,
+  onSelect,
+  onEdit,
+  onArchive,
+  onDelete,
+}: RoomNavigationItemProps) {
+  const [isMenuOpen, setIsMenuOpen] = useState(false)
+  const menuButtonRef = useRef<HTMLButtonElement | null>(null)
+  const isArchived = room.isArchived === true
+
+  function closeMenu() {
+    setIsMenuOpen(false)
+  }
+
+  return (
+    <div
+      className="relative"
+      onContextMenu={(event) => {
+        event.preventDefault()
+        setIsMenuOpen(true)
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && isMenuOpen) {
+          event.preventDefault()
+          event.stopPropagation()
+          closeMenu()
+          menuButtonRef.current?.focus()
+        }
+      }}
+    >
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          aria-current={active ? 'page' : undefined}
+          onClick={() => { closeMenu(); onSelect(room.id) }}
+          className={`flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-sm transition ${
+            active
+              ? 'bg-indigo-50 font-medium text-indigo-700'
+              : isArchived
+                ? 'text-slate-500 hover:bg-slate-100'
+                : 'text-slate-700 hover:bg-slate-100'
+          }`}
+        >
+          <span className="flex min-w-0 items-center gap-2">
+            <Hash className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+            <span className="truncate">{room.name}</span>
+          </span>
+          <span className="shrink-0 rounded-full bg-slate-200/70 px-1.5 py-0.5 text-micro font-medium text-slate-600">
+            {room.bots.length}
+          </span>
+        </button>
+        <button
+          ref={menuButtonRef}
+          type="button"
+          aria-label={`Room actions for ${room.name}`}
+          aria-expanded={isMenuOpen}
+          aria-controls={`room-actions-${room.id}`}
+          onClick={() => setIsMenuOpen((open) => !open)}
+          className="shrink-0 rounded-md p-1.5 text-slate-500 hover:bg-slate-200 hover:text-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-600"
+        >
+          <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+        </button>
+      </div>
+      {isMenuOpen && (
+        <div
+          id={`room-actions-${room.id}`}
+          role="group"
+          aria-label={`Room actions for ${room.name}`}
+          className="absolute right-0 top-full z-20 mt-1 min-w-40 rounded-lg border border-slate-200 bg-white p-1 shadow-lg"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              closeMenu()
+              onEdit(room.id)
+            }}
+            className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-100"
+          >
+            <Pencil className="h-4 w-4" aria-hidden="true" />
+            Edit room
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              closeMenu()
+              onArchive(room.id, !isArchived)
+            }}
+            className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-100"
+          >
+            <Archive className="h-4 w-4" aria-hidden="true" />
+            {isArchived ? 'Unarchive room' : 'Archive room'}
+          </button>
+          <button
+            type="button"
+            disabled={!canDelete}
+            title={canDelete ? undefined : 'Keep at least one group room.'}
+            onClick={() => {
+              closeMenu()
+              if (canDelete && window.confirm(`Delete room "${room.name}" and its message history?`)) {
+                onDelete(room.id)
+              }
+            }}
+            className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Trash2 className="h-4 w-4" aria-hidden="true" />
+            Delete room
+          </button>
+        </div>
+      )}
+    </div>
+  )
 }
 
 export function RoomSidebar({
@@ -19,11 +148,16 @@ export function RoomSidebar({
   allBots,
   onSelectRoom,
   onSelectBot,
+  onEditRoom,
+  onArchiveRoom,
+  onDeleteRoom,
   pendingApprovals = [],
 }: RoomSidebarProps) {
   const [isOpen, setIsOpen] = useState(false)
   const toggleRef = useRef<HTMLButtonElement | null>(null)
   const groupRooms = rooms.filter((r) => !r.isDirect)
+  const activeRooms = groupRooms.filter((r) => !r.isArchived)
+  const archivedRooms = groupRooms.filter((r) => r.isArchived)
   const activeRoom = rooms.find((r) => r.id === activeRoomId) ?? null
   const enabledBots = allBots.filter((b) => b.isEnabled)
 
@@ -86,38 +220,50 @@ export function RoomSidebar({
             Rooms
           </div>
           <nav className="space-y-0.5" aria-label="Chat rooms">
-            {groupRooms.length === 0 ? (
+            {activeRooms.length === 0 ? (
               <p className="px-2 py-1.5 text-xs text-slate-400">
-                No rooms configured.
+                {archivedRooms.length > 0
+                  ? 'No active rooms. Check Archived below or add a room in Settings.'
+                  : 'No rooms configured.'}
               </p>
             ) : (
-              groupRooms.map((room) => {
-                const isActive = room.id === activeRoomId
-                return (
-                  <button
-                    key={room.id}
-                    type="button"
-                    aria-current={isActive ? 'page' : undefined}
-                    onClick={() => { onSelectRoom(room.id); closeNavigation() }}
-                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-sm transition ${
-                      isActive
-                        ? 'bg-indigo-50 font-medium text-indigo-700'
-                        : 'text-slate-700 hover:bg-slate-100'
-                    }`}
-                  >
-                    <span className="flex min-w-0 items-center gap-2">
-                      <Hash className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                      <span className="truncate">{room.name}</span>
-                    </span>
-                    <span className="shrink-0 rounded-full bg-slate-200/70 px-1.5 py-0.5 text-micro font-medium text-slate-600">
-                      {room.bots.length}
-                    </span>
-                  </button>
-                )
-              })
+              activeRooms.map((room) => (
+                <RoomNavigationItem
+                  key={room.id}
+                  room={room}
+                  active={room.id === activeRoomId}
+                  canDelete={groupRooms.length > 1}
+                  onSelect={(roomId) => { onSelectRoom(roomId); closeNavigation() }}
+                  onEdit={(roomId) => { onEditRoom(roomId); closeNavigation() }}
+                  onArchive={(roomId, archived) => { onArchiveRoom(roomId, archived); closeNavigation() }}
+                  onDelete={(roomId) => { onDeleteRoom(roomId); closeNavigation() }}
+                />
+              ))
             )}
           </nav>
         </section>
+
+        {archivedRooms.length > 0 && (
+          <details className="px-2">
+            <summary className="cursor-pointer rounded-md py-1 text-caption font-semibold uppercase tracking-wider text-slate-400 hover:text-slate-600">
+              Archived ({archivedRooms.length})
+            </summary>
+            <nav className="mt-1 space-y-0.5" aria-label="Archived chat rooms">
+              {archivedRooms.map((room) => (
+                <RoomNavigationItem
+                  key={room.id}
+                  room={room}
+                  active={room.id === activeRoomId}
+                  canDelete={groupRooms.length > 1}
+                  onSelect={(roomId) => { onSelectRoom(roomId); closeNavigation() }}
+                  onEdit={(roomId) => { onEditRoom(roomId); closeNavigation() }}
+                  onArchive={(roomId, archived) => { onArchiveRoom(roomId, archived); closeNavigation() }}
+                  onDelete={(roomId) => { onDeleteRoom(roomId); closeNavigation() }}
+                />
+              ))}
+            </nav>
+          </details>
+        )}
 
         <section>
           <div className="mb-1.5 px-2 text-caption font-semibold uppercase tracking-wider text-slate-400">

@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
-import { Hash, Pencil, Plug, Plus, Trash2 } from 'lucide-react'
+import { Archive, Hash, Pencil, Plug, Plus, Trash2 } from 'lucide-react'
 import {
+  archiveRoom,
   createRoom,
   deleteRoom,
   updateRoom,
@@ -12,6 +13,7 @@ import type {
   RoomResponse,
 } from '../../types/api'
 import { BotAvatar } from '../BotAvatar'
+import { findDuplicateName, getDuplicateNameIds } from './settingsValidation'
 
 function parsePluginBindings(raw?: string): string[] {
   if (!raw) return []
@@ -62,6 +64,7 @@ export interface RoomsSettingsTabProps {
   bots: BotResponse[]
   plugins: PluginResponse[]
   onRoomsChange: (rooms: RoomResponse[]) => void
+  initialEditRoomId?: string | null
 }
 
 export function RoomsSettingsTab({
@@ -69,15 +72,22 @@ export function RoomsSettingsTab({
   bots,
   plugins,
   onRoomsChange,
+  initialEditRoomId,
 }: RoomsSettingsTabProps) {
-  const [editingId, setEditingId] = useState<string | null>(null)
-  const [isFormOpen, setIsFormOpen] = useState(false)
-  const [form, setForm] = useState<RoomFormState>(() => emptyRoomForm(bots))
+  const initialRoom = initialEditRoomId
+    ? rooms.find((room) => room.id === initialEditRoomId && !room.isDirect) ?? null
+    : null
+  const [editingId, setEditingId] = useState<string | null>(() => initialRoom?.id ?? null)
+  const [isFormOpen, setIsFormOpen] = useState(() => initialRoom !== null)
+  const [form, setForm] = useState<RoomFormState>(() =>
+    initialRoom ? roomToForm(initialRoom) : emptyRoomForm(bots),
+  )
   const [isSaving, setIsSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const groupRooms = rooms.filter((r) => !r.isDirect)
   const editingRoom = editingId ? groupRooms.find((r) => r.id === editingId) ?? null : null
+  const duplicateNameIds = getDuplicateNameIds(groupRooms)
 
   async function handleCreateSquadRoom() {
     setError(null)
@@ -142,9 +152,15 @@ export function RoomsSettingsTab({
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
     setError(null)
-    setIsSaving(true)
 
     const trimmedName = form.name.trim()
+    const duplicateRoom = findDuplicateName(groupRooms, trimmedName, editingId)
+    if (duplicateRoom) {
+      setError(`A room named "${duplicateRoom.name}" already exists. Edit that room or choose a unique name.`)
+      return
+    }
+
+    setIsSaving(true)
     const parsedTurns = Number(form.maxConsecutiveTurns)
     const maxTurns = Number.isNaN(parsedTurns) ? 6 : Math.min(20, Math.max(0, parsedTurns))
     // 0 = use the global cap; the server rejects values above it with a clear message.
@@ -196,6 +212,16 @@ export function RoomsSettingsTab({
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to delete room.')
+    }
+  }
+
+  async function handleArchive(room: RoomResponse) {
+    setError(null)
+    try {
+      const updated = await archiveRoom(room.id, !room.isArchived)
+      onRoomsChange(rooms.map((current) => current.id === room.id ? updated : current))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update room archive status.')
     }
   }
 
@@ -433,6 +459,23 @@ export function RoomsSettingsTab({
                   <div className="flex flex-wrap items-center gap-2">
                     <Hash className="h-4 w-4 text-slate-400" />
                     <span className="font-semibold text-slate-900">{room.name}</span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-xs font-medium ${
+                        room.isArchived
+                          ? 'bg-slate-200 text-slate-700'
+                          : 'bg-emerald-50 text-emerald-700'
+                      }`}
+                    >
+                      {room.isArchived ? 'Archived' : 'Active'}
+                    </span>
+                    {duplicateNameIds.has(room.id) && (
+                      <span
+                        title="Rename this room or edit the other room with the same name."
+                        className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800"
+                      >
+                        Duplicate name
+                      </span>
+                    )}
                     <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
                       {room.maxConsecutiveTurns === 0
                         ? 'Max turns: global limit (loop-supervised)'
@@ -476,18 +519,29 @@ export function RoomsSettingsTab({
                     type="button"
                     aria-label={`Edit ${room.name}`}
                     onClick={() => openEditForm(room)}
-                    className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900"
                   >
-                    <Pencil className="h-4 w-4" />
+                    <Pencil className="h-3.5 w-3.5" />
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`${room.isArchived ? 'Unarchive' : 'Archive'} ${room.name}`}
+                    onClick={() => void handleArchive(room)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+                  >
+                    <Archive className="h-3.5 w-3.5" />
+                    {room.isArchived ? 'Unarchive' : 'Archive'}
                   </button>
                   <button
                     type="button"
                     aria-label={`Delete ${room.name}`}
                     onClick={() => void handleDelete(room)}
                     disabled={groupRooms.length <= 1}
-                    className="rounded-lg border border-slate-200 p-2 text-slate-500 hover:border-red-200 hover:bg-red-50 hover:text-red-600 disabled:opacity-40"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-500 hover:border-red-200 hover:bg-red-50 hover:text-red-600 disabled:opacity-40"
                   >
-                    <Trash2 className="h-4 w-4" />
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Delete
                   </button>
                 </div>
               </div>

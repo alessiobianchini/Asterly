@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { ArrowLeft, Bot, Download, Hash, Plug, Server, Upload } from 'lucide-react'
 import {
   exportSettingsBundle,
@@ -24,7 +24,17 @@ import type {
 type SettingsTab = 'bots' | 'rooms' | 'endpoints' | 'plugins'
 
 export function SettingsPage() {
-  const [activeTab, setActiveTab] = useState<SettingsTab>('bots')
+  const location = useLocation()
+  const searchParams = new URLSearchParams(location.search)
+  const requestedTab = searchParams.get('tab')
+  const [activeTab, setActiveTab] = useState<SettingsTab>(
+    requestedTab === 'rooms' || requestedTab === 'endpoints' || requestedTab === 'plugins'
+      ? requestedTab
+      : 'bots',
+  )
+  const [pendingEditRoomId, setPendingEditRoomId] = useState<string | null>(
+    () => requestedTab === 'rooms' ? searchParams.get('editRoomId') : null,
+  )
   const [bots, setBots] = useState<BotResponse[]>([])
   const [rooms, setRooms] = useState<RoomResponse[]>([])
   const [endpoints, setEndpoints] = useState<LlmEndpointResponse[]>([])
@@ -221,7 +231,10 @@ export function SettingsPage() {
                   aria-controls="settings-content"
                   aria-selected={selected}
                   tabIndex={selected ? 0 : -1}
-                  onClick={() => setActiveTab(id)}
+                  onClick={() => {
+                    setActiveTab(id)
+                    if (id !== 'rooms') setPendingEditRoomId(null)
+                  }}
                   onKeyDown={(event) => {
                     const index = tabs.findIndex((tab) => tab.id === id)
                     const nextIndex = event.key === 'ArrowRight' ? (index + 1) % tabs.length
@@ -288,6 +301,7 @@ export function SettingsPage() {
                 bots={bots}
                 plugins={plugins}
                 onRoomsChange={setRooms}
+                initialEditRoomId={pendingEditRoomId}
               />
             )}
             {activeTab === 'endpoints' && (

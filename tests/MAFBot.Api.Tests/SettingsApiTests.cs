@@ -248,6 +248,72 @@ public class SettingsApiTests
     }
 
     [Fact]
+    public async Task RoomArchive_PersistsAndCanBeReversed()
+    {
+        await using var fixture = CreateFixture();
+        using var client = fixture.CreateClient();
+
+        var createResponse = await client.PostAsJsonAsync("/api/rooms", new { name = "archive-test" });
+        var created = await createResponse.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+        var roomId = created.GetProperty("id").GetGuid();
+
+        using var archivedResponse = await client.PutAsJsonAsync(
+            $"/api/rooms/{roomId}/archive",
+            new { isArchived = true });
+        Assert.Equal(HttpStatusCode.OK, archivedResponse.StatusCode);
+        using var archivedJson = JsonDocument.Parse(await archivedResponse.Content.ReadAsStringAsync());
+        Assert.True(archivedJson.RootElement.GetProperty("isArchived").GetBoolean());
+
+        var listedRooms = await client.GetFromJsonAsync<List<JsonElement>>("/api/rooms", JsonOptions);
+        Assert.NotNull(listedRooms);
+        Assert.True(Assert.Single(listedRooms, room => room.GetProperty("id").GetGuid() == roomId)
+            .GetProperty("isArchived").GetBoolean());
+
+        using var unarchivedResponse = await client.PutAsJsonAsync(
+            $"/api/rooms/{roomId}/archive",
+            new { isArchived = false });
+        Assert.Equal(HttpStatusCode.OK, unarchivedResponse.StatusCode);
+        using var unarchivedJson = JsonDocument.Parse(await unarchivedResponse.Content.ReadAsStringAsync());
+        Assert.False(unarchivedJson.RootElement.GetProperty("isArchived").GetBoolean());
+    }
+
+    [Fact]
+    public async Task RoomArchive_RejectsDirectChat()
+    {
+        await using var fixture = CreateFixture();
+        using var client = fixture.CreateClient();
+        var bots = await client.GetFromJsonAsync<List<BotDto>>("/api/bots", JsonOptions);
+        var directRoomResponse = await client.PostAsync($"/api/rooms/direct/{bots![0].Id}", content: null);
+        var directRoom = await directRoomResponse.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+        var roomId = directRoom.GetProperty("id").GetGuid();
+
+        using var archiveResponse = await client.PutAsJsonAsync(
+            $"/api/rooms/{roomId}/archive",
+            new { isArchived = true });
+
+        Assert.Equal(HttpStatusCode.BadRequest, archiveResponse.StatusCode);
+    }
+
+    [Fact]
+    public async Task Rooms_DuplicateNameCaseInsensitive_ReturnsConflict()
+    {
+        await using var fixture = CreateFixture();
+        using var client = fixture.CreateClient();
+
+        var createResponse = await client.PostAsJsonAsync("/api/rooms", new { name = "Ärea" });
+        var created = await createResponse.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+        var roomId = created.GetProperty("id").GetGuid();
+
+        var duplicateResponse = await client.PostAsJsonAsync("/api/rooms", new { name = " äREA " });
+        Assert.Equal(HttpStatusCode.Conflict, duplicateResponse.StatusCode);
+
+        var sameNameUpdate = await client.PutAsJsonAsync(
+            $"/api/rooms/{roomId}",
+            new { name = " äREA " });
+        Assert.Equal(HttpStatusCode.OK, sameNameUpdate.StatusCode);
+    }
+
+    [Fact]
     public async Task RoomTurboMode_PersistsPreferenceAndAuditsChanges()
     {
         await using var fixture = CreateFixture();
@@ -298,7 +364,8 @@ public class SettingsApiTests
                     pluginBindings = Array.Empty<string>(),
                     maxTokensPerRun = (int?)null,
                     rules = "",
-                    turboModeEnabled = true
+                    turboModeEnabled = true,
+                    isArchived = true
                 }
             }
         };
@@ -311,6 +378,7 @@ public class SettingsApiTests
         var importedRoom = Assert.Single(exportedRooms.EnumerateArray(), room =>
             room.GetProperty("name").GetString() == "#turbo-settings-test");
         Assert.True(importedRoom.GetProperty("turboModeEnabled").GetBoolean());
+        Assert.True(importedRoom.GetProperty("isArchived").GetBoolean());
     }
 
     [Fact]
