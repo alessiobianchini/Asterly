@@ -75,7 +75,7 @@ public class ChatRoom
 {
     public Guid Id { get; set; }
     public string Name { get; set; } = string.Empty;
-    public int MaxConsecutiveTurns { get; set; } = 6;
+    public int MaxConsecutiveTurns { get; set; } = 50;
     public string PluginBindingsJson { get; set; } = "[]";
     public bool IsDirect { get; set; }
 
