@@ -3,6 +3,8 @@ bin/
 obj/
 node_modules/
 dist/
+src/mafbot-web/test-results/
+src/mafbot-web/playwright-report/
 *.db
 *.db-shm
 *.db-wal

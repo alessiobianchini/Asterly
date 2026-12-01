@@ -82,11 +82,17 @@ pnpm --dir src/mafbot-web install --frozen-lockfile
 pnpm --dir src/mafbot-web lint
 pnpm --dir src/mafbot-web test
 pnpm --dir src/mafbot-web build
+
+dotnet build src/MAFBot.Api/MAFBot.Api.csproj --configuration Release
+pnpm --dir src/mafbot-web exec playwright install chromium
+pnpm --dir src/mafbot-web test:e2e
 ```
+
+The browser tests start an isolated API, SQLite database, frontend, and deterministic local LLM stub; they do not require a live model.
 
 ## CI and Releases
 
-- **CI (`.github/workflows/ci.yml`)**: Runs on pushes to `main` / `feat/**` and pull requests targeting `main`. Executes `oxlint`, `vitest`, `vite build`, `dotnet build`, and `dotnet test`.
+- **CI (`.github/workflows/ci.yml`)**: Runs on pushes to `main` / `feat/**` and pull requests targeting `main`. Runs backend and frontend builds, lint, unit/integration tests, and Chromium end-to-end tests, enforcing at least 80% line coverage for `MAFBot.Api`.
 - **Desktop Release (`.github/workflows/release-desktop.yml`)**: Runs on `v*.*.*` tag pushes (or `workflow_dispatch`). Builds `publish/MAFBot-win-x64.zip`, uploads the workflow artifact, and publishes a GitHub Release on tag pushes.
 
 To cut a release:
