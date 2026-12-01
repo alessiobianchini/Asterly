@@ -59,7 +59,7 @@ public partial class GroupChatOrchestratorTests
     private static async Task<ChatRoom> SeedRoomAsync(
         MafBotDbContext db,
         LlmEndpoint endpoint,
-        int maxConsecutiveTurns = 6,
+        int maxConsecutiveTurns = 50,
         params BotDefinition[] bots)
     {
         db.LlmEndpoints.Add(endpoint);
@@ -462,7 +462,7 @@ public partial class GroupChatOrchestratorTests
 
         var endpoint = CreateDefaultEndpoint();
         var botA = CreateBot("BotA", endpoint);
-        var room = await SeedRoomAsync(db, endpoint, maxConsecutiveTurns: 6, botA);
+        var room = await SeedRoomAsync(db, endpoint, maxConsecutiveTurns: 50, botA);
 
         var fakeClient = new ScriptedChatClient(
             selectorResponses: ["BotA", "BotA", "BotA", "BotA", "BotA", "BotA", "BotA", "BotA"],
@@ -701,7 +701,7 @@ public partial class GroupChatOrchestratorTests
         var endpoint = CreateDefaultEndpoint();
         var botA = CreateBot("BotA", endpoint, policy: ApprovalPolicy.None);
         var botB = CreateBot("BotB", endpoint, policy: ApprovalPolicy.None);
-        var room = await SeedRoomAsync(db, endpoint, maxConsecutiveTurns: 6, botA, botB);
+        var room = await SeedRoomAsync(db, endpoint, maxConsecutiveTurns: 50, botA, botB);
 
         var fakeClient = new ScriptedChatClient(
             selectorResponses: ["DONE", "DONE"],
@@ -772,7 +772,7 @@ public partial class GroupChatOrchestratorTests
 
         var endpoint = CreateDefaultEndpoint();
         var botA = CreateBot("BotA", endpoint, policy: ApprovalPolicy.None);
-        var room = await SeedRoomAsync(db, endpoint, maxConsecutiveTurns: 6, botA);
+        var room = await SeedRoomAsync(db, endpoint, maxConsecutiveTurns: 50, botA);
         room.IsDirect = true;
         room.DirectBotId = botA.Id;
         await db.SaveChangesAsync();
@@ -1272,7 +1272,7 @@ public partial class GroupChatOrchestratorTests
         var endpoint = CreateDefaultEndpoint();
         var botA = CreateBot("BotA", endpoint);
         var botB = CreateBot("BotB", endpoint);
-        var room = await SeedRoomAsync(db, endpoint, maxConsecutiveTurns: 6, botA, botB);
+        var room = await SeedRoomAsync(db, endpoint, maxConsecutiveTurns: 50, botA, botB);
 
         var fakeClient = new ScriptedChatClient(
             selectorResponses: ["BotA", "BotB"],
@@ -1385,7 +1385,7 @@ public partial class GroupChatOrchestratorTests
         var endpoint = CreateDefaultEndpoint();
         var botA = CreateBot("BotA", endpoint);
         var botB = CreateBot("BotB", endpoint);
-        var room = await SeedRoomAsync(db, endpoint, maxConsecutiveTurns: 6, botA, botB);
+        var room = await SeedRoomAsync(db, endpoint, maxConsecutiveTurns: 50, botA, botB);
         room.MentionOnly = true;
         await db.SaveChangesAsync();
 
@@ -1424,7 +1424,7 @@ public partial class GroupChatOrchestratorTests
         var endpoint = CreateDefaultEndpoint();
         var botA = CreateBot("BotA", endpoint);
         var botB = CreateBot("BotB", endpoint);
-        var room = await SeedRoomAsync(db, endpoint, maxConsecutiveTurns: 6, botA, botB);
+        var room = await SeedRoomAsync(db, endpoint, maxConsecutiveTurns: 50, botA, botB);
 
         var fakeClient = new ScriptedChatClient(
             selectorResponses: ["BotB"],
@@ -1667,7 +1667,7 @@ public partial class GroupChatOrchestratorTests
     public async Task RunRoomTurnAsync_TokenLimit_UsesProviderUsage(int? roomTokens, long globalTokens, string reason, int turns)
     {
         var (events, db, conn) = await RunSingleBotAsync(
-            LimitsConfig(maxTokens: globalTokens), roomMaxConsecutiveTurns: 6, roomMaxTokens: roomTokens, usagePerResponse: 600, selectorUsage: 100);
+            LimitsConfig(maxTokens: globalTokens), roommaxConsecutiveTurns: 50, roomMaxTokens: roomTokens, usagePerResponse: 600, selectorUsage: 100);
         await using var _ = conn;
         await using var __ = db;
 
@@ -1686,7 +1686,7 @@ public partial class GroupChatOrchestratorTests
     {
         var logs = new ScopeCapturingLoggerProvider();
         var (events, db, conn) = await RunSingleBotAsync(
-            LimitsConfig(maxTurns: 2), roomMaxConsecutiveTurns: 6, usagePerResponse: 100,
+            LimitsConfig(maxTurns: 2), roommaxConsecutiveTurns: 50, usagePerResponse: 100,
             configureServices: services => services.AddLogging(b => b.AddProvider(logs)));
         await using var _ = conn;
         await using var __ = db;
@@ -1708,7 +1708,7 @@ public partial class GroupChatOrchestratorTests
         using var metrics = new MetricCapture(meterFactory);
 
         var (events, db, conn) = await RunSingleBotAsync(
-            LimitsConfig(maxTurns: 2), roomMaxConsecutiveTurns: 6, usagePerResponse: 600,
+            LimitsConfig(maxTurns: 2), roommaxConsecutiveTurns: 50, usagePerResponse: 600,
             configureServices: services => services.AddSingleton(new MafBotMetrics(meterFactory)));
         await using var _ = conn;
         await using var __ = db;
@@ -1757,7 +1757,7 @@ public partial class GroupChatOrchestratorTests
     {
         // Bot turns report usage; the selector does not, so its tokens are estimated and the run is marked "estimated".
         var (events, db, conn) = await RunSingleBotAsync(
-            LimitsConfig(maxTokens: 1000), roomMaxConsecutiveTurns: 6, usagePerResponse: 600);
+            LimitsConfig(maxTokens: 1000), roommaxConsecutiveTurns: 50, usagePerResponse: 600);
         await using var _ = conn;
         await using var __ = db;
 
@@ -1782,7 +1782,7 @@ public partial class GroupChatOrchestratorTests
 
         var endpoint = CreateDefaultEndpoint();
         var botA = CreateBot("BotA", endpoint);
-        var room = await SeedRoomAsync(db, endpoint, maxConsecutiveTurns: 6, botA);
+        var room = await SeedRoomAsync(db, endpoint, maxConsecutiveTurns: 50, botA);
         await SeedHistoryAsync(db, room.Id, 40);
 
         var fakeClient = new ScriptedChatClient(
@@ -1815,7 +1815,7 @@ public partial class GroupChatOrchestratorTests
     [Fact]
     public async Task RunRoomTurnAsync_TokenLimit_WithoutUsageIsEstimatedAndFlagged()
     {
-        var (events, db, conn) = await RunSingleBotAsync(LimitsConfig(maxTokens: 50), roomMaxConsecutiveTurns: 6);
+        var (events, db, conn) = await RunSingleBotAsync(LimitsConfig(maxTokens: 50), roommaxConsecutiveTurns: 50);
         await using var _ = conn;
         await using var __ = db;
 
@@ -2358,7 +2358,7 @@ public partial class GroupChatOrchestratorTests
 
         var endpoint = CreateDefaultEndpoint();
         var botA = CreateBot("BotA", endpoint);
-        var room = await SeedRoomAsync(db, endpoint, maxConsecutiveTurns: 6, botA);
+        var room = await SeedRoomAsync(db, endpoint, maxConsecutiveTurns: 50, botA);
 
         // Token budget: 1000, chunks of 400. Will report: 400, 800, 1200 (exceeds at 1200)
         // Mid-stream enforcement should stop at 1200, before the final text is emitted.
