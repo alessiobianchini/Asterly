@@ -87,6 +87,13 @@ public static class TerminalCommandClassifier
             {
                 return true;
             }
+
+            // A short option with its value attached ("-f../x"): check the value too.
+            if (token.Length > 2 && token[0] == '-' && token[1] != '-' &&
+                PathEscapes(token[2..], workingDirectory, allowedRoots, isCmd))
+            {
+                return true;
+            }
         }
 
         return false;
@@ -99,7 +106,8 @@ public static class TerminalCommandClassifier
             return false;
         }
 
-        if (value.StartsWith('~') || PowerShellDrive.IsMatch(value))
+        // "~", provider drives (Env:, HKLM:) and provider-qualified paths (FileSystem::C:\x).
+        if (value.StartsWith('~') || PowerShellDrive.IsMatch(value) || value.Contains("::", StringComparison.Ordinal))
         {
             return true;
         }
@@ -109,20 +117,63 @@ public static class TerminalCommandClassifier
             return false;
         }
 
-        var climbsUp = value.Split('/', '\\').Contains("..");
-        if (!Path.IsPathRooted(value) && !climbsUp)
+        var segments = value.Split('/', '\\');
+        if (segments.Any(MayMatchParent))
         {
-            return false;
+            return true;
         }
 
+        string fullPath;
         try
         {
-            return !CliAgentPluginProvider.IsPathWithinAllowedRoots(Path.GetFullPath(value, workingDirectory), allowedRoots);
+            fullPath = Path.GetFullPath(value, workingDirectory);
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
         {
             return true;
         }
+
+        return !CliAgentPluginProvider.IsPathWithinAllowedRoots(fullPath, allowedRoots) ||
+               ThroughLinkOutside(fullPath, allowedRoots);
+    }
+
+    // A wildcard segment made only of dots and wildcards (".?", ".*", "[.][.]") can expand to "..".
+    private static bool MayMatchParent(string segment) =>
+        segment.Length >= 2 &&
+        segment.IndexOfAny(['?', '*', '[']) >= 0 &&
+        segment.Any(c => c != '*') &&
+        segment.All(c => c is '.' or '?' or '*' or '[' or ']');
+
+    /// <summary>
+    /// True when an existing component of <paramref name="fullPath"/> below its allowed root is a symlink or
+    /// junction whose final target lies outside the allowed roots.
+    /// </summary>
+    private static bool ThroughLinkOutside(string fullPath, IReadOnlyList<string> allowedRoots)
+    {
+        var roots = allowedRoots.Select(r => Path.GetFullPath(r).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)).ToList();
+        for (var current = fullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+             !string.IsNullOrEmpty(current) && !roots.Contains(current, StringComparer.OrdinalIgnoreCase);
+             current = Path.GetDirectoryName(current))
+        {
+            try
+            {
+                FileSystemInfo info = Directory.Exists(current) ? new DirectoryInfo(current) : new FileInfo(current);
+                if (info.Exists && info.LinkTarget is not null)
+                {
+                    var target = info.ResolveLinkTarget(returnFinalTarget: true);
+                    if (target is null || !CliAgentPluginProvider.IsPathWithinAllowedRoots(target.FullName, allowedRoots))
+                    {
+                        return true;
+                    }
+                }
+            }
+            catch (IOException)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public static bool IsReadOnly(string command)
