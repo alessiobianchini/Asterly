@@ -126,6 +126,8 @@ export interface RoomResponse {
   maxTokensPerRun?: number | null
   /** Rules every bot in the room must follow (empty = none). */
   rules?: string
+  /** Project context and conventions shared only with bots in this room. */
+  projectContext?: string
   turboModeEnabled: boolean
   isArchived?: boolean
 }
@@ -138,6 +140,8 @@ export interface RoomUpsertRequest {
   maxTokensPerRun?: number
   /** Omit to keep the current rules; an empty string clears them. */
   rules?: string
+  /** Omit to keep the current project context; an empty string clears it. */
+  projectContext?: string
   botIds?: string[]
   pluginBindingsJson?: string
 }

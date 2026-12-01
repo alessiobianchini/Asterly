@@ -53,6 +53,20 @@ describe('RoomsSettingsTab run limits', () => {
     expect(createRoom).toHaveBeenCalledWith(expect.objectContaining({ rules: 'Answer in Italian.' }))
   })
 
+  it('sends room-scoped project context', async () => {
+    const created: RoomResponse = {
+      id: 'room-3', name: 'budgeted', maxConsecutiveTurns: 6, createdAt: '2026-11-30T10:00:00Z', bots: [], projectContext: 'Stack: .NET 11.', turboModeEnabled: false,
+    }
+    vi.mocked(createRoom).mockResolvedValue(created)
+    const onRoomsChange = openNewRoomForm()
+
+    fireEvent.change(screen.getByLabelText(/project context/i), { target: { value: '  Stack: .NET 11.  ' } })
+    fireEvent.click(screen.getByRole('button', { name: /create room/i }))
+
+    await waitFor(() => expect(onRoomsChange).toHaveBeenCalledWith([created]))
+    expect(createRoom).toHaveBeenCalledWith(expect.objectContaining({ projectContext: 'Stack: .NET 11.' }))
+  })
+
   it('shows the server message when a limit exceeds the global cap', async () => {
     vi.mocked(createRoom).mockRejectedValue(
       new Error('MaxTokensPerRun cannot exceed the global limit of 200000 tokens per run (Limits:MaxTokensPerRun).'),

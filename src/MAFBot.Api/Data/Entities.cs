@@ -92,6 +92,9 @@ public class ChatRoom
     /// Precedence: platform rules &gt; room rules &gt; bot prompt.
     /// </summary>
     public string Rules { get; set; } = string.Empty;
+
+    /// <summary>Project-specific context and conventions shared only with bots in this room.</summary>
+    public string ProjectContext { get; set; } = string.Empty;
     public Guid? DirectBotId { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 
