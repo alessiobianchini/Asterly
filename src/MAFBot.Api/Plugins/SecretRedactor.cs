@@ -1,5 +1,7 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using MAFBot.Api.Data;
 using System.Text.RegularExpressions;
 
 namespace MAFBot.Api.Plugins;
@@ -35,11 +37,35 @@ public static class SecretRedactor
             Options), "$1" + Mask),
     ];
 
+    // Shorter values would mask ordinary words; real tokens and keys are longer.
+    internal const int MinKnownSecretLength = 8;
+
+    // Exact secret values the app has loaded or saved (endpoint keys, bot keys, plugin secrets), masked
+    // wherever they appear even without a recognisable shape. Process-wide; rotated values stay masked.
+    private static readonly ConcurrentDictionary<string, byte> KnownSecrets = new(StringComparer.Ordinal);
+    private static volatile string[] _knownSecretsLongestFirst = [];
+
+    public static void RegisterKnownSecret(string? value)
+    {
+        if (value is null || value.Length < MinKnownSecretLength || SecretProtector.IsUnreadable(value) || !KnownSecrets.TryAdd(value, 0))
+        {
+            return;
+        }
+
+        // Longest first, so a secret that contains another one is masked as a whole.
+        _knownSecretsLongestFirst = [.. KnownSecrets.Keys.OrderByDescending(k => k.Length)];
+    }
+
     public static string Redact(string? text)
     {
         if (string.IsNullOrEmpty(text))
         {
             return text ?? string.Empty;
+        }
+
+        foreach (var secret in _knownSecretsLongestFirst)
+        {
+            text = text.Replace(secret, Mask, StringComparison.Ordinal);
         }
 
         foreach (var (pattern, replacement) in Rules)

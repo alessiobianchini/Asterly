@@ -152,6 +152,34 @@ describe('useRoomChat tool call status', () => {
   })
 })
 
+describe('useRoomChat final message content', () => {
+  it('replaces the streamed text with the final content of TEXT_MESSAGE_END', async () => {
+    const ts = '2026-11-30T10:00:00Z'
+    vi.mocked(openRoomChatStream).mockResolvedValue(
+      sseResponse([
+        { type: 'TEXT_MESSAGE_START', messageId: 'm1', role: 'assistant', botId: 'b1', botName: 'Dev', timestamp: ts },
+        { type: 'TEXT_MESSAGE_CONTENT', messageId: 'm1', delta: '<think>plan</think>', timestamp: ts },
+        { type: 'TEXT_MESSAGE_CONTENT', messageId: 'm1', delta: 'Done.', timestamp: ts },
+        { type: 'TEXT_MESSAGE_END', messageId: 'm1', botId: 'b1', botName: 'Dev', content: 'Done.', timestamp: ts },
+        { type: 'TEXT_MESSAGE_START', messageId: 'm2', role: 'assistant', botId: 'b1', botName: 'Dev', timestamp: ts },
+        { type: 'TEXT_MESSAGE_CONTENT', messageId: 'm2', delta: 'Older server.', timestamp: ts },
+        { type: 'TEXT_MESSAGE_END', messageId: 'm2', botId: 'b1', botName: 'Dev', timestamp: ts },
+      ]),
+    )
+
+    const { result } = renderHook(() => useRoomChat('room-1'))
+    await waitFor(() => expect(fetchRoomMessages).toHaveBeenCalled())
+
+    await act(async () => {
+      await result.current.sendMessage('go')
+    })
+
+    expect(result.current.messages.find((m) => m.id === 'm1')?.content).toBe('Done.')
+    // Without content (older servers) the streamed text stays.
+    expect(result.current.messages.find((m) => m.id === 'm2')?.content).toBe('Older server.')
+  })
+})
+
 describe('useRoomChat run limits', () => {
   it('exposes the reason when a run finished on a limit and clears it on the next message', async () => {
     const ts = '2026-11-30T10:00:00Z'
