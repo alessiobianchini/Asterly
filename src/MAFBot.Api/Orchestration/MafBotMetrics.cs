@@ -11,6 +11,8 @@ public sealed class MafBotMetrics
 
     private readonly Counter<long> _runsStarted;
     private readonly Counter<long> _runsFinished;
+    private readonly Counter<long> _turnsCompleted;
+    private readonly Counter<long> _errors;
     private readonly Histogram<double> _runDuration;
     private readonly Counter<long> _tokens;
     private readonly Counter<long> _toolCalls;
@@ -24,6 +26,8 @@ public sealed class MafBotMetrics
         var meter = meterFactory.Create(MeterName);
         _runsStarted = meter.CreateCounter<long>("mafbot.runs.started", description: "Runs started.");
         _runsFinished = meter.CreateCounter<long>("mafbot.runs.finished", description: "Runs finished, by outcome.");
+        _turnsCompleted = meter.CreateCounter<long>("mafbot.turns.completed", description: "Bot turns completed.");
+        _errors = meter.CreateCounter<long>("mafbot.errors", description: "Orchestration runs that failed.");
         _runDuration = meter.CreateHistogram<double>("mafbot.run.duration", unit: "s", description: "Run duration.");
         _tokens = meter.CreateCounter<long>("mafbot.llm.tokens", description: "LLM tokens used, by source (provider or estimated).");
         _toolCalls = meter.CreateCounter<long>("mafbot.tool.calls", description: "Tool calls, by status.");
@@ -34,6 +38,10 @@ public sealed class MafBotMetrics
     }
 
     public void RunStarted() => _runsStarted.Add(1);
+
+    public void TurnCompleted() => _turnsCompleted.Add(1);
+
+    public void Error() => _errors.Add(1);
 
     public void RunFinished(string outcome, TimeSpan duration)
     {

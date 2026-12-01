@@ -307,3 +307,33 @@ export interface SettingsImportResult {
   botsImported: number
   roomsImported: number
 }
+
+export interface WikiPageSummary {
+  path: string
+  title: string
+  createdAt: string
+  updatedAt: string
+  lastOpenedAt: string | null
+}
+
+export interface WikiLink {
+  target: string
+  alias: string | null
+  path: string | null
+  isBroken: boolean
+}
+
+export interface WikiPage extends WikiPageSummary {
+  content: string
+  links: WikiLink[]
+}
+
+export interface WikiWorkspace {
+  pages: WikiPageSummary[]
+  recent: WikiPageSummary[]
+}
+
+export interface WikiRenameResult {
+  page: WikiPage
+  rewrittenBacklinks: WikiPageSummary[]
+}

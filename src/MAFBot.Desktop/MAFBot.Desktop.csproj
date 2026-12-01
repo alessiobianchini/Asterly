@@ -10,6 +10,7 @@
     <AssemblyName>MAFBot</AssemblyName>
     <Version>1.4.1</Version>
     <ApplicationHighDpiMode>SystemAware</ApplicationHighDpiMode>
+    <ApplicationIcon>Assets\asterly.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
@@ -17,6 +18,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="Assets\asterly.ico" LogicalName="MAFBot.Desktop.Assets.asterly.ico" />
     <Content Include="wwwroot\**\*" Condition="Exists('wwwroot')">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>

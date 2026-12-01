@@ -341,11 +341,14 @@ describe('ChatPage', () => {
           },
           timestamp: '2026-11-27T10:08:00Z',
         },
+        { type: 'RUN_FINISHED', threadId: ROOM_ID, runId: 'run-1', reason: 'Completed', timestamp: '2026-11-27T10:08:01Z' },
       ]),
     })
     renderChatPage()
 
-    fireEvent.change(await screen.findByPlaceholderText(/message #generale/i), { target: { value: 'run this' } })
+    const input = await screen.findByPlaceholderText(/message #generale/i)
+    await screen.findByText('Hello team, please review our release plan.')
+    fireEvent.change(input, { target: { value: 'run this' } })
     fireEvent.click(screen.getByRole('button', { name: /send/i }))
 
     expect(await screen.findByText(/Turbo Mode blocked a tool call/)).toBeInTheDocument()
@@ -469,6 +472,23 @@ describe('ChatPage', () => {
       { message: 'From the second tab', replaceActiveRun: false },
       { message: 'From the second tab', replaceActiveRun: true },
     ])
+  })
+
+  it('shows MCP discovery failures instead of silently running without tools', async () => {
+    setupDefaultFetchMock({
+      approvals: [],
+      onChat: () =>
+        sseResponse([
+          { type: 'RUN_ERROR', threadId: ROOM_ID, runId: 'run-2', message: "Could not load tools from MCP server 'Docs'. Check its connection and plugin settings.", timestamp: '2026-11-30T10:00:00Z' },
+        ]),
+    })
+    renderChatPage()
+
+    const input = await screen.findByPlaceholderText(/message #generale/i)
+    fireEvent.change(input, { target: { value: 'Use the docs' } })
+    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' })
+
+    expect(await screen.findByRole('alert')).toHaveTextContent("Could not load tools from MCP server 'Docs'")
   })
 
   it('streams AG-UI bot responses when sending a message', async () => {

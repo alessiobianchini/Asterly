@@ -46,7 +46,7 @@ public sealed class AzureDevOpsPluginProvider(IHttpClientFactory httpClientFacto
                 var body = await resp.Content.ReadAsStringAsync(ct);
                 if (!resp.IsSuccessStatusCode)
                 {
-                    return $"Azure DevOps API error ({(int)resp.StatusCode}): {body}";
+                    throw new HttpRequestException($"Azure DevOps API error ({(int)resp.StatusCode}): {SecretRedactor.Redact(body)}", null, resp.StatusCode);
                 }
 
                 return body;
@@ -68,7 +68,8 @@ public sealed class AzureDevOpsPluginProvider(IHttpClientFactory httpClientFacto
                     ct);
 
                 var body = await resp.Content.ReadAsStringAsync(ct);
-                return resp.IsSuccessStatusCode ? body : $"Azure DevOps API error ({(int)resp.StatusCode}): {body}";
+                return resp.IsSuccessStatusCode ? body : throw new HttpRequestException(
+                    $"Azure DevOps API error ({(int)resp.StatusCode}): {SecretRedactor.Redact(body)}", null, resp.StatusCode);
             },
             name: "devops_get_work_item",
             description: "Gets full details of an Azure DevOps work item/story by ID.");
@@ -96,7 +97,8 @@ public sealed class AzureDevOpsPluginProvider(IHttpClientFactory httpClientFacto
                     ct);
 
                 var body = await resp.Content.ReadAsStringAsync(ct);
-                return resp.IsSuccessStatusCode ? body : $"Azure DevOps API error ({(int)resp.StatusCode}): {body}";
+                return resp.IsSuccessStatusCode ? body : throw new HttpRequestException(
+                    $"Azure DevOps API error ({(int)resp.StatusCode}): {SecretRedactor.Redact(body)}", null, resp.StatusCode);
             },
             name: "devops_create_work_item",
             description: "Creates a new Azure DevOps work item (e.g. User Story, Task, Bug) in the configured project.");
@@ -133,6 +135,10 @@ public sealed class AzureDevOpsPluginProvider(IHttpClientFactory httpClientFacto
             }
 
             return new PluginTestResult(false, $"Azure DevOps returned HTTP {(int)resp.StatusCode}.");
+        }
+        catch (Polly.Timeout.TimeoutRejectedException) when (!ct.IsCancellationRequested)
+        {
+            return new PluginTestResult(false, "Connecting to Azure DevOps timed out.");
         }
         catch (Exception ex) when (ex is HttpRequestException || (ex is TaskCanceledException && !ct.IsCancellationRequested))
         {
