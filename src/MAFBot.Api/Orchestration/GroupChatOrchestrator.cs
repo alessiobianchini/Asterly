@@ -351,6 +351,7 @@ public sealed class GroupChatOrchestrator(
                 long? turnUsageTokens = null;
                 long turnInputChars = nextBot.SystemPrompt?.Length ?? 0;
                 var firstRound = true;
+                var tokenLimitHitMidStream = false;
 
                 while (true)
                 {
@@ -381,6 +382,18 @@ public sealed class GroupChatOrchestrator(
                             var details = usage.Details;
                             turnUsageTokens = (turnUsageTokens ?? 0) +
                                 (details.TotalTokenCount ?? (details.InputTokenCount ?? 0) + (details.OutputTokenCount ?? 0));
+
+                            // Enforce token budget mid-stream: stop streaming as soon as usage reaches the run limit.
+                            if (tokenMeter.Total + turnUsageTokens.Value >= maxTokens)
+                            {
+                                tokenLimitHitMidStream = true;
+                                break;
+                            }
+                        }
+
+                        if (tokenLimitHitMidStream)
+                        {
+                            break;
                         }
 
                         if (!string.IsNullOrEmpty(update.Text))
@@ -475,7 +488,7 @@ public sealed class GroupChatOrchestrator(
                         }
                     }
 
-                    if (approvalRequests.Count == 0)
+                    if (tokenLimitHitMidStream || approvalRequests.Count == 0)
                     {
                         break;
                     }
@@ -612,6 +625,17 @@ public sealed class GroupChatOrchestrator(
                             string.Empty,
                             DateTimeOffset.UtcNow),
                         runCt);
+
+                    if (tokenLimitHitMidStream)
+                    {
+                        tokenMeter.Add(turnUsageTokens, turnInputChars + contentBuilder.Length);
+                        await FinishOnLimitAsync(
+                            "tokens",
+                            $"Token limit reached ({tokenMeter.Total}/{maxTokens}{(tokenMeter.Estimated ? ", estimated" : string.Empty)})",
+                            tokenMeter.Total,
+                            maxTokens);
+                        return;
+                    }
 
                     await writer.WriteAsync(
                         new RunFinishedEvent(
