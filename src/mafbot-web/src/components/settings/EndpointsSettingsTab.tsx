@@ -7,6 +7,7 @@ import {
   updateEndpoint,
 } from '../../api/client'
 import { SecretUnreadableBadge } from './SecretUnreadableBadge'
+import { findDuplicateName, getDuplicateNameIds } from './settingsValidation'
 import type {
   LlmEndpointResponse,
   LlmEndpointUpsertRequest,
@@ -130,6 +131,7 @@ export function EndpointsSettingsTab({
   const [discoveredByEndpoint, setDiscoveredByEndpoint] = useState<Record<string, string[]>>({})
 
   const editingEndpoint = editingId ? endpoints.find((e) => e.id === editingId) ?? null : null
+  const duplicateNameIds = getDuplicateNameIds(endpoints)
 
   function openCreateForm() {
     setEditingId(null)
@@ -154,12 +156,19 @@ export function EndpointsSettingsTab({
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
     setError(null)
-    setIsSaving(true)
 
+    const trimmedName = form.name.trim()
+    const duplicateEndpoint = findDuplicateName(endpoints, trimmedName, editingId)
+    if (duplicateEndpoint) {
+      setError(`An endpoint named "${duplicateEndpoint.name}" already exists. Edit that endpoint or choose a unique name.`)
+      return
+    }
+
+    setIsSaving(true)
     const trimmedKey = form.apiKey.trim()
     const descriptor = PROVIDER_CATALOG[form.provider]
     const payload: LlmEndpointUpsertRequest = {
-      name: form.name.trim(),
+      name: trimmedName,
       provider: form.provider,
       baseUrl: form.baseUrl.trim(),
       apiKey: editingId
@@ -472,6 +481,14 @@ export function EndpointsSettingsTab({
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-semibold text-slate-900">{ep.name}</span>
+                      {duplicateNameIds.has(ep.id) && (
+                        <span
+                          title="Rename this endpoint or edit the other endpoint with the same name."
+                          className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800"
+                        >
+                          Duplicate name
+                        </span>
+                      )}
                       <span className="inline-flex items-center rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
                         {PROVIDER_CATALOG[ep.provider ?? 'OpenAiCompatible']?.displayName ?? ep.provider}
                       </span>
@@ -512,17 +529,19 @@ export function EndpointsSettingsTab({
                       type="button"
                       aria-label={`Edit ${ep.name}`}
                       onClick={() => openEditForm(ep)}
-                      className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900"
                     >
-                      <Pencil className="h-4 w-4" />
+                      <Pencil className="h-3.5 w-3.5" />
+                      Edit
                     </button>
                     <button
                       type="button"
                       aria-label={`Delete ${ep.name}`}
                       onClick={() => void handleDelete(ep)}
-                      className="rounded-lg border border-slate-200 p-2 text-slate-500 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-500 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
                     >
-                      <Trash2 className="h-4 w-4" />
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Delete
                     </button>
                   </div>
                 </div>

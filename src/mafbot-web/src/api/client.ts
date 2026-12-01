@@ -138,6 +138,13 @@ export function updateRoomTurboMode(roomId: string, enabled: boolean): Promise<R
   })
 }
 
+export function archiveRoom(roomId: string, isArchived: boolean): Promise<RoomResponse> {
+  return requestJson<RoomResponse>(`/api/rooms/${roomId}/archive`, {
+    method: 'PUT',
+    body: JSON.stringify({ isArchived }),
+  })
+}
+
 export function fetchAuditEntries(roomId: string): Promise<AuditEntryResponse[]> {
   return requestJson<AuditEntryResponse[]>(`/api/audit?roomId=${encodeURIComponent(roomId)}&limit=200`)
 }

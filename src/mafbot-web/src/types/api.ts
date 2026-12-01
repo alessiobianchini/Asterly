@@ -127,6 +127,7 @@ export interface RoomResponse {
   /** Rules every bot in the room must follow (empty = none). */
   rules?: string
   turboModeEnabled: boolean
+  isArchived?: boolean
 }
 
 export interface RoomUpsertRequest {

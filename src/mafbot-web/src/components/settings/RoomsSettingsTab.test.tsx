@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { RoomsSettingsTab } from './RoomsSettingsTab'
-import { createRoom } from '../../api/client'
+import { archiveRoom, createRoom } from '../../api/client'
 import type { RoomResponse } from '../../types/api'
 
 vi.mock('../../api/client', () => ({
   createRoom: vi.fn(),
+  archiveRoom: vi.fn(),
   deleteRoom: vi.fn(),
   updateRoom: vi.fn(),
   updateRoomBots: vi.fn(),
@@ -62,5 +63,82 @@ describe('RoomsSettingsTab run limits', () => {
     fireEvent.click(screen.getByRole('button', { name: /create room/i }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('cannot exceed the global limit of 200000')
+  })
+})
+
+describe('RoomsSettingsTab room management', () => {
+  it('blocks duplicate room names and explains how to resolve them', async () => {
+    render(
+      <RoomsSettingsTab
+        rooms={[
+          { id: 'existing', name: 'release', maxConsecutiveTurns: 6, createdAt: '2026-11-30T10:00:00Z', bots: [], turboModeEnabled: false },
+        ]}
+        bots={[]}
+        plugins={[]}
+        onRoomsChange={vi.fn()}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /new room/i }))
+    fireEvent.change(screen.getByLabelText(/room name/i), { target: { value: ' RELEASE ' } })
+    fireEvent.click(screen.getByRole('button', { name: /create room/i }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'A room named "release" already exists. Edit that room or choose a unique name.',
+    )
+    expect(createRoom).not.toHaveBeenCalled()
+  })
+
+  it('shows room state, archive controls, and visible edit actions', () => {
+    render(
+      <RoomsSettingsTab
+        rooms={[
+          { id: 'active', name: 'release', maxConsecutiveTurns: 6, createdAt: '2026-11-30T10:00:00Z', bots: [], turboModeEnabled: false },
+          { id: 'archived', name: 'old-release', maxConsecutiveTurns: 6, createdAt: '2026-11-30T10:00:00Z', bots: [], turboModeEnabled: false, isArchived: true },
+        ]}
+        bots={[]}
+        plugins={[]}
+        onRoomsChange={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByText('Active')).toBeInTheDocument()
+    expect(screen.getByText('Archived')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Edit release' })).toHaveTextContent('Edit')
+    expect(screen.getByRole('button', { name: 'Archive release' })).toHaveTextContent('Archive')
+    expect(screen.getByRole('button', { name: 'Unarchive old-release' })).toHaveTextContent('Unarchive')
+  })
+
+  it('opens the requested room prefilled for editing', () => {
+    render(
+      <RoomsSettingsTab
+        rooms={[
+          { id: 'existing', name: 'release', maxConsecutiveTurns: 8, createdAt: '2026-11-30T10:00:00Z', bots: [], turboModeEnabled: false },
+        ]}
+        bots={[]}
+        plugins={[]}
+        onRoomsChange={vi.fn()}
+        initialEditRoomId="existing"
+      />,
+    )
+
+    expect(screen.getByRole('heading', { name: 'Edit release' })).toBeInTheDocument()
+    expect(screen.getByLabelText(/room name/i)).toHaveValue('release')
+    expect(screen.getByRole('button', { name: /save room/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /cancel/i })).toBeInTheDocument()
+  })
+
+  it('persists an archive toggle and updates the room list', async () => {
+    const room: RoomResponse = {
+      id: 'existing', name: 'release', maxConsecutiveTurns: 8, createdAt: '2026-11-30T10:00:00Z', bots: [], turboModeEnabled: false,
+    }
+    const archived = { ...room, isArchived: true }
+    const onRoomsChange = vi.fn()
+    vi.mocked(archiveRoom).mockResolvedValue(archived)
+    render(<RoomsSettingsTab rooms={[room]} bots={[]} plugins={[]} onRoomsChange={onRoomsChange} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Archive release' }))
+
+    await waitFor(() => expect(archiveRoom).toHaveBeenCalledWith('existing', true))
+    expect(onRoomsChange).toHaveBeenCalledWith([archived])
   })
 })

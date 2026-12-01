@@ -273,7 +273,7 @@ describe('ChatPage', () => {
     setupDefaultFetchMock({ approvals: [], rooms: [{ ...seededRooms[0], rules: '   ' }] })
     renderChatPage()
 
-    expect(await screen.findByRole('button', { name: /#generale/i })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /^#generale/i })).toBeInTheDocument()
     expect(screen.queryByText('Room rules')).not.toBeInTheDocument()
   })
 
@@ -281,7 +281,7 @@ describe('ChatPage', () => {
     setupDefaultFetchMock({ approvals: [] })
     renderChatPage()
 
-    expect(await screen.findByRole('button', { name: /#generale/i })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /^#generale/i })).toBeInTheDocument()
     expect(await screen.findByText('Hello team, please review our release plan.')).toBeInTheDocument()
     expect(await screen.findByText('I checked the checklist and all prerequisites are ready.')).toBeInTheDocument()
   })

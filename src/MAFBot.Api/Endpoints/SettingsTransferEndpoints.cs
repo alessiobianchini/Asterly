@@ -103,7 +103,8 @@ public static partial class SettingsTransferEndpoints
                     MapBindingsToNames(r.PluginBindingsJson, pluginNameById),
                     r.MaxTokensPerRun,
                     r.Rules,
-                    r.TurboModeEnabled)).ToList());
+                    r.TurboModeEnabled,
+                    r.IsArchived)).ToList());
 
             return Results.Ok(bundle);
         });
@@ -288,6 +289,10 @@ public static partial class SettingsTransferEndpoints
                 if (item.TurboModeEnabled is { } turboModeEnabled)
                 {
                     entity.TurboModeEnabled = turboModeEnabled;
+                }
+                if (item.IsArchived is { } isArchived)
+                {
+                    entity.IsArchived = isArchived;
                 }
 
                 entity.RoomBots.Clear();
@@ -501,7 +506,8 @@ public static partial class SettingsTransferEndpoints
         IReadOnlyList<string> PluginBindings,
         int? MaxTokensPerRun = null,
         string? Rules = null,
-        bool? TurboModeEnabled = null);
+        bool? TurboModeEnabled = null,
+        bool? IsArchived = null);
 
     public sealed record SettingsImportRequest(
         SettingsExportBundle? Bundle,

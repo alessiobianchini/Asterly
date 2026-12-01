@@ -3,6 +3,7 @@ import { Pencil, PlugZap, Plus, Trash2 } from 'lucide-react'
 import { createPlugin, deletePlugin, testPlugin, updatePlugin } from '../../api/client'
 import type { PluginResponse, PluginUpsertRequest } from '../../types/api'
 import { SecretUnreadableBadge } from './SecretUnreadableBadge'
+import { findDuplicateName, getDuplicateNameIds } from './settingsValidation'
 
 function parseConfigObject(configJson: string): Record<string, unknown> | null {
   try {
@@ -139,6 +140,7 @@ export function PluginsSettingsTab({ plugins, onPluginsChange }: PluginsSettings
   const [error, setError] = useState<string | null>(null)
 
   const editingPlugin = editingId ? plugins.find((p) => p.id === editingId) ?? null : null
+  const duplicateNameIds = getDuplicateNameIds(plugins)
 
   function openCreateForm() {
     setEditingId(null)
@@ -193,6 +195,13 @@ export function PluginsSettingsTab({ plugins, onPluginsChange }: PluginsSettings
     e.preventDefault()
     setError(null)
 
+    const trimmedName = form.name.trim()
+    const duplicatePlugin = findDuplicateName(plugins, trimmedName, editingId)
+    if (duplicatePlugin) {
+      setError(`A plugin named "${duplicatePlugin.name}" already exists. Edit that plugin or choose a unique name.`)
+      return
+    }
+
     const rawConfig = form.configJson.trim() || '{}'
     try {
       JSON.parse(rawConfig)
@@ -204,7 +213,7 @@ export function PluginsSettingsTab({ plugins, onPluginsChange }: PluginsSettings
     setIsSaving(true)
 
     const payload: PluginUpsertRequest = {
-      name: form.name.trim(),
+      name: trimmedName,
       kind: form.kind.trim() || 'MCP',
       endpointOrCommand: form.endpointOrCommand.trim(),
       isEnabled: form.isEnabled,
@@ -758,15 +767,23 @@ export function PluginsSettingsTab({ plugins, onPluginsChange }: PluginsSettings
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-semibold text-slate-900">{plugin.name}</span>
+                  {duplicateNameIds.has(plugin.id) && (
+                    <span
+                      title="Rename this plugin or edit the other plugin with the same name."
+                      className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800"
+                    >
+                      Duplicate name
+                    </span>
+                  )}
                   {plugin.secretUnreadable && <SecretUnreadableBadge label="Unreadable secret: re-enter token" />}
                   <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
                     {plugin.kind}
                   </span>
-                  {!plugin.isEnabled && (
-                    <span className="rounded-full bg-slate-200 px-2 py-0.5 text-xs font-medium text-slate-600">
-                      Disabled
-                    </span>
-                  )}
+                  <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${
+                    plugin.isEnabled ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-200 text-slate-600'
+                  }`}>
+                    {plugin.isEnabled ? 'Enabled' : 'Disabled'}
+                  </span>
                 </div>
                 {plugin.endpointOrCommand && (
                   <p className="mt-1 truncate font-mono text-xs text-slate-500">
@@ -808,17 +825,19 @@ export function PluginsSettingsTab({ plugins, onPluginsChange }: PluginsSettings
                   type="button"
                   aria-label={`Edit ${plugin.name}`}
                   onClick={() => openEditForm(plugin)}
-                  className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900"
                 >
-                  <Pencil className="h-4 w-4" />
+                  <Pencil className="h-3.5 w-3.5" />
+                  Edit
                 </button>
                 <button
                   type="button"
                   aria-label={`Delete ${plugin.name}`}
                   onClick={() => void handleDelete(plugin)}
-                  className="rounded-lg border border-slate-200 p-2 text-slate-500 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-500 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
                 >
-                  <Trash2 className="h-4 w-4" />
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Delete
                 </button>
               </div>
             </div>

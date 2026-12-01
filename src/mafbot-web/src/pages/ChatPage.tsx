@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { Activity, ArrowDown, BookOpen, Check, Copy, Download, Eraser, Loader2, Paperclip, RotateCcw, Search, Send, Settings, ShieldAlert, Square, Wrench, Zap } from 'lucide-react'
 import {
   fetchAuditEntries,
   fetchBots,
   fetchRooms,
+  archiveRoom,
+  deleteRoom,
   openDirectRoom,
   updateRoomTurboMode,
 } from '../api/client'
@@ -31,6 +33,7 @@ function mentionsAnyBot(text: string, botNames: string[]): boolean {
 }
 
 export function ChatPage() {
+  const navigate = useNavigate()
   const [rooms, setRooms] = useState<RoomResponse[]>([])
   const [allBots, setAllBots] = useState<BotResponse[]>([])
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null)
@@ -41,6 +44,7 @@ export function ChatPage() {
   const [highlightedMentionIndex, setHighlightedMentionIndex] = useState(0)
   const [mentionHint, setMentionHint] = useState<string | null>(null)
   const [pageError, setPageError] = useState<string | null>(null)
+  const [roomActionNotice, setRoomActionNotice] = useState<string | null>(null)
   const [turboAuditEntries, setTurboAuditEntries] = useState<AuditEntryResponse[]>([])
   const [turboAuditError, setTurboAuditError] = useState<string | null>(null)
   const [turboAuditRoomId, setTurboAuditRoomId] = useState<string | null>(null)
@@ -274,6 +278,36 @@ export function ChatPage() {
     }
   }
 
+  async function handleArchiveRoom(roomId: string, isArchived: boolean) {
+    setPageError(null)
+    setRoomActionNotice(null)
+    try {
+      const updated = await archiveRoom(roomId, isArchived)
+      setRooms((previous) => previous.map((room) => room.id === updated.id ? updated : room))
+      setRoomActionNotice(`Room "${updated.name}" ${isArchived ? 'archived' : 'unarchived'}.`)
+    } catch (err: unknown) {
+      setPageError(err instanceof Error ? err.message : 'Failed to update room archive status.')
+    }
+  }
+
+  async function handleDeleteRoom(roomId: string) {
+    setPageError(null)
+    setRoomActionNotice(null)
+    try {
+      await deleteRoom(roomId)
+      const remainingRooms = rooms.filter((room) => room.id !== roomId)
+      const fallbackRoom =
+        remainingRooms.find((room) => !room.isDirect && !room.isArchived) ??
+        remainingRooms.find((room) => !room.isArchived) ??
+        remainingRooms[0]
+      setRooms(remainingRooms)
+      setActiveRoomId((current) => current === roomId ? fallbackRoom?.id ?? null : current)
+      setRoomActionNotice('Room deleted.')
+    } catch (err: unknown) {
+      setPageError(err instanceof Error ? err.message : 'Failed to delete room.')
+    }
+  }
+
   function handleExportMarkdown() {
     if (!activeRoom || messages.length === 0) return
     const lines = [
@@ -334,6 +368,9 @@ export function ChatPage() {
         allBots={allBots}
         onSelectRoom={setActiveRoomId}
         onSelectBot={(botId) => void handleSelectBot(botId)}
+        onEditRoom={(roomId) => navigate(`/settings?tab=rooms&editRoomId=${encodeURIComponent(roomId)}`)}
+        onArchiveRoom={(roomId, isArchived) => void handleArchiveRoom(roomId, isArchived)}
+        onDeleteRoom={(roomId) => void handleDeleteRoom(roomId)}
         pendingApprovals={pendingApprovals}
       />
 
@@ -555,6 +592,11 @@ export function ChatPage() {
                   Replace run
                 </button>
               )}
+            </div>
+          )}
+          {roomActionNotice && (
+            <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs text-emerald-800">
+              {roomActionNotice}
             </div>
           )}
 
