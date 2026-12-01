@@ -31,7 +31,7 @@ function parseToolCallsJson(raw?: string): ChatMessageToolCall[] | undefined {
   }
 }
 
-const CONNECTION_LOST_MESSAGE = 'Lost connection to the MAFBot backend. Reconnecting...'
+const CONNECTION_LOST_MESSAGE = 'Lost connection to the Asterly backend. Reconnecting...'
 const RECOVERY_POLL_MS = 3000
 
 function toViewMessages(list: ChatMessageResponse[]): ChatMessageResponse[] {

@@ -1,8 +1,8 @@
-# MAFBot Implementation Plan
+# Asterly Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Build MAFBot, a runtime-configurable multi-bot chat platform using .NET 11, Microsoft Agent Framework, AG-UI SSE streaming, SQLite, and a React (`pnpm`) frontend with a main Chat view and a separate Settings section.
+**Goal:** Build Asterly, a runtime-configurable multi-bot chat platform using .NET 11, Microsoft Agent Framework, AG-UI SSE streaming, SQLite, and a React (`pnpm`) frontend with a main Chat view and a separate Settings section.
 
 **Architecture:** An ASP.NET Core (.NET 11) backend persists bots, rooms, messages, LLM endpoints, and plugin/MCP registry entries in SQLite, instantiates MAF `AIAgent` instances at runtime via a generic OpenAI-compatible `IChatClient` (`freellmapi`), and coordinates multi-bot turns and Human-in-the-Loop (HITL) approvals via `Microsoft.Agents.AI.Workflows` streamed over AG-UI SSE to a React + TypeScript (`pnpm`) frontend.
 

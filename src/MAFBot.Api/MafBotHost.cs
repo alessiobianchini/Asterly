@@ -6,6 +6,7 @@ using MAFBot.Api.Endpoints;
 using MAFBot.Api.Orchestration;
 using MAFBot.Api.Plugins;
 using MAFBot.Api.Security;
+using MAFBot.Api.Wiki;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -52,6 +53,9 @@ public static class MafBotHost
         builder.AddMafBotAccessControl(keysPath);
 
         builder.Services.AddProblemDetails();
+        builder.Services.Configure<WikiOptions>(builder.Configuration.GetSection("Wiki"));
+        builder.Services.AddSingleton(TimeProvider.System);
+        builder.Services.AddSingleton<IWikiService, WikiService>();
         builder.Services.AddDbContext<MafBotDbContext>(options =>
             options.UseSqlite(connectionString)
                 .AddInterceptors(new SqliteBusyTimeoutInterceptor(), SecretProtectionInterceptor.Instance));
@@ -290,6 +294,7 @@ public static class MafBotHost
         app.MapSettingsTransferEndpoints();
         app.MapChatAguiEndpoints();
         app.MapAuditEndpoints();
+        app.MapWikiEndpoints();
 
         // Unknown API routes must answer 404 JSON instead of falling through to the SPA's index.html.
         app.MapFallback("/api/{**path}", () => Results.NotFound(new { error = "Not found." }));
