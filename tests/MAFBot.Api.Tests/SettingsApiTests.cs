@@ -248,6 +248,72 @@ public class SettingsApiTests
     }
 
     [Fact]
+    public async Task RoomTurboMode_PersistsPreferenceAndAuditsChanges()
+    {
+        await using var fixture = CreateFixture();
+        using var client = fixture.CreateClient();
+        var rooms = await client.GetFromJsonAsync<List<JsonElement>>("/api/rooms", JsonOptions);
+        Assert.NotNull(rooms);
+        var roomId = rooms[0].GetProperty("id").GetGuid();
+
+        using var enabledResponse = await client.PutAsJsonAsync($"/api/rooms/{roomId}/turbo-mode", new { enabled = true });
+
+        Assert.Equal(HttpStatusCode.OK, enabledResponse.StatusCode);
+        using var enabledJson = JsonDocument.Parse(await enabledResponse.Content.ReadAsStringAsync());
+        Assert.True(enabledJson.RootElement.GetProperty("turboModeEnabled").GetBoolean());
+
+        var persistedRooms = await client.GetFromJsonAsync<List<JsonElement>>("/api/rooms", JsonOptions);
+        Assert.NotNull(persistedRooms);
+        Assert.True(Assert.Single(persistedRooms, room => room.GetProperty("id").GetGuid() == roomId)
+            .GetProperty("turboModeEnabled").GetBoolean());
+
+        using var auditResponse = await client.GetAsync($"/api/audit?roomId={roomId}");
+        auditResponse.EnsureSuccessStatusCode();
+        using var auditJson = JsonDocument.Parse(await auditResponse.Content.ReadAsStringAsync());
+        Assert.Contains(auditJson.RootElement.EnumerateArray(), entry =>
+            entry.GetProperty("action").GetString() == "turbo.mode_changed" &&
+            entry.GetProperty("outcome").GetString() == "enabled");
+    }
+
+    [Fact]
+    public async Task SettingsTransfer_PreservesTurboModePreference()
+    {
+        await using var fixture = CreateFixture();
+        using var client = fixture.CreateClient();
+        var bundle = new
+        {
+            schemaVersion = 1,
+            exportedAt = DateTimeOffset.UtcNow,
+            includesSecrets = false,
+            endpoints = Array.Empty<object>(),
+            plugins = Array.Empty<object>(),
+            bots = Array.Empty<object>(),
+            rooms = new[]
+            {
+                new
+                {
+                    name = "#turbo-settings-test",
+                    maxConsecutiveTurns = 2,
+                    botNames = Array.Empty<string>(),
+                    pluginBindings = Array.Empty<string>(),
+                    maxTokensPerRun = (int?)null,
+                    rules = "",
+                    turboModeEnabled = true
+                }
+            }
+        };
+
+        using var importResponse = await client.PostAsJsonAsync("/api/settings/import", new { bundle, mode = "merge" });
+        Assert.Equal(HttpStatusCode.OK, importResponse.StatusCode);
+
+        var exported = await client.GetFromJsonAsync<JsonElement>("/api/settings/export", JsonOptions);
+        Assert.True(exported.TryGetProperty("rooms", out var exportedRooms));
+        var importedRoom = Assert.Single(exportedRooms.EnumerateArray(), room =>
+            room.GetProperty("name").GetString() == "#turbo-settings-test");
+        Assert.True(importedRoom.GetProperty("turboModeEnabled").GetBoolean());
+    }
+
+    [Fact]
     public async Task Plugins_Crud_Works()
     {
         await using var fixture = CreateFixture();

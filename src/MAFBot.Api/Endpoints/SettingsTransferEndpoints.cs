@@ -102,7 +102,8 @@ public static partial class SettingsTransferEndpoints
                         .ToList(),
                     MapBindingsToNames(r.PluginBindingsJson, pluginNameById),
                     r.MaxTokensPerRun,
-                    r.Rules)).ToList());
+                    r.Rules,
+                    r.TurboModeEnabled)).ToList());
 
             return Results.Ok(bundle);
         });
@@ -283,6 +284,10 @@ public static partial class SettingsTransferEndpoints
                     var newRules = item.Rules.Trim();
                     RoomsEndpoints.AuditRulesChange(db, entity.Id, entity.Rules, newRules, httpContext);
                     entity.Rules = newRules;
+                }
+                if (item.TurboModeEnabled is { } turboModeEnabled)
+                {
+                    entity.TurboModeEnabled = turboModeEnabled;
                 }
 
                 entity.RoomBots.Clear();
@@ -490,7 +495,8 @@ public static partial class SettingsTransferEndpoints
         IReadOnlyList<string> BotNames,
         IReadOnlyList<string> PluginBindings,
         int? MaxTokensPerRun = null,
-        string? Rules = null);
+        string? Rules = null,
+        bool? TurboModeEnabled = null);
 
     public sealed record SettingsImportRequest(
         SettingsExportBundle? Bundle,

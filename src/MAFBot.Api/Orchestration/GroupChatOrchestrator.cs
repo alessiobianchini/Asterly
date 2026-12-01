@@ -146,6 +146,10 @@ public sealed class GroupChatOrchestrator(
                 return;
             }
 
+            TurboSupervisor? turboSupervisor = room.TurboModeEnabled
+                ? new TurboSupervisor(TurboSupervisorOptions.Read(configuration))
+                : null;
+
             var defaultEndpoint = await db.LlmEndpoints
                 .OrderByDescending(e => e.IsDefault)
                 .FirstOrDefaultAsync(runCt);
@@ -324,7 +328,12 @@ public sealed class GroupChatOrchestrator(
                 pendingMentionQueue.RemoveAll(b => b.Id == nextBot.Id);
 
                 var botEndpoint = nextBot.LlmEndpoint ?? defaultEndpoint;
-                var agent = agentFactory.CreateAgent(nextBot, botEndpoint, enabledPlugins, roomPluginBindings);
+                var agent = agentFactory.CreateAgent(
+                    nextBot,
+                    botEndpoint,
+                    enabledPlugins,
+                    roomPluginBindings,
+                    turboMode: room.TurboModeEnabled);
                 var messageId = Guid.NewGuid();
 
                 await writer.WriteAsync(
@@ -500,6 +509,35 @@ public sealed class GroupChatOrchestrator(
                         }
 
                         var (title, rationale, impact) = ExtractApprovalDetails(request, nextBot.Name);
+                        string? supervisorReason = null;
+                        if (room.TurboModeEnabled && turboSupervisor is not null)
+                        {
+                            var functionCall = request.ToolCall as FunctionCallContent;
+                            var decision = turboSupervisor.Evaluate(
+                                functionCall?.Name ?? "unknown",
+                                functionCall?.Arguments);
+                            var toolName = functionCall?.Name ?? "unknown";
+                            db.AuditEntries.Add(AuditLog.Create(
+                                "turbo.supervisor",
+                                roomId,
+                                nextBot.Name,
+                                toolName,
+                                decision.AutoApprove ? "allow" : "escalate",
+                                $"{decision.Reason}\n{AuditLog.RedactArguments(functionCall?.Arguments)}",
+                                AuditLog.SystemActor,
+                                runId: runId));
+                            await db.SaveChangesAsync(runCt);
+
+                            if (decision.AutoApprove)
+                            {
+                                responseContents.Add(request.CreateResponse(true, decision.Reason));
+                                continue;
+                            }
+
+                            supervisorReason = decision.Reason;
+                            rationale = $"Turbo Mode Supervisor: {decision.Reason}\n\n{rationale}";
+                        }
+
                         var resolution = await RequestAndWaitForApprovalAsync(
                             db,
                             roomId,
@@ -510,7 +548,8 @@ public sealed class GroupChatOrchestrator(
                             writer,
                             approvalTimeout,
                             runId,
-                            runCt);
+                            runCt,
+                            supervisorReason);
 
                         if (resolution.Expired)
                         {
@@ -770,7 +809,8 @@ public sealed class GroupChatOrchestrator(
         ChannelWriter<OrchestratorEvent> writer,
         TimeSpan timeout,
         Guid runId,
-        CancellationToken runCt)
+        CancellationToken runCt,
+        string? supervisorReason = null)
     {
         var approval = CreatePendingApproval(roomId, bot, title, rationale, impact);
         db.PendingApprovals.Add(approval);
@@ -789,7 +829,8 @@ public sealed class GroupChatOrchestrator(
                     title,
                     rationale,
                     impact,
-                    DateTimeOffset.UtcNow),
+                    DateTimeOffset.UtcNow,
+                    supervisorReason),
                 runCt);
 
             await writer.WriteAsync(

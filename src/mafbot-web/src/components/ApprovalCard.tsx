@@ -36,7 +36,7 @@ export function ApprovalCard({
   }
 
   return (
-    <div className="rounded-xl border border-amber-300 bg-amber-50/80 p-4 shadow-xs">
+    <div id={`approval-${approval.id}`} tabIndex={-1} className="rounded-xl border border-amber-300 bg-amber-50/80 p-4 shadow-xs">
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-2.5">
           <BotAvatar

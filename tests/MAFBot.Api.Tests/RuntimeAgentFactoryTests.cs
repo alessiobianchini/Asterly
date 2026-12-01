@@ -167,6 +167,34 @@ public class RuntimeAgentFactoryTests
         Assert.Contains(tools, t => t.Name == "room_custom_tool");
     }
 
+    [Fact]
+    public void RuntimeAgentFactory_RequiresSupervisorApprovalForEveryToolInTurboMode()
+    {
+        var fakeChat = new FakeChatClient();
+        var provider = new StubPluginProvider("RoomToolKind", "room_custom_tool");
+        var factory = new RuntimeAgentFactory(new StubLlmClientFactory(fakeChat), [provider]);
+        var bot = CreateBot(policy: ApprovalPolicy.None);
+        var plugin = new PluginRegistryEntry
+        {
+            Id = Guid.NewGuid(),
+            Name = "team-room-plugin",
+            Kind = "RoomToolKind",
+            IsEnabled = true,
+            ConfigJson = "{}"
+        };
+
+        var agent = factory.CreateAgent(
+            bot,
+            CreateEndpoint(),
+            enabledPlugins: [plugin],
+            additionalPluginBindings: [plugin.Id.ToString()],
+            turboMode: true);
+
+        var tools = Assert.IsType<ChatClientAgent>(agent).GetService<ChatClientAgentOptions>()?.ChatOptions?.Tools;
+        Assert.NotNull(tools);
+        Assert.All(tools, tool => Assert.IsType<ApprovalRequiredAIFunction>(tool));
+    }
+
     private sealed class StubPluginProvider(string kind, string toolName) : IBotPluginProvider
     {
         public string Kind => kind;

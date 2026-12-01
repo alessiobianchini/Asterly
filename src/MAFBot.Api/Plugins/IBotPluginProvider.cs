@@ -16,3 +16,8 @@ public interface IBotPluginProvider
 
     Task<PluginTestResult> TestConnectionAsync(PluginRegistryEntry entry, CancellationToken ct);
 }
+
+public interface ITurboModePluginProvider
+{
+    IReadOnlyList<AITool> CreateTurboModeTools(PluginRegistryEntry entry, BotDefinition bot);
+}

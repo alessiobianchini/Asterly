@@ -34,6 +34,44 @@ public static class RoomsEndpoints
             return room is null ? Results.NotFound() : Results.Ok(ToResponse(room));
         });
 
+        group.MapPut("/{id:guid}/turbo-mode", async (
+            Guid id,
+            TurboModeRequest request,
+            MafBotDbContext db,
+            HttpContext httpContext,
+            InMemoryRunRegistry runRegistry,
+            CancellationToken ct) =>
+        {
+            if (request.Enabled is not bool enabled)
+            {
+                return Results.BadRequest(new { error = "Enabled is required." });
+            }
+
+            var room = await db.ChatRooms.FirstOrDefaultAsync(r => r.Id == id, ct);
+            if (room is null)
+            {
+                return Results.NotFound();
+            }
+
+            if (room.TurboModeEnabled != enabled)
+            {
+                room.TurboModeEnabled = enabled;
+                db.AuditEntries.Add(AuditLog.Create(
+                    "turbo.mode_changed",
+                    room.Id,
+                    botName: null,
+                    target: "turbo-mode",
+                    outcome: enabled ? "enabled" : "disabled",
+                    detail: "Preference updated for this room.",
+                    clientIp: httpContext.Connection.RemoteIpAddress?.ToString(),
+                    runId: runRegistry.ActiveRunId(room.Id)));
+                await db.SaveChangesAsync(ct);
+            }
+
+            var updated = await LoadRoomWithBotsAsync(db, id, asNoTracking: true, ct);
+            return Results.Ok(ToResponse(updated!));
+        });
+
         group.MapPost("/", async (RoomUpsertRequest request, MafBotDbContext db, IConfiguration configuration, HttpContext httpContext, CancellationToken ct) =>
         {
             var validationError = ValidateRoomRequest(request, RunLimits.Read(configuration));
@@ -483,7 +521,8 @@ public static class RoomsEndpoints
         room.MemoryUpdatedAt,
         room.MentionOnly,
         room.MaxTokensPerRun,
-        room.Rules);
+        room.Rules,
+        room.TurboModeEnabled);
 
     public sealed record RoomUpsertRequest(
         string Name,
@@ -497,6 +536,8 @@ public static class RoomsEndpoints
     public sealed record UpdateRoomBotsRequest(IReadOnlyList<Guid> BotIds);
 
     public sealed record UpdateRoomPluginsRequest(IReadOnlyList<string> PluginIds);
+
+    public sealed record TurboModeRequest(bool? Enabled);
 
     public sealed record RoomBotSummary(
         Guid Id,
@@ -520,7 +561,8 @@ public static class RoomsEndpoints
         DateTimeOffset? MemoryUpdatedAt,
         bool MentionOnly = false,
         int? MaxTokensPerRun = null,
-        string Rules = "");
+        string Rules = "",
+        bool TurboModeEnabled = false);
 
     public sealed record ChatMessageResponse(
         Guid Id,
