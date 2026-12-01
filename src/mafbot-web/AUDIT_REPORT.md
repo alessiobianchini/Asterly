@@ -45,7 +45,7 @@ Browser axe assertions require **zero violations** in the scanned
 states; this is not a guarantee about unscanned states or arbitrary user content.
 
 Final local verification passed: `pnpm lint`, `pnpm audit:tokens`, `pnpm test`
-(73 tests), `pnpm build`, and `pnpm test:browser` (21 cases, without updating
+(75 tests), `pnpm build`, and `pnpm test:browser` (21 cases, without updating
 screenshots). The suite retains 76 Windows/Chromium screenshot baselines.
 
 ## Component state coverage and remaining debt

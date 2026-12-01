@@ -136,10 +136,10 @@ export function ChatPage() {
   }
 
   useEffect(() => {
-    if (activeRoomId) {
-      inputRef.current?.focus()
+    if (!isStreaming && activeRoomId) {
+      inputRef.current?.focus({ preventScroll: true })
     }
-  }, [activeRoomId])
+  }, [isStreaming, activeRoomId])
 
   function insertMention(botName: string) {
     const replaced = inputValue.replace(/(?:^|\s)@([a-zA-Z0-9_-]*)$/, (full) => {
