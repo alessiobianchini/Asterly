@@ -269,7 +269,7 @@ export function EndpointsSettingsTab({
 
     return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold text-slate-900">LLM Endpoints</h2>
           <p className="text-sm text-slate-500">
@@ -300,7 +300,7 @@ export function EndpointsSettingsTab({
           onSubmit={handleSubmit}
           className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
         >
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
             <h3 className="text-base font-semibold text-slate-900">
               {editingId ? `Edit ${editingEndpoint?.name ?? 'Endpoint'}` : 'Add LLM Endpoint'}
             </h3>
@@ -435,7 +435,7 @@ export function EndpointsSettingsTab({
             )}
           </div>
 
-          <div className="flex items-center justify-between pt-2">
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
             <label className="inline-flex items-center gap-2 text-sm text-slate-700">
               <input
                 type="checkbox"
@@ -496,7 +496,7 @@ export function EndpointsSettingsTab({
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={() => void handleDiscoverModels(ep)}

@@ -42,6 +42,28 @@ function renderSidebar(onSelectRoom = vi.fn(), pendingApprovals: PendingApproval
 }
 
 describe('RoomSidebar pending approvals', () => {
+  it('exposes a mobile disclosure and closes it after choosing a room', () => {
+    const onSelectRoom = renderSidebar()
+    const toggle = screen.getByRole('button', { name: /chats/i })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.click(screen.getByRole('button', { name: /release/i }))
+    expect(onSelectRoom).toHaveBeenCalledWith('room-1')
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('closes the mobile navigation with Escape and returns focus to its toggle', () => {
+    renderSidebar()
+    const toggle = screen.getByRole('button', { name: /chats/i })
+    fireEvent.click(toggle)
+    const room = screen.getByRole('button', { name: /release/i })
+    room.focus()
+    fireEvent.keyDown(room, { key: 'Escape' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(toggle).toHaveFocus()
+  })
+
   it('lists pending approvals of every room and opens the room on click', () => {
     const onSelectRoom = renderSidebar()
 

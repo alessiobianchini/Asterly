@@ -3,10 +3,9 @@
 /* ---------------------------------------------------------------------------
  * MAFBot design tokens
  *
- * Semantic tokens (prefixed `--maf-*`) are consumed by new components
- * (Logo, surfaces) and documented here. Tailwind utility classes such as
- * `bg-slate-50` / `text-slate-900` keep their default palette in light mode
- * so the codebase and existing tests remain untouched.
+ * CSS is the source of truth for semantic values; tokens.json catalogs the
+ * public variables and stores persisted avatar preset colors. Existing
+ * Tailwind palette utilities are adapted for both themes here.
  *
  * Dark mode: system `prefers-color-scheme` only (the desktop app runs a
  * single WebView, so we follow the OS theme). Surface utilities that are
@@ -33,13 +32,39 @@
   /* Text */
   --maf-ink: #0f172a;
   --maf-ink-soft: #334155;
-  --maf-ink-muted: #64748b;
+  --maf-ink-muted: #475569;
 
   /* Borders */
   --maf-line: #e2e8f0;
 
   /* Focus ring */
   --maf-ring: 0 0 0 3px rgb(79 70 229 / 0.35);
+  --maf-focus: #4338ca;
+  --maf-control-line: #64748b;
+  --maf-on-brand: #ffffff;
+  --maf-target: 2.75rem;
+  --maf-focus-width: 0.1875rem;
+  --maf-focus-offset: 0.125rem;
+  --maf-motion-fast: 150ms;
+  --maf-motion-reduced: 0.01ms;
+  --maf-layer-skip: 50;
+  --maf-code-surface: #0f172a;
+  --maf-code-header: #1e293b;
+  --maf-code-ink: #f1f5f9;
+  --maf-code-muted: #cbd5e1;
+  --maf-code-line: #334155;
+  --maf-code-success: #6ee7b7;
+}
+
+@theme {
+  --breakpoint-sm: 40.0625rem;
+  --breakpoint-lg: 64.0625rem;
+  --text-micro: 0.625rem;
+  --text-caption: 0.6875rem;
+  --text-code: 0.85em;
+  --color-slate-400: #475569;
+  --color-slate-500: #475569;
+  --color-emerald-600: #047857;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -58,6 +83,8 @@
 
     /* Borders */
     --maf-line: #334155;
+    --maf-focus: #c7d2fe;
+    --maf-control-line: #8291a7;
 
     /* Re-map utilities that act as page chrome so the shell flips to dark
        without editing every component. Text/border utilities on the
@@ -71,7 +98,7 @@
 
     /* Text inversion: darker shades → lighter values to preserve hierarchy
        on dark surfaces. Contrast ratios on #0f172a (page bg): */
-    --color-slate-400: #8291a7;  /*  5.6:1 (4.6:1 on slate-50) – muted labels, timestamps */
+    --color-slate-400: #a8b7cc;
     --color-slate-500: #94a3b8;  /*  7.0:1 – secondary text, captions   */
     --color-slate-600: #cbd5e1;  /* 12.5:1 – body text, form inputs     */
     --color-slate-700: #e2e8f0;  /* 14.2:1 – headings, primary content  */
@@ -82,7 +109,11 @@
     --color-rose-50: #3b1a24;
     --color-rose-100: #4c1d24;
     --color-emerald-50: #0b3b32;
+    --color-emerald-100: #134e4a;
     --color-amber-50: #3b2f14;
+    --color-amber-100: #493816;
+    --color-amber-200: #5b4317;
+    --color-red-50: #3b1a24;
   }
 }
 
@@ -90,30 +121,144 @@
   /* --color-white is remapped to a dark surface; keep text on solid brand backgrounds white. */
   .text-white,
   .hover\:text-white:hover {
-    color: #ffffff;
+    color: var(--maf-on-brand);
   }
 
   /* Active/selected items use bg-indigo-50 (dark indigo here): use a light indigo text. */
   .text-indigo-700,
-  .text-indigo-600 {
+  .text-indigo-600,
+  .hover\:text-indigo-700:hover {
     color: #c7d2fe;
   }
 
   /* Error badges/banners sit on bg-rose-50/100 (dark rose here): 9.9:1 instead of 2.3:1. */
   .text-rose-700,
-  .text-rose-800 {
+  .text-rose-800,
+  .text-rose-600,
+  .hover\:text-rose-700:hover,
+  .hover\:text-rose-600:hover,
+  .text-red-700,
+  .text-red-600,
+  .hover\:text-red-600:hover {
     color: #fecdd3;
   }
 
-  /* Warning banners (e.g. "Run stopped") on bg-amber-50 (dark amber here). Scoped: amber-100 stays light. */
-  .bg-amber-50.text-amber-800,
-  .bg-amber-50 .text-amber-800 {
+  /* Warning banners and badges share dark amber surfaces. */
+  .text-amber-800,
+  .text-amber-700 {
     color: #fde68a;
   }
 
   /* Solid brand buttons keep a readable label on indigo-600. */
   .bg-indigo-600 .text-indigo-600,
   .bg-indigo-600.text-indigo-600 {
-    color: #ffffff;
+    color: var(--maf-on-brand);
+  }
+
+  .text-emerald-700,
+  .text-emerald-800 {
+    color: #6ee7b7;
+  }
+
+  .text-amber-900 {
+    color: #fde68a;
+  }
+}
+
+:where(body) {
+  margin: 0;
+  color: var(--maf-ink);
+  background: var(--maf-surface-subtle);
+}
+
+:where(button, input, select, textarea, a, summary, [tabindex]):focus-visible,
+label:has(input[type="file"]:focus-visible) {
+  outline: var(--maf-focus-width) solid var(--maf-focus);
+  outline-offset: var(--maf-focus-offset);
+}
+
+:where(button, select, textarea, input:not([type="checkbox"], [type="radio"], [type="file"]), a.inline-flex, a.flex, summary, label:has(input[type="checkbox"])) {
+  min-height: var(--maf-target);
+}
+
+:where(button, select, a.inline-flex, a.flex, label:has(input[type="file"])) {
+  min-width: var(--maf-target);
+}
+
+:where(button, a, summary, input, select, textarea) {
+  transition-duration: var(--maf-motion-fast);
+}
+
+:where(button:not(:disabled)):active {
+  filter: brightness(0.95);
+}
+
+:where(button:disabled, input:disabled, textarea:disabled, select:disabled) {
+  cursor: not-allowed;
+}
+
+:where(main, header, footer, section, article, form, [role="tabpanel"]) {
+  overflow-wrap: anywhere;
+}
+
+:where(input:not([type="checkbox"], [type="radio"]), select, textarea) {
+  max-width: 100%;
+  min-width: 0;
+  border-color: var(--maf-control-line);
+}
+
+.maf-skip-link {
+  position: fixed;
+  inset-inline-start: --spacing(4);
+  top: --spacing(2);
+  z-index: var(--maf-layer-skip);
+  transform: translateY(-200%);
+  border-radius: var(--radius-lg);
+  padding: --spacing(3);
+  color: var(--maf-ink);
+  background: var(--maf-surface);
+}
+
+.maf-skip-link:focus {
+  transform: none;
+}
+
+.maf-code {
+  border-color: var(--maf-code-line);
+  background: var(--maf-code-surface);
+  color: var(--maf-code-ink);
+}
+
+.maf-code-header {
+  border-color: var(--maf-code-line);
+  background: var(--maf-code-header);
+  color: var(--maf-code-muted);
+}
+
+.maf-code-header button:hover {
+  background: var(--maf-code-line);
+}
+
+.maf-code-success {
+  color: var(--maf-code-success);
+}
+
+.maf-conversation {
+  /* Native anchoring otherwise moves history when a streamed text node grows. */
+  overflow-anchor: none;
+}
+
+@media (hover: none) {
+  .group\/msg .opacity-0 {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: var(--maf-motion-reduced) !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: var(--maf-motion-reduced) !important;
+    scroll-behavior: auto !important;
   }
 }

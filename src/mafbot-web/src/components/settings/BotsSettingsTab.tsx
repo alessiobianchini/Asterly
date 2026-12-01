@@ -26,6 +26,7 @@ import type {
 } from '../../types/api'
 import { BotAvatar } from '../BotAvatar'
 import { SecretUnreadableBadge } from './SecretUnreadableBadge'
+import tokens from '../../tokens.json'
 
 const PRESET_ICONS: { value: string; label: string; Icon?: LucideIcon }[] = [
   { value: 'Bot', label: 'Bot', Icon: Bot },
@@ -43,14 +44,14 @@ const PRESET_ICONS: { value: string; label: string; Icon?: LucideIcon }[] = [
 ]
 
 const PRESET_COLORS = [
-  '#6366f1', // indigo
-  '#0ea5e9', // sky
-  '#10b981', // emerald
-  '#f59e0b', // amber
-  '#ef4444', // red
-  '#ec4899', // pink
-  '#8b5cf6', // violet
-  '#475569', // slate
+  tokens.avatar.indigo,
+  tokens.avatar.sky,
+  tokens.avatar.emerald,
+  tokens.avatar.amber,
+  tokens.avatar.red,
+  tokens.avatar.pink,
+  tokens.avatar.violet,
+  tokens.avatar.slate,
 ]
 
 const ROLE_TEMPLATES: Array<{
@@ -67,7 +68,7 @@ const ROLE_TEMPLATES: Array<{
     systemPrompt:
       'You are ProductOwner (PO).\n- Translate user goals into INVEST user stories with Given/When/Then acceptance criteria.\n- Separate MVP Must-Haves from Non-Goals.\n- Coordinate with @UxUiDesigner, @Architect, and @QAEngineer.',
     avatarIcon: 'Sparkles',
-    avatarColor: '#0ea5e9',
+    avatarColor: tokens.avatar.sky,
     approvalPolicy: 'CriticalOnly',
   },
   {
@@ -76,7 +77,7 @@ const ROLE_TEMPLATES: Array<{
     systemPrompt:
       'You are Architect.\n- Define component boundaries, API/event contracts, and persistence schemas.\n- Address latency, concurrency, fault isolation, and KISS/YAGNI tradeoffs.\n- Escalate breaking changes via propose_critical_decision.',
     avatarIcon: 'Cpu',
-    avatarColor: '#6366f1',
+    avatarColor: tokens.avatar.indigo,
     approvalPolicy: 'CriticalOnly',
   },
   {
@@ -85,7 +86,7 @@ const ROLE_TEMPLATES: Array<{
     systemPrompt:
       'You are Developer.\n- Propose concrete, idiomatic code following SOLID/DRY.\n- Handle edge cases, cancellation, validation, and resource disposal.\n- Coordinate with @Architect and @Tester.',
     avatarIcon: 'Code2',
-    avatarColor: '#10b981',
+    avatarColor: tokens.avatar.emerald,
     approvalPolicy: 'CriticalOnly',
   },
   {
@@ -94,7 +95,7 @@ const ROLE_TEMPLATES: Array<{
     systemPrompt:
       'You are UxUiDesigner.\n- Minimize cognitive load and clicks.\n- Specify loading, empty, error, disabled, and confirmation states.\n- Enforce keyboard navigation and WCAG AA contrast.',
     avatarIcon: 'Palette',
-    avatarColor: '#ec4899',
+    avatarColor: tokens.avatar.pink,
     approvalPolicy: 'None',
   },
   {
@@ -103,7 +104,7 @@ const ROLE_TEMPLATES: Array<{
     systemPrompt:
       'You are QA / Tester.\n- Design test matrices covering happy paths, boundaries, concurrency, and failures.\n- Write deterministic Arrange-Act-Assert tests with exact repro steps.',
     avatarIcon: 'Terminal',
-    avatarColor: '#14b8a6',
+    avatarColor: tokens.avatar.teal,
     approvalPolicy: 'None',
   },
   {
@@ -112,7 +113,7 @@ const ROLE_TEMPLATES: Array<{
     systemPrompt:
       'You are SecurityEngineer.\n- Audit for OWASP Top 10 risks, secret exposure, and SSRF/injection.\n- Require propose_critical_decision for external mutations or sensitive actions.',
     avatarIcon: 'Shield',
-    avatarColor: '#ef4444',
+    avatarColor: tokens.avatar.red,
     approvalPolicy: 'CriticalOnly',
   },
 ]
@@ -150,7 +151,7 @@ function emptyFormState(defaultEndpointId = ''): BotFormState {
     systemPrompt: '',
     isEnabled: true,
     avatarIcon: 'Bot',
-    avatarColor: '#6366f1',
+    avatarColor: tokens.avatar.indigo,
     llmEndpointId: defaultEndpointId,
     modelIdOverride: '',
     baseUrlOverride: '',
@@ -169,7 +170,7 @@ function botToFormState(bot: BotResponse): BotFormState {
     systemPrompt: bot.systemPrompt,
     isEnabled: bot.isEnabled,
     avatarIcon: bot.avatarIcon || 'Bot',
-    avatarColor: bot.avatarColor || '#6366f1',
+    avatarColor: bot.avatarColor || tokens.avatar.indigo,
     llmEndpointId: bot.llmEndpointId ?? '',
     modelIdOverride: bot.modelIdOverride ?? '',
     baseUrlOverride: bot.baseUrlOverride ?? '',
@@ -319,7 +320,7 @@ export function BotsSettingsTab({
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold text-slate-900">Bots</h2>
           <p className="text-sm text-slate-500">
@@ -350,7 +351,7 @@ export function BotsSettingsTab({
           onSubmit={handleSubmit}
           className="space-y-5 rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
         >
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
             <div className="flex items-center gap-3">
               <BotAvatar
                 name={form.name || 'Bot'}
@@ -635,17 +636,18 @@ export function BotsSettingsTab({
                   >
                     <input
                       type="checkbox"
+                      aria-label={`Assign MCP server ${p.name}`}
                       checked={form.selectedMcpIds.includes(p.id)}
                       onChange={() => toggleBinding(p.id, 'mcp')}
                     />
                     <span className="font-medium">{p.name}</span>
                     <span className="ml-auto flex items-center gap-1">
                       {!p.isEnabled && (
-                        <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
+                        <span className="rounded bg-amber-100 px-1.5 py-0.5 text-micro font-medium text-amber-800">
                           Global Off
                         </span>
                       )}
-                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-micro font-medium text-slate-600">
                         {p.kind}
                       </span>
                     </span>
@@ -658,17 +660,18 @@ export function BotsSettingsTab({
                   >
                     <input
                       type="checkbox"
+                      aria-label={`Assign plugin ${p.name}`}
                       checked={form.selectedPluginIds.includes(p.id)}
                       onChange={() => toggleBinding(p.id, 'plugin')}
                     />
                     <span className="font-medium">{p.name}</span>
                     <span className="ml-auto flex items-center gap-1">
                       {!p.isEnabled && (
-                        <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
+                        <span className="rounded bg-amber-100 px-1.5 py-0.5 text-micro font-medium text-amber-800">
                           Global Off
                         </span>
                       )}
-                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-micro font-medium text-slate-600">
                         {p.kind}
                       </span>
                     </span>
@@ -678,7 +681,7 @@ export function BotsSettingsTab({
             </div>
           )}
 
-          <div className="flex items-center justify-between pt-2">
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
             <label className="inline-flex items-center gap-2 text-sm text-slate-700">
               <input
                 type="checkbox"
@@ -768,7 +771,7 @@ export function BotsSettingsTab({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-slate-600">
                     <input
                       type="checkbox"

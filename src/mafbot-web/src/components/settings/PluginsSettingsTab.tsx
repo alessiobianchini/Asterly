@@ -280,7 +280,7 @@ export function PluginsSettingsTab({ plugins, onPluginsChange }: PluginsSettings
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold text-slate-900">Plugins &amp; MCP</h2>
           <p className="text-sm text-slate-500">
@@ -311,7 +311,7 @@ export function PluginsSettingsTab({ plugins, onPluginsChange }: PluginsSettings
           onSubmit={handleSubmit}
           className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
         >
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
             <h3 className="text-base font-semibold text-slate-900">
               {editingId ? `Edit ${editingPlugin?.name ?? 'Plugin'}` : 'Register Plugin / MCP'}
             </h3>
@@ -724,7 +724,7 @@ export function PluginsSettingsTab({ plugins, onPluginsChange }: PluginsSettings
             />
           </div>
 
-          <div className="flex items-center justify-between pt-2">
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
             <label className="inline-flex items-center gap-2 text-sm text-slate-700">
               <input
                 type="checkbox"
@@ -756,7 +756,7 @@ export function PluginsSettingsTab({ plugins, onPluginsChange }: PluginsSettings
               className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white p-4 shadow-xs"
             >
               <div className="min-w-0">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="font-semibold text-slate-900">{plugin.name}</span>
                   {plugin.secretUnreadable && <SecretUnreadableBadge label="Unreadable secret: re-enter token" />}
                   <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
@@ -784,7 +784,7 @@ export function PluginsSettingsTab({ plugins, onPluginsChange }: PluginsSettings
                 )}
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   aria-label={`Test ${plugin.name}`}
