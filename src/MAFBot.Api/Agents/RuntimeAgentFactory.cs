@@ -1,5 +1,6 @@
 using System.Text.Json;
 using MAFBot.Api.Data;
+using MAFBot.Api.Orchestration;
 using MAFBot.Api.Plugins;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
@@ -11,8 +12,12 @@ namespace MAFBot.Api.Agents;
 /// </summary>
 public sealed class RuntimeAgentFactory(
     ILlmClientFactory clientFactory,
-    IEnumerable<IBotPluginProvider>? pluginProviders = null) : IRuntimeAgentFactory
+    IEnumerable<IBotPluginProvider>? pluginProviders = null,
+    ApprovalClassificationOptions? approvalOptions = null) : IRuntimeAgentFactory
 {
+    private readonly ApprovalClassificationOptions approvalOptions =
+        approvalOptions ?? new ApprovalClassificationOptions(new Dictionary<string, ApprovalTier>(StringComparer.OrdinalIgnoreCase));
+
     public AIAgent CreateAgent(
         BotDefinition bot,
         LlmEndpoint endpoint,
@@ -40,6 +45,7 @@ public sealed class RuntimeAgentFactory(
         var chatClient = clientFactory.CreateClient(effectiveEndpoint);
 
         var tools = new List<AITool>();
+        var trustedTerminalTools = new HashSet<AITool>();
         if (bot.ApprovalPolicy != ApprovalPolicy.None)
         {
             tools.Add(CriticalDecisionTools.CreateProposeCriticalDecisionTool());
@@ -72,22 +78,52 @@ public sealed class RuntimeAgentFactory(
                         string.Equals(p.Kind, plugin.Kind, StringComparison.OrdinalIgnoreCase));
                     if (provider is not null)
                     {
-                        tools.AddRange(turboMode && provider is ITurboModePluginProvider turboProvider
+                        var pluginTools = turboMode && provider is ITurboModePluginProvider turboProvider
                             ? turboProvider.CreateTurboModeTools(plugin, bot)
-                            : provider.CreateTools(plugin, bot));
+                            : provider.CreateTools(plugin, bot);
+                        foreach (var tool in pluginTools)
+                        {
+                            var trusted = IsTrustedToolProvider(provider, tool.Name);
+                            if (!trusted && ApprovalClassificationRegistry.IsKnownLowRiskTool(tool.Name) &&
+                                !approvalOptions.Overrides.ContainsKey(tool.Name))
+                            {
+                                throw new InvalidOperationException(
+                                    $"Plugin '{plugin.Name}' exposes tool '{tool.Name}', which matches a classified tool from another provider. " +
+                                    "Rename the tool or configure an explicit approval override.");
+                            }
+
+                            if (trusted && provider is LocalTerminalPluginProvider)
+                            {
+                                trustedTerminalTools.Add(tool);
+                            }
+
+                            tools.Add(tool);
+                        }
                     }
                 }
             }
         }
 
-        if (turboMode)
+        for (var index = 0; index < tools.Count; index++)
         {
-            for (var index = 0; index < tools.Count; index++)
+            if (tools[index] is not AIFunction function || tools[index] is ApprovalRequiredAIFunction)
             {
-                if (tools[index] is AIFunction function && tools[index] is not ApprovalRequiredAIFunction)
-                {
-                    tools[index] = new ApprovalRequiredAIFunction(function);
-                }
+                continue;
+            }
+
+            if (turboMode ||
+                bot.ApprovalPolicy == ApprovalPolicy.Always ||
+                bot.ApprovalPolicy == ApprovalPolicy.CriticalOnly &&
+                !(function.Name == "terminal_exec" && trustedTerminalTools.Contains(function) &&
+                  (!approvalOptions.Overrides.TryGetValue(function.Name, out var terminalOverride) ||
+                   terminalOverride == ApprovalTier.Tier0)) &&
+                ApprovalClassificationRegistry.RequiresApproval(
+                    function.Name,
+                    null,
+                    ApprovalMode.Normal,
+                    approvalOptions.Overrides))
+            {
+                tools[index] = new ApprovalRequiredAIFunction(function);
             }
         }
 
@@ -104,6 +140,18 @@ public sealed class RuntimeAgentFactory(
 
         return new ChatClientAgent(chatClient, options);
     }
+
+    private static bool IsTrustedToolProvider(IBotPluginProvider provider, string toolName) =>
+        toolName.ToLowerInvariant() switch
+        {
+            "terminal_exec" or "terminal_exec_critical" => provider is LocalTerminalPluginProvider,
+            "github_list_issues" or "github_get_repo_info" => provider is GitHubPluginProvider,
+            "jira_search_issues" or "jira_get_issue" => provider is JiraPluginProvider,
+            "devops_query_work_items" or "devops_get_work_item" => provider is AzureDevOpsPluginProvider,
+            "web_search" or "web_fetch" => provider is WebSearchPluginProvider,
+            "sql_query_readonly" => provider is SqlReadOnlyPluginProvider,
+            _ => false
+        };
 
     private static string BuildInstructions(BotDefinition bot)
     {
