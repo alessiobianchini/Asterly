@@ -43,18 +43,18 @@ public partial class GroupChatOrchestratorTests
         ApprovalPolicy policy = ApprovalPolicy.None,
         string avatarIcon = "Bot",
         string avatarColor = "#6366f1") => new()
-    {
-        Id = Guid.NewGuid(),
-        Name = name,
-        RoleDescription = $"{name} role",
-        SystemPrompt = $"You are {name}.",
-        IsEnabled = true,
-        ApprovalPolicy = policy,
-        AvatarIcon = avatarIcon,
-        AvatarColor = avatarColor,
-        LlmEndpointId = endpoint.Id,
-        LlmEndpoint = endpoint
-    };
+        {
+            Id = Guid.NewGuid(),
+            Name = name,
+            RoleDescription = $"{name} role",
+            SystemPrompt = $"You are {name}.",
+            IsEnabled = true,
+            ApprovalPolicy = policy,
+            AvatarIcon = avatarIcon,
+            AvatarColor = avatarColor,
+            LlmEndpointId = endpoint.Id,
+            LlmEndpoint = endpoint
+        };
 
     private static async Task<ChatRoom> SeedRoomAsync(
         MafBotDbContext db,
