@@ -1,9 +1,11 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 
-type StreamingWindow = Window & {
-  pushChunk: (event: unknown) => void
-  closeStream: () => void
+declare global {
+  interface Window {
+    pushChunk: (event: unknown) => void
+    closeStream: () => void
+  }
 }
 
 const bot = {
@@ -190,9 +192,8 @@ for (const colorScheme of ['light', 'dark'] as const) {
           if (typeof input === 'string' && input.endsWith('/chat')) {
             return Promise.resolve(new Response(new ReadableStream({
               start(controller) {
-                const streamWindow = window as StreamingWindow
-                streamWindow.pushChunk = (event) => controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`))
-                streamWindow.closeStream = () => controller.close()
+                window.pushChunk = (event) => controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`))
+                window.closeStream = () => controller.close()
               },
             }), { headers: { 'Content-Type': 'text/event-stream' } }))
           }
@@ -209,8 +210,8 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
       await page.getByRole('button', { name: 'Stop', exact: true }).focus()
       await expect.poll(distanceFromBottom).toBeLessThanOrEqual(1)
-      await expect.poll(() => page.evaluate(() => typeof (window as StreamingWindow).pushChunk)).toBe('function')
-      const push = (event: unknown) => page.evaluate((chunk) => (window as StreamingWindow).pushChunk(chunk), event)
+      await expect.poll(() => page.evaluate(() => typeof window.pushChunk)).toBe('function')
+      const push = (event: unknown) => page.evaluate((chunk) => window.pushChunk(chunk), event)
       await push({ type: 'RUN_STARTED', threadId: room.id, runId: 'run-1' })
       await push({ type: 'TEXT_MESSAGE_START', messageId: 'stream-1', role: 'assistant', botId: bot.id, botName: bot.name })
       await expect(viewport.getByText('Thinking...', { exact: true })).toBeVisible()
@@ -243,7 +244,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await expect.poll(distanceFromBottom).toBeLessThanOrEqual(1)
       await push({ type: 'TEXT_MESSAGE_END', messageId: 'stream-1' })
       await push({ type: 'RUN_FINISHED', threadId: room.id, runId: 'run-1', reason: 'Completed' })
-      await page.evaluate(() => (window as StreamingWindow).closeStream())
+      await page.evaluate(() => window.closeStream())
       await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible()
       await expect(composer).toBeFocused()
     })

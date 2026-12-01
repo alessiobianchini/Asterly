@@ -45,12 +45,17 @@ Browser axe assertions require **zero violations** in the scanned
 states; this is not a guarantee about unscanned states or arbitrary user content.
 
 Final local verification passed: `pnpm lint`, `pnpm audit:tokens`, `pnpm test`
-(79 tests), `pnpm build`, and `pnpm test:browser` (21 cases, without updating
+(80 tests), `pnpm build`, and `pnpm test:browser` (21 cases, without updating
 screenshots). The suite retains 76 Windows/Chromium screenshot baselines.
 After merging the Asterly branding and workspace wiki changes from main, ten
 chat/sign-in baselines were intentionally refreshed for the new branding, wiki
 navigation, and composer hint. The other baselines were unchanged. The merged
-backend also passed its Release build and all 455 tests.
+backend also passed its Release build and all 455 tests, with 84.91% API line
+coverage against the merged 80% CI gate.
+The later end-to-end testing merge retains both browser suites: `pnpm test:e2e`
+runs the four real-backend flows using `playwright.config.ts`, while
+`pnpm test:browser` uses `playwright.audit.config.ts` for the deterministic
+Windows accessibility/visual audit.
 
 ## Component state coverage and remaining debt
 
@@ -101,7 +106,7 @@ pnpm test:browser
 ```
 
 Only intentionally accept reviewed UI changes with
-`pnpm test:browser -- --update-snapshots` on Windows. The browser server is started
+`pnpm test:browser --update-snapshots` on Windows. The browser server is started
 and stopped by Playwright, binds only to loopback, and refuses an occupied port
 instead of reusing an unrelated running application. Failure traces/screenshots
 are ignored locally and uploaded as CI artifacts.
