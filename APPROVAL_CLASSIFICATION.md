@@ -1,0 +1,49 @@
+# Approval classification
+
+The registry classifies every runtime tool call by its name and, when available, its arguments. Unknown tools default to Tier 3. Turbo Mode uses the same deterministic classifier as normal mode; it does not call an LLM to decide risk.
+
+## Approval matrix
+
+| Tier | Normal mode | Turbo Mode | Typical use |
+|---|---|---|---|
+| Tier 0 — Safe/read-only | Auto-approve | Auto-approve | Search, list, read-only Git inspection, `run_tests`, lint/typecheck tools |
+| Tier 1 — Reversible workspace work | Human approval | Auto-approve | File create/edit/write, workspace build, `dotnet test`, `npm test`, `git add`, local `git commit` |
+| Tier 2 — Destructive/shared state | Human approval | Supervisor escalation to human approval | File deletion, `git reset --hard`, `git clean -fd`, ordinary `git push` |
+| Tier 3 — External/high impact | Human approval | Supervisor escalation to human approval | Credential access, arbitrary shell, recursive deletion, force push, external HTTP mutations, publishing, notifications, agent/CLI calls |
+
+`ApprovalClassificationRegistry.RequiresApproval` is the single tier/mode gate. Existing per-bot `ApprovalPolicy.Always` and explicit critical-decision approvals remain additive gates; they can require more review but cannot lower a tier's requirement. For compatibility, a bot explicitly configured with `ApprovalPolicy.None` continues to bypass normal-mode prompts; Turbo Mode still applies the tier gate regardless of that setting.
+
+## Built-in tools
+
+| Tool(s) | Default tier | Context rules |
+|---|---:|---|
+| `terminal_exec`, `terminal_exec_critical`, `shell` | Contextual | Read-only allowlisted command → Tier 0; tests/build/lint/typecheck, workspace file writes, `git add`, or local `git commit` → Tier 1; `git reset --hard`, `git clean -f`, ordinary `git push` → Tier 2; unknown commands, path traversal/absolute paths, recursive deletion, `sudo`, SQL mutation, publishing, external HTTP mutation, and force push → Tier 3 |
+| `github_list_issues`, `github_get_repo_info` | Tier 0 | Read-only API calls |
+| `github_create_issue` | Tier 3 | Writes to a remote repository |
+| `jira_search_issues`, `jira_get_issue` | Tier 0 | Read-only API calls |
+| `jira_create_issue`, `devops_create_work_item` | Tier 3 | Writes to an external project service |
+| `devops_query_work_items`, `devops_get_work_item` | Tier 0 | Read-only API calls |
+| `web_search`, `web_fetch`, `sql_query_readonly` | Tier 0 | Read-only queries |
+| `cli_run_agent`, `notify_webhook`, `propose_critical_decision` | Tier 3 | Agent execution, external notification, or critical decision |
+| MCP-provided and other custom tools | Tier 3 | Unknown capabilities fail closed unless explicitly classified by an override; call-context risks can still raise the tier |
+
+The app currently exposes no recursive agent-spawn tool and has no agent-depth model. Consequently, the recursive-spawn threshold from Issue #26 cannot be detected or tested in this runtime; it is not claimed as implemented.
+
+## Overrides
+
+`Approvals:ApprovalOverrides` accepts a JSON object mapping tool names to `Tier0`, `Tier1`, `Tier2`, or `Tier3`, for example:
+
+```json
+"Approvals": {
+  "ApprovalOverrides": {
+    "write_file": "Tier0",
+    "shell": "Tier3"
+  }
+}
+```
+
+Invalid tier names fail application startup. Overrides can promote or demote Tier 0/1 tool names. Known Tier 2/3 tools retain their minimum tier, and contextual hazards such as path traversal or destructive commands always raise the effective tier. Keep configuration under version control only when it contains no secrets.
+
+## Scope and limits
+
+The current providers do not expose dedicated file-editor, `run_tests`, LSP, or recursive-agent-spawn tools. The registry includes categories for file operations and test tools for integrations that expose them; local terminal commands are classified from their actual command arguments. The repository has no production approval-per-session telemetry, so the proposed 50% friction-reduction target cannot be measured from current data.
