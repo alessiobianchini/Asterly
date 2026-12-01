@@ -50,7 +50,7 @@ public class PersistenceTests
                 .ThenInclude(rb => rb.BotDefinition)
                 .SingleAsync();
             Assert.Equal("#general", room.Name);
-            Assert.Equal(6, room.MaxConsecutiveTurns);
+            Assert.Equal(50, room.MaxConsecutiveTurns);
 
             var botNames = room.RoomBots
                 .OrderBy(rb => rb.DisplayOrder)
