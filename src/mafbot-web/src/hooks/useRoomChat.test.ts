@@ -320,7 +320,7 @@ describe('useRoomChat resilience', () => {
       await result.current.sendMessage('go')
     })
     expect(result.current.connectionLost).toBe(true)
-    expect(result.current.error).toContain('Lost connection to the MAFBot backend')
+    expect(result.current.error).toContain('Lost connection to the Asterly backend')
     expect(result.current.isStreaming).toBe(false)
 
     // Still down at the first check.
@@ -351,7 +351,7 @@ describe('useRoomChat resilience', () => {
       await vi.advanceTimersByTimeAsync(0)
     })
     expect(result.current.connectionLost).toBe(true)
-    expect(result.current.error).toContain('Cannot reach the MAFBot backend')
+    expect(result.current.error).toContain('Cannot reach the Asterly backend')
 
     vi.mocked(fetchRoomMessages).mockResolvedValue([serverMessage])
     await act(async () => {

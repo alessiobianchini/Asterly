@@ -91,6 +91,7 @@ test.beforeAll(async () => {
       Cors__AllowedOrigins__0: webUrl,
       ConnectionStrings__DefaultConnection: `Data Source=${join(directory, 'test.db')}`,
       DataProtection__KeysPath: join(directory, 'keys'),
+      Wiki__RootPath: join(directory, 'wiki'),
     },
     stdio: 'inherit',
   })

@@ -1,6 +1,8 @@
-# MAFBot
+# Asterly
 
-MAFBot is a multi-agent chat platform and Windows desktop tray application built on .NET 11, Microsoft Agents AI, AG-UI Server-Sent Events (SSE) streaming, SQLite, and React 19.
+![Asterly logo](src/mafbot-web/public/brand-mark.svg)
+
+Asterly is a multi-agent chat platform and Windows desktop tray application built on .NET 11, Microsoft Agents AI, AG-UI Server-Sent Events (SSE) streaming, SQLite, and React 19.
 
 It supports multi-bot rooms with `@mention` routing, inter-bot delegation, multi-provider LLM endpoints, and an extensible plugin runtime.
 
@@ -8,13 +10,16 @@ It supports multi-bot rooms with `@mention` routing, inter-bot delegation, multi
 
 | Component | Path | Responsibility |
 | --- | --- | --- |
-| Backend API | `src/MAFBot.Api` | Minimal API endpoints (`/api/rooms`, `/api/bots`, `/api/plugins`, `/api/endpoints`, `/api/settings/export`, `/api/settings/import`, `/api/health/ready`), AG-UI SSE streaming, EF Core SQLite persistence, and plugin execution. |
+| Backend API | `src/MAFBot.Api` | Minimal API endpoints (`/api/rooms`, `/api/bots`, `/api/plugins`, `/api/endpoints`, `/api/wiki`, `/api/settings/export`, `/api/settings/import`, `/api/health/ready`), AG-UI SSE streaming, EF Core SQLite persistence, and plugin execution. |
 | Desktop Host | `src/MAFBot.Desktop` | Windows system-tray host that embeds the API and static frontend assets into a self-contained single-file executable (`MAFBot.exe`). |
 | Web Client | `src/mafbot-web` | React 19 + TypeScript + Vite + Tailwind CSS v4 frontend with Markdown rendering, live per-agent activity status, tool-call trace inspection, chat search/export, and Bots/Rooms/Endpoints/Plugins settings. |
 | Orchestration | `src/MAFBot.AppHost` | .NET Aspire host wiring `mafbot-api` and `mafbot-web` for local development. |
 | Service Defaults | `src/MAFBot.ServiceDefaults` | Shared OpenTelemetry, health check, and resilience defaults. |
 | Test Suite | `tests/MAFBot.Api.Tests` | Backend integration and unit tests covering AG-UI streaming, room/bot persistence, plugin providers, and cancellation. |
 | Packaging | `installer/` | PowerShell build script (`build-standalone.ps1`) and Inno Setup script (`MAFBot.iss`) for Windows distribution. |
+
+See [Architecture and security](docs/architecture-security.md) for the application flow, approval behavior,
+terminal safety checks, and audit log.
 
 ### Supported LLM Providers
 
@@ -25,6 +30,14 @@ Configured per endpoint under `/api/endpoints` (or **Settings > LLM Endpoints**)
 - `Anthropic` (Claude Messages API `/v1/messages`)
 - `GoogleGemini` (Gemini `v1beta` `generateContent` / `streamGenerateContent`)
 - `Ollama` (native `/api/chat` and `/api/tags`)
+
+### Observability and Health
+
+Every request receives an `X-Correlation-Id` response header and a matching structured-log scope. A valid incoming ID is preserved; invalid or missing IDs are replaced with a generated ID.
+
+- `GET /api/health` is the lightweight liveness response.
+- `GET /api/health/ready` checks SQLite connectivity, the data-protection keyring, and the configured default LLM endpoint. The endpoint probe sends an unauthenticated `HEAD` request with a two-second timeout; any HTTP response means the endpoint is reachable. The response exposes only coarse component statuses, never endpoint URLs or credentials. Readiness returns `503` if a dependency is unavailable or no endpoint is configured.
+- The `MAFBot` OpenTelemetry meter exports `mafbot.runs.started`, `mafbot.runs.finished`, `mafbot.run.duration`, `mafbot.turns.completed`, `mafbot.errors`, `mafbot.approvals`, and `mafbot.llm.tokens`, alongside tool-call and LLM resilience counters. Metric dimensions are limited to bounded outcome/source categories; identifiers and message content are not labels.
 
 ### Built-in Plugin Providers
 
@@ -39,11 +52,19 @@ Plugin providers live under `src/MAFBot.Api/Plugins`:
 - `SqlReadOnlyPluginProvider`
 - `WebSearchPluginProvider`
 
+### Workspace Wiki
+
+Open **Wiki** from the chat header to browse and edit Markdown pages. Pages are stored as ordinary `.md` files with YAML front matter so they can be reviewed and versioned with Git. The desktop app defaults to `%LocalAppData%\\MAFBot\\wiki`; other hosts default to `wiki` beneath the API content root. Set `Wiki:RootPath` in configuration (or the `Wiki__RootPath` environment variable) to choose another relative or absolute directory. Wiki page paths are validated and confined to that configured root.
+
+Use `[[Page]]` or `[[Page|display text]]` to link pages. The editor offers link suggestions, previews Markdown as you type, reports backlinks, supports page moves/renames, and warns about orphaned backlinks before deletion. `Ctrl+P` opens the wiki quick switcher. In chat, include `@wiki` followed by a topic or question to add relevant local wiki pages to the bots' context.
+
 ### Turbo Mode
 
-Turbo Mode is a room-level preference, off by default. Toggle it in the chat header or with `Ctrl+Shift+T`. In Turbo Mode, tool calls pass through a deterministic supervisor: routine calls can proceed automatically, while destructive commands, secret paths, non-allowlisted external mutations, unknown operations, repeated calls, and excessive tool volume pause for the existing approval flow. `api.github.com` is allowlisted by default; adjust `AllowedExternalHosts` if external mutations should always require approval. Every decision is recorded in the room's **Turbo Log**; approvals remain available from the chat timeline.
-
-Supervisor limits and deny lists are configurable under `TurboMode:Supervisor` in `appsettings.json`. Numeric limits must be between 1 and 100000; defaults include 50 tool calls per run and escalation on the fourth identical call within 60 seconds. Room preferences are included in settings export/import bundles.
+Turbo Mode is off by default and can be toggled in the chat header or with `Ctrl+Shift+T`. It uses a deterministic
+supervisor to auto-approve routine approval-gated tool calls and escalate calls it cannot classify as safe. Decisions
+appear in the room's **Turbo Log**; approvals remain available from the chat timeline. Room preferences are included
+in settings export/import bundles. See [configuration](docs/configuration.md) for all supervisor and application
+settings.
 
 ## Prerequisites
 
@@ -70,6 +91,8 @@ Build the frontend, sync static assets into `src/MAFBot.Desktop/wwwroot`, and pu
 .\installer\build-standalone.ps1
 ```
 
+The installed app is branded Asterly; legacy executable and installer artifact filenames remain unchanged for update compatibility.
+
 ## Verification
 
 Run the backend and frontend checks from the repository root:
@@ -93,9 +116,18 @@ The browser tests start an isolated API, SQLite database, frontend, and determin
 ## CI and Releases
 
 - **CI (`.github/workflows/ci.yml`)**: Runs on pushes to `main` / `feat/**` and pull requests targeting `main`. Runs backend and frontend builds, lint, unit/integration tests, and Chromium end-to-end tests, enforcing at least 80% line coverage for `MAFBot.Api`.
-- **Desktop Release (`.github/workflows/release-desktop.yml`)**: Runs on `v*.*.*` tag pushes (or `workflow_dispatch`). Builds `publish/MAFBot-win-x64.zip`, uploads the workflow artifact, and publishes a GitHub Release on tag pushes.
+- **Desktop Release (`.github/workflows/release-desktop.yml`)**: Runs on `v*.*.*` tag pushes or `workflow_dispatch`. Builds the Windows setup installer and standalone ZIP, uploads both as workflow artifacts, and publishes a GitHub Release with generated notes on tag pushes. Manual dispatch builds artifacts but does not publish a release.
 
-To cut a release:
+To build locally, use a Windows machine with the prerequisites above. The script builds the web client, publishes
+the self-contained executable under `publish/MAFBot-win-x64/`, and compiles `publish/MAFBot-Setup.exe` when Inno
+Setup 6 is installed:
+
+```powershell
+.\installer\build-standalone.ps1 -Version 1.0.0
+```
+
+To publish a release, verify the changes on `main`, create an annotated `vX.Y.Z` tag, and push it. The tag must match
+that format; the workflow takes its version from the tag and publishes the ZIP and installer to GitHub Releases.
 
 ```powershell
 git tag -a v1.0.0 -m "Release v1.0.0"
