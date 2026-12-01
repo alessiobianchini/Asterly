@@ -42,6 +42,9 @@ public sealed class RunTelemetryWriter(
                 metrics?.RunStarted();
                 logger.LogInformation("Run {RunId} started in room {RoomId}.", runId, item.RoomId);
                 break;
+            case BotMessageEndEvent:
+                metrics?.TurnCompleted();
+                break;
             case ToolCallEndEvent tool:
                 metrics?.ToolCall(tool.Status);
                 break;
@@ -59,6 +62,7 @@ public sealed class RunTelemetryWriter(
                 break;
             case RunErrorEvent error:
                 End("error");
+                metrics?.Error();
                 logger.LogError(
                     "Run {RunId} failed after {DurationMs} ms: {Error}",
                     runId, _elapsed.ElapsedMilliseconds, SecretRedactor.Redact(error.Error));
