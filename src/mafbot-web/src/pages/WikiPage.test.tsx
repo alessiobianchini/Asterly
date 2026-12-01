@@ -1,0 +1,120 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { WikiPageView } from './WikiPage'
+import type { WikiPage, WikiPageSummary } from '../types/api'
+
+const api = vi.hoisted(() => ({
+  createWikiPage: vi.fn(),
+  deleteWikiPage: vi.fn(),
+  fetchWikiBacklinks: vi.fn(),
+  fetchWikiPage: vi.fn(),
+  fetchWikiWorkspace: vi.fn(),
+  renameWikiPage: vi.fn(),
+  searchWikiPages: vi.fn(),
+  suggestWikiPages: vi.fn(),
+  updateWikiPage: vi.fn(),
+  createdPage: null as WikiPage | null,
+}))
+
+vi.mock('../api/client', () => api)
+
+const startSummary: WikiPageSummary = {
+  path: 'guides/start.md',
+  title: 'Start',
+  createdAt: '2026-01-01T00:00:00Z',
+  updatedAt: '2026-01-01T00:00:00Z',
+  lastOpenedAt: null,
+}
+
+const startPage: WikiPage = {
+  ...startSummary,
+  content: 'Continue to [[Missing]].',
+  links: [{ target: 'Missing', alias: null, path: null, isBroken: true }],
+}
+
+function renderWiki(initialEntry = '/wiki') {
+  return render(
+    <MemoryRouter initialEntries={[initialEntry]}>
+      <WikiPageView />
+    </MemoryRouter>,
+  )
+}
+
+describe('WikiPageView', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    api.createdPage = null
+    api.fetchWikiWorkspace.mockImplementation(async () => ({
+      pages: api.createdPage ? [{ ...api.createdPage, content: undefined, links: undefined }] : [],
+      recent: [],
+    }))
+    api.fetchWikiPage.mockImplementation(async () => api.createdPage)
+    api.fetchWikiBacklinks.mockResolvedValue([])
+    api.searchWikiPages.mockResolvedValue([])
+    api.suggestWikiPages.mockResolvedValue([])
+    api.renameWikiPage.mockResolvedValue({ page: startPage, rewrittenBacklinks: [] })
+    api.updateWikiPage.mockImplementation(async (_path: string, request: { title: string; content: string }) => ({
+      ...(api.createdPage ?? startPage),
+      title: request.title,
+      content: request.content,
+    }))
+    api.createWikiPage.mockImplementation(async (request: { path: string; title: string; content: string }) => {
+      api.createdPage = {
+        path: request.path.endsWith('.md') ? request.path : `${request.path}.md`,
+        title: request.title,
+        content: request.content,
+        createdAt: '2026-01-01T00:00:00Z',
+        updatedAt: '2026-01-01T00:00:00Z',
+        lastOpenedAt: null,
+        links: [],
+      }
+      return api.createdPage
+    })
+  })
+
+  it('creates a Markdown page and renders a live preview', async () => {
+    renderWiki()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Create your first page' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Page title' }), { target: { value: 'Runbook' } })
+    fireEvent.change(screen.getByRole('textbox', { name: 'Markdown content' }), { target: { value: '# Setup\nA useful guide.' } })
+    expect(screen.getByRole('heading', { name: 'Setup' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(api.createWikiPage).toHaveBeenCalledWith({
+      path: 'runbook.md',
+      title: 'Runbook',
+      content: '# Setup\nA useful guide.',
+    }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Runbook' })).toBeInTheDocument()
+  })
+
+  it('opens a missing wiki link as a new page draft', async () => {
+    api.fetchWikiWorkspace.mockResolvedValue({ pages: [startSummary], recent: [] })
+    api.fetchWikiPage.mockResolvedValue(startPage)
+    renderWiki('/wiki?page=guides%2Fstart.md')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Missing' }))
+
+    expect(await screen.findByRole('heading', { name: 'New wiki page' })).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: 'Page title' })).toHaveValue('Missing')
+  })
+
+  it('suggests wiki links while editing and supports quick open', async () => {
+    api.fetchWikiWorkspace.mockResolvedValue({ pages: [startSummary], recent: [] })
+    api.fetchWikiPage.mockResolvedValue(startPage)
+    api.suggestWikiPages.mockResolvedValue([startSummary])
+    renderWiki('/wiki?page=guides%2Fstart.md')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+    const editor = screen.getByRole('textbox', { name: 'Markdown content' })
+    fireEvent.change(editor, { target: { value: 'See [[Sta' } })
+    fireEvent.click(await screen.findByRole('option', { name: /Start/ }))
+    expect(editor).toHaveValue('See [[Start]]')
+
+    fireEvent.keyDown(window, { key: 'p', ctrlKey: true })
+    expect(await screen.findByRole('dialog', { name: 'Quick open wiki page' })).toBeInTheDocument()
+  })
+})

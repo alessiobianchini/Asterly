@@ -1,6 +1,8 @@
-# MAFBot
+# Asterly
 
-MAFBot is a multi-agent chat platform and Windows desktop tray application built on .NET 11, Microsoft Agents AI, AG-UI Server-Sent Events (SSE) streaming, SQLite, and React 19.
+![Asterly logo](src/mafbot-web/public/brand-mark.svg)
+
+Asterly is a multi-agent chat platform and Windows desktop tray application built on .NET 11, Microsoft Agents AI, AG-UI Server-Sent Events (SSE) streaming, SQLite, and React 19.
 
 It supports multi-bot rooms with `@mention` routing, inter-bot delegation, multi-provider LLM endpoints, and an extensible plugin runtime.
 
@@ -8,7 +10,7 @@ It supports multi-bot rooms with `@mention` routing, inter-bot delegation, multi
 
 | Component | Path | Responsibility |
 | --- | --- | --- |
-| Backend API | `src/MAFBot.Api` | Minimal API endpoints (`/api/rooms`, `/api/bots`, `/api/plugins`, `/api/endpoints`, `/api/settings/export`, `/api/settings/import`, `/api/health/ready`), AG-UI SSE streaming, EF Core SQLite persistence, and plugin execution. |
+| Backend API | `src/MAFBot.Api` | Minimal API endpoints (`/api/rooms`, `/api/bots`, `/api/plugins`, `/api/endpoints`, `/api/wiki`, `/api/settings/export`, `/api/settings/import`, `/api/health/ready`), AG-UI SSE streaming, EF Core SQLite persistence, and plugin execution. |
 | Desktop Host | `src/MAFBot.Desktop` | Windows system-tray host that embeds the API and static frontend assets into a self-contained single-file executable (`MAFBot.exe`). |
 | Web Client | `src/mafbot-web` | React 19 + TypeScript + Vite + Tailwind CSS v4 frontend with Markdown rendering, live per-agent activity status, tool-call trace inspection, chat search/export, and Bots/Rooms/Endpoints/Plugins settings. |
 | Orchestration | `src/MAFBot.AppHost` | .NET Aspire host wiring `mafbot-api` and `mafbot-web` for local development. |
@@ -50,6 +52,12 @@ Plugin providers live under `src/MAFBot.Api/Plugins`:
 - `SqlReadOnlyPluginProvider`
 - `WebSearchPluginProvider`
 
+### Workspace Wiki
+
+Open **Wiki** from the chat header to browse and edit Markdown pages. Pages are stored as ordinary `.md` files with YAML front matter so they can be reviewed and versioned with Git. The desktop app defaults to `%LocalAppData%\\MAFBot\\wiki`; other hosts default to `wiki` beneath the API content root. Set `Wiki:RootPath` in configuration (or the `Wiki__RootPath` environment variable) to choose another relative or absolute directory. Wiki page paths are validated and confined to that configured root.
+
+Use `[[Page]]` or `[[Page|display text]]` to link pages. The editor offers link suggestions, previews Markdown as you type, reports backlinks, supports page moves/renames, and warns about orphaned backlinks before deletion. `Ctrl+P` opens the wiki quick switcher. In chat, include `@wiki` followed by a topic or question to add relevant local wiki pages to the bots' context.
+
 ### Turbo Mode
 
 Turbo Mode is a room-level preference, off by default. Toggle it in the chat header or with `Ctrl+Shift+T`. In Turbo Mode, tool calls pass through a deterministic supervisor: Tier 0/1 calls can proceed automatically, while Tier 2/3 calls, secret paths, repeated calls, and excessive tool volume pause for the existing approval flow. External mutations require approval even when their host appears in the legacy `AllowedExternalHosts` setting. Every decision is recorded in the room's **Turbo Log**; approvals remain available from the chat timeline.
@@ -82,6 +90,8 @@ Build the frontend, sync static assets into `src/MAFBot.Desktop/wwwroot`, and pu
 ```powershell
 .\installer\build-standalone.ps1
 ```
+
+The installed app is branded Asterly; legacy executable and installer artifact filenames remain unchanged for update compatibility.
 
 ## Verification
 
