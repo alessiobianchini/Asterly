@@ -128,6 +128,11 @@ public static class RoomsEndpoints
                 return Results.BadRequest(new { error = pluginError });
             }
 
+            if (!JsonBindingHelpers.TryNormalizeStringArrayJson(request.AllowedFoldersJson, "AllowedFoldersJson", out var normalizedFoldersJson, out var folderError))
+            {
+                return Results.BadRequest(new { error = folderError });
+            }
+
             var room = new ChatRoom
             {
                 Id = Guid.NewGuid(),
@@ -137,7 +142,8 @@ public static class RoomsEndpoints
                 MaxTokensPerRun = request.MaxTokensPerRun is > 0 ? request.MaxTokensPerRun : null,
                 Rules = request.Rules?.Trim() ?? string.Empty,
                 ProjectContext = request.ProjectContext?.Trim() ?? string.Empty,
-                PluginBindingsJson = normalizedPluginsJson
+                PluginBindingsJson = normalizedPluginsJson,
+                AllowedFoldersJson = normalizedFoldersJson
             };
 
             for (var i = 0; i < distinctBotIds.Count; i++)
@@ -254,6 +260,14 @@ public static class RoomsEndpoints
                     return Results.BadRequest(new { error = pluginError });
                 }
                 room.PluginBindingsJson = normalizedPluginsJson;
+            }
+            if (request.AllowedFoldersJson is not null)
+            {
+                if (!JsonBindingHelpers.TryNormalizeStringArrayJson(request.AllowedFoldersJson, "AllowedFoldersJson", out var normalizedFoldersJson, out var folderError))
+                {
+                    return Results.BadRequest(new { error = folderError });
+                }
+                room.AllowedFoldersJson = normalizedFoldersJson;
             }
 
             await db.SaveChangesAsync(ct);
@@ -617,7 +631,8 @@ public static class RoomsEndpoints
         room.Rules,
         room.TurboModeEnabled,
         room.IsArchived,
-        room.ProjectContext);
+        room.ProjectContext,
+        room.AllowedFoldersJson);
 
     public sealed record RoomUpsertRequest(
         string Name,
@@ -627,7 +642,8 @@ public static class RoomsEndpoints
         bool? MentionOnly = null,
         int? MaxTokensPerRun = null,
         string? Rules = null,
-        string? ProjectContext = null);
+        string? ProjectContext = null,
+        string? AllowedFoldersJson = null);
 
     public sealed record UpdateRoomBotsRequest(IReadOnlyList<Guid> BotIds);
 
@@ -662,7 +678,8 @@ public static class RoomsEndpoints
         string Rules = "",
         bool TurboModeEnabled = false,
         bool IsArchived = false,
-        string ProjectContext = "");
+        string ProjectContext = "",
+        string AllowedFoldersJson = "[]");
 
     public sealed record ChatMessageResponse(
         Guid Id,

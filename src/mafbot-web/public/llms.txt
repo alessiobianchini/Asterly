@@ -1,0 +1,18 @@
+# Asterly — Multi-Agent Workspace
+
+> Asterly (MAFBot) is a multi-agent workspace for orchestrating AI agents, collaborating in chat rooms, and managing shared knowledge.
+
+## Overview
+
+Asterly provides a unified web interface for interacting with multiple AI agents, configuring workspace rules and models, and browsing the built-in knowledge wiki.
+
+## Routes
+
+- `/`: Main multi-agent chat workspace.
+- `/wiki`: Knowledge base and documentation wiki.
+- `/settings`: Workspace, agent, and model configuration.
+
+## Technical Stack
+
+- Frontend: React, TypeScript, Vite, Tailwind CSS
+- Backend: .NET (MAFBot.Api, MAFBot.AppHost, MAFBot.ServiceDefaults)

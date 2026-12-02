@@ -11,6 +11,53 @@ namespace MAFBot.Api.Tests;
 
 public class RuntimeAgentFactoryTests
 {
+    [Theory]
+    [InlineData("Developer", "Test-driven development")]
+    [InlineData("developer", "Test-driven development")]
+    [InlineData("Tester", "Test-driven development")]
+    [InlineData("QAEngineer", "Test-driven development")]
+    [InlineData("Architect", "Scoped planning")]
+    [InlineData("ProductOwner", "Scoped planning")]
+    [InlineData("UxUiDesigner", "Design exploration")]
+    [InlineData("Critic", "Evidence-based review")]
+    [InlineData("SecurityEngineer", "Evidence-based review")]
+    [InlineData("DevOpsEngineer", "Systematic debugging")]
+    [InlineData("Researcher", "Evidence before claims")]
+    [InlineData("Unrecognized", "Evidence before claims")]
+    public void RuntimeAgentFactory_SelectsDefaultSkillsForStarterRoles(string name, string skill)
+    {
+        var bot = CreateBot();
+        bot.Name = name;
+        var agent = new RuntimeAgentFactory(new StubLlmClientFactory(new FakeChatClient()))
+            .CreateAgent(bot, CreateEndpoint());
+
+        Assert.Contains(skill, Assert.IsType<ChatClientAgent>(agent).Instructions);
+    }
+
+    [Fact]
+    public void RuntimeAgentFactory_CustomProfileOverridesAndDisablePreservePromptAndTools()
+    {
+        var bot = CreateBot(policy: ApprovalPolicy.None);
+        bot.SkillProfile = "developer";
+        bot.SkillOverridesJson = """{"test-driven-development":"Use the team's regression checklist.","systematic-debugging":null}""";
+        var factory = new RuntimeAgentFactory(new StubLlmClientFactory(new FakeChatClient()));
+
+        var agent = Assert.IsType<ChatClientAgent>(factory.CreateAgent(bot, CreateEndpoint()));
+        Assert.Contains("Use the team's regression checklist.", agent.Instructions);
+        Assert.DoesNotContain("Systematic debugging", agent.Instructions);
+        Assert.Contains(bot.SystemPrompt, agent.Instructions);
+        Assert.Empty(agent.GetService<ChatClientAgentOptions>()!.ChatOptions!.Tools!);
+
+        bot.SkillProfile = "general";
+        agent = Assert.IsType<ChatClientAgent>(factory.CreateAgent(bot, CreateEndpoint()));
+        Assert.DoesNotContain("Use the team's regression checklist.", agent.Instructions);
+        Assert.DoesNotContain("Test-driven development", agent.Instructions);
+
+        bot.DefaultSkillsEnabled = false;
+        agent = Assert.IsType<ChatClientAgent>(factory.CreateAgent(bot, CreateEndpoint()));
+        Assert.Equal($"Role: {bot.RoleDescription}\n\n{bot.SystemPrompt}", agent.Instructions);
+    }
+
     private static LlmEndpoint CreateEndpoint(
         string baseUrl = "http://localhost:8080/v1",
         string apiKey = "test-key",
@@ -291,6 +338,58 @@ public class RuntimeAgentFactoryTests
         Assert.IsType<ApprovalRequiredAIFunction>(Assert.Single(tools, tool => tool.Name == "file_create"));
         Assert.IsNotType<ApprovalRequiredAIFunction>(Assert.Single(tools, tool => tool.Name == "github_list_issues"));
         Assert.IsType<ApprovalRequiredAIFunction>(Assert.Single(tools, tool => tool.Name == "github_create_issue"));
+    }
+
+    [Fact]
+    public void RuntimeAgentFactory_ExposesTierMetadataOnEveryTool()
+    {
+        var fakeChat = new FakeChatClient();
+        var provider = new TieredStubPluginProvider();
+        var factory = new RuntimeAgentFactory(
+            new StubLlmClientFactory(fakeChat),
+            [provider],
+            new ApprovalClassificationOptions(new Dictionary<string, ApprovalTier>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["file_create"] = ApprovalTier.Tier1,
+                ["github_list_issues"] = ApprovalTier.Tier0
+            }));
+        var plugin = new PluginRegistryEntry
+        {
+            Id = Guid.NewGuid(),
+            Name = "tiered-tools",
+            Kind = provider.Kind,
+            IsEnabled = true,
+            ConfigJson = "{}"
+        };
+
+        var agent = factory.CreateAgent(
+            CreateBot(policy: ApprovalPolicy.CriticalOnly),
+            CreateEndpoint(),
+            enabledPlugins: [plugin],
+            additionalPluginBindings: [plugin.Id.ToString()]);
+
+        var tools = Assert.IsType<ChatClientAgent>(agent).GetService<ChatClientAgentOptions>()?.ChatOptions?.Tools;
+        Assert.NotNull(tools);
+        var expectedTiers = new Dictionary<string, ApprovalTier>(StringComparer.Ordinal)
+        {
+            ["propose_critical_decision"] = ApprovalTier.Tier3,
+            ["file_create"] = ApprovalTier.Tier1,
+            ["github_list_issues"] = ApprovalTier.Tier0,
+            ["github_create_issue"] = ApprovalTier.Tier3
+        };
+        Assert.Equal(expectedTiers.Keys.Order(), tools.Select(tool => tool.Name).Order());
+        foreach (var tool in tools)
+        {
+            AssertTierMetadata(tool, expectedTiers[tool.Name]);
+        }
+    }
+
+    private static void AssertTierMetadata(AITool tool, ApprovalTier expected)
+    {
+        Assert.NotNull(tool.AdditionalProperties);
+        Assert.True(tool.AdditionalProperties.TryGetValue(ApprovalMetadataAIFunction.MetadataProperty, out var value));
+        var metadata = Assert.IsType<ApprovalToolMetadata>(value);
+        Assert.Equal(expected, metadata.Tier);
     }
 
     private sealed class StubPluginProvider(string kind, string toolName) : IBotPluginProvider

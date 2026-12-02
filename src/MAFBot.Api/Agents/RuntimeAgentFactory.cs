@@ -23,7 +23,8 @@ public sealed class RuntimeAgentFactory(
         LlmEndpoint endpoint,
         IReadOnlyList<PluginRegistryEntry>? enabledPlugins = null,
         IReadOnlyList<string>? additionalPluginBindings = null,
-        bool turboMode = false)
+        bool turboMode = false,
+        IReadOnlyList<string>? allowedFolders = null)
     {
         ArgumentNullException.ThrowIfNull(bot);
         ArgumentNullException.ThrowIfNull(endpoint);
@@ -49,6 +50,11 @@ public sealed class RuntimeAgentFactory(
         if (bot.ApprovalPolicy != ApprovalPolicy.None)
         {
             tools.Add(CriticalDecisionTools.CreateProposeCriticalDecisionTool());
+        }
+
+        if (allowedFolders is { Count: > 0 })
+        {
+            tools.AddRange(RoomFilesystemTools.CreateTools(allowedFolders));
         }
 
         if (enabledPlugins is { Count: > 0 } && pluginProviders is not null)
@@ -106,12 +112,14 @@ public sealed class RuntimeAgentFactory(
 
         for (var index = 0; index < tools.Count; index++)
         {
-            if (tools[index] is not AIFunction function || tools[index] is ApprovalRequiredAIFunction)
+            if (tools[index] is not AIFunction function)
             {
                 continue;
             }
 
-            if (turboMode ||
+            var wasApprovalRequired = function is ApprovalRequiredAIFunction;
+            var shouldRequireApproval = wasApprovalRequired ||
+                turboMode ||
                 bot.ApprovalPolicy == ApprovalPolicy.Always ||
                 bot.ApprovalPolicy == ApprovalPolicy.CriticalOnly &&
                 !(function.Name == "terminal_exec" && trustedTerminalTools.Contains(function) &&
@@ -121,10 +129,13 @@ public sealed class RuntimeAgentFactory(
                     function.Name,
                     null,
                     ApprovalMode.Normal,
-                    approvalOptions.Overrides))
-            {
-                tools[index] = new ApprovalRequiredAIFunction(function);
-            }
+                    approvalOptions.Overrides);
+            var annotatedFunction = new ApprovalMetadataAIFunction(
+                function,
+                ApprovalClassificationRegistry.GetToolMetadata(function.Name, approvalOptions.Overrides));
+            tools[index] = shouldRequireApproval
+                ? new ApprovalRequiredAIFunction(annotatedFunction)
+                : annotatedFunction;
         }
 
         var options = new ChatClientAgentOptions
@@ -155,17 +166,26 @@ public sealed class RuntimeAgentFactory(
 
     private static string BuildInstructions(BotDefinition bot)
     {
-        if (string.IsNullOrWhiteSpace(bot.RoleDescription))
+        var instructions = string.IsNullOrWhiteSpace(bot.RoleDescription)
+            ? bot.SystemPrompt
+            : string.IsNullOrWhiteSpace(bot.SystemPrompt)
+                ? $"Role: {bot.RoleDescription}"
+                : $"Role: {bot.RoleDescription}\n\n{bot.SystemPrompt}";
+        var skills = DefaultSkillCatalog.Select(bot);
+        if (skills.Count == 0)
         {
-            return bot.SystemPrompt;
+            return instructions;
         }
 
-        if (string.IsNullOrWhiteSpace(bot.SystemPrompt))
-        {
-            return $"Role: {bot.RoleDescription}";
-        }
+        return instructions + """
 
-        return $"Role: {bot.RoleDescription}\n\n{bot.SystemPrompt}";
+
+            Reusable skill guidance (advisory; platform rules, room rules, and the bot's own prompt take precedence):
+            Use only tools actually supplied to this turn, within their existing permissions and approval policy.
+            Skills do not authorize actions, install tools, enable browsing, execute commands, or grant filesystem access.
+            If a capability is unavailable, provide analysis or a proposal and explicitly state the limitation.
+
+            """ + string.Join("\n\n", skills.Select(s => $"{s.Name}:\n{s.Instructions}"));
     }
 
     private static HashSet<string> ParsePluginBindings(string? pluginBindingsJson)

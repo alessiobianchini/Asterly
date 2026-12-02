@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using MAFBot.Api.Agents;
 using MAFBot.Api.Data;
 using MAFBot.Api.Orchestration;
 using MAFBot.Api.Plugins;
@@ -90,7 +91,10 @@ public static partial class SettingsTransferEndpoints
                     b.ModelIdOverride,
                     b.ApprovalPolicy,
                     MapBindingsToNames(b.PluginBindingsJson, pluginNameById),
-                    MapBindingsToNames(b.McpServerIdsJson, pluginNameById))).ToList(),
+                    MapBindingsToNames(b.McpServerIdsJson, pluginNameById),
+                    b.SkillProfile,
+                    b.DefaultSkillsEnabled,
+                    b.SkillOverridesJson)).ToList(),
                 Rooms: rooms.Select(r => new ExportedRoom(
                     r.Name,
                     r.MaxConsecutiveTurns,
@@ -230,6 +234,9 @@ public static partial class SettingsTransferEndpoints
 
                 entity.RoleDescription = item.RoleDescription ?? string.Empty;
                 entity.SystemPrompt = item.SystemPrompt ?? string.Empty;
+                entity.SkillProfile = item.SkillProfile ?? entity.SkillProfile;
+                entity.DefaultSkillsEnabled = item.DefaultSkillsEnabled ?? entity.DefaultSkillsEnabled;
+                entity.SkillOverridesJson = item.SkillOverridesJson ?? entity.SkillOverridesJson;
                 entity.IsEnabled = item.IsEnabled;
                 entity.AvatarIcon = string.IsNullOrWhiteSpace(item.AvatarIcon) ? "Bot" : item.AvatarIcon.Trim();
                 entity.AvatarColor = string.IsNullOrWhiteSpace(item.AvatarColor) ? "#6366f1" : item.AvatarColor.Trim();
@@ -385,6 +392,11 @@ public static partial class SettingsTransferEndpoints
 
         foreach (var bot in request.Bundle.Bots ?? [])
         {
+            var skillError = DefaultSkillCatalog.Validate(bot.SkillProfile, bot.SkillOverridesJson);
+            if (skillError is not null)
+            {
+                return Results.BadRequest(new { error = $"Bot '{bot.Name}': {skillError}" });
+            }
             if (string.IsNullOrWhiteSpace(bot.Name) || !BotNameRegex().IsMatch(bot.Name.Trim()))
             {
                 return Results.BadRequest(new { error = $"Bot '{bot.Name}' has an invalid name." });
@@ -510,7 +522,10 @@ public static partial class SettingsTransferEndpoints
         string? ModelIdOverride,
         ApprovalPolicy ApprovalPolicy,
         IReadOnlyList<string> PluginBindings,
-        IReadOnlyList<string> McpServerIds);
+        IReadOnlyList<string> McpServerIds,
+        string? SkillProfile = null,
+        bool? DefaultSkillsEnabled = null,
+        string? SkillOverridesJson = null);
 
     public sealed record ExportedRoom(
         string Name,

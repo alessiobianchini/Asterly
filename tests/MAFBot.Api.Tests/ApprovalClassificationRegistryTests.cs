@@ -6,6 +6,38 @@ namespace MAFBot.Api.Tests;
 public class ApprovalClassificationRegistryTests
 {
     [Theory]
+    [InlineData("read_file", ApprovalTier.Tier0, true, "built-in")]
+    [InlineData("write_file", ApprovalTier.Tier1, true, "built-in")]
+    [InlineData("terminal_exec", ApprovalTier.Tier0, true, "built-in")]
+    [InlineData("custom_lookup", ApprovalTier.Tier3, false, "fail-closed")]
+    public void GetToolMetadata_ReportsEffectiveTierAndSource(
+        string toolName,
+        ApprovalTier expectedTier,
+        bool expectedContextSensitivity,
+        string expectedSource)
+    {
+        var metadata = ApprovalClassificationRegistry.GetToolMetadata(toolName);
+
+        Assert.Equal(expectedTier, metadata.Tier);
+        Assert.Equal(expectedContextSensitivity, metadata.IsContextSensitive);
+        Assert.Equal(expectedSource, metadata.Source);
+    }
+
+    [Fact]
+    public void GetToolMetadata_ReportsConfiguredOverride()
+    {
+        var overrides = new Dictionary<string, ApprovalTier>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["custom_lookup"] = ApprovalTier.Tier1
+        };
+
+        var metadata = ApprovalClassificationRegistry.GetToolMetadata("custom_lookup", overrides);
+
+        Assert.Equal(ApprovalTier.Tier1, metadata.Tier);
+        Assert.Equal("override", metadata.Source);
+    }
+
+    [Theory]
     [InlineData("mcp_read_workspace")]
     [InlineData("custom_get_status")]
     [InlineData("file_read_everything")]

@@ -129,6 +129,13 @@ public static class MafBotHost
         {
             var db = scope.ServiceProvider.GetRequiredService<MafBotDbContext>();
             await db.Database.EnsureCreatedAsync(cancellationToken);
+            await EnsureColumnExistsAsync(db, "Bots", "SkillProfile",
+                "ALTER TABLE \"Bots\" ADD COLUMN \"SkillProfile\" TEXT NOT NULL DEFAULT 'auto';", cancellationToken);
+            await EnsureColumnExistsAsync(db, "Bots", "DefaultSkillsEnabled",
+                "ALTER TABLE \"Bots\" ADD COLUMN \"DefaultSkillsEnabled\" INTEGER NOT NULL DEFAULT 1;", cancellationToken);
+            // ExecuteSqlRawAsync interprets braces as composite-format placeholders.
+            await EnsureColumnExistsAsync(db, "Bots", "SkillOverridesJson",
+                "ALTER TABLE \"Bots\" ADD COLUMN \"SkillOverridesJson\" TEXT NOT NULL DEFAULT '{{}}';", cancellationToken);
             await EnsureColumnExistsAsync(
                 db,
                 "ChatMessages",
@@ -152,6 +159,12 @@ public static class MafBotHost
                 "ChatRooms",
                 "PluginBindingsJson",
                 "ALTER TABLE \"ChatRooms\" ADD COLUMN \"PluginBindingsJson\" TEXT NOT NULL DEFAULT '[]';",
+                cancellationToken);
+            await EnsureColumnExistsAsync(
+                db,
+                "ChatRooms",
+                "AllowedFoldersJson",
+                "ALTER TABLE \"ChatRooms\" ADD COLUMN \"AllowedFoldersJson\" TEXT NOT NULL DEFAULT '[]';",
                 cancellationToken);
             await EnsureColumnExistsAsync(
                 db,

@@ -17,6 +17,7 @@ public sealed class MafBotMetrics
     private readonly Counter<long> _tokens;
     private readonly Counter<long> _toolCalls;
     private readonly Counter<long> _approvals;
+    private readonly Histogram<long> _approvalRequestsPerRun;
     private readonly Counter<long> _llmAttempts;
     private readonly Counter<long> _llmRetries;
     private readonly Counter<long> _llmTimeouts;
@@ -32,6 +33,10 @@ public sealed class MafBotMetrics
         _tokens = meter.CreateCounter<long>("mafbot.llm.tokens", description: "LLM tokens used, by source (provider or estimated).");
         _toolCalls = meter.CreateCounter<long>("mafbot.tool.calls", description: "Tool calls, by status.");
         _approvals = meter.CreateCounter<long>("mafbot.approvals", description: "Approval decisions, by outcome.");
+        _approvalRequestsPerRun = meter.CreateHistogram<long>(
+            "mafbot.run.approval_requests",
+            unit: "{request}",
+            description: "Human approval prompts requested per run, by mode.");
         _llmAttempts = meter.CreateCounter<long>("mafbot.llm.attempts", description: "LLM streaming calls started (including retries).");
         _llmRetries = meter.CreateCounter<long>("mafbot.llm.retries", description: "LLM calls retried, by reason.");
         _llmTimeouts = meter.CreateCounter<long>("mafbot.llm.timeouts", description: "LLM calls that timed out.");
@@ -55,6 +60,9 @@ public sealed class MafBotMetrics
     public void ToolCall(string status) => _toolCalls.Add(1, new KeyValuePair<string, object?>("status", status));
 
     public void Approval(string outcome) => _approvals.Add(1, new KeyValuePair<string, object?>("outcome", outcome));
+
+    public void ApprovalRequestsPerRun(long requests, string mode) =>
+        _approvalRequestsPerRun.Record(requests, new KeyValuePair<string, object?>("mode", mode));
 
     public void LlmAttempt() => _llmAttempts.Add(1);
 
