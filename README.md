@@ -58,6 +58,14 @@ Open **Wiki** from the chat header to browse and edit Markdown pages. Pages are 
 
 Use `[[Page]]` or `[[Page|display text]]` to link pages. The editor offers link suggestions, previews Markdown as you type, reports backlinks, supports page moves/renames, and warns about orphaned backlinks before deletion. `Ctrl+P` opens the wiki quick switcher. In chat, include `@wiki` followed by a topic or question to add relevant local wiki pages to the bots' context.
 
+### Role-based Default Skills
+
+Bots receive a small bundled set of reusable prompt skills selected for their role. Open **Settings > Bots > Edit >
+Default skills** to disable them, browse their instructions and pinned sources/licenses, choose a role profile,
+customize individual instructions, or restore bundled text. Custom and renamed bots can select an explicit profile;
+unknown names fall back to general evidence guidance. Skills never enable plugins or grant tool permissions.
+See [default skills and source research](docs/default-skills.md) for role mappings, adoption/license evidence, and API settings.
+
 ### Turbo Mode
 
 Turbo Mode is a room-level preference, off by default. Toggle it in the chat header or with `Ctrl+Shift+T`. In Turbo Mode, tool calls pass through a deterministic supervisor: Tier 0/1 calls can proceed automatically, while Tier 2/3 calls, secret paths, repeated calls, and excessive tool volume pause for the existing approval flow. External mutations require approval even when their host appears in the legacy `AllowedExternalHosts` setting. Every decision is recorded in the room's **Turbo Log**; approvals remain available from the chat timeline.
