@@ -49,7 +49,22 @@ public static class RoomFilesystemTools
                  [Description("Optional directory path to search within; omit to search all allowed folders.")] string? path = null) =>
                     SearchFiles(normalizedRoots, pattern, path),
                 name: "room_search_files",
-                description: "Search for files by filename pattern inside the room's allowed folders.")
+                description: "Search for files by filename pattern inside the room's allowed folders."),
+
+            AIFunctionFactory.Create(
+                ([Description("Path to the file to create or overwrite (must be inside an allowed folder).")] string path,
+                 [Description("Full text content to write to the file.")] string content) =>
+                    WriteFile(normalizedRoots, path, content),
+                name: "room_write_file",
+                description: "Create or overwrite a text file inside one of the room's allowed folders."),
+
+            AIFunctionFactory.Create(
+                ([Description("Path to the existing file to edit (must be inside an allowed folder).")] string path,
+                 [Description("Exact text sequence to replace.")] string target,
+                 [Description("Replacement text.")] string replacement) =>
+                    EditFile(normalizedRoots, path, target, replacement),
+                name: "room_edit_file",
+                description: "Replace a specific text block in an existing file inside one of the room's allowed folders.")
         };
 
         if (indexService is not null && roomId.HasValue)
@@ -396,5 +411,50 @@ public static class RoomFilesystemTools
         {
             // Skip vanished directories.
         }
+    }
+
+    private static string WriteFile(IReadOnlyList<string> roots, string path, string content)
+    {
+        if (!TryResolveAllowedPath(roots, path, out var fullPath, out var error))
+        {
+            return error!;
+        }
+
+        var dir = Path.GetDirectoryName(fullPath);
+        if (!string.IsNullOrEmpty(dir))
+        {
+            Directory.CreateDirectory(dir);
+        }
+
+        File.WriteAllText(fullPath, content ?? string.Empty, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        return $"Wrote '{fullPath}' ({(content ?? string.Empty).Length} chars).";
+    }
+
+    private static string EditFile(IReadOnlyList<string> roots, string path, string target, string replacement)
+    {
+        if (!TryResolveAllowedPath(roots, path, out var fullPath, out var error))
+        {
+            return error!;
+        }
+
+        if (!File.Exists(fullPath))
+        {
+            return $"File not found: '{fullPath}'.";
+        }
+
+        if (string.IsNullOrEmpty(target))
+        {
+            return "Target text cannot be empty.";
+        }
+
+        var existing = File.ReadAllText(fullPath);
+        if (!existing.Contains(target, StringComparison.Ordinal))
+        {
+            return $"Target text not found in '{fullPath}'. Read the file first to match exact text and whitespace.";
+        }
+
+        var updated = existing.Replace(target, replacement ?? string.Empty, StringComparison.Ordinal);
+        File.WriteAllText(fullPath, updated, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        return $"Edited '{fullPath}'.";
     }
 }
