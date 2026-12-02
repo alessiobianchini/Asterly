@@ -23,7 +23,8 @@ public sealed class RuntimeAgentFactory(
         LlmEndpoint endpoint,
         IReadOnlyList<PluginRegistryEntry>? enabledPlugins = null,
         IReadOnlyList<string>? additionalPluginBindings = null,
-        bool turboMode = false)
+        bool turboMode = false,
+        IReadOnlyList<string>? allowedFolders = null)
     {
         ArgumentNullException.ThrowIfNull(bot);
         ArgumentNullException.ThrowIfNull(endpoint);
@@ -49,6 +50,11 @@ public sealed class RuntimeAgentFactory(
         if (bot.ApprovalPolicy != ApprovalPolicy.None)
         {
             tools.Add(CriticalDecisionTools.CreateProposeCriticalDecisionTool());
+        }
+
+        if (allowedFolders is { Count: > 0 })
+        {
+            tools.AddRange(RoomFilesystemTools.CreateTools(allowedFolders));
         }
 
         if (enabledPlugins is { Count: > 0 } && pluginProviders is not null)

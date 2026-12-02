@@ -336,12 +336,16 @@ public sealed class GroupChatOrchestrator(
                 pendingMentionQueue.RemoveAll(b => b.Id == nextBot.Id);
 
                 var botEndpoint = nextBot.LlmEndpoint ?? defaultEndpoint;
+                IReadOnlyList<string> roomAllowedFolders = string.IsNullOrWhiteSpace(room.AllowedFoldersJson)
+                    ? []
+                    : JsonSerializer.Deserialize<List<string>>(room.AllowedFoldersJson) ?? [];
                 var agent = agentFactory.CreateAgent(
                     nextBot,
                     botEndpoint,
                     enabledPlugins,
                     roomPluginBindings,
-                    turboMode: room.TurboModeEnabled);
+                    turboMode: room.TurboModeEnabled,
+                    allowedFolders: roomAllowedFolders);
                 var messageId = Guid.NewGuid();
 
                 await writer.WriteAsync(
