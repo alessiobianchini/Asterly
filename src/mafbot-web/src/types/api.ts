@@ -211,6 +211,7 @@ export interface ChatMessageResponse {
   avatarIcon?: string
   avatarColor?: string
   isStreaming?: boolean
+  reasoning?: string
   toolCalls?: ChatMessageToolCall[]
 }
 
@@ -277,6 +278,16 @@ export type AguiEvent =
       value: {
         status: string
         detail?: string
+      }
+      timestamp: string
+    }
+  | {
+      type: 'CUSTOM'
+      name: 'REASONING_DELTA'
+      value: {
+        messageId: string
+        botId: string
+        delta: string
       }
       timestamp: string
     }
