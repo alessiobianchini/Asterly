@@ -245,7 +245,7 @@ export const Large: Story = {
 export const FullScreen: Story = {
   render: () => (
     <SlideOverDemo title="Full Screen" size="full">
-      <div className="space-y-6 h-[calc(100vh-4rem)] overflow-y-auto">
+      <div className="space-y-6 h-[calc(100vh-theme(spacing.16))] overflow-y-auto">
         <p className="text-slate-600">Full-width panel for complex workflows or multi-step processes.</p>
         <div className="rounded-lg border border-slate-200 bg-white p-6">
           <h4 className="font-medium text-slate-900 mb-4">Multi-step Wizard</h4>
