@@ -1969,9 +1969,9 @@ public partial class GroupChatOrchestratorTests
     }
 
     [Theory]
-    [InlineData(null, null, 50, 2_000_000L)]
+    [InlineData(null, null, 50, 5_000_000L)]
     [InlineData("12", "3000", 12, 3000L)]
-    [InlineData("0", "-5", 50, 2_000_000L)]
+    [InlineData("0", "-5", 50, 5_000_000L)]
     public void RunLimits_Read_FallsBackToDefaultsForMissingOrInvalidValues(string? turns, string? tokens, int expectedTurns, long expectedTokens)
     {
         var config = new ConfigurationBuilder()
@@ -1981,7 +1981,7 @@ public partial class GroupChatOrchestratorTests
         var limits = RunLimits.Read(config);
         Assert.Equal(expectedTurns, limits.MaxTurnsPerRun);
         Assert.Equal(expectedTokens, limits.MaxTokensPerRun);
-        Assert.Equal(RunLimits.Read(null), new RunLimits(50, 2_000_000));
+        Assert.Equal(RunLimits.Read(null), new RunLimits(50, 5_000_000));
     }
 
     // 0.001 minutes = 60 ms.
