@@ -376,6 +376,15 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
         if (event.name === 'ORCHESTRATOR_STATUS') {
           const detail = event.value.detail
           setOrchestratorStatus(detail ? `${event.value.status}: ${detail}` : event.value.status)
+        } else if (event.name === 'REASONING_DELTA') {
+          const val = event.value as { messageId?: string; delta?: string }
+          if (val.messageId && val.delta) {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === val.messageId ? { ...m, reasoning: (m.reasoning ?? '') + val.delta } : m,
+              ),
+            )
+          }
         } else if (event.name === 'APPROVAL_REQUIRED') {
           const val = event.value
           if (val.supervisorReason) {

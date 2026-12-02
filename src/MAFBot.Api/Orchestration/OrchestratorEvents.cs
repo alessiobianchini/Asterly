@@ -35,6 +35,13 @@ public sealed record BotMessageDeltaEvent(
     string Delta,
     DateTimeOffset Timestamp) : OrchestratorEvent(RoomId, Timestamp);
 
+public sealed record BotReasoningDeltaEvent(
+    Guid RoomId,
+    Guid MessageId,
+    Guid BotId,
+    string Delta,
+    DateTimeOffset Timestamp) : OrchestratorEvent(RoomId, Timestamp);
+
 /// <summary>
 /// Emitted when the active bot finishes its message and it is persisted.
 /// </summary>

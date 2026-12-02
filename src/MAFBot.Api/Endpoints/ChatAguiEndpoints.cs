@@ -161,6 +161,18 @@ public static class ChatAguiEndpoints
             delta = e.Delta,
             timestamp = e.Timestamp
         },
+        BotReasoningDeltaEvent e => new
+        {
+            type = "CUSTOM",
+            name = "REASONING_DELTA",
+            value = new
+            {
+                messageId = e.MessageId,
+                botId = e.BotId,
+                delta = e.Delta
+            },
+            timestamp = e.Timestamp
+        },
         BotMessageEndEvent e => new
         {
             type = "TEXT_MESSAGE_END",
