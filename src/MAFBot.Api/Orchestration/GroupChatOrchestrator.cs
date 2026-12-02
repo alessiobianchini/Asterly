@@ -1125,8 +1125,8 @@ public sealed class GroupChatOrchestrator(
         }
         if (peers.Count > 0)
         {
-            systemGuidelines.AppendLine("Turn passing: use @BotName only when you truly need a concrete action from that teammate. If you are done or have nothing to add, end your message without any @mention.");
-            systemGuidelines.AppendLine("Teammates in this room (you can tag them with @BotName to delegate a task or ask for their input):");
+            systemGuidelines.AppendLine("Team collaboration: you are part of a multi-agent team in a shared room, not a solo agent. Keep each turn focused on your own role and expertise—do not try to do every teammate's job in one giant turn. After completing your part (e.g. research, architecture, security review, implementation, or QA), explicitly hand off the next concrete step to the right teammate with @BotName. Only omit @BotName when the whole team's task is complete or you are waiting for the user.");
+            systemGuidelines.AppendLine("Teammates in this room (tag them with @BotName to collaborate and delegate):");
             foreach (var peer in peers)
             {
                 systemGuidelines.AppendLine($"- @{peer.Name}: {peer.RoleDescription}");

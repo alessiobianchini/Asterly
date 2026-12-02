@@ -172,7 +172,8 @@ public sealed class SpeakerSelector(ILlmClientFactory clientFactory)
         sb.AppendLine("Rules:");
         sb.AppendLine("- If the most recent message is from User, you MUST select one of the Available participants to respond (do NOT reply DONE).");
         sb.AppendLine("- If the most recent message is from a bot, contains no @mention and no open question, and signals closure or silence (e.g. 'Done', 'Chiuso', 'Silenzio', 'Niente da aggiungere'), reply DONE.");
-        sb.AppendLine("- Otherwise, reply ONLY with the exact bot name to speak next, or DONE if the conversation has naturally concluded.");
+        sb.AppendLine("- Encourage real team collaboration: if a bot just posted an initial analysis, plan, or partial finding and another specialist's perspective (e.g. Architect, SecurityEngineer, Developer, QAEngineer, Critic) would meaningfully advance the user's request, select that teammate instead of replying DONE.");
+        sb.AppendLine("- Otherwise, reply ONLY with the exact bot name to speak next, or DONE only when the user's request is truly complete.");
         if (!string.IsNullOrWhiteSpace(memorySummary))
         {
             sb.AppendLine("Room memory (earlier context, excerpt):");

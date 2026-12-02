@@ -244,8 +244,33 @@ public static class ApprovalClassificationRegistry
         };
     }
 
-    private static bool IsTerminalTool(string toolName) =>
-        toolName is "shell" or "terminal_exec" or "terminal_exec_critical";
+    internal static bool IsTerminalTool(string toolName) =>
+        toolName.Trim().ToLowerInvariant() is "shell" or "terminal_exec" or "terminal_exec_critical";
+
+    internal static bool HasTurboEscalationRisk(
+        string toolName,
+        IDictionary<string, object?>? arguments,
+        IReadOnlyDictionary<string, ApprovalTier>? overrides = null,
+        IReadOnlyList<string>? allowedFolders = null)
+    {
+        var text = FlattenArguments(arguments);
+        var command = GetCommand(arguments);
+        if (PathTraversal.IsMatch(text) ||
+            ContainsOutOfWorkspaceAbsolutePath(arguments, command, allowedFolders) ||
+            ForcePush.IsMatch(command) ||
+            DestructiveShell.IsMatch(text) ||
+            ExternalMutation.IsMatch(text) ||
+            WorkspaceDestructiveCommand.IsMatch(command) ||
+            RemoteGitMutation.IsMatch(command) ||
+            System.Text.RegularExpressions.Regex.IsMatch(command, @"\b(?:rm|del|erase|rmdir|remove-item)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+        {
+            return true;
+        }
+
+        return overrides is not null &&
+               overrides.TryGetValue(toolName.Trim(), out var overriddenTier) &&
+               overriddenTier >= ApprovalTier.Tier2;
+    }
 
     private static bool IsRoutineWorkspaceWrite(string command) =>
         System.Text.RegularExpressions.Regex.IsMatch(
