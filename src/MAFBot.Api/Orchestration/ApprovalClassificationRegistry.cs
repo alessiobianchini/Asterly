@@ -230,7 +230,8 @@ public static class ApprovalClassificationRegistry
             "jira_search_issues" or "jira_get_issue" or
             "devops_query_work_items" or "devops_get_work_item" or
             "web_search" or "web_fetch" or "sql_query_readonly" or
-            "read_file" or "file_read" or "run_tests" => ApprovalTier.Tier0,
+            "read_file" or "file_read" or "run_tests"
+                or "room_list_directory" or "room_read_file" or "room_search_files" or "room_search_code" => ApprovalTier.Tier0,
             "write_file" or "edit_file" or "create_file" or
             "file_write" or "file_edit" or "file_create" => ApprovalTier.Tier1,
             "file_delete" or "file_remove" => ApprovalTier.Tier2,
