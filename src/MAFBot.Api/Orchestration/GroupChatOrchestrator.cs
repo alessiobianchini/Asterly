@@ -369,7 +369,8 @@ public sealed class GroupChatOrchestrator(
                     room.Rules,
                     wikiContext: wikiContext,
                     roomProjectContext: room.ProjectContext,
-                    roomAllowedFolders: roomAllowedFolders);
+                    roomAllowedFolders: roomAllowedFolders,
+                    turboMode: room.TurboModeEnabled);
                 var contentBuilder = new StringBuilder();
                 var turnToolCalls = new List<TurnToolCall>();
                 var approvalRejected = false;
@@ -1071,7 +1072,8 @@ public sealed class GroupChatOrchestrator(
         string? rulesNonce = null,
         string? wikiContext = null,
         string? roomProjectContext = null,
-        IReadOnlyList<string>? roomAllowedFolders = null)
+        IReadOnlyList<string>? roomAllowedFolders = null,
+        bool turboMode = false)
     {
         var window = history.TakeLast(MaxContextMessages).ToList();
         var result = new List<MeaiChatMessage>(window.Count + 1);
@@ -1101,6 +1103,10 @@ public sealed class GroupChatOrchestrator(
             systemGuidelines.AppendLine($"<room-rules-{nonce}>");
             systemGuidelines.AppendLine(rules);
             systemGuidelines.AppendLine($"</room-rules-{nonce}>");
+        }
+        if (turboMode)
+        {
+            systemGuidelines.AppendLine("Turbo Mode safety rule: you have full autonomous tool permissions without human approval prompts. You MUST block and refuse irreversible or destructive operations (e.g. deleting files/directories with rm/del/Remove-Item/rmdir, git reset --hard, git clean -fd, git push --force, DROP/DELETE/TRUNCATE database statements, or reading/modifying secrets and paths outside the room's allowed folders). Never execute irreversible actions autonomously.");
         }
         if (roomAllowedFolders is { Count: > 0 })
         {

@@ -120,8 +120,7 @@ public sealed class RuntimeAgentFactory(
             }
 
             var wasApprovalRequired = function is ApprovalRequiredAIFunction;
-            var shouldRequireApproval = wasApprovalRequired ||
-                turboMode ||
+            var shouldRequireApproval = !turboMode && (wasApprovalRequired ||
                 bot.ApprovalPolicy == ApprovalPolicy.Always ||
                 bot.ApprovalPolicy == ApprovalPolicy.CriticalOnly &&
                 !(function.Name == "terminal_exec" && trustedTerminalTools.Contains(function) &&
@@ -131,7 +130,7 @@ public sealed class RuntimeAgentFactory(
                     function.Name,
                     null,
                     ApprovalMode.Normal,
-                    approvalOptions.Overrides);
+                    approvalOptions.Overrides));
             var annotatedFunction = new ApprovalMetadataAIFunction(
                 function,
                 ApprovalClassificationRegistry.GetToolMetadata(function.Name, approvalOptions.Overrides));

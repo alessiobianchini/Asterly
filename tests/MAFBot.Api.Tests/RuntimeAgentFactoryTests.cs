@@ -240,7 +240,7 @@ public class RuntimeAgentFactoryTests
 
         var tools = Assert.IsType<ChatClientAgent>(agent).GetService<ChatClientAgentOptions>()?.ChatOptions?.Tools;
         Assert.NotNull(tools);
-        Assert.All(tools, tool => Assert.IsType<ApprovalRequiredAIFunction>(tool));
+        Assert.All(tools, tool => Assert.IsNotType<ApprovalRequiredAIFunction>(tool));
     }
 
     [Theory]
