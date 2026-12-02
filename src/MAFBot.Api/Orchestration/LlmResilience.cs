@@ -21,7 +21,7 @@ public sealed record ResilienceOptions(
         configuration?.GetValue<int?>("Resilience:MaxAttempts") is int attempts and > 0 ? Math.Min(attempts, 10) : 3,
         TimeSpan.FromMilliseconds(configuration?.GetValue<int?>("Resilience:BaseDelayMilliseconds") is int ms and >= 0 ? ms : 1000),
         Seconds(configuration, "Resilience:MaxRetryDelaySeconds", 30),
-        Seconds(configuration, "Resilience:StreamIdleTimeoutSeconds", 90));
+        Seconds(configuration, "Resilience:StreamIdleTimeoutSeconds", 300));
 
     private static TimeSpan Seconds(IConfiguration? configuration, string key, double fallback) =>
         TimeSpan.FromSeconds(configuration?.GetValue<double?>(key) is double value and > 0 ? value : fallback);
