@@ -277,7 +277,7 @@ public static partial class SettingsTransferEndpoints
                     roomsByName[name] = entity;
                 }
 
-                entity.MaxConsecutiveTurns = Math.Clamp(item.MaxConsecutiveTurns, 0, 20);
+                entity.MaxConsecutiveTurns = Math.Clamp(item.MaxConsecutiveTurns, 0, 100);
                 // Bundles exported before MaxTokensPerRun existed omit it: keep the stored value (null for new rooms).
                 // Values above the global cap are clamped to it; 0 or negative means "use the global cap".
                 if (item.MaxTokensPerRun is { } maxTokens)
