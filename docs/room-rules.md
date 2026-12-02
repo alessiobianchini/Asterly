@@ -71,3 +71,21 @@ can *do* stays bounded by approvals, tool bindings and limits, which the rules c
 
 Tests: `GroupChatOrchestratorTests` (`BuildMeaiMessages_RoomRules_*`, `RunRoomTurnAsync_HostileRoomRules_*`),
 `MultiProviderLlmTests.RoomsApi_RulesChanges_AreAuditedRedactedAndTruncated`.
+
+## Software-development rooms
+
+Before project context was available, rooms could store generic rules and bind plugins, but had no dedicated place
+for project conventions or a consistent code-task report. **Settings > Rooms > Project context** now stores up to
+4000 characters per room: for example, the stack, repository layout, conventions, and expected checks. It is
+included in system context for bots in that room only; it is not shared with other rooms, the speaker selector, or
+the workspace wiki. Settings export/import carries it with the room.
+
+When project context is configured, bots are asked to summarize proposed changes before acting, then report only
+changes and validation results they actually observed, including what was not run. Existing grounding rules still
+prohibit invented paths, edits, or test results.
+
+Project context is reference/instructions, not filesystem access. To inspect or change code, separately configure
+and assign a room plugin that can access the project (for example the local terminal or CLI-agent plugin). Its
+configured workspace allowlist and the bot's existing approval policy continue to control access and execution;
+context never enables a tool, grants approval, or changes run limits. The context is delimited with its own random
+per-turn tag and cannot override platform rules or tool/approval enforcement.

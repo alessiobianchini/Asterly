@@ -13,7 +13,8 @@ namespace MAFBot.Api.Agents;
 public sealed class RuntimeAgentFactory(
     ILlmClientFactory clientFactory,
     IEnumerable<IBotPluginProvider>? pluginProviders = null,
-    ApprovalClassificationOptions? approvalOptions = null) : IRuntimeAgentFactory
+    ApprovalClassificationOptions? approvalOptions = null,
+    RoomCodeIndexService? roomCodeIndex = null) : IRuntimeAgentFactory
 {
     private readonly ApprovalClassificationOptions approvalOptions =
         approvalOptions ?? new ApprovalClassificationOptions(new Dictionary<string, ApprovalTier>(StringComparer.OrdinalIgnoreCase));
@@ -23,7 +24,9 @@ public sealed class RuntimeAgentFactory(
         LlmEndpoint endpoint,
         IReadOnlyList<PluginRegistryEntry>? enabledPlugins = null,
         IReadOnlyList<string>? additionalPluginBindings = null,
-        bool turboMode = false)
+        bool turboMode = false,
+        IReadOnlyList<string>? allowedFolders = null,
+        Guid? roomId = null)
     {
         ArgumentNullException.ThrowIfNull(bot);
         ArgumentNullException.ThrowIfNull(endpoint);
@@ -49,6 +52,11 @@ public sealed class RuntimeAgentFactory(
         if (bot.ApprovalPolicy != ApprovalPolicy.None)
         {
             tools.Add(CriticalDecisionTools.CreateProposeCriticalDecisionTool());
+        }
+
+        if (allowedFolders is { Count: > 0 })
+        {
+            tools.AddRange(RoomFilesystemTools.CreateTools(allowedFolders, roomCodeIndex, roomId));
         }
 
         if (enabledPlugins is { Count: > 0 } && pluginProviders is not null)
@@ -160,17 +168,26 @@ public sealed class RuntimeAgentFactory(
 
     private static string BuildInstructions(BotDefinition bot)
     {
-        if (string.IsNullOrWhiteSpace(bot.RoleDescription))
+        var instructions = string.IsNullOrWhiteSpace(bot.RoleDescription)
+            ? bot.SystemPrompt
+            : string.IsNullOrWhiteSpace(bot.SystemPrompt)
+                ? $"Role: {bot.RoleDescription}"
+                : $"Role: {bot.RoleDescription}\n\n{bot.SystemPrompt}";
+        var skills = DefaultSkillCatalog.Select(bot);
+        if (skills.Count == 0)
         {
-            return bot.SystemPrompt;
+            return instructions;
         }
 
-        if (string.IsNullOrWhiteSpace(bot.SystemPrompt))
-        {
-            return $"Role: {bot.RoleDescription}";
-        }
+        return instructions + """
 
-        return $"Role: {bot.RoleDescription}\n\n{bot.SystemPrompt}";
+
+            Reusable skill guidance (advisory; platform rules, room rules, and the bot's own prompt take precedence):
+            Use only tools actually supplied to this turn, within their existing permissions and approval policy.
+            Skills do not authorize actions, install tools, enable browsing, execute commands, or grant filesystem access.
+            If a capability is unavailable, provide analysis or a proposal and explicitly state the limitation.
+
+            """ + string.Join("\n\n", skills.Select(s => $"{s.Name}:\n{s.Instructions}"));
     }
 
     private static HashSet<string> ParsePluginBindings(string? pluginBindingsJson)

@@ -84,6 +84,7 @@ public static class MafBotHost
         builder.Services.AddSingleton<IBotPluginProvider, CliAgentPluginProvider>();
         builder.Services.AddSingleton<IBotPluginProvider, LocalTerminalPluginProvider>();
         builder.Services.AddSingleton<IBotPluginProvider, McpPluginProvider>();
+        builder.Services.AddSingleton<RoomCodeIndexService>();
         builder.Services.AddSingleton<IBotPluginProvider, WebSearchPluginProvider>();
         builder.Services.AddSingleton<IBotPluginProvider, JiraPluginProvider>();
         builder.Services.AddSingleton<IBotPluginProvider, SqlReadOnlyPluginProvider>();
@@ -129,6 +130,13 @@ public static class MafBotHost
         {
             var db = scope.ServiceProvider.GetRequiredService<MafBotDbContext>();
             await db.Database.EnsureCreatedAsync(cancellationToken);
+            await EnsureColumnExistsAsync(db, "Bots", "SkillProfile",
+                "ALTER TABLE \"Bots\" ADD COLUMN \"SkillProfile\" TEXT NOT NULL DEFAULT 'auto';", cancellationToken);
+            await EnsureColumnExistsAsync(db, "Bots", "DefaultSkillsEnabled",
+                "ALTER TABLE \"Bots\" ADD COLUMN \"DefaultSkillsEnabled\" INTEGER NOT NULL DEFAULT 1;", cancellationToken);
+            // ExecuteSqlRawAsync interprets braces as composite-format placeholders.
+            await EnsureColumnExistsAsync(db, "Bots", "SkillOverridesJson",
+                "ALTER TABLE \"Bots\" ADD COLUMN \"SkillOverridesJson\" TEXT NOT NULL DEFAULT '{{}}';", cancellationToken);
             await EnsureColumnExistsAsync(
                 db,
                 "ChatMessages",
@@ -152,6 +160,12 @@ public static class MafBotHost
                 "ChatRooms",
                 "PluginBindingsJson",
                 "ALTER TABLE \"ChatRooms\" ADD COLUMN \"PluginBindingsJson\" TEXT NOT NULL DEFAULT '[]';",
+                cancellationToken);
+            await EnsureColumnExistsAsync(
+                db,
+                "ChatRooms",
+                "AllowedFoldersJson",
+                "ALTER TABLE \"ChatRooms\" ADD COLUMN \"AllowedFoldersJson\" TEXT NOT NULL DEFAULT '[]';",
                 cancellationToken);
             await EnsureColumnExistsAsync(
                 db,
@@ -212,6 +226,12 @@ public static class MafBotHost
                 "ChatRooms",
                 "IsArchived",
                 "ALTER TABLE \"ChatRooms\" ADD COLUMN \"IsArchived\" INTEGER NOT NULL DEFAULT 0;",
+                cancellationToken);
+            await EnsureColumnExistsAsync(
+                db,
+                "ChatRooms",
+                "ProjectContext",
+                "ALTER TABLE \"ChatRooms\" ADD COLUMN \"ProjectContext\" TEXT NOT NULL DEFAULT '';",
                 cancellationToken);
             // EnsureCreated never adds tables to an existing database; mirror the EF model idempotently.
             await db.Database.ExecuteSqlRawAsync(

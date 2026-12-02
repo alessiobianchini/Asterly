@@ -21,6 +21,7 @@ import type {
   ApprovalPolicy,
   BotResponse,
   BotUpsertRequest,
+  BotSkillPreferences,
   LlmEndpointResponse,
   PluginResponse,
 } from '../../types/api'
@@ -28,6 +29,7 @@ import { BotAvatar } from '../BotAvatar'
 import { SecretUnreadableBadge } from './SecretUnreadableBadge'
 import { findDuplicateName, getDuplicateNameIds } from './settingsValidation'
 import tokens from '../../tokens.json'
+import { BotSkillsEditor } from './BotSkillsEditor'
 
 const PRESET_ICONS: { value: string; label: string; Icon?: LucideIcon }[] = [
   { value: 'Bot', label: 'Bot', Icon: Bot },
@@ -62,9 +64,11 @@ const ROLE_TEMPLATES: Array<{
   avatarIcon: string
   avatarColor: string
   approvalPolicy: ApprovalPolicy
+  skillProfile: string
 }> = [
   {
     label: 'Product Owner (PO)',
+    skillProfile: 'planner',
     roleDescription: 'Defines user value, INVEST user stories, Given/When/Then acceptance criteria, and backlog priority.',
     systemPrompt:
       'You are ProductOwner (PO).\n- Translate user goals into INVEST user stories with Given/When/Then acceptance criteria.\n- Separate MVP Must-Haves from Non-Goals.\n- Coordinate with @UxUiDesigner, @Architect, and @QAEngineer.',
@@ -74,6 +78,7 @@ const ROLE_TEMPLATES: Array<{
   },
   {
     label: 'Architect',
+    skillProfile: 'planner',
     roleDescription: 'Designs module boundaries, API contracts, data models, resilience, and NFRs.',
     systemPrompt:
       'You are Architect.\n- Define component boundaries, API/event contracts, and persistence schemas.\n- Address latency, concurrency, fault isolation, and KISS/YAGNI tradeoffs.\n- Escalate breaking changes via propose_critical_decision.',
@@ -83,6 +88,7 @@ const ROLE_TEMPLATES: Array<{
   },
   {
     label: 'Developer',
+    skillProfile: 'developer',
     roleDescription: 'Writes idiomatic, maintainable code, refactors cleanly, and fixes root-cause bugs.',
     systemPrompt:
       'You are Developer.\n- Propose concrete, idiomatic code following SOLID/DRY.\n- Handle edge cases, cancellation, validation, and resource disposal.\n- Coordinate with @Architect and @Tester.',
@@ -92,6 +98,7 @@ const ROLE_TEMPLATES: Array<{
   },
   {
     label: 'UX/UI Designer',
+    skillProfile: 'designer',
     roleDescription: 'Crafts intuitive user journeys, visual hierarchy, component states, and WCAG accessibility.',
     systemPrompt:
       'You are UxUiDesigner.\n- Minimize cognitive load and clicks.\n- Specify loading, empty, error, disabled, and confirmation states.\n- Enforce keyboard navigation and WCAG AA contrast.',
@@ -101,6 +108,7 @@ const ROLE_TEMPLATES: Array<{
   },
   {
     label: 'QA / Tester',
+    skillProfile: 'tester',
     roleDescription: 'Builds test strategies, deterministic automated tests, edge-case matrices, and bug repros.',
     systemPrompt:
       'You are QA / Tester.\n- Design test matrices covering happy paths, boundaries, concurrency, and failures.\n- Write deterministic Arrange-Act-Assert tests with exact repro steps.',
@@ -110,6 +118,7 @@ const ROLE_TEMPLATES: Array<{
   },
   {
     label: 'Security Engineer',
+    skillProfile: 'reviewer',
     roleDescription: 'Audits auth, secret redaction, SSRF/injection risks, and HITL governance.',
     systemPrompt:
       'You are SecurityEngineer.\n- Audit for OWASP Top 10 risks, secret exposure, and SSRF/injection.\n- Require propose_critical_decision for external mutations or sensitive actions.',
@@ -128,7 +137,7 @@ function parseStringArrayJson(raw: string): string[] {
   }
 }
 
-interface BotFormState {
+interface BotFormState extends BotSkillPreferences {
   name: string
   roleDescription: string
   systemPrompt: string
@@ -161,6 +170,9 @@ function emptyFormState(defaultEndpointId = ''): BotFormState {
     approvalPolicy: 'CriticalOnly',
     selectedPluginIds: [],
     selectedMcpIds: [],
+    skillProfile: 'auto',
+    defaultSkillsEnabled: true,
+    skillOverridesJson: '{}',
   }
 }
 
@@ -180,6 +192,9 @@ function botToFormState(bot: BotResponse): BotFormState {
     approvalPolicy: bot.approvalPolicy,
     selectedPluginIds: parseStringArrayJson(bot.pluginBindingsJson),
     selectedMcpIds: parseStringArrayJson(bot.mcpServerIdsJson),
+    skillProfile: bot.skillProfile ?? 'auto',
+    defaultSkillsEnabled: bot.defaultSkillsEnabled ?? true,
+    skillOverridesJson: bot.skillOverridesJson ?? '{}',
   }
 }
 
@@ -269,6 +284,9 @@ export function BotsSettingsTab({
       approvalPolicy: form.approvalPolicy,
       pluginBindingsJson: JSON.stringify(form.selectedPluginIds),
       mcpServerIdsJson: JSON.stringify(form.selectedMcpIds),
+      skillProfile: form.skillProfile,
+      defaultSkillsEnabled: form.defaultSkillsEnabled,
+      skillOverridesJson: form.skillOverridesJson,
     }
 
     try {
@@ -438,6 +456,7 @@ export function BotsSettingsTab({
                         avatarIcon: tpl.avatarIcon,
                         avatarColor: tpl.avatarColor,
                         approvalPolicy: tpl.approvalPolicy,
+                        skillProfile: tpl.skillProfile,
                       }))
                     }
                     className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-medium text-slate-700 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700"
@@ -458,6 +477,11 @@ export function BotsSettingsTab({
               placeholder="Short summary of what this bot specializes in"
               className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
             />
+          </div>
+
+          <div>
+            <BotSkillsEditor botName={form.name} value={form}
+              onChange={(preferences) => setForm((f) => ({ ...f, ...preferences }))} />
           </div>
 
           <div>

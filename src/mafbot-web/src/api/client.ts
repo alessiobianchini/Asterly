@@ -1,5 +1,7 @@
 import type {
+  RoomIndexStatus,
   BotResponse,
+  BotSkillCatalog,
   BotUpsertRequest,
   AuditEntryResponse,
   ChatMessageResponse,
@@ -168,6 +170,16 @@ export function updateRoomBots(roomId: string, botIds: string[]): Promise<RoomRe
   })
 }
 
+export function getRoomIndexStatus(roomId: string): Promise<RoomIndexStatus> {
+  return requestJson<RoomIndexStatus>(`/api/rooms/${roomId}/index`)
+}
+
+export function refreshRoomIndex(roomId: string): Promise<RoomIndexStatus> {
+  return requestJson<RoomIndexStatus>(`/api/rooms/${roomId}/index`, {
+    method: 'POST',
+  })
+}
+
 export function updateRoomPlugins(roomId: string, pluginIds: string[]): Promise<RoomResponse> {
   return requestJson<RoomResponse>(`/api/rooms/${roomId}/plugins`, {
     method: 'PUT',
@@ -192,6 +204,10 @@ export function fetchRoomApprovals(
 export function fetchApprovals(status?: string, signal?: AbortSignal): Promise<PendingApprovalResponse[]> {
   const query = status ? `?status=${encodeURIComponent(status)}` : ''
   return requestJson<PendingApprovalResponse[]>(`/api/approvals${query}`, { signal })
+}
+
+export function fetchBotSkills(): Promise<BotSkillCatalog> {
+  return requestJson<BotSkillCatalog>('/api/bots/skills')
 }
 
 export function fetchBots(): Promise<BotResponse[]> {

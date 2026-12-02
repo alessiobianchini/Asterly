@@ -280,6 +280,50 @@ public class PersistenceTests
     }
 
     [Fact]
+    public async Task AppStartup_AddsSkillColumnsToExistingDatabaseWithoutChangingPromptOrBindings()
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), $"mafbot-legacy-skills-{Guid.NewGuid():N}.db");
+        try
+        {
+            var options = new DbContextOptionsBuilder<MafBotDbContext>().UseSqlite($"Data Source={dbPath}").Options;
+            var botId = Guid.NewGuid();
+            await using (var legacyDb = new MafBotDbContext(options))
+            {
+                await legacyDb.Database.EnsureCreatedAsync();
+                legacyDb.Bots.Add(new BotDefinition
+                {
+                    Id = botId, Name = "ExistingBot", SystemPrompt = "Keep my prompt.",
+                    PluginBindingsJson = """["existing-plugin"]""", ApprovalPolicy = ApprovalPolicy.Always
+                });
+                await legacyDb.SaveChangesAsync();
+                await legacyDb.Database.ExecuteSqlRawAsync("ALTER TABLE \"Bots\" DROP COLUMN \"SkillProfile\";");
+                await legacyDb.Database.ExecuteSqlRawAsync("ALTER TABLE \"Bots\" DROP COLUMN \"DefaultSkillsEnabled\";");
+                await legacyDb.Database.ExecuteSqlRawAsync("ALTER TABLE \"Bots\" DROP COLUMN \"SkillOverridesJson\";");
+            }
+
+            SqliteConnection.ClearAllPools();
+            await using var factory = new WebApplicationFactory<Program>()
+                .WithWebHostBuilder(builder => builder.UseSetting("ConnectionStrings:DefaultConnection", $"Data Source={dbPath}"));
+            using var client = factory.CreateAuthenticatedClient();
+            var bot = await client.GetFromJsonAsync<System.Text.Json.JsonElement>($"/api/bots/{botId}");
+            Assert.Equal("auto", bot.GetProperty("skillProfile").GetString());
+            Assert.True(bot.GetProperty("defaultSkillsEnabled").GetBoolean());
+            Assert.Equal("{}", bot.GetProperty("skillOverridesJson").GetString());
+            Assert.Equal("Keep my prompt.", bot.GetProperty("systemPrompt").GetString());
+            Assert.Equal("""["existing-plugin"]""", bot.GetProperty("pluginBindingsJson").GetString());
+            Assert.Equal("Always", bot.GetProperty("approvalPolicy").GetString());
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            if (File.Exists(dbPath))
+            {
+                File.Delete(dbPath);
+            }
+        }
+    }
+
+    [Fact]
     public async Task AppStartup_AddsRoomRulesColumnToExistingDatabase()
     {
         var dbPath = Path.Combine(Path.GetTempPath(), $"mafbot-legacy-rules-{Guid.NewGuid():N}.db");

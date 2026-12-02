@@ -63,6 +63,9 @@ public class BotDefinition
     public ApprovalPolicy ApprovalPolicy { get; set; } = ApprovalPolicy.CriticalOnly;
     public string PluginBindingsJson { get; set; } = "[]";
     public string McpServerIdsJson { get; set; } = "[]";
+    public string SkillProfile { get; set; } = "auto";
+    public bool DefaultSkillsEnabled { get; set; } = true;
+    public string SkillOverridesJson { get; set; } = "{}";
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 
     public ICollection<RoomBot> RoomBots { get; set; } = new List<RoomBot>();
@@ -77,6 +80,7 @@ public class ChatRoom
     public string Name { get; set; } = string.Empty;
     public int MaxConsecutiveTurns { get; set; } = 50;
     public string PluginBindingsJson { get; set; } = "[]";
+    public string AllowedFoldersJson { get; set; } = "[]";
     public bool IsDirect { get; set; }
     public bool IsArchived { get; set; }
     public bool TurboModeEnabled { get; set; }
@@ -92,6 +96,9 @@ public class ChatRoom
     /// Precedence: platform rules &gt; room rules &gt; bot prompt.
     /// </summary>
     public string Rules { get; set; } = string.Empty;
+
+    /// <summary>Project-specific context and conventions shared only with bots in this room.</summary>
+    public string ProjectContext { get; set; } = string.Empty;
     public Guid? DirectBotId { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 

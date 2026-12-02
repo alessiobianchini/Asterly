@@ -19,6 +19,115 @@ public class SettingsApiTests
         => new(httpHandler);
 
     [Fact]
+    public async Task Bots_SkillPreferencesPersistAndRoundTripThroughSettings()
+    {
+        await using var fixture = CreateFixture();
+        using var client = fixture.CreateClient();
+        const string overrides = """{"test-driven-development":"Team checklist","systematic-debugging":null}""";
+        var response = await client.PostAsJsonAsync("/api/bots", new
+        {
+            name = "CustomCoder",
+            skillProfile = "developer",
+            defaultSkillsEnabled = false,
+            skillOverridesJson = overrides
+        });
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var created = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.True(created.TryGetProperty("skillProfile", out var profile));
+        Assert.Equal("developer", profile.GetString());
+        var id = created.GetProperty("id").GetGuid();
+
+        // Old clients omitting the new fields must not erase preferences.
+        var update = await client.PutAsJsonAsync($"/api/bots/{id}", new { name = "CustomCoder" });
+        update.EnsureSuccessStatusCode();
+        var saved = await client.GetFromJsonAsync<JsonElement>($"/api/bots/{id}");
+        Assert.False(saved.GetProperty("defaultSkillsEnabled").GetBoolean());
+        Assert.Equal(overrides, saved.GetProperty("skillOverridesJson").GetString());
+
+        var bundle = await client.GetFromJsonAsync<JsonElement>("/api/settings/export");
+        var oldBundle = System.Text.Json.Nodes.JsonNode.Parse(bundle.GetRawText())!;
+        foreach (var bot in oldBundle["bots"]!.AsArray())
+        {
+            bot!.AsObject().Remove("skillProfile");
+            bot.AsObject().Remove("defaultSkillsEnabled");
+            bot.AsObject().Remove("skillOverridesJson");
+        }
+        var merge = await client.PostAsJsonAsync("/api/settings/import", new { mode = "merge", bundle = oldBundle });
+        merge.EnsureSuccessStatusCode();
+        saved = await client.GetFromJsonAsync<JsonElement>($"/api/bots/{id}");
+        Assert.Equal("developer", saved.GetProperty("skillProfile").GetString());
+        Assert.False(saved.GetProperty("defaultSkillsEnabled").GetBoolean());
+        Assert.Equal(overrides, saved.GetProperty("skillOverridesJson").GetString());
+
+        var import = await client.PostAsJsonAsync("/api/settings/import", new { mode = "replace", bundle });
+        import.EnsureSuccessStatusCode();
+        var bots = await client.GetFromJsonAsync<JsonElement>("/api/bots");
+        var restored = bots.EnumerateArray().Single(b => b.GetProperty("name").GetString() == "CustomCoder");
+        Assert.Equal("developer", restored.GetProperty("skillProfile").GetString());
+        Assert.False(restored.GetProperty("defaultSkillsEnabled").GetBoolean());
+        Assert.Equal(overrides, restored.GetProperty("skillOverridesJson").GetString());
+    }
+
+    [Theory]
+    [InlineData("not-a-profile", "{}")]
+    [InlineData("general", "[]")]
+    [InlineData("general", """{"missing-skill":"instructions"}""")]
+    [InlineData("general", """{"verification-before-completion":42}""")]
+    [InlineData("general", """{"verification-before-completion":""}""")]
+    [InlineData("general", """{"verification-before-completion":"  "}""")]
+    [InlineData("general", """{"verification-before-completion":"first","verification-before-completion":"duplicate"}""")]
+    public async Task Bots_RejectInvalidSkillPreferences(string profile, string overrides)
+    {
+        await using var fixture = CreateFixture();
+        using var client = fixture.CreateClient();
+        var response = await client.PostAsJsonAsync("/api/bots", new
+        {
+            name = "InvalidSkills",
+            skillProfile = profile,
+            skillOverridesJson = overrides
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Theory]
+    [InlineData(4000, 0, HttpStatusCode.Created)]
+    [InlineData(4001, 0, HttpStatusCode.BadRequest)]
+    [InlineData(20, 24000, HttpStatusCode.BadRequest)]
+    public async Task Bots_EnforceSkillInstructionAndJsonLimits(int textLength, int paddingLength, HttpStatusCode expected)
+    {
+        await using var fixture = CreateFixture();
+        using var client = fixture.CreateClient();
+        var response = await client.PostAsJsonAsync("/api/bots", new
+        {
+            name = "OversizedSkills",
+            skillOverridesJson = JsonSerializer.Serialize(new Dictionary<string, string>
+            {
+                ["verification-before-completion"] = new('a', textLength)
+            }) + new string(' ', paddingLength)
+        });
+        Assert.Equal(expected, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Bots_SkillCatalogExposesInstructionsAndPinnedLicenseProvenance()
+    {
+        await using var fixture = CreateFixture();
+        using var client = fixture.CreateClient();
+        var response = await client.GetAsync("/api/bots/skills");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var catalog = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.NotEmpty(catalog.GetProperty("profiles").EnumerateArray());
+        var skills = catalog.GetProperty("skills").EnumerateArray().ToArray();
+        Assert.Equal(6, skills.Length);
+        Assert.All(skills, skill =>
+        {
+            Assert.Equal("MIT", skill.GetProperty("license").GetString());
+            Assert.Contains("22f0b463e7a5e579904dd6211a520321035526f7", skill.GetProperty("sourceUrl").GetString());
+            Assert.False(string.IsNullOrWhiteSpace(skill.GetProperty("instructions").GetString()));
+        });
+    }
+
+    [Fact]
     public async Task Bots_Crud_WorksAndPersistsCustomFields()
     {
         await using var fixture = CreateFixture();

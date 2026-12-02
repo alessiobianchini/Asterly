@@ -47,3 +47,8 @@ not raise, the global limits.
 The API can also be bound through the standard `urls` or `Kestrel:Endpoints` settings. With remote access disabled,
 configure loopback addresses only. Provider credentials and plugin settings are managed in the application and
 stored in SQLite; secret-valued fields are encrypted at rest.
+
+Bot-level `skillProfile`, `defaultSkillsEnabled`, and `skillOverridesJson` settings are managed under
+**Settings > Bots > Default skills**, persisted in SQLite, and included in settings export/import. They affect
+prompt guidance only, not tool permissions. See [default skills](default-skills.md) for profiles, customization,
+source adoption evidence, and licensing.

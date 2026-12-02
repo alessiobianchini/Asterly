@@ -1,5 +1,25 @@
 export type ApprovalPolicy = 'None' | 'CriticalOnly' | 'Always'
 
+export interface BotSkillPreferences {
+  skillProfile: string
+  defaultSkillsEnabled: boolean
+  skillOverridesJson: string
+}
+
+export interface BotSkillCatalog {
+  skills: {
+    id: string
+    name: string
+    purpose: string
+    instructions: string
+    sourceUrl: string
+    license: string
+    licenseUrl: string
+  }[]
+  profiles: { id: string; name: string; botNames: string[]; skillIds: string[] }[]
+  licenseNotice: string
+}
+
 export interface BotResponse {
   id: string
   name: string
@@ -18,6 +38,9 @@ export interface BotResponse {
   createdAt: string
   /** The stored API key override cannot be decrypted on this machine and is treated as missing. */
   secretUnreadable?: boolean
+  skillProfile?: string
+  defaultSkillsEnabled?: boolean
+  skillOverridesJson?: string
 }
 
 export interface BotUpsertRequest {
@@ -34,6 +57,9 @@ export interface BotUpsertRequest {
   approvalPolicy?: ApprovalPolicy | null
   pluginBindingsJson?: string | null
   mcpServerIdsJson?: string | null
+  skillProfile?: string | null
+  defaultSkillsEnabled?: boolean | null
+  skillOverridesJson?: string | null
 }
 
 export type LlmProviderKind =
@@ -126,8 +152,11 @@ export interface RoomResponse {
   maxTokensPerRun?: number | null
   /** Rules every bot in the room must follow (empty = none). */
   rules?: string
+  /** Project context and conventions shared only with bots in this room. */
+  projectContext?: string
   turboModeEnabled: boolean
   isArchived?: boolean
+  allowedFoldersJson?: string
 }
 
 export interface RoomUpsertRequest {
@@ -138,8 +167,18 @@ export interface RoomUpsertRequest {
   maxTokensPerRun?: number
   /** Omit to keep the current rules; an empty string clears them. */
   rules?: string
+  /** Omit to keep the current project context; an empty string clears it. */
+  projectContext?: string
   botIds?: string[]
   pluginBindingsJson?: string
+  allowedFoldersJson?: string
+}
+
+export interface RoomIndexStatus {
+  state: 'Idle' | 'Indexing' | 'Ready' | 'Error' | number
+  indexedFileCount: number
+  lastIndexedAt?: string | null
+  errorMessage?: string | null
 }
 
 export interface ChatMessageToolCall {

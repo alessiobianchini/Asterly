@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using MAFBot.Api.Agents;
 using MAFBot.Api.Data;
 using MAFBot.Api.Orchestration;
 using MAFBot.Api.Plugins;
@@ -90,7 +91,10 @@ public static partial class SettingsTransferEndpoints
                     b.ModelIdOverride,
                     b.ApprovalPolicy,
                     MapBindingsToNames(b.PluginBindingsJson, pluginNameById),
-                    MapBindingsToNames(b.McpServerIdsJson, pluginNameById))).ToList(),
+                    MapBindingsToNames(b.McpServerIdsJson, pluginNameById),
+                    b.SkillProfile,
+                    b.DefaultSkillsEnabled,
+                    b.SkillOverridesJson)).ToList(),
                 Rooms: rooms.Select(r => new ExportedRoom(
                     r.Name,
                     r.MaxConsecutiveTurns,
@@ -104,7 +108,8 @@ public static partial class SettingsTransferEndpoints
                     r.MaxTokensPerRun,
                     r.Rules,
                     r.TurboModeEnabled,
-                    r.IsArchived)).ToList());
+                    r.IsArchived,
+                    r.ProjectContext)).ToList());
 
             return Results.Ok(bundle);
         });
@@ -229,6 +234,9 @@ public static partial class SettingsTransferEndpoints
 
                 entity.RoleDescription = item.RoleDescription ?? string.Empty;
                 entity.SystemPrompt = item.SystemPrompt ?? string.Empty;
+                entity.SkillProfile = item.SkillProfile ?? entity.SkillProfile;
+                entity.DefaultSkillsEnabled = item.DefaultSkillsEnabled ?? entity.DefaultSkillsEnabled;
+                entity.SkillOverridesJson = item.SkillOverridesJson ?? entity.SkillOverridesJson;
                 entity.IsEnabled = item.IsEnabled;
                 entity.AvatarIcon = string.IsNullOrWhiteSpace(item.AvatarIcon) ? "Bot" : item.AvatarIcon.Trim();
                 entity.AvatarColor = string.IsNullOrWhiteSpace(item.AvatarColor) ? "#6366f1" : item.AvatarColor.Trim();
@@ -269,7 +277,7 @@ public static partial class SettingsTransferEndpoints
                     roomsByName[name] = entity;
                 }
 
-                entity.MaxConsecutiveTurns = Math.Clamp(item.MaxConsecutiveTurns, 0, 20);
+                entity.MaxConsecutiveTurns = Math.Clamp(item.MaxConsecutiveTurns, 0, 100);
                 // Bundles exported before MaxTokensPerRun existed omit it: keep the stored value (null for new rooms).
                 // Values above the global cap are clamped to it; 0 or negative means "use the global cap".
                 if (item.MaxTokensPerRun is { } maxTokens)
@@ -285,6 +293,13 @@ public static partial class SettingsTransferEndpoints
                     var newRules = item.Rules.Trim();
                     RoomsEndpoints.AuditRulesChange(db, entity.Id, entity.Rules, newRules, httpContext);
                     entity.Rules = newRules;
+                }
+                if (item.ProjectContext is not null)
+                {
+                    var newProjectContext = item.ProjectContext.Trim();
+                    RoomsEndpoints.AuditProjectContextChange(
+                        db, entity.Id, entity.ProjectContext, newProjectContext, httpContext);
+                    entity.ProjectContext = newProjectContext;
                 }
                 if (item.TurboModeEnabled is { } turboModeEnabled)
                 {
@@ -377,6 +392,11 @@ public static partial class SettingsTransferEndpoints
 
         foreach (var bot in request.Bundle.Bots ?? [])
         {
+            var skillError = DefaultSkillCatalog.Validate(bot.SkillProfile, bot.SkillOverridesJson);
+            if (skillError is not null)
+            {
+                return Results.BadRequest(new { error = $"Bot '{bot.Name}': {skillError}" });
+            }
             if (string.IsNullOrWhiteSpace(bot.Name) || !BotNameRegex().IsMatch(bot.Name.Trim()))
             {
                 return Results.BadRequest(new { error = $"Bot '{bot.Name}' has an invalid name." });
@@ -405,6 +425,11 @@ public static partial class SettingsTransferEndpoints
             if (room.Rules?.Trim().Length > RoomsEndpoints.MaxRoomRulesLength)
             {
                 return Results.BadRequest(new { error = $"Room '{room.Name}' rules exceed {RoomsEndpoints.MaxRoomRulesLength} characters." });
+            }
+
+            if (room.ProjectContext?.Trim().Length > RoomsEndpoints.MaxRoomProjectContextLength)
+            {
+                return Results.BadRequest(new { error = $"Room '{room.Name}' project context exceeds {RoomsEndpoints.MaxRoomProjectContextLength} characters." });
             }
         }
 
@@ -497,7 +522,10 @@ public static partial class SettingsTransferEndpoints
         string? ModelIdOverride,
         ApprovalPolicy ApprovalPolicy,
         IReadOnlyList<string> PluginBindings,
-        IReadOnlyList<string> McpServerIds);
+        IReadOnlyList<string> McpServerIds,
+        string? SkillProfile = null,
+        bool? DefaultSkillsEnabled = null,
+        string? SkillOverridesJson = null);
 
     public sealed record ExportedRoom(
         string Name,
@@ -507,7 +535,8 @@ public static partial class SettingsTransferEndpoints
         int? MaxTokensPerRun = null,
         string? Rules = null,
         bool? TurboModeEnabled = null,
-        bool? IsArchived = null);
+        bool? IsArchived = null,
+        string? ProjectContext = null);
 
     public sealed record SettingsImportRequest(
         SettingsExportBundle? Bundle,

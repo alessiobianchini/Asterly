@@ -4,12 +4,15 @@ import {
   archiveRoom,
   createRoom,
   deleteRoom,
+  getRoomIndexStatus,
+  refreshRoomIndex,
   updateRoom,
   updateRoomBots,
 } from '../../api/client'
 import type {
   BotResponse,
   PluginResponse,
+  RoomIndexStatus,
   RoomResponse,
 } from '../../types/api'
 import { BotAvatar } from '../BotAvatar'
@@ -31,6 +34,8 @@ interface RoomFormState {
   maxTokensPerRun: number
   mentionOnly: boolean
   rules: string
+  projectContext: string
+  allowedFoldersText: string
   botIds: string[]
   pluginIds: string[]
 }
@@ -38,10 +43,12 @@ interface RoomFormState {
 function emptyRoomForm(defaultBots: BotResponse[]): RoomFormState {
   return {
     name: '',
-    maxConsecutiveTurns: 6,
+    maxConsecutiveTurns: 50,
     maxTokensPerRun: 0,
     mentionOnly: false,
     rules: '',
+    projectContext: '',
+    allowedFoldersText: '',
     botIds: defaultBots.filter((b) => b.isEnabled).map((b) => b.id),
     pluginIds: [],
   }
@@ -54,6 +61,8 @@ function roomToForm(room: RoomResponse): RoomFormState {
     maxTokensPerRun: room.maxTokensPerRun ?? 0,
     mentionOnly: room.mentionOnly ?? false,
     rules: room.rules ?? '',
+    projectContext: room.projectContext ?? '',
+    allowedFoldersText: parsePluginBindings(room.allowedFoldersJson).join('\n'),
     botIds: room.bots.map((b) => b.id),
     pluginIds: parsePluginBindings(room.pluginBindingsJson),
   }
@@ -83,6 +92,8 @@ export function RoomsSettingsTab({
     initialRoom ? roomToForm(initialRoom) : emptyRoomForm(bots),
   )
   const [isSaving, setIsSaving] = useState(false)
+  const [indexStatus, setIndexStatus] = useState<RoomIndexStatus | null>(null)
+  const [isRefreshingIndex, setIsRefreshingIndex] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const groupRooms = rooms.filter((r) => !r.isDirect)
@@ -114,6 +125,7 @@ export function RoomsSettingsTab({
   function openCreateForm() {
     setEditingId(null)
     setForm(emptyRoomForm(bots))
+    setIndexStatus(null)
     setError(null)
     setIsFormOpen(true)
   }
@@ -121,7 +133,13 @@ export function RoomsSettingsTab({
   function openEditForm(room: RoomResponse) {
     setEditingId(room.id)
     setForm(roomToForm(room))
+    setIndexStatus(null)
     setError(null)
+    if (parsePluginBindings(room.allowedFoldersJson).length > 0) {
+      void getRoomIndexStatus(room.id)
+        .then(setIndexStatus)
+        .catch(() => {})
+    }
     setIsFormOpen(true)
   }
 
@@ -162,10 +180,16 @@ export function RoomsSettingsTab({
 
     setIsSaving(true)
     const parsedTurns = Number(form.maxConsecutiveTurns)
-    const maxTurns = Number.isNaN(parsedTurns) ? 6 : Math.min(20, Math.max(0, parsedTurns))
+    const maxTurns = Number.isNaN(parsedTurns) ? 50 : Math.min(100, Math.max(0, parsedTurns))
     // 0 = use the global cap; the server rejects values above it with a clear message.
     const maxTokensPerRun = Math.max(0, Math.floor(Number(form.maxTokensPerRun) || 0))
     const pluginBindingsJson = JSON.stringify(form.pluginIds)
+    const allowedFoldersJson = JSON.stringify(
+      form.allowedFoldersText
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean),
+    )
 
     try {
       if (editingId) {
@@ -175,7 +199,9 @@ export function RoomsSettingsTab({
           maxTokensPerRun,
           mentionOnly: form.mentionOnly,
           rules: form.rules.trim(),
+          projectContext: form.projectContext.trim(),
           pluginBindingsJson,
+          allowedFoldersJson,
         })
         updated = await updateRoomBots(editingId, form.botIds)
         onRoomsChange(rooms.map((r) => (r.id === editingId ? updated : r)))
@@ -186,8 +212,10 @@ export function RoomsSettingsTab({
           maxTokensPerRun,
           mentionOnly: form.mentionOnly,
           rules: form.rules.trim(),
+          projectContext: form.projectContext.trim(),
           botIds: form.botIds,
           pluginBindingsJson,
+          allowedFoldersJson,
         })
         onRoomsChange([...rooms, created])
       }
@@ -305,7 +333,7 @@ export function RoomsSettingsTab({
                 id="room-max-turns"
                 type="number"
                 min={0}
-                max={20}
+                max={100}
                 value={form.maxConsecutiveTurns}
                 onChange={(e) => {
                   const raw = Number(e.target.value)
@@ -364,6 +392,77 @@ export function RoomsSettingsTab({
             <p className="mt-1 text-xs text-slate-500">
               Every bot in this room follows these rules. They override each bot&apos;s own prompt, never the platform safety rules.
             </p>
+          </div>
+
+          <div>
+            <label htmlFor="room-project-context" className="block text-sm font-medium text-slate-700">
+              Project context (optional)
+            </label>
+            <textarea
+              id="room-project-context"
+              rows={4}
+              maxLength={4000}
+              value={form.projectContext}
+              onChange={(e) => setForm((f) => ({ ...f, projectContext: e.target.value }))}
+              placeholder="e.g. .NET 11 API and React client. Prefer focused changes; validate backend with dotnet test."
+              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+            />
+            <p className="mt-1 text-xs text-slate-500">
+              Shared only with bots in this room. Add the stack, layout, conventions, or expected checks; this does not enable tools or change approvals.
+            </p>
+          </div>
+
+          <div>
+            <label htmlFor="room-allowed-folders" className="block text-sm font-medium text-slate-700">
+              Allowed folders (optional, one path per line)
+            </label>
+            <textarea
+              id="room-allowed-folders"
+              rows={3}
+              value={form.allowedFoldersText}
+              onChange={(e) => setForm((f) => ({ ...f, allowedFoldersText: e.target.value }))}
+              placeholder="e.g. D:\Git\MyProject"
+              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+            />
+            <p className="mt-1 text-xs text-slate-500">
+              Bots in this room get built-in read-only filesystem tools scoped to these folders without needing an MCP server.
+            </p>
+            {editingId && form.allowedFoldersText.trim().length > 0 && (
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+                <div>
+                  {indexStatus?.errorMessage ? (
+                    <span className="text-red-600">Index error: {indexStatus.errorMessage}</span>
+                  ) : indexStatus ? (
+                    <span>
+                      Code index: <strong>{indexStatus.indexedFileCount}</strong> files
+                      {indexStatus.lastIndexedAt
+                        ? ` (updated ${new Date(indexStatus.lastIndexedAt).toLocaleTimeString()})`
+                        : ''}
+                    </span>
+                  ) : (
+                    <span>Code index: not yet indexed</span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  disabled={isRefreshingIndex}
+                  onClick={async () => {
+                    setIsRefreshingIndex(true)
+                    try {
+                      const status = await refreshRoomIndex(editingId)
+                      setIndexStatus(status)
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : 'Failed to refresh code index.')
+                    } finally {
+                      setIsRefreshingIndex(false)
+                    }
+                  }}
+                  className="rounded border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                >
+                  {isRefreshingIndex ? 'Indexing...' : 'Refresh Index'}
+                </button>
+              </div>
+            )}
           </div>
 
           <div>
