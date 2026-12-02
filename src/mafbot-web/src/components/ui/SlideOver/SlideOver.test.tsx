@@ -75,7 +75,7 @@ describe('SlideOver', () => {
       await new Promise(resolve => setTimeout(resolve, 50))
     })
 
-    const backdrop = document.querySelector('[aria-hidden="true"]')
+    const backdrop = document.querySelector('[aria-hidden="true"]') as HTMLElement | null
     if (backdrop) {
       await act(async () => {
         backdrop.click()
@@ -92,7 +92,7 @@ describe('SlideOver', () => {
       await new Promise(resolve => setTimeout(resolve, 50))
     })
 
-    const backdrop = document.querySelector('[aria-hidden="true"]')
+    const backdrop = document.querySelector('[aria-hidden="true"]') as HTMLElement | null
     if (backdrop) {
       await act(async () => {
         backdrop.click()
