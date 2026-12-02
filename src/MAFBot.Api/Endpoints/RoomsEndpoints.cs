@@ -15,6 +15,49 @@ public static class RoomsEndpoints
     {
         var group = routes.MapGroup("/api/rooms");
 
+        group.MapGet("/browse-folders", (string? path) =>
+        {
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                var drives = DriveInfo.GetDrives()
+                    .Where(d => d.IsReady)
+                    .Select(d => new FolderEntry(d.RootDirectory.FullName, d.RootDirectory.FullName))
+                    .ToList();
+                return Results.Ok(new FolderBrowseResponse(string.Empty, null, drives));
+            }
+
+            string fullPath;
+            try
+            {
+                fullPath = Path.GetFullPath(path.Trim());
+            }
+            catch (Exception ex)
+            {
+                return Results.BadRequest(new { error = $"Invalid path: {ex.Message}" });
+            }
+
+            if (!Directory.Exists(fullPath))
+            {
+                return Results.NotFound(new { error = $"Directory not found: '{fullPath}'." });
+            }
+
+            var parent = Directory.GetParent(fullPath)?.FullName;
+            var entries = new List<FolderEntry>();
+            try
+            {
+                foreach (var dir in Directory.EnumerateDirectories(fullPath).OrderBy(d => d, StringComparer.OrdinalIgnoreCase))
+                {
+                    entries.Add(new FolderEntry(Path.GetFileName(dir), dir));
+                }
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return Results.BadRequest(new { error = $"Access denied to '{fullPath}'." });
+            }
+
+            return Results.Ok(new FolderBrowseResponse(fullPath, parent, entries));
+        });
+
         group.MapGet("/", async (MafBotDbContext db, CancellationToken ct) =>
         {
             var rooms = await db.ChatRooms
@@ -715,6 +758,13 @@ public static class RoomsEndpoints
         bool IsArchived = false,
         string ProjectContext = "",
         string AllowedFoldersJson = "[]");
+
+    public sealed record FolderEntry(string Name, string FullPath);
+
+    public sealed record FolderBrowseResponse(
+        string CurrentPath,
+        string? ParentPath,
+        IReadOnlyList<FolderEntry> Folders);
 
     public sealed record ChatMessageResponse(
         Guid Id,

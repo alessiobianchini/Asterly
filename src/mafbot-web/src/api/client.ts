@@ -1,4 +1,5 @@
 import type {
+  FolderBrowseResponse,
   RoomIndexStatus,
   BotResponse,
   BotSkillCatalog,
@@ -178,6 +179,11 @@ export function refreshRoomIndex(roomId: string): Promise<RoomIndexStatus> {
   return requestJson<RoomIndexStatus>(`/api/rooms/${roomId}/index`, {
     method: 'POST',
   })
+}
+
+export function browseFolders(path?: string): Promise<FolderBrowseResponse> {
+  const query = path ? `?path=${encodeURIComponent(path)}` : ''
+  return requestJson<FolderBrowseResponse>(`/api/rooms/browse-folders${query}`)
 }
 
 export function updateRoomPlugins(roomId: string, pluginIds: string[]): Promise<RoomResponse> {

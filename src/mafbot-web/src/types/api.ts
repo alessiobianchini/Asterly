@@ -181,6 +181,17 @@ export interface RoomIndexStatus {
   errorMessage?: string | null
 }
 
+export interface FolderEntry {
+  name: string
+  fullPath: string
+}
+
+export interface FolderBrowseResponse {
+  currentPath: string
+  parentPath?: string | null
+  folders: FolderEntry[]
+}
+
 export interface ChatMessageToolCall {
   id: string
   name: string
