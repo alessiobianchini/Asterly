@@ -133,7 +133,8 @@ public sealed class RuntimeAgentFactory(
                     approvalOptions.Overrides));
             var annotatedFunction = new ApprovalMetadataAIFunction(
                 function,
-                ApprovalClassificationRegistry.GetToolMetadata(function.Name, approvalOptions.Overrides));
+                ApprovalClassificationRegistry.GetToolMetadata(function.Name, approvalOptions.Overrides),
+                suppressApproval: !shouldRequireApproval);
             tools[index] = shouldRequireApproval
                 ? new ApprovalRequiredAIFunction(annotatedFunction)
                 : annotatedFunction;
