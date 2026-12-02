@@ -40,7 +40,7 @@ interface RoomFormState {
 function emptyRoomForm(defaultBots: BotResponse[]): RoomFormState {
   return {
     name: '',
-    maxConsecutiveTurns: 6,
+    maxConsecutiveTurns: 50,
     maxTokensPerRun: 0,
     mentionOnly: false,
     rules: '',
@@ -168,7 +168,7 @@ export function RoomsSettingsTab({
 
     setIsSaving(true)
     const parsedTurns = Number(form.maxConsecutiveTurns)
-    const maxTurns = Number.isNaN(parsedTurns) ? 6 : Math.min(20, Math.max(0, parsedTurns))
+    const maxTurns = Number.isNaN(parsedTurns) ? 50 : Math.min(100, Math.max(0, parsedTurns))
     // 0 = use the global cap; the server rejects values above it with a clear message.
     const maxTokensPerRun = Math.max(0, Math.floor(Number(form.maxTokensPerRun) || 0))
     const pluginBindingsJson = JSON.stringify(form.pluginIds)
@@ -321,7 +321,7 @@ export function RoomsSettingsTab({
                 id="room-max-turns"
                 type="number"
                 min={0}
-                max={20}
+                max={100}
                 value={form.maxConsecutiveTurns}
                 onChange={(e) => {
                   const raw = Number(e.target.value)
