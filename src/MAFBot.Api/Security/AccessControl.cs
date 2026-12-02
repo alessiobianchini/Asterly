@@ -176,7 +176,7 @@ public static class AccessControl
                 if (!HttpMethods.IsGet(context.Request.Method) &&
                     !HttpMethods.IsHead(context.Request.Method) &&
                     !HttpMethods.IsOptions(context.Request.Method) &&
-                    !IsSameOriginRequest(context.Request, allowedOrigins))
+                    !IsSameOriginRequest(context.Request, allowedOrigins, app.Environment.IsDevelopment()))
                 {
                     await WriteErrorAsync(context, StatusCodes.Status403Forbidden, "Cross-site request blocked.");
                     return;
@@ -261,7 +261,7 @@ public static class AccessControl
         return Results.Content(html, "text/html; charset=utf-8", statusCode: statusCode);
     }
 
-    private static bool IsSameOriginRequest(HttpRequest request, IReadOnlyCollection<string> allowedOrigins)
+    private static bool IsSameOriginRequest(HttpRequest request, IReadOnlyCollection<string> allowedOrigins, bool isDevelopment)
     {
         var origin = request.Headers.Origin.ToString();
         if (string.IsNullOrEmpty(origin))
@@ -271,8 +271,15 @@ public static class AccessControl
         }
 
         var self = $"{request.Scheme}://{request.Host}";
-        return string.Equals(origin, self, StringComparison.OrdinalIgnoreCase) ||
-               allowedOrigins.Contains(origin, StringComparer.OrdinalIgnoreCase);
+        if (string.Equals(origin, self, StringComparison.OrdinalIgnoreCase) ||
+            allowedOrigins.Contains(origin, StringComparer.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return isDevelopment &&
+               Uri.TryCreate(origin, UriKind.Absolute, out var originUri) &&
+               IsLoopbackHost(originUri.Host);
     }
 
     private static bool IsProtectedApi(PathString path) =>
