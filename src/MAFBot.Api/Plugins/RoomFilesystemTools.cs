@@ -136,9 +136,26 @@ public static class RoomFilesystemTools
             return false;
         }
 
+        var trimmed = rawPath.Trim();
         try
         {
-            fullPath = Path.GetFullPath(rawPath.Trim());
+            if (Path.IsPathRooted(trimmed))
+            {
+                fullPath = Path.GetFullPath(trimmed);
+            }
+            else
+            {
+                fullPath = Path.GetFullPath(trimmed, roots[0]);
+                foreach (var root in roots)
+                {
+                    var candidate = Path.GetFullPath(trimmed, root);
+                    if (File.Exists(candidate) || Directory.Exists(candidate))
+                    {
+                        fullPath = candidate;
+                        break;
+                    }
+                }
+            }
         }
         catch (Exception ex)
         {

@@ -28,7 +28,8 @@ public sealed class OpenAiCompatibleClientFactory : ILlmClientFactory
         {
             var options = new OpenAIClientOptions
             {
-                Endpoint = new Uri(key.BaseUrl)
+                Endpoint = new Uri(key.BaseUrl),
+                NetworkTimeout = TimeSpan.FromMinutes(10)
             };
 
             var client = new OpenAIClient(new ApiKeyCredential(key.ApiKey), options);

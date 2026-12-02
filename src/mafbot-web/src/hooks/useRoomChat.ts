@@ -137,11 +137,12 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
         return Promise.all([
           fetchRoomMessages(targetRoomId, controller.signal),
           fetchRoomApprovals(targetRoomId, undefined, controller.signal),
+          fetchRoomRunStatus(targetRoomId).catch(() => ({ isRunning: false })),
         ])
       })
       .then((result) => {
         if (cancelled || activeRoomIdRef.current !== targetRoomId || !result) return
-        const [loadedMessages, loadedApprovals] = result
+        const [loadedMessages, loadedApprovals, runStatus] = result
         setMessages(
           loadedMessages.map((m) => ({
             ...m,
@@ -149,6 +150,10 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
           })),
         )
         setApprovals(loadedApprovals)
+        if (runStatus.isRunning) {
+          setRecovery('following')
+          setOrchestratorStatus('A run is still in progress on the server; refreshing...')
+        }
       })
       .catch((err: unknown) => {
         if (cancelled || activeRoomIdRef.current !== targetRoomId) return
@@ -688,7 +693,7 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
     messages,
     approvals,
     isLoading,
-    isStreaming,
+    isStreaming: isStreaming || recovery === 'following',
     orchestratorStatus,
     agentActivities,
     error,

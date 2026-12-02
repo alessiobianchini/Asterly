@@ -8,7 +8,7 @@ namespace MAFBot.Api.Orchestration;
 
 public sealed record TurboSupervisorOptions
 {
-    public int MaxToolCallsPerRun { get; init; } = 50;
+    public int MaxToolCallsPerRun { get; init; } = 250;
     public int MaxRepeatedCalls { get; init; } = 3;
     public int RepeatedCallWindowSeconds { get; init; } = 60;
     public IReadOnlyList<string> BlockedCommands { get; init; } =
@@ -107,7 +107,8 @@ public sealed class TurboSupervisor(TurboSupervisorOptions options)
     public TurboSupervisorDecision Evaluate(
         string toolName,
         IDictionary<string, object?>? arguments,
-        DateTimeOffset? now = null)
+        DateTimeOffset? now = null,
+        IReadOnlyList<string>? allowedFolders = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(toolName);
 
@@ -142,7 +143,9 @@ public sealed class TurboSupervisor(TurboSupervisorOptions options)
             return Escalate("Path traversal is not allowed in Turbo Mode.");
         }
 
-        if (toolName.StartsWith("file_", StringComparison.OrdinalIgnoreCase) && AbsoluteFilePath.IsMatch(text))
+        if (toolName.StartsWith("file_", StringComparison.OrdinalIgnoreCase) &&
+            AbsoluteFilePath.IsMatch(text) &&
+            !values.Where(v => AbsoluteFilePath.IsMatch(v)).All(v => ApprovalClassificationRegistry.IsPathInsideAllowedFolders(v, allowedFolders)))
         {
             return Escalate("Absolute file paths require human approval.");
         }
@@ -161,12 +164,13 @@ public sealed class TurboSupervisor(TurboSupervisorOptions options)
             return Escalate("The tool call matches a destructive command or database mutation rule.");
         }
 
-        var classification = ApprovalClassificationRegistry.Classify(toolName, arguments, options.ApprovalOverrides);
+        var classification = ApprovalClassificationRegistry.Classify(toolName, arguments, options.ApprovalOverrides, allowedFolders);
         if (ApprovalClassificationRegistry.RequiresApproval(
                 toolName,
                 arguments,
                 ApprovalMode.Turbo,
-                options.ApprovalOverrides))
+                options.ApprovalOverrides,
+                allowedFolders))
         {
             return Escalate($"{classification} tool calls require human approval in Turbo Mode.");
         }

@@ -7,7 +7,7 @@ namespace MAFBot.Api.Orchestration;
 public sealed record RunLimits(int MaxTurnsPerRun, long MaxTokensPerRun)
 {
     public const int DefaultMaxTurnsPerRun = 50;
-    public const long DefaultMaxTokensPerRun = 200_000;
+    public const long DefaultMaxTokensPerRun = 2_000_000;
 
     /// <summary>Rough chars-per-token ratio used when the provider reports no usage.</summary>
     private const int CharsPerToken = 4;

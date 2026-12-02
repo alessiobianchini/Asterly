@@ -368,7 +368,8 @@ public sealed class GroupChatOrchestrator(
                     room.MemorySummary,
                     room.Rules,
                     wikiContext: wikiContext,
-                    roomProjectContext: room.ProjectContext);
+                    roomProjectContext: room.ProjectContext,
+                    roomAllowedFolders: roomAllowedFolders);
                 var contentBuilder = new StringBuilder();
                 var turnToolCalls = new List<TurnToolCall>();
                 var approvalRejected = false;
@@ -548,7 +549,8 @@ public sealed class GroupChatOrchestrator(
                             var functionCall = request.ToolCall as FunctionCallContent;
                             var decision = turboSupervisor.Evaluate(
                                 functionCall?.Name ?? "unknown",
-                                functionCall?.Arguments);
+                                functionCall?.Arguments,
+                                allowedFolders: roomAllowedFolders);
                             var toolName = functionCall?.Name ?? "unknown";
                             db.AuditEntries.Add(AuditLog.Create(
                                 "turbo.supervisor",
@@ -1068,7 +1070,8 @@ public sealed class GroupChatOrchestrator(
         string? roomRules = null,
         string? rulesNonce = null,
         string? wikiContext = null,
-        string? roomProjectContext = null)
+        string? roomProjectContext = null,
+        IReadOnlyList<string>? roomAllowedFolders = null)
     {
         var window = history.TakeLast(MaxContextMessages).ToList();
         var result = new List<MeaiChatMessage>(window.Count + 1);
@@ -1079,7 +1082,7 @@ public sealed class GroupChatOrchestrator(
 
         var systemGuidelines = new StringBuilder();
         systemGuidelines.AppendLine($"Identity rule: respond directly as {currentBotName}. Do NOT prefix your response with '[{currentBotName}]:' or any '[Name]:' tag, and never speak on behalf of another teammate.");
-        systemGuidelines.AppendLine("Grounding rule: never invent file paths, source code, repository structures, or test/command results you have not directly observed via tools or user messages. If you lack filesystem/repository tools to inspect a local path, state clearly what you cannot access and ask the user to attach files or enable an MCP/CLI plugin.");
+        systemGuidelines.AppendLine("Grounding rule: never invent, guess, or infer file paths, source code, bugs, missing features, line numbers, or test/command results you have not directly observed via tools or user messages. Every file path, symbol, behavior, or finding you report must be verified by reading the exact file/lines first (via room_read_file or equivalent) or searching the codebase (via room_search_code/room_search_files) before claiming something is missing. Never report a finding as 'not read but inferred'—either read the code to verify it or omit it. If you lack filesystem/repository tools to inspect a local path, state clearly what you cannot access and ask the user to attach files or enable an MCP/CLI plugin.");
         systemGuidelines.AppendLine("No fake execution / no roleplay: it is strictly forbidden to state that a file was modified, a test was run or passed, or a commit/PR/merge was created unless you actually invoked the corresponding tool in this turn and read its output. If you have no write/shell/git tool for that action, say so clearly in at most 2 lines and stop.");
         systemGuidelines.AppendLine("Scope discipline: stay strictly on the stack actually observed in the repository (local app / Windows desktop). Do not design infrastructure nobody asked for (e.g. Docker, Kubernetes, SOPS) unless it is present in the repository or requested by the user.");
         if (!string.IsNullOrWhiteSpace(roomRules))
@@ -1098,6 +1101,11 @@ public sealed class GroupChatOrchestrator(
             systemGuidelines.AppendLine($"<room-rules-{nonce}>");
             systemGuidelines.AppendLine(rules);
             systemGuidelines.AppendLine($"</room-rules-{nonce}>");
+        }
+        if (roomAllowedFolders is { Count: > 0 })
+        {
+            systemGuidelines.AppendLine($"Room allowed folders (use these exact root paths): {string.Join(", ", roomAllowedFolders)}.");
+            systemGuidelines.AppendLine("For fast code exploration, prefer room_search_code (instant indexed search), room_search_files, and room_read_file over terminal_exec or repeated room_list_directory calls.");
         }
         if (!string.IsNullOrWhiteSpace(roomProjectContext))
         {

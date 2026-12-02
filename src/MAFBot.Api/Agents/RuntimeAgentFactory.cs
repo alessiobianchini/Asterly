@@ -49,7 +49,7 @@ public sealed class RuntimeAgentFactory(
 
         var tools = new List<AITool>();
         var trustedTerminalTools = new HashSet<AITool>();
-        if (bot.ApprovalPolicy != ApprovalPolicy.None)
+        if (bot.ApprovalPolicy != ApprovalPolicy.None && !turboMode)
         {
             tools.Add(CriticalDecisionTools.CreateProposeCriticalDecisionTool());
         }
@@ -163,6 +163,7 @@ public sealed class RuntimeAgentFactory(
             "devops_query_work_items" or "devops_get_work_item" => provider is AzureDevOpsPluginProvider,
             "web_search" or "web_fetch" => provider is WebSearchPluginProvider,
             "sql_query_readonly" => provider is SqlReadOnlyPluginProvider,
+            "cli_run_agent" => provider is CliAgentPluginProvider,
             _ => false
         };
 
