@@ -164,6 +164,12 @@ public sealed class TurboSupervisor(TurboSupervisorOptions options)
             return Escalate("The tool call matches a destructive command or database mutation rule.");
         }
 
+        if (ApprovalClassificationRegistry.IsTerminalTool(toolName) &&
+            !ApprovalClassificationRegistry.HasTurboEscalationRisk(toolName, arguments, options.ApprovalOverrides, allowedFolders))
+        {
+            return Allow("Non-destructive terminal command auto-approved in Turbo Mode.");
+        }
+
         var classification = ApprovalClassificationRegistry.Classify(toolName, arguments, options.ApprovalOverrides, allowedFolders);
         if (ApprovalClassificationRegistry.RequiresApproval(
                 toolName,
