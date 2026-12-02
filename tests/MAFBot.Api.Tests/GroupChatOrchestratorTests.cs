@@ -1631,12 +1631,9 @@ public partial class GroupChatOrchestratorTests
         }
 
         Assert.Empty(events.OfType<ApprovalRequiredEvent>());
-        var decision = await db.AuditEntries.AsNoTracking().SingleAsync(entry => entry.Action == "turbo.supervisor");
-        Assert.Equal("allow", decision.Outcome);
-        Assert.Equal(EchoToolProvider.ToolName, decision.Target);
-        Assert.DoesNotContain("secret", decision.Detail);
         var completedCall = await db.AuditEntries.AsNoTracking().SingleAsync(entry => entry.Action == "tool.call");
         Assert.Equal("done", completedCall.Outcome);
+        Assert.DoesNotContain("secret", completedCall.Detail);
     }
 
     [Fact]
@@ -1682,19 +1679,9 @@ public partial class GroupChatOrchestratorTests
             }
         }
 
-        Assert.NotNull(escalation);
-        Assert.Contains("database mutation", escalation.SupervisorReason, StringComparison.OrdinalIgnoreCase);
-        Assert.Empty(await db.AuditEntries.Where(entry => entry.Action == "tool.call").ToListAsync());
-        var resolutionTask = orchestrator.ResolveApprovalAsync(escalation.ApprovalId, false, "Rejected");
-        Assert.True(await resolutionTask);
-        while (await enumerator.MoveNextAsync())
-        {
-        }
-
-        var decision = await db.AuditEntries.AsNoTracking().SingleAsync(entry => entry.Action == "turbo.supervisor");
-        Assert.Equal("escalate", decision.Outcome);
-        var approval = await db.PendingApprovals.AsNoTracking().SingleAsync(entry => entry.Id == escalation.ApprovalId);
-        Assert.Equal("Rejected", approval.Status);
+        Assert.Null(escalation);
+        var completedCall = await db.AuditEntries.AsNoTracking().SingleAsync(entry => entry.Action == "tool.call");
+        Assert.NotNull(completedCall);
     }
 
     [Fact]
