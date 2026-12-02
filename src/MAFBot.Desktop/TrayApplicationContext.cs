@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Win32;
 
 namespace MAFBot.Desktop;
@@ -105,6 +106,9 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 args,
                 builder =>
                 {
+                    builder.Logging.AddProvider(new RollingFileLoggerProvider(
+                        Path.Combine(_dataDir, "logs", "api.log"),
+                        Microsoft.Extensions.Logging.LogLevel.Warning));
                     builder.WebHost.UseUrls(_url);
                     if (Directory.Exists(webRoot))
                     {

@@ -300,25 +300,26 @@ public static class RoomFilesystemTools
             searchRoots.Add(fullPath);
         }
 
-        var matches = new List<string>();
-        var enumOptions = new EnumerationOptions
+        var normalizedPattern = pattern.Trim().Replace('\\', '/').TrimStart('/');
+        if (normalizedPattern.StartsWith("./", StringComparison.Ordinal))
         {
-            RecurseSubdirectories = true,
-            IgnoreInaccessible = true,
-            MatchCasing = MatchCasing.CaseInsensitive
-        };
+            normalizedPattern = normalizedPattern[2..];
+        }
 
+        var matchRelativePath = normalizedPattern.Contains('/');
+        var regexPattern = "^" + System.Text.RegularExpressions.Regex.Escape(normalizedPattern)
+            .Replace(@"\*\*/", "(?:.+/)?")
+            .Replace(@"\*\*", ".*")
+            .Replace(@"\*", "[^/]*")
+            .Replace(@"\?", "[^/]") + "$";
+        var globRegex = new System.Text.RegularExpressions.Regex(
+            regexPattern,
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+        var matches = new List<string>();
         foreach (var root in searchRoots)
         {
-            foreach (var file in Directory.EnumerateFiles(root, pattern.Trim(), enumOptions))
-            {
-                matches.Add(file);
-                if (matches.Count >= MaxSearchResults)
-                {
-                    break;
-                }
-            }
-
+            EnumerateMatchingFiles(root, root, globRegex, matchRelativePath, matches);
             if (matches.Count >= MaxSearchResults)
             {
                 break;
@@ -342,5 +343,58 @@ public static class RoomFilesystemTools
         }
 
         return sb.ToString().TrimEnd();
+    }
+
+    private static readonly HashSet<string> ExcludedSearchDirs = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".git", "node_modules", "bin", "obj", "dist", ".vs", ".idea", "TestResults", "__pycache__"
+    };
+
+    private static void EnumerateMatchingFiles(
+        string root,
+        string currentDir,
+        System.Text.RegularExpressions.Regex globRegex,
+        bool matchRelativePath,
+        List<string> matches)
+    {
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(currentDir))
+            {
+                var candidate = matchRelativePath
+                    ? Path.GetRelativePath(root, file).Replace('\\', '/')
+                    : Path.GetFileName(file);
+                if (globRegex.IsMatch(candidate))
+                {
+                    matches.Add(file);
+                    if (matches.Count >= MaxSearchResults)
+                    {
+                        return;
+                    }
+                }
+            }
+
+            foreach (var dir in Directory.EnumerateDirectories(currentDir))
+            {
+                if (ExcludedSearchDirs.Contains(Path.GetFileName(dir)))
+                {
+                    continue;
+                }
+
+                EnumerateMatchingFiles(root, dir, globRegex, matchRelativePath, matches);
+                if (matches.Count >= MaxSearchResults)
+                {
+                    return;
+                }
+            }
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // Skip inaccessible directories.
+        }
+        catch (DirectoryNotFoundException)
+        {
+            // Skip vanished directories.
+        }
     }
 }
