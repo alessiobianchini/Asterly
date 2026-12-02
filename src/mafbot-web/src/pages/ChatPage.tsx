@@ -749,7 +749,7 @@ export function ChatPage() {
                       <summary className="cursor-pointer select-none font-medium text-slate-500">
                         Thinking
                       </summary>
-                      <div className="mt-1.5 whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-slate-500">
+                      <div className="mt-1.5 whitespace-pre-wrap font-mono text-xs leading-relaxed text-slate-500">
                         {msg.reasoning}
                       </div>
                     </details>
