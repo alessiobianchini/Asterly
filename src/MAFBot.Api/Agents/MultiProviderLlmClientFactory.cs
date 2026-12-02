@@ -13,7 +13,10 @@ namespace MAFBot.Api.Agents;
 /// </summary>
 public sealed class MultiProviderLlmClientFactory(IHttpClientFactory? httpClientFactory = null) : ILlmClientFactory
 {
-    private static readonly HttpClient SharedFallbackHttpClient = new();
+    private static readonly HttpClient SharedFallbackHttpClient = new()
+    {
+        Timeout = TimeSpan.FromMinutes(10)
+    };
 
     private readonly ConcurrentDictionary<(LlmProviderKind Provider, string BaseUrl, string ApiKey, string ModelId, string ApiVersion), IChatClient> _cache = new();
 
@@ -69,7 +72,8 @@ public sealed class MultiProviderLlmClientFactory(IHttpClientFactory? httpClient
             Endpoint = new Uri(baseUrl),
             // Same HttpClient (connect timeout) as the other providers; retries are done once, by the orchestrator.
             Transport = new HttpClientPipelineTransport(httpClient),
-            RetryPolicy = new ClientRetryPolicy(maxRetries: 0)
+            RetryPolicy = new ClientRetryPolicy(maxRetries: 0),
+            NetworkTimeout = TimeSpan.FromMinutes(10)
         };
 
         var client = new OpenAIClient(new ApiKeyCredential(effectiveKey), options);

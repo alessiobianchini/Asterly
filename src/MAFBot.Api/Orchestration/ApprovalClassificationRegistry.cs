@@ -79,7 +79,7 @@ public static class ApprovalClassificationRegistry
         System.Text.RegularExpressions.RegexOptions.IgnoreCase |
         System.Text.RegularExpressions.RegexOptions.CultureInvariant);
     private static readonly System.Text.RegularExpressions.Regex RoutineDevelopmentCommand = new(
-        @"^\s*(?:dotnet\s+(?:test|build|restore|format)\b|(?:pnpm|npm|yarn)\b[^\r\n;|]*(?:test|lint|build|typecheck)\b|git\s+(?:add|commit)\b)",
+        @"^\s*(?:dotnet\s+(?:test|build|restore|format)\b|(?:pnpm|npm|yarn)\b[^\r\n;|]*(?:test|lint|build|typecheck)\b|git\s+(?:add|commit|checkout|switch|branch)\b|gh\s+(?:issue|pr|run|repo)\s+(?:list|view|status|create|comment|checks)\b|(?:cd|Set-Location|Push-Location)\s+)",
         System.Text.RegularExpressions.RegexOptions.Compiled |
         System.Text.RegularExpressions.RegexOptions.IgnoreCase |
         System.Text.RegularExpressions.RegexOptions.CultureInvariant);
@@ -101,7 +101,8 @@ public static class ApprovalClassificationRegistry
     public static ApprovalTier Classify(
         string toolName,
         IDictionary<string, object?>? arguments = null,
-        IReadOnlyDictionary<string, ApprovalTier>? overrides = null)
+        IReadOnlyDictionary<string, ApprovalTier>? overrides = null,
+        IReadOnlyList<string>? allowedFolders = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(toolName);
 
@@ -110,7 +111,7 @@ public static class ApprovalClassificationRegistry
         var normalizedName = toolName.Trim().ToLowerInvariant();
         var tier = GetToolMetadata(toolName, overrides).Tier;
 
-        if (PathTraversal.IsMatch(text) || ContainsOutOfWorkspaceAbsolutePath(arguments, command))
+        if (PathTraversal.IsMatch(text) || ContainsOutOfWorkspaceAbsolutePath(arguments, command, allowedFolders))
         {
             return ApprovalTier.Tier3;
         }
@@ -202,9 +203,10 @@ public static class ApprovalClassificationRegistry
         string toolName,
         IDictionary<string, object?>? arguments,
         ApprovalMode mode,
-        IReadOnlyDictionary<string, ApprovalTier>? overrides = null)
+        IReadOnlyDictionary<string, ApprovalTier>? overrides = null,
+        IReadOnlyList<string>? allowedFolders = null)
     {
-        var tier = Classify(toolName, arguments, overrides);
+        var tier = Classify(toolName, arguments, overrides, allowedFolders);
         return mode switch
         {
             ApprovalMode.Normal => tier >= ApprovalTier.Tier1,
@@ -236,7 +238,8 @@ public static class ApprovalClassificationRegistry
             "file_write" or "file_edit" or "file_create" => ApprovalTier.Tier1,
             "file_delete" or "file_remove" => ApprovalTier.Tier2,
             "github_create_issue" or "jira_create_issue" or "devops_create_work_item" or
-            "cli_run_agent" or "propose_critical_decision" or "notify_webhook" => ApprovalTier.Tier3,
+            "propose_critical_decision" or "notify_webhook" => ApprovalTier.Tier3,
+            "cli_run_agent" => ApprovalTier.Tier1,
             _ => null
         };
     }
@@ -259,15 +262,110 @@ public static class ApprovalClassificationRegistry
 
     private static bool ContainsOutOfWorkspaceAbsolutePath(
         IDictionary<string, object?>? arguments,
-        string command)
+        string command,
+        IReadOnlyList<string>? allowedFolders)
     {
+        if (PathTraversal.IsMatch(command))
+        {
+            return true;
+        }
+
         var hasPathArgument = arguments?.Keys.Any(key =>
             key.Contains("path", StringComparison.OrdinalIgnoreCase) ||
             key.Contains("file", StringComparison.OrdinalIgnoreCase) ||
             key.Contains("directory", StringComparison.OrdinalIgnoreCase)) == true;
-        return PathTraversal.IsMatch(command) ||
-            AbsolutePath.IsMatch(command) ||
-            (hasPathArgument && AbsolutePath.IsMatch(FlattenArguments(arguments)));
+
+        var targets = new List<string>();
+        if (AbsolutePath.IsMatch(command))
+        {
+            targets.Add(command);
+        }
+        if (hasPathArgument)
+        {
+            var flat = FlattenArguments(arguments);
+            if (AbsolutePath.IsMatch(flat))
+            {
+                targets.Add(flat);
+            }
+        }
+
+        if (targets.Count == 0)
+        {
+            return false;
+        }
+
+        if (allowedFolders is null || allowedFolders.Count == 0)
+        {
+            return true;
+        }
+
+        var fullPathRegex = new System.Text.RegularExpressions.Regex(
+            @"(?:^|[\s""'=])((?:[A-Za-z]:[\\/]|/(?!/)|\\\\[^\\])[^\s""'`,;|)]*)",
+            System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+        foreach (var target in targets)
+        {
+            foreach (System.Text.RegularExpressions.Match match in fullPathRegex.Matches(target))
+            {
+                var matchedPath = match.Groups[1].Value.Trim('"', '\'', ',', ';');
+                if (!IsPathInsideAllowedFolders(matchedPath, allowedFolders))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    internal static bool IsPathInsideAllowedFolders(string candidatePath, IReadOnlyList<string>? allowedFolders)
+    {
+        if (allowedFolders is null || allowedFolders.Count == 0 || string.IsNullOrWhiteSpace(candidatePath))
+        {
+            return false;
+        }
+
+        string fullCandidate;
+        try
+        {
+            fullCandidate = Path.GetFullPath(candidatePath.Trim());
+        }
+        catch
+        {
+            return false;
+        }
+
+        var comparison = OperatingSystem.IsWindows()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+
+        foreach (var root in allowedFolders)
+        {
+            if (string.IsNullOrWhiteSpace(root))
+            {
+                continue;
+            }
+
+            try
+            {
+                var fullRoot = Path.GetFullPath(root.Trim());
+                var rootWithSep = fullRoot.EndsWith(Path.DirectorySeparatorChar) || fullRoot.EndsWith(Path.AltDirectorySeparatorChar)
+                    ? fullRoot
+                    : fullRoot + Path.DirectorySeparatorChar;
+
+                if (string.Equals(fullCandidate, fullRoot, comparison) ||
+                    fullCandidate.StartsWith(rootWithSep, comparison))
+                {
+                    return true;
+                }
+            }
+            catch
+            {
+                // Ignore malformed roots.
+            }
+        }
+
+        return false;
     }
 
     private static string GetCommand(IDictionary<string, object?>? arguments)

@@ -309,7 +309,10 @@ describe('useRoomChat resilience', () => {
         }),
       )
     })
-    vi.mocked(fetchRoomRunStatus).mockRejectedValueOnce(new BackendUnreachableError()).mockResolvedValue({ isRunning: false })
+    vi.mocked(fetchRoomRunStatus)
+      .mockResolvedValueOnce({ isRunning: false })
+      .mockRejectedValueOnce(new BackendUnreachableError())
+      .mockResolvedValue({ isRunning: false })
 
     const { result } = renderHook(() => useRoomChat('room-1'))
     await act(async () => {
