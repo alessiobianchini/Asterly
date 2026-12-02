@@ -108,7 +108,8 @@ public static partial class SettingsTransferEndpoints
                     r.MaxTokensPerRun,
                     r.Rules,
                     r.TurboModeEnabled,
-                    r.IsArchived)).ToList());
+                    r.IsArchived,
+                    r.ProjectContext)).ToList());
 
             return Results.Ok(bundle);
         });
@@ -293,6 +294,13 @@ public static partial class SettingsTransferEndpoints
                     RoomsEndpoints.AuditRulesChange(db, entity.Id, entity.Rules, newRules, httpContext);
                     entity.Rules = newRules;
                 }
+                if (item.ProjectContext is not null)
+                {
+                    var newProjectContext = item.ProjectContext.Trim();
+                    RoomsEndpoints.AuditProjectContextChange(
+                        db, entity.Id, entity.ProjectContext, newProjectContext, httpContext);
+                    entity.ProjectContext = newProjectContext;
+                }
                 if (item.TurboModeEnabled is { } turboModeEnabled)
                 {
                     entity.TurboModeEnabled = turboModeEnabled;
@@ -418,6 +426,11 @@ public static partial class SettingsTransferEndpoints
             {
                 return Results.BadRequest(new { error = $"Room '{room.Name}' rules exceed {RoomsEndpoints.MaxRoomRulesLength} characters." });
             }
+
+            if (room.ProjectContext?.Trim().Length > RoomsEndpoints.MaxRoomProjectContextLength)
+            {
+                return Results.BadRequest(new { error = $"Room '{room.Name}' project context exceeds {RoomsEndpoints.MaxRoomProjectContextLength} characters." });
+            }
         }
 
         return null;
@@ -522,7 +535,8 @@ public static partial class SettingsTransferEndpoints
         int? MaxTokensPerRun = null,
         string? Rules = null,
         bool? TurboModeEnabled = null,
-        bool? IsArchived = null);
+        bool? IsArchived = null,
+        string? ProjectContext = null);
 
     public sealed record SettingsImportRequest(
         SettingsExportBundle? Bundle,

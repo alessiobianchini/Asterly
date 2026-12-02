@@ -141,6 +141,7 @@ public static class RoomsEndpoints
                 MentionOnly = request.MentionOnly ?? false,
                 MaxTokensPerRun = request.MaxTokensPerRun is > 0 ? request.MaxTokensPerRun : null,
                 Rules = request.Rules?.Trim() ?? string.Empty,
+                ProjectContext = request.ProjectContext?.Trim() ?? string.Empty,
                 PluginBindingsJson = normalizedPluginsJson,
                 AllowedFoldersJson = normalizedFoldersJson
             };
@@ -157,6 +158,7 @@ public static class RoomsEndpoints
 
             db.ChatRooms.Add(room);
             AuditRulesChange(db, room.Id, string.Empty, room.Rules, httpContext);
+            AuditProjectContextChange(db, room.Id, string.Empty, room.ProjectContext, httpContext);
             await db.SaveChangesAsync(ct);
 
             var created = await LoadRoomWithBotsAsync(db, room.Id, asNoTracking: true, ct);
@@ -244,6 +246,12 @@ public static class RoomsEndpoints
                 var newRules = request.Rules.Trim();
                 AuditRulesChange(db, room.Id, room.Rules, newRules, httpContext);
                 room.Rules = newRules;
+            }
+            if (request.ProjectContext is not null)
+            {
+                var newProjectContext = request.ProjectContext.Trim();
+                AuditProjectContextChange(db, room.Id, room.ProjectContext, newProjectContext, httpContext);
+                room.ProjectContext = newProjectContext;
             }
             if (request.PluginBindingsJson is not null)
             {
@@ -465,26 +473,44 @@ public static class RoomsEndpoints
     }
 
     public const int MaxRoomRulesLength = 4000;
+    public const int MaxRoomProjectContextLength = 4000;
 
     /// <summary>
     /// Audits a rules change: first 200 characters, redacted, or "(cleared)". No entry when unchanged. When a run is
     /// active in the room, the entry carries its RunId (the change applies from the next run).
     /// </summary>
     internal static void AuditRulesChange(MafBotDbContext db, Guid roomId, string oldRules, string newRules, HttpContext httpContext)
+        => AuditRoomInstructionsChange(db, roomId, "rules", oldRules, newRules, httpContext);
+
+    internal static void AuditProjectContextChange(
+        MafBotDbContext db,
+        Guid roomId,
+        string oldContext,
+        string newContext,
+        HttpContext httpContext)
+        => AuditRoomInstructionsChange(db, roomId, "project-context", oldContext, newContext, httpContext);
+
+    private static void AuditRoomInstructionsChange(
+        MafBotDbContext db,
+        Guid roomId,
+        string target,
+        string oldValue,
+        string newValue,
+        HttpContext httpContext)
     {
-        if (oldRules == newRules)
+        if (oldValue == newValue)
         {
             return;
         }
 
-        var detail = newRules.Length > 0
-            ? SecretRedactor.Redact(newRules[..Math.Min(newRules.Length, 200)])
+        var detail = newValue.Length > 0
+            ? SecretRedactor.Redact(newValue[..Math.Min(newValue.Length, 200)])
             : "(cleared)";
         db.AuditEntries.Add(AuditLog.Create(
             "room.instructions_changed",
             roomId,
             botName: null,
-            target: "rules",
+            target,
             outcome: "updated",
             detail: detail,
             clientIp: httpContext.Connection.RemoteIpAddress?.ToString(),
@@ -537,6 +563,11 @@ public static class RoomsEndpoints
         if (request.Rules?.Trim().Length > MaxRoomRulesLength)
         {
             return Results.BadRequest(new { error = $"Room rules cannot exceed {MaxRoomRulesLength} characters." });
+        }
+
+        if (request.ProjectContext?.Trim().Length > MaxRoomProjectContextLength)
+        {
+            return Results.BadRequest(new { error = $"Room project context cannot exceed {MaxRoomProjectContextLength} characters." });
         }
 
         if (request.MaxTokensPerRun is < 0)
@@ -600,6 +631,7 @@ public static class RoomsEndpoints
         room.Rules,
         room.TurboModeEnabled,
         room.IsArchived,
+        room.ProjectContext,
         room.AllowedFoldersJson);
 
     public sealed record RoomUpsertRequest(
@@ -610,6 +642,7 @@ public static class RoomsEndpoints
         bool? MentionOnly = null,
         int? MaxTokensPerRun = null,
         string? Rules = null,
+        string? ProjectContext = null,
         string? AllowedFoldersJson = null);
 
     public sealed record UpdateRoomBotsRequest(IReadOnlyList<Guid> BotIds);
@@ -645,6 +678,7 @@ public static class RoomsEndpoints
         string Rules = "",
         bool TurboModeEnabled = false,
         bool IsArchived = false,
+        string ProjectContext = "",
         string AllowedFoldersJson = "[]");
 
     public sealed record ChatMessageResponse(
