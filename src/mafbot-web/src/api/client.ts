@@ -1,5 +1,6 @@
 import type {
   BotResponse,
+  BotSkillCatalog,
   BotUpsertRequest,
   AuditEntryResponse,
   ChatMessageResponse,
@@ -192,6 +193,10 @@ export function fetchRoomApprovals(
 export function fetchApprovals(status?: string, signal?: AbortSignal): Promise<PendingApprovalResponse[]> {
   const query = status ? `?status=${encodeURIComponent(status)}` : ''
   return requestJson<PendingApprovalResponse[]>(`/api/approvals${query}`, { signal })
+}
+
+export function fetchBotSkills(): Promise<BotSkillCatalog> {
+  return requestJson<BotSkillCatalog>('/api/bots/skills')
 }
 
 export function fetchBots(): Promise<BotResponse[]> {

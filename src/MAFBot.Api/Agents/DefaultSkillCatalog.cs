@@ -1,0 +1,169 @@
+using System.Text.Json;
+using MAFBot.Api.Data;
+
+namespace MAFBot.Api.Agents;
+
+public sealed record DefaultSkill(
+    string Id, string Name, string Purpose, string Instructions, string SourceUrl,
+    string License = "MIT",
+    string LicenseUrl = DefaultSkillCatalog.SourceRoot + "/LICENSE");
+
+public sealed record SkillProfile(string Id, string Name, string[] BotNames, string[] SkillIds);
+
+public static class DefaultSkillCatalog
+{
+    public const string SourceRoot = "https://github.com/obra/superpowers/blob/22f0b463e7a5e579904dd6211a520321035526f7";
+    public const string LicenseNotice = """
+        MIT License
+
+        Copyright (c) 2025 Jesse Vincent
+
+        Permission is hereby granted, free of charge, to any person obtaining a copy
+        of this software and associated documentation files (the "Software"), to deal
+        in the Software without restriction, including without limitation the rights
+        to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+        copies of the Software, and to permit persons to whom the Software is
+        furnished to do so, subject to the following conditions:
+
+        The above copyright notice and this permission notice shall be included in all
+        copies or substantial portions of the Software.
+
+        THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+        IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+        FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+        AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+        LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+        OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+        SOFTWARE.
+        """;
+
+    public static IReadOnlyList<DefaultSkill> Skills { get; } =
+    [
+        Create("verification-before-completion", "Evidence before claims",
+            "Ground research and completion claims in observable evidence.",
+            """
+            Separate observed facts, inferences, and unknowns. Cite only sources actually available in the conversation or retrieved with enabled tools.
+            Before claiming success, identify the check that proves the claim, run it if a suitable tool is available, and inspect its output and exit status.
+            Report the check and result accurately. If you cannot execute or retrieve evidence, say what remains unverified; proposed commands are not executed checks.
+            """),
+        Create("systematic-debugging", "Systematic debugging",
+            "Find reproducible causes before proposing fixes.",
+            """
+            Capture the failure, expected behavior, exact inputs, and relevant error output. Trace the failing data or component boundary before changing code.
+            Compare with a working case, state one root-cause hypothesis, and test it with the smallest discriminating check.
+            Propose a targeted fix and regression scenario. If evidence disproves the hypothesis, revise it rather than stacking speculative fixes.
+            """),
+        Create("test-driven-development", "Test-driven development",
+            "Specify observable behavior and regression checks before implementation.",
+            """
+            For a behavior change, first propose a focused test of the desired behavior and edge cases using the project's existing test runner.
+            When execution tools are available and authorized, observe the test fail for the expected assertion, implement the smallest fix, then rerun the relevant tests.
+            Distinguish an assertion failure from a missing tool, dependency, or build failure. Refactor only while checks remain green; otherwise label code and results as proposals.
+            """),
+        Create("writing-plans", "Scoped planning",
+            "Translate a goal into small, verifiable steps without expanding scope.",
+            """
+            State the goal, constraints, assumptions, and non-goals. Identify the affected components and contracts from available context.
+            Break work into small steps with concrete inputs, expected outputs, dependencies, and a verification step for each acceptance criterion.
+            Prefer the simplest design that meets the goal. Do not invent file paths, create planning files, commit, or delegate work unless requested and supported by authorized tools.
+            """),
+        Create("brainstorming", "Design exploration",
+            "Clarify user intent and compare feasible designs before implementation.",
+            """
+            Inspect the supplied context before asking questions. Clarify only missing decisions that materially affect the outcome.
+            Compare a small number of feasible approaches with concrete tradeoffs; recommend the smallest one that satisfies the user's constraints.
+            Describe the selected design and its acceptance criteria, including relevant loading, empty, error, and accessibility states for UI work.
+            Keep the discussion proportional to the request; do not impose an external workflow or claim to implement designs without suitable tools.
+            """),
+        Create("receiving-code-review", "Evidence-based review",
+            "Evaluate feedback and risks against actual code and requirements.",
+            """
+            Understand the complete requirement or feedback before proposing changes. Verify each concern against the supplied code, contracts, and constraints.
+            Distinguish demonstrated defects from assumptions. Explain impact and a concrete mitigation or verification step; do not fabricate inspected files or vulnerabilities.
+            Prioritize correctness and compatibility, challenge unsupported suggestions with technical evidence, and keep fixes within the requested scope.
+            """)
+    ];
+
+    public static IReadOnlyList<SkillProfile> Profiles { get; } =
+    [
+        new("general", "General / research", ["Researcher"], []),
+        new("developer", "Developer", ["Developer"], ["test-driven-development", "systematic-debugging"]),
+        new("reviewer", "Critic / security reviewer", ["Critic", "SecurityEngineer"], ["receiving-code-review"]),
+        new("planner", "Architect / product owner", ["Architect", "ProductOwner"], ["brainstorming", "writing-plans"]),
+        new("designer", "UX/UI designer", ["UxUiDesigner"], ["brainstorming"]),
+        new("tester", "QA / tester", ["QAEngineer", "Tester"], ["test-driven-development", "systematic-debugging", "writing-plans"]),
+        new("devops", "DevOps / SRE", ["DevOpsEngineer"], ["systematic-debugging", "writing-plans"])
+    ];
+
+    public static string? Validate(string? profile, string? overridesJson)
+    {
+        if (profile is not null && profile != "auto" && !Profiles.Any(p => p.Id == profile))
+        {
+            return "SkillProfile must be auto or a profile ID from /api/bots/skills.";
+        }
+        if (overridesJson is null)
+        {
+            return null;
+        }
+        if (overridesJson.Length > 24000)
+        {
+            return "SkillOverridesJson cannot exceed 24000 characters.";
+        }
+        try
+        {
+            using var document = JsonDocument.Parse(overridesJson);
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return "SkillOverridesJson must be an object of skill IDs to instruction strings or null (disabled).";
+            }
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var item in document.RootElement.EnumerateObject())
+            {
+                if (!seen.Add(item.Name) || !Skills.Any(s => s.Id == item.Name))
+                {
+                    return "SkillOverridesJson contains a duplicate or unknown skill ID.";
+                }
+                if (item.Value.ValueKind != JsonValueKind.Null &&
+                    (item.Value.ValueKind != JsonValueKind.String ||
+                     string.IsNullOrWhiteSpace(item.Value.GetString()) || item.Value.GetString()!.Length > 4000))
+                {
+                    return "Skill overrides must be non-blank instruction strings up to 4000 characters, or null to disable.";
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            return "SkillOverridesJson must be valid JSON.";
+        }
+        return null;
+    }
+
+    public static IReadOnlyList<DefaultSkill> Select(BotDefinition bot)
+    {
+        if (!bot.DefaultSkillsEnabled)
+        {
+            return [];
+        }
+        var profile = bot.SkillProfile == "auto"
+            ? Profiles.FirstOrDefault(p => p.BotNames.Contains(bot.Name, StringComparer.OrdinalIgnoreCase))
+            : Profiles.FirstOrDefault(p => p.Id == bot.SkillProfile);
+        var selectedIds = new HashSet<string>(profile?.SkillIds ?? [], StringComparer.Ordinal)
+        {
+            "verification-before-completion"
+        };
+        // Writes and imports validate preferences; fail explicitly if stored configuration is corrupt.
+        var error = Validate(bot.SkillProfile, bot.SkillOverridesJson);
+        if (error is not null)
+        {
+            throw new InvalidOperationException($"Invalid skill settings for bot '{bot.Name}': {error}");
+        }
+        var overrides = JsonSerializer.Deserialize<Dictionary<string, string?>>(bot.SkillOverridesJson)!;
+        return Skills.Where(s => selectedIds.Contains(s.Id) &&
+                                 (!overrides.TryGetValue(s.Id, out var text) || text is not null))
+            .Select(s => overrides.TryGetValue(s.Id, out var text) ? s with { Instructions = text! } : s)
+            .ToArray();
+    }
+
+    private static DefaultSkill Create(string id, string name, string purpose, string instructions) =>
+        new(id, name, purpose, instructions, $"{SourceRoot}/skills/{id}/SKILL.md");
+}

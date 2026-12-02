@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using MAFBot.Api.Agents;
 using MAFBot.Api.Data;
 using Microsoft.EntityFrameworkCore;
 
@@ -16,6 +17,13 @@ public static partial class BotsEndpoints
     public static IEndpointRouteBuilder MapBotsEndpoints(this IEndpointRouteBuilder routes)
     {
         var group = routes.MapGroup("/api/bots");
+
+        group.MapGet("/skills", () => Results.Ok(new
+        {
+            skills = DefaultSkillCatalog.Skills,
+            profiles = DefaultSkillCatalog.Profiles,
+            licenseNotice = DefaultSkillCatalog.LicenseNotice
+        }));
 
         group.MapGet("/", async (MafBotDbContext db, CancellationToken ct) =>
         {
@@ -66,7 +74,10 @@ public static partial class BotsEndpoints
                 ModelIdOverride = NormalizeOptional(request.ModelIdOverride),
                 ApprovalPolicy = request.ApprovalPolicy ?? ApprovalPolicy.CriticalOnly,
                 PluginBindingsJson = normalizedPlugins,
-                McpServerIdsJson = normalizedMcp
+                McpServerIdsJson = normalizedMcp,
+                SkillProfile = request.SkillProfile ?? "auto",
+                DefaultSkillsEnabled = request.DefaultSkillsEnabled ?? true,
+                SkillOverridesJson = request.SkillOverridesJson ?? "{}"
             };
 
             db.Bots.Add(bot);
@@ -92,6 +103,9 @@ public static partial class BotsEndpoints
             bot.Name = request.Name;
             bot.RoleDescription = request.RoleDescription ?? bot.RoleDescription;
             bot.SystemPrompt = request.SystemPrompt ?? bot.SystemPrompt;
+            bot.SkillProfile = request.SkillProfile ?? bot.SkillProfile;
+            bot.DefaultSkillsEnabled = request.DefaultSkillsEnabled ?? bot.DefaultSkillsEnabled;
+            bot.SkillOverridesJson = request.SkillOverridesJson ?? bot.SkillOverridesJson;
             if (request.IsEnabled.HasValue)
             {
                 bot.IsEnabled = request.IsEnabled.Value;
@@ -229,7 +243,8 @@ public static partial class BotsEndpoints
             return Results.BadRequest(new { error = "McpServerIdsJson must be valid JSON." });
         }
 
-        return null;
+        var skillError = DefaultSkillCatalog.Validate(request.SkillProfile, request.SkillOverridesJson);
+        return skillError is null ? null : Results.BadRequest(new { error = skillError });
     }
 
     private static bool IsValidJsonOrBlank(string? value)
@@ -269,7 +284,10 @@ public static partial class BotsEndpoints
         bot.PluginBindingsJson,
         bot.McpServerIdsJson,
         bot.CreatedAt,
-        SecretProtector.IsUnreadable(bot.ApiKeyOverride));
+        SecretProtector.IsUnreadable(bot.ApiKeyOverride),
+        bot.SkillProfile,
+        bot.DefaultSkillsEnabled,
+        bot.SkillOverridesJson);
 
     public sealed record BotUpsertRequest(
         string Name,
@@ -284,7 +302,10 @@ public static partial class BotsEndpoints
         string? ModelIdOverride,
         ApprovalPolicy? ApprovalPolicy,
         string? PluginBindingsJson,
-        string? McpServerIdsJson);
+        string? McpServerIdsJson,
+        string? SkillProfile = null,
+        bool? DefaultSkillsEnabled = null,
+        string? SkillOverridesJson = null);
 
     public sealed record BotResponse(
         Guid Id,
@@ -302,5 +323,8 @@ public static partial class BotsEndpoints
         string PluginBindingsJson,
         string McpServerIdsJson,
         DateTimeOffset CreatedAt,
-        bool SecretUnreadable = false);
+        bool SecretUnreadable = false,
+        string SkillProfile = "auto",
+        bool DefaultSkillsEnabled = true,
+        string SkillOverridesJson = "{}");
 }
