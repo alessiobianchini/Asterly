@@ -235,7 +235,8 @@ public static class ApprovalClassificationRegistry
             "read_file" or "file_read" or "run_tests"
                 or "room_list_directory" or "room_read_file" or "room_search_files" or "room_search_code" => ApprovalTier.Tier0,
             "write_file" or "edit_file" or "create_file" or
-            "file_write" or "file_edit" or "file_create" => ApprovalTier.Tier1,
+            "file_write" or "file_edit" or "file_create" or
+            "room_write_file" or "room_edit_file" => ApprovalTier.Tier1,
             "file_delete" or "file_remove" => ApprovalTier.Tier2,
             "github_create_issue" or "jira_create_issue" or "devops_create_work_item" or
             "propose_critical_decision" or "notify_webhook" => ApprovalTier.Tier3,

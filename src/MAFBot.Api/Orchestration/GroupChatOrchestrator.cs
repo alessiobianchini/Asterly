@@ -1111,7 +1111,7 @@ public sealed class GroupChatOrchestrator(
         if (roomAllowedFolders is { Count: > 0 })
         {
             systemGuidelines.AppendLine($"Room allowed folders (use these exact root paths): {string.Join(", ", roomAllowedFolders)}.");
-            systemGuidelines.AppendLine("For fast code exploration, prefer room_search_code (instant indexed search), room_search_files, and room_read_file over terminal_exec or repeated room_list_directory calls.");
+            systemGuidelines.AppendLine("For fast code exploration and edits, prefer room_search_code (instant indexed search), room_search_files, room_read_file, room_write_file, and room_edit_file over terminal_exec or cli_run_agent.");
         }
         if (!string.IsNullOrWhiteSpace(roomProjectContext))
         {

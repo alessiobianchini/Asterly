@@ -63,4 +63,35 @@ public sealed class RoomFilesystemToolsTests : IDisposable
         Assert.Contains("[Error] MAFBot.Api.Test: error message", content);
         Assert.Contains("InvalidOperationException: boom", content);
     }
+
+    [Fact]
+    public async Task WriteAndEditFile_WorkInsideAllowedFolderAndBlockEscape()
+    {
+        var tools = RoomFilesystemTools.CreateTools([_tempRoot]);
+        var writeTool = Assert.IsAssignableFrom<AIFunction>(tools.Single(t => t.Name == "room_write_file"));
+        var editTool = Assert.IsAssignableFrom<AIFunction>(tools.Single(t => t.Name == "room_edit_file"));
+
+        var writeResult = (await writeTool.InvokeAsync(new AIFunctionArguments
+        {
+            ["path"] = "nested/hello.txt",
+            ["content"] = "hello world"
+        }))?.ToString();
+        Assert.Contains("Wrote", writeResult);
+
+        var editResult = (await editTool.InvokeAsync(new AIFunctionArguments
+        {
+            ["path"] = "nested/hello.txt",
+            ["target"] = "world",
+            ["replacement"] = "Asterly"
+        }))?.ToString();
+        Assert.Contains("Edited", editResult);
+        Assert.Equal("hello Asterly", File.ReadAllText(Path.Combine(_tempRoot, "nested", "hello.txt")));
+
+        var blocked = (await writeTool.InvokeAsync(new AIFunctionArguments
+        {
+            ["path"] = "../outside.txt",
+            ["content"] = "nope"
+        }))?.ToString();
+        Assert.Contains("Access denied", blocked);
+    }
 }
