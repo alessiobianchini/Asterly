@@ -13,7 +13,8 @@ namespace MAFBot.Api.Agents;
 public sealed class RuntimeAgentFactory(
     ILlmClientFactory clientFactory,
     IEnumerable<IBotPluginProvider>? pluginProviders = null,
-    ApprovalClassificationOptions? approvalOptions = null) : IRuntimeAgentFactory
+    ApprovalClassificationOptions? approvalOptions = null,
+    RoomCodeIndexService? roomCodeIndex = null) : IRuntimeAgentFactory
 {
     private readonly ApprovalClassificationOptions approvalOptions =
         approvalOptions ?? new ApprovalClassificationOptions(new Dictionary<string, ApprovalTier>(StringComparer.OrdinalIgnoreCase));
@@ -24,7 +25,8 @@ public sealed class RuntimeAgentFactory(
         IReadOnlyList<PluginRegistryEntry>? enabledPlugins = null,
         IReadOnlyList<string>? additionalPluginBindings = null,
         bool turboMode = false,
-        IReadOnlyList<string>? allowedFolders = null)
+        IReadOnlyList<string>? allowedFolders = null,
+        Guid? roomId = null)
     {
         ArgumentNullException.ThrowIfNull(bot);
         ArgumentNullException.ThrowIfNull(endpoint);
@@ -54,7 +56,7 @@ public sealed class RuntimeAgentFactory(
 
         if (allowedFolders is { Count: > 0 })
         {
-            tools.AddRange(RoomFilesystemTools.CreateTools(allowedFolders));
+            tools.AddRange(RoomFilesystemTools.CreateTools(allowedFolders, roomCodeIndex, roomId));
         }
 
         if (enabledPlugins is { Count: > 0 } && pluginProviders is not null)

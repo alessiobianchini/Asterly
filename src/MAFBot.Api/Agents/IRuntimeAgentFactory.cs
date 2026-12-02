@@ -14,5 +14,6 @@ public interface IRuntimeAgentFactory
         IReadOnlyList<PluginRegistryEntry>? enabledPlugins = null,
         IReadOnlyList<string>? additionalPluginBindings = null,
         bool turboMode = false,
-        IReadOnlyList<string>? allowedFolders = null);
+        IReadOnlyList<string>? allowedFolders = null,
+        Guid? roomId = null);
 }

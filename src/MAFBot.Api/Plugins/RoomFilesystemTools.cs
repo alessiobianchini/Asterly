@@ -17,7 +17,10 @@ public static class RoomFilesystemTools
     /// Creates read-only filesystem <see cref="AITool"/> instances restricted to <paramref name="allowedFolders"/>.
     /// Returns an empty list if no valid folders are provided.
     /// </summary>
-    public static IReadOnlyList<AITool> CreateTools(IReadOnlyList<string> allowedFolders)
+    public static IReadOnlyList<AITool> CreateTools(
+        IReadOnlyList<string> allowedFolders,
+        RoomCodeIndexService? indexService = null,
+        Guid? roomId = null)
     {
         var normalizedRoots = NormalizeRoots(allowedFolders);
         if (normalizedRoots.Count == 0)
@@ -25,8 +28,8 @@ public static class RoomFilesystemTools
             return [];
         }
 
-        return
-        [
+        var tools = new List<AITool>
+        {
             AIFunctionFactory.Create(
                 ([Description("Directory path to list, or omit/empty to list the room's allowed root folders.")] string? path = null) =>
                     ListDirectory(normalizedRoots, path),
@@ -47,7 +50,52 @@ public static class RoomFilesystemTools
                     SearchFiles(normalizedRoots, pattern, path),
                 name: "room_search_files",
                 description: "Search for files by filename pattern inside the room's allowed folders.")
-        ];
+        };
+
+        if (indexService is not null && roomId.HasValue)
+        {
+            var id = roomId.Value;
+            tools.Add(AIFunctionFactory.Create(
+                ([Description("Text or symbol to search for in the room's indexed source code.")] string query,
+                 [Description("Maximum number of matching lines to return (default 20, max 100).")] int maxResults = 20) =>
+                    SearchIndexedCode(indexService, id, normalizedRoots, query, maxResults),
+                name: "room_search_code",
+                description: "Search indexed source code in the room's allowed folders and return file paths with line excerpts."));
+        }
+
+        return tools;
+    }
+
+    private static string SearchIndexedCode(
+        RoomCodeIndexService indexService,
+        Guid roomId,
+        IReadOnlyList<string> roots,
+        string query,
+        int maxResults)
+    {
+        var status = indexService.GetStatus(roomId);
+        if (status.State == RoomIndexState.Idle)
+        {
+            status = indexService.RefreshIndex(roomId, roots);
+        }
+
+        if (status.State == RoomIndexState.Error)
+        {
+            return $"Code index unavailable: {status.ErrorMessage}";
+        }
+
+        var hits = indexService.Search(roomId, query, maxResults);
+        if (hits.Count == 0)
+        {
+            return $"No indexed code matches for '{query}'.";
+        }
+
+        var sb = new StringBuilder();
+        foreach (var hit in hits)
+        {
+            sb.AppendLine($"{hit.FilePath}:{hit.LineNumber}: {hit.Excerpt}");
+        }
+        return sb.ToString().TrimEnd();
     }
 
     private static List<string> NormalizeRoots(IReadOnlyList<string> allowedFolders)
