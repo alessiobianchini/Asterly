@@ -13,11 +13,6 @@ import { BotsSettingsTab } from '../components/settings/BotsSettingsTab'
 import { EndpointsSettingsTab } from '../components/settings/EndpointsSettingsTab'
 import { PluginsSettingsTab } from '../components/settings/PluginsSettingsTab'
 import { RoomsSettingsTab } from '../components/settings/RoomsSettingsTab'
-import {
-  SettingsDashboard,
-  type SettingsActivityItem,
-  type SettingsDashboardStats,
-} from '../components/settings/SettingsDashboard/SettingsDashboard'
 import type {
   BotResponse,
   LlmEndpointResponse,
@@ -44,14 +39,6 @@ export function SettingsPage() {
   const [rooms, setRooms] = useState<RoomResponse[]>([])
   const [endpoints, setEndpoints] = useState<LlmEndpointResponse[]>([])
   const [plugins, setPlugins] = useState<PluginResponse[]>([])
-  const [recentActivity] = useState<SettingsActivityItem[]>([])
-  useEffect(() => {
-    setActiveTab(
-      requestedTab === 'rooms' || requestedTab === 'endpoints' || requestedTab === 'plugins'
-        ? requestedTab
-        : 'bots',
-    )
-  }, [requestedTab])
   const [isLoading, setIsLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [transferNotice, setTransferNotice] = useState<string | null>(null)
@@ -163,13 +150,6 @@ export function SettingsPage() {
     { id: 'plugins', label: 'Plugins & MCP', Icon: Plug },
   ]
 
-  const dashboardStats: SettingsDashboardStats = {
-    bots: bots.length,
-    rooms: rooms.length,
-    endpoints: endpoints.length,
-    plugins: plugins.length,
-  }
-
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
       <a href="#settings-content" className="maf-skip-link">Skip to settings</a>
@@ -238,122 +218,106 @@ export function SettingsPage() {
           </div>
         </div>
 
-        {requestedTab ? (
-          <div className="mx-auto max-w-5xl px-6">
-            <nav role="tablist" aria-label="Settings sections" className="flex flex-wrap gap-1">
-              {tabs.map(({ id, label, Icon }) => {
-                const selected = activeTab === id
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    role="tab"
-                    id={`settings-tab-${id}`}
-                    aria-controls="settings-content"
-                    aria-selected={selected}
-                    tabIndex={selected ? 0 : -1}
-                    onClick={() => {
-                      setActiveTab(id)
-                      if (id !== 'rooms') setPendingEditRoomId(null)
-                    }}
-                    onKeyDown={(event) => {
-                      const index = tabs.findIndex((tab) => tab.id === id)
-                      const nextIndex = event.key === 'ArrowRight' ? (index + 1) % tabs.length
-                        : event.key === 'ArrowLeft' ? (index - 1 + tabs.length) % tabs.length
-                          : event.key === 'Home' ? 0
-                            : event.key === 'End' ? tabs.length - 1 : null
-                      if (nextIndex === null) return
-                      event.preventDefault()
-                      const nextTab = tabs[nextIndex].id
-                      setActiveTab(nextTab)
-                      document.getElementById(`settings-tab-${nextTab}`)?.focus()
-                    }}
-                    className={`inline-flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-medium transition ${
-                      selected
-                        ? 'border-indigo-600 text-indigo-600'
-                        : 'border-transparent text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    <Icon className="h-4 w-4" />
-                    {label}
-                  </button>
-                )
-              })}
-            </nav>
-          </div>
-        ) : null}
+        <div className="mx-auto max-w-5xl px-6">
+          <nav role="tablist" aria-label="Settings sections" className="flex flex-wrap gap-1">
+            {tabs.map(({ id, label, Icon }) => {
+              const selected = activeTab === id
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  id={`settings-tab-${id}`}
+                  aria-controls="settings-content"
+                  aria-selected={selected}
+                  tabIndex={selected ? 0 : -1}
+                  onClick={() => {
+                    setActiveTab(id)
+                    if (id !== 'rooms') setPendingEditRoomId(null)
+                  }}
+                  onKeyDown={(event) => {
+                    const index = tabs.findIndex((tab) => tab.id === id)
+                    const nextIndex = event.key === 'ArrowRight' ? (index + 1) % tabs.length
+                      : event.key === 'ArrowLeft' ? (index - 1 + tabs.length) % tabs.length
+                        : event.key === 'Home' ? 0
+                          : event.key === 'End' ? tabs.length - 1 : null
+                    if (nextIndex === null) return
+                    event.preventDefault()
+                    const nextTab = tabs[nextIndex].id
+                    setActiveTab(nextTab)
+                    document.getElementById(`settings-tab-${nextTab}`)?.focus()
+                  }}
+                  className={`inline-flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-medium transition ${
+                    selected
+                      ? 'border-indigo-600 text-indigo-600'
+                      : 'border-transparent text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Icon className="h-4 w-4" />
+                  {label}
+                </button>
+              )
+            })}
+          </nav>
+        </div>
       </header>
 
       <main className="mx-auto max-w-5xl px-4 py-6 sm:px-6">
-        <div
-          id="settings-content"
-          role={requestedTab ? 'tabpanel' : undefined}
-          aria-labelledby={requestedTab ? `settings-tab-${activeTab}` : undefined}
-          tabIndex={requestedTab ? 0 : undefined}
-        >
-          {transferNotice && (
-            <div
-              role="status"
-              className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800"
-            >
-              {transferNotice}
-            </div>
-          )}
-          {loadError && (
-            <div
-              role="alert"
-              className="mb-6 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
-            >
-              {loadError}
-            </div>
-          )}
+        <div id="settings-content" role="tabpanel" aria-labelledby={`settings-tab-${activeTab}`} tabIndex={0}>
+        {transferNotice && (
+          <div
+            role="status"
+            className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800"
+          >
+            {transferNotice}
+          </div>
+        )}
+        {loadError && (
+          <div
+            role="alert"
+            className="mb-6 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+          >
+            {loadError}
+          </div>
+        )}
 
-          {!requestedTab ? (
-            <SettingsDashboard
-              stats={dashboardStats}
-              recentActivity={recentActivity}
-              onExport={handleExportSettings}
-              onImport={() => fileInputRef.current?.click()}
-              isLoading={isLoading}
-              isTransferring={isTransferring}
-            />
-          ) : isLoading ? (
-            <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
-              Loading settings...
-            </div>
-          ) : (
-            <>
-              {activeTab === 'bots' && (
-                <BotsSettingsTab
-                  bots={bots}
-                  endpoints={endpoints}
-                  plugins={plugins}
-                  onBotsChange={setBots}
-                />
-              )}
-              {activeTab === 'rooms' && (
-                <RoomsSettingsTab
-                  rooms={rooms}
-                  bots={bots}
-                  plugins={plugins}
-                  onRoomsChange={setRooms}
-                  initialEditRoomId={pendingEditRoomId}
-                />
-              )}
-              {activeTab === 'endpoints' && (
-                <EndpointsSettingsTab
-                  endpoints={endpoints}
-                  onEndpointsChange={setEndpoints}
-                />
-              )}
-              {activeTab === 'plugins' && (
-                <PluginsSettingsTab
-                  plugins={plugins}
-                  onPluginsChange={setPlugins}
-                />
-              )}
-            </>
-          )}
+        {isLoading ? (
+          <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
+            Loading settings...
+          </div>
+        ) : (
+          <>
+            {activeTab === 'bots' && (
+              <BotsSettingsTab
+                bots={bots}
+                endpoints={endpoints}
+                plugins={plugins}
+                onBotsChange={setBots}
+              />
+            )}
+            {activeTab === 'rooms' && (
+              <RoomsSettingsTab
+                rooms={rooms}
+                bots={bots}
+                plugins={plugins}
+                onRoomsChange={setRooms}
+                initialEditRoomId={pendingEditRoomId}
+              />
+            )}
+            {activeTab === 'endpoints' && (
+              <EndpointsSettingsTab
+                endpoints={endpoints}
+                onEndpointsChange={setEndpoints}
+              />
+            )}
+            {activeTab === 'plugins' && (
+              <PluginsSettingsTab
+                plugins={plugins}
+                onPluginsChange={setPlugins}
+              />
+            )}
+          </>
+        )}
         </div>
       </main>
     </div>
