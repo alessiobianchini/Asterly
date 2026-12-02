@@ -77,6 +77,7 @@ public class ChatRoom
     public string Name { get; set; } = string.Empty;
     public int MaxConsecutiveTurns { get; set; } = 50;
     public string PluginBindingsJson { get; set; } = "[]";
+    public string AllowedFoldersJson { get; set; } = "[]";
     public bool IsDirect { get; set; }
     public bool IsArchived { get; set; }
     public bool TurboModeEnabled { get; set; }

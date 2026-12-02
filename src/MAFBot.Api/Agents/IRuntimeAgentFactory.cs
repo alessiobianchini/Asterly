@@ -13,5 +13,6 @@ public interface IRuntimeAgentFactory
         LlmEndpoint endpoint,
         IReadOnlyList<PluginRegistryEntry>? enabledPlugins = null,
         IReadOnlyList<string>? additionalPluginBindings = null,
-        bool turboMode = false);
+        bool turboMode = false,
+        IReadOnlyList<string>? allowedFolders = null);
 }

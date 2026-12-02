@@ -98,6 +98,8 @@ public sealed class GroupChatOrchestrator(
     {
         CancellationTokenSource? runCts = null;
         var turnsCompleted = 0;
+        var humanApprovalsRequested = 0;
+        string? approvalMode = null;
 
         // RunId is also the user message id, i.e. the AG-UI runId: logs, events and the UI share one id.
         var runId = Guid.NewGuid();
@@ -147,6 +149,7 @@ public sealed class GroupChatOrchestrator(
                 return;
             }
 
+            approvalMode = room.TurboModeEnabled ? "turbo" : "normal";
             TurboSupervisor? turboSupervisor = room.TurboModeEnabled
                 ? new TurboSupervisor(TurboSupervisorOptions.Read(configuration))
                 : null;
@@ -333,12 +336,16 @@ public sealed class GroupChatOrchestrator(
                 pendingMentionQueue.RemoveAll(b => b.Id == nextBot.Id);
 
                 var botEndpoint = nextBot.LlmEndpoint ?? defaultEndpoint;
+                IReadOnlyList<string> roomAllowedFolders = string.IsNullOrWhiteSpace(room.AllowedFoldersJson)
+                    ? []
+                    : JsonSerializer.Deserialize<List<string>>(room.AllowedFoldersJson) ?? [];
                 var agent = agentFactory.CreateAgent(
                     nextBot,
                     botEndpoint,
                     enabledPlugins,
                     roomPluginBindings,
-                    turboMode: room.TurboModeEnabled);
+                    turboMode: room.TurboModeEnabled,
+                    allowedFolders: roomAllowedFolders);
                 var messageId = Guid.NewGuid();
 
                 await writer.WriteAsync(
@@ -562,6 +569,7 @@ public sealed class GroupChatOrchestrator(
                             rationale = $"Turbo Mode Supervisor: {decision.Reason}\n\n{rationale}";
                         }
 
+                        humanApprovalsRequested++;
                         var resolution = await RequestAndWaitForApprovalAsync(
                             db,
                             roomId,
@@ -622,6 +630,7 @@ public sealed class GroupChatOrchestrator(
                 if (nextBot.ApprovalPolicy == ApprovalPolicy.Always)
                 {
                     var draftContent = contentBuilder.ToString();
+                    humanApprovalsRequested++;
                     var resolution = await RequestAndWaitForApprovalAsync(
                         db,
                         roomId,
@@ -825,6 +834,11 @@ public sealed class GroupChatOrchestrator(
         }
         finally
         {
+            if (approvalMode is not null)
+            {
+                metrics?.ApprovalRequestsPerRun(humanApprovalsRequested, approvalMode);
+            }
+
             if (runCts is not null)
             {
                 runRegistry.CompleteRun(roomId, runCts);

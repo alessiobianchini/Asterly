@@ -128,6 +128,7 @@ export interface RoomResponse {
   rules?: string
   turboModeEnabled: boolean
   isArchived?: boolean
+  allowedFoldersJson?: string
 }
 
 export interface RoomUpsertRequest {
@@ -140,6 +141,7 @@ export interface RoomUpsertRequest {
   rules?: string
   botIds?: string[]
   pluginBindingsJson?: string
+  allowedFoldersJson?: string
 }
 
 export interface ChatMessageToolCall {
