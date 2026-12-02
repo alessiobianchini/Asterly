@@ -5,7 +5,7 @@ import { SettingsPage } from './SettingsPage'
 
 it('navigates settings tabs using arrows, Home and End with a linked tabpanel', async () => {
   const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('[]'))
-  const view = render(<MemoryRouter><SettingsPage /></MemoryRouter>)
+  const view = render(<MemoryRouter initialEntries={['/settings?tab=bots']}><SettingsPage /></MemoryRouter>)
   await screen.findByRole('heading', { name: 'Bots' })
   const bots = screen.getByRole('tab', { name: 'Bots' })
   bots.focus()
@@ -229,7 +229,7 @@ describe('SettingsPage', () => {
     const fetchSpy = setupFetchMock()
 
     render(
-      <MemoryRouter>
+      <MemoryRouter initialEntries={['/settings?tab=bots']}>
         <SettingsPage />
       </MemoryRouter>,
     )
@@ -267,7 +267,7 @@ describe('SettingsPage', () => {
     const fetchSpy = setupFetchMock()
 
     render(
-      <MemoryRouter>
+      <MemoryRouter initialEntries={['/settings?tab=bots']}>
         <SettingsPage />
       </MemoryRouter>,
     )
@@ -276,8 +276,8 @@ describe('SettingsPage', () => {
       expect(screen.getByText('Researcher')).toBeInTheDocument()
     })
 
-    const toggleCheckbox = screen.getByRole('checkbox', { name: /toggle researcher/i })
-    fireEvent.click(toggleCheckbox)
+    const toggleButton = screen.getByRole('button', { name: /toggle researcher/i })
+    fireEvent.click(toggleButton)
 
     await waitFor(() => {
       const putCall = fetchSpy.mock.calls.find(
@@ -299,7 +299,7 @@ describe('SettingsPage', () => {
     const fetchSpy = setupFetchMock()
 
     render(
-      <MemoryRouter>
+      <MemoryRouter initialEntries={['/settings?tab=bots']}>
         <SettingsPage />
       </MemoryRouter>,
     )
@@ -349,7 +349,7 @@ describe('SettingsPage', () => {
     const fetchSpy = setupFetchMock()
 
     render(
-      <MemoryRouter>
+      <MemoryRouter initialEntries={['/settings?tab=bots']}>
         <SettingsPage />
       </MemoryRouter>,
     )
@@ -402,7 +402,7 @@ describe('SettingsPage', () => {
     const fetchSpy = setupFetchMock()
 
     render(
-      <MemoryRouter>
+      <MemoryRouter initialEntries={['/settings?tab=bots']}>
         <SettingsPage />
       </MemoryRouter>,
     )
@@ -504,7 +504,7 @@ describe('SettingsPage', () => {
     })
 
     render(
-      <MemoryRouter>
+      <MemoryRouter initialEntries={['/settings?tab=bots']}>
         <SettingsPage />
       </MemoryRouter>,
     )
@@ -585,7 +585,7 @@ describe('SettingsPage', () => {
     })
 
     render(
-      <MemoryRouter>
+      <MemoryRouter initialEntries={['/settings?tab=bots']}>
         <SettingsPage />
       </MemoryRouter>,
     )
@@ -643,7 +643,7 @@ describe('SettingsPage', () => {
     setupFetchMock()
 
     render(
-      <MemoryRouter>
+      <MemoryRouter initialEntries={['/settings?tab=bots']}>
         <SettingsPage />
       </MemoryRouter>,
     )

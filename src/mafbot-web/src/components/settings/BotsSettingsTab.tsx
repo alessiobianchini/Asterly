@@ -8,6 +8,8 @@ import {
   MessageSquare,
   Pencil,
   Plus,
+  Power,
+  PowerOff,
   Search,
   ShieldAlert,
   Sparkles,
@@ -30,6 +32,13 @@ import { SecretUnreadableBadge } from './SecretUnreadableBadge'
 import { findDuplicateName, getDuplicateNameIds } from './settingsValidation'
 import tokens from '../../tokens.json'
 import { BotSkillsEditor } from './BotSkillsEditor'
+import {
+  SearchableList,
+  type SearchableListBulkAction,
+  type SearchableListItem,
+  type SearchableListRowAction,
+  type SearchableListStatus,
+} from '../ui/SearchableList/SearchableList'
 
 const PRESET_ICONS: { value: string; label: string; Icon?: LucideIcon }[] = [
   { value: 'Bot', label: 'Bot', Icon: Bot },
@@ -205,6 +214,39 @@ export interface BotsSettingsTabProps {
   onBotsChange: (bots: BotResponse[]) => void
 }
 
+interface BotListItem extends SearchableListItem {
+  id: string
+  name: string
+  label: string
+  description: string
+  status: SearchableListStatus
+  searchText: string
+  bot: BotResponse
+  endpoint: LlmEndpointResponse | undefined
+  boundPlugins: PluginResponse[]
+}
+
+function buildBotTogglePayload(bot: BotResponse, isEnabled: boolean): BotUpsertRequest {
+  return {
+    name: bot.name,
+    roleDescription: bot.roleDescription,
+    systemPrompt: bot.systemPrompt,
+    isEnabled,
+    avatarIcon: bot.avatarIcon,
+    avatarColor: bot.avatarColor,
+    llmEndpointId: bot.llmEndpointId,
+    baseUrlOverride: bot.baseUrlOverride,
+    apiKeyOverride: null,
+    modelIdOverride: bot.modelIdOverride,
+    approvalPolicy: bot.approvalPolicy,
+    pluginBindingsJson: bot.pluginBindingsJson,
+    mcpServerIdsJson: bot.mcpServerIdsJson,
+    skillProfile: bot.skillProfile,
+    defaultSkillsEnabled: bot.defaultSkillsEnabled,
+    skillOverridesJson: bot.skillOverridesJson,
+  }
+}
+
 export function BotsSettingsTab({
   bots,
   endpoints,
@@ -216,11 +258,44 @@ export function BotsSettingsTab({
   const [form, setForm] = useState<BotFormState>(() => emptyFormState())
   const [isSaving, setIsSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [bulkLoadingIds, setBulkLoadingIds] = useState<string[]>([])
 
   const editingBot = editingId ? bots.find((b) => b.id === editingId) ?? null : null
   const duplicateNameIds = getDuplicateNameIds(bots)
   const mcpPlugins = plugins.filter((p) => p.kind.toLowerCase() === 'mcp')
   const toolPlugins = plugins.filter((p) => p.kind.toLowerCase() !== 'mcp')
+  const botIdSet = new Set(bots.map((b) => b.id))
+  const activeSelectedIds = selectedIds.filter((id) => botIdSet.has(id))
+
+  const botItems: BotListItem[] = bots.map((bot) => {
+    const endpoint = endpoints.find((e) => e.id === bot.llmEndpointId)
+    const boundIds = new Set([
+      ...parseStringArrayJson(bot.pluginBindingsJson),
+      ...parseStringArrayJson(bot.mcpServerIdsJson),
+    ])
+    const boundPlugins = plugins.filter((p) => boundIds.has(p.id) || boundIds.has(p.name))
+    const searchText = [
+      bot.name,
+      bot.roleDescription,
+      endpoint?.name ?? '',
+      ...boundPlugins.map((p) => p.name),
+    ]
+      .filter(Boolean)
+      .join(' ')
+
+    return {
+      id: bot.id,
+      name: bot.name,
+      label: bot.name,
+      description: bot.roleDescription,
+      status: bot.isEnabled ? 'active' : 'inactive',
+      searchText,
+      bot,
+      endpoint,
+      boundPlugins,
+    }
+  })
 
   function openCreateForm() {
     const defaultEndpoint = endpoints.find((e) => e.isDefault)?.id ?? ''
@@ -308,21 +383,7 @@ export function BotsSettingsTab({
   async function handleToggleEnabled(bot: BotResponse) {
     setError(null)
     try {
-      const updated = await updateBot(bot.id, {
-        name: bot.name,
-        roleDescription: bot.roleDescription,
-        systemPrompt: bot.systemPrompt,
-        isEnabled: !bot.isEnabled,
-        avatarIcon: bot.avatarIcon,
-        avatarColor: bot.avatarColor,
-        llmEndpointId: bot.llmEndpointId,
-        baseUrlOverride: bot.baseUrlOverride,
-        apiKeyOverride: null,
-        modelIdOverride: bot.modelIdOverride,
-        approvalPolicy: bot.approvalPolicy,
-        pluginBindingsJson: bot.pluginBindingsJson,
-        mcpServerIdsJson: bot.mcpServerIdsJson,
-      })
+      const updated = await updateBot(bot.id, buildBotTogglePayload(bot, !bot.isEnabled))
       onBotsChange(bots.map((b) => (b.id === bot.id ? updated : b)))
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to toggle bot status.')
@@ -337,6 +398,7 @@ export function BotsSettingsTab({
     try {
       await deleteBot(bot.id)
       onBotsChange(bots.filter((b) => b.id !== bot.id))
+      setSelectedIds((prev) => prev.filter((id) => id !== bot.id))
       if (editingId === bot.id) {
         closeForm()
       }
@@ -344,6 +406,144 @@ export function BotsSettingsTab({
       setError(err instanceof Error ? err.message : 'Failed to delete bot.')
     }
   }
+
+  async function handleBulkSetEnabled(ids: string[], isEnabled: boolean) {
+    const targetBots = bots.filter((b) => ids.includes(b.id))
+    if (targetBots.length === 0) {
+      return
+    }
+    setError(null)
+    setBulkLoadingIds(ids)
+    try {
+      const results = await Promise.allSettled(
+        targetBots.map((bot) => updateBot(bot.id, buildBotTogglePayload(bot, isEnabled))),
+      )
+      const updatedById = new Map<string, BotResponse>()
+      let firstError: string | null = null
+      for (const result of results) {
+        if (result.status === 'fulfilled') {
+          updatedById.set(result.value.id, result.value)
+        } else if (!firstError) {
+          firstError =
+            result.reason instanceof Error
+              ? result.reason.message
+              : `Failed to ${isEnabled ? 'enable' : 'disable'} selected bots.`
+        }
+      }
+      if (updatedById.size > 0) {
+        onBotsChange(bots.map((b) => updatedById.get(b.id) ?? b))
+      }
+      if (firstError) {
+        setError(firstError)
+      } else {
+        setSelectedIds([])
+      }
+    } finally {
+      setBulkLoadingIds([])
+    }
+  }
+
+  async function handleBulkEnable(ids: string[]) {
+    await handleBulkSetEnabled(ids, true)
+  }
+
+  async function handleBulkDisable(ids: string[]) {
+    await handleBulkSetEnabled(ids, false)
+  }
+
+  async function handleBulkDelete(ids: string[]) {
+    const targetBots = bots.filter((b) => ids.includes(b.id))
+    if (targetBots.length === 0) {
+      return
+    }
+    const promptMessage =
+      targetBots.length === 1
+        ? `Delete bot "@${targetBots[0].name}"?`
+        : `Delete ${targetBots.length} selected bots?`
+    if (!window.confirm(promptMessage)) {
+      return
+    }
+    setError(null)
+    setBulkLoadingIds(ids)
+    try {
+      const results = await Promise.allSettled(
+        targetBots.map(async (bot) => {
+          await deleteBot(bot.id)
+          return bot.id
+        }),
+      )
+      const deletedIds = new Set<string>()
+      let firstError: string | null = null
+      for (const result of results) {
+        if (result.status === 'fulfilled') {
+          deletedIds.add(result.value)
+        } else if (!firstError) {
+          firstError =
+            result.reason instanceof Error ? result.reason.message : 'Failed to delete selected bots.'
+        }
+      }
+      if (deletedIds.size > 0) {
+        onBotsChange(bots.filter((b) => !deletedIds.has(b.id)))
+        setSelectedIds((prev) => prev.filter((id) => !deletedIds.has(id)))
+        if (editingId && deletedIds.has(editingId)) {
+          closeForm()
+        }
+      }
+      if (firstError) {
+        setError(firstError)
+      }
+    } finally {
+      setBulkLoadingIds([])
+    }
+  }
+
+  const bulkActions: SearchableListBulkAction<BotListItem>[] = [
+    {
+      id: 'enable',
+      label: 'Enable Selected',
+      icon: <Power className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />,
+      variant: 'primary',
+      onAction: (_selectedItems, ids) => handleBulkEnable(ids),
+    },
+    {
+      id: 'disable',
+      label: 'Disable Selected',
+      icon: <PowerOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />,
+      variant: 'default',
+      onAction: (_selectedItems, ids) => handleBulkDisable(ids),
+    },
+    {
+      id: 'delete',
+      label: 'Delete Selected',
+      icon: <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />,
+      variant: 'danger',
+      onAction: (_selectedItems, ids) => handleBulkDelete(ids),
+    },
+  ]
+
+  const rowActions: SearchableListRowAction<BotListItem>[] = [
+    {
+      id: 'edit',
+      label: 'Edit',
+      icon: <Pencil className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />,
+      variant: 'default',
+      onAction: (item) => openEditForm(item.bot),
+    },
+    {
+      id: 'toggle',
+      label: 'Toggle',
+      icon: <Power className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />,
+      variant: 'default',
+      onAction: (item) => handleToggleEnabled(item.bot),
+    },
+    {
+      id: 'delete',
+      label: 'Delete',
+      icon: <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />,
+      variant: 'danger',
+      onAction: (item) => handleDelete(item.bot),
+    },
+  ]
 
   return (
     <div className="space-y-6">
@@ -735,117 +935,80 @@ export function BotsSettingsTab({
       )}
 
       {/* Bot List */}
-      <div className="space-y-3">
-        {bots.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">
-            No bots configured yet. Click &ldquo;New Bot&rdquo; to create one.
-          </div>
-        ) : (
-          bots.map((bot) => {
-            const endpoint = endpoints.find((e) => e.id === bot.llmEndpointId)
-            return (
-              <div
-                key={bot.id}
-                className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white p-4 shadow-xs"
-              >
-                <div className="flex min-w-0 items-center gap-3">
-                  <BotAvatar
-                    name={bot.name}
-                    avatarIcon={bot.avatarIcon}
-                    avatarColor={bot.avatarColor}
-                    size="md"
-                  />
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-semibold text-slate-900">{bot.name}</span>
-                      {duplicateNameIds.has(bot.id) && (
-                        <span
-                          title="Rename this bot or edit the other bot with the same name."
-                          className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800"
-                        >
-                          Duplicate name
-                        </span>
-                      )}
-                      {bot.secretUnreadable && <SecretUnreadableBadge label="Unreadable key: re-enter API key" />}
-                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
-                        {bot.approvalPolicy}
-                      </span>
-                      {endpoint && (
-                        <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700">
-                          {endpoint.name}
-                        </span>
-                      )}
-                      {bot.modelIdOverride && (
-                        <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700">
-                          {bot.modelIdOverride}
-                        </span>
-                      )}
-                      <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${
-                        bot.isEnabled ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-200 text-slate-600'
-                      }`}>
-                        {bot.isEnabled ? 'Enabled' : 'Disabled'}
-                      </span>
-                      {(() => {
-                        const boundIds = new Set([
-                          ...parseStringArrayJson(bot.pluginBindingsJson),
-                          ...parseStringArrayJson(bot.mcpServerIdsJson),
-                        ])
-                        return plugins
-                          .filter((p) => boundIds.has(p.id) || boundIds.has(p.name))
-                          .map((p) => (
-                            <span
-                              key={p.id}
-                              className={`rounded-full px-2 py-0.5 text-xs font-medium ${
-                                p.isEnabled
-                                  ? 'bg-emerald-50 text-emerald-700'
-                                  : 'bg-slate-100 text-slate-500 line-through'
-                              }`}
-                            >
-                              {p.name}
-                            </span>
-                          ))
-                      })()}
-                    </div>
-                    {bot.roleDescription && (
-                      <p className="mt-0.5 truncate text-sm text-slate-500">{bot.roleDescription}</p>
-                    )}
-                  </div>
-                </div>
-
+      <SearchableList<BotListItem>
+        items={botItems}
+        selectedIds={activeSelectedIds}
+        onSelectionChange={setSelectedIds}
+        loadingIds={bulkLoadingIds}
+        bulkActions={bulkActions}
+        rowActions={rowActions}
+        showSelectAll={bots.length > 0}
+        searchLabel="Search bots"
+        searchPlaceholder="Search bots by name, role, endpoint, or plugin..."
+        ariaLabel="Bots list"
+        emptyMessage={
+          bots.length === 0
+            ? 'No bots configured yet. Click "New Bot" to create one.'
+            : 'No bots match your search.'
+        }
+        renderRow={(item) => {
+          const { bot, endpoint, boundPlugins } = item
+          return (
+            <div className="flex min-w-0 items-center gap-3">
+              <BotAvatar
+                name={bot.name}
+                avatarIcon={bot.avatarIcon}
+                avatarColor={bot.avatarColor}
+                size="md"
+              />
+              <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-slate-600">
-                    <input
-                      type="checkbox"
-                      aria-label={`Toggle ${bot.name}`}
-                      checked={bot.isEnabled}
-                      onChange={() => void handleToggleEnabled(bot)}
-                    />
-                    Enabled
-                  </label>
-                  <button
-                    type="button"
-                    aria-label={`Edit ${bot.name}`}
-                    onClick={() => openEditForm(bot)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900"
-                  >
-                    <Pencil className="h-3.5 w-3.5" />
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`Delete ${bot.name}`}
-                    onClick={() => void handleDelete(bot)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-500 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    Delete
-                  </button>
+                  <span className="font-semibold text-slate-900">{bot.name}</span>
+                  {duplicateNameIds.has(bot.id) && (
+                    <span
+                      title="Rename this bot or edit the other bot with the same name."
+                      className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800"
+                    >
+                      Duplicate name
+                    </span>
+                  )}
+                  {bot.secretUnreadable && (
+                    <SecretUnreadableBadge label="Unreadable key: re-enter API key" />
+                  )}
+                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
+                    {bot.approvalPolicy}
+                  </span>
+                  {endpoint && (
+                    <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700">
+                      {endpoint.name}
+                    </span>
+                  )}
+                  {bot.modelIdOverride && (
+                    <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700">
+                      {bot.modelIdOverride}
+                    </span>
+                  )}
+                  {boundPlugins.map((p) => (
+                    <span
+                      key={p.id}
+                      className={`rounded-full px-2 py-0.5 text-xs font-medium ${
+                        p.isEnabled
+                          ? 'bg-emerald-50 text-emerald-700'
+                          : 'bg-slate-100 text-slate-500 line-through'
+                      }`}
+                    >
+                      {p.name}
+                    </span>
+                  ))}
                 </div>
+                {bot.roleDescription && (
+                  <p className="mt-0.5 truncate text-sm text-slate-500">{bot.roleDescription}</p>
+                )}
               </div>
-            )
-          })
-        )}
-      </div>
+            </div>
+          )
+        }}
+      />
     </div>
   )
 }
