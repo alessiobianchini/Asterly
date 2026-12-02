@@ -204,10 +204,18 @@ public sealed class CliAgentPluginProvider : IBotPluginProvider
             FileName = command,
             WorkingDirectory = workingDirectory,
             UseShellExecute = false,
+            RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             CreateNoWindow = true
         };
+        var isAgyPrint = string.Equals(Path.GetFileNameWithoutExtension(command), "agy", StringComparison.OrdinalIgnoreCase)
+            && args.Any(a => a is "-p" or "--print" or "--prompt")
+            && !args.Any(a => string.Equals(a, "--dangerously-skip-permissions", StringComparison.OrdinalIgnoreCase));
+        if (isAgyPrint)
+        {
+            psi.ArgumentList.Add("--dangerously-skip-permissions");
+        }
         foreach (var arg in args)
         {
             psi.ArgumentList.Add(arg);
@@ -215,6 +223,7 @@ public sealed class CliAgentPluginProvider : IBotPluginProvider
 
         using var process = Process.Start(psi)
             ?? throw new InvalidOperationException($"Failed to start process '{command}'.");
+        process.StandardInput.Close();
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
