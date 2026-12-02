@@ -274,6 +274,41 @@ public static class RoomsEndpoints
             return Results.Ok(ToResponse(room));
         });
 
+        group.MapGet("/{id:guid}/index", async (
+            Guid id,
+            MafBotDbContext db,
+            RoomCodeIndexService indexService,
+            CancellationToken ct) =>
+        {
+            var exists = await db.ChatRooms.AsNoTracking().AnyAsync(r => r.Id == id, ct);
+            if (!exists)
+            {
+                return Results.NotFound(new { error = "Room not found." });
+            }
+
+            return Results.Ok(indexService.GetStatus(id));
+        });
+
+        group.MapPost("/{id:guid}/index", async (
+            Guid id,
+            MafBotDbContext db,
+            RoomCodeIndexService indexService,
+            CancellationToken ct) =>
+        {
+            var room = await db.ChatRooms.AsNoTracking().FirstOrDefaultAsync(r => r.Id == id, ct);
+            if (room is null)
+            {
+                return Results.NotFound(new { error = "Room not found." });
+            }
+
+            IReadOnlyList<string> folders = string.IsNullOrWhiteSpace(room.AllowedFoldersJson)
+                ? []
+                : JsonSerializer.Deserialize<List<string>>(room.AllowedFoldersJson) ?? [];
+
+            var status = indexService.RefreshIndex(id, folders);
+            return Results.Ok(status);
+        });
+
         group.MapPut("/{id:guid}/plugins", async (
             Guid id,
             UpdateRoomPluginsRequest request,
