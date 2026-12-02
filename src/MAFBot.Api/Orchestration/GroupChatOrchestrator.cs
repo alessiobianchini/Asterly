@@ -266,6 +266,106 @@ public sealed class GroupChatOrchestrator(
                     : enabledBots;
 
                 var mentionedBots = speakerSelector.ExtractMentionedBots(lastMessageText, mentionCandidates);
+                if (mentionedBots.Count > 1 && !room.IsDirect)
+                {
+                    var remainingTurns = Math.Max(1, maxTurns - turnsCompleted);
+                    var batchBots = mentionedBots.Take(remainingTurns).ToList();
+                    IReadOnlyList<string> batchFolders = string.IsNullOrWhiteSpace(room.AllowedFoldersJson)
+                        ? []
+                        : JsonSerializer.Deserialize<List<string>>(room.AllowedFoldersJson) ?? [];
+
+                    var batchTasks = batchBots.Select(async bot =>
+                    {
+                        var botEndpoint = bot.LlmEndpoint ?? defaultEndpoint;
+                        var botAgent = agentFactory.CreateAgent(
+                            bot,
+                            botEndpoint,
+                            enabledPlugins,
+                            roomPluginBindings,
+                            turboMode: room.TurboModeEnabled,
+                            allowedFolders: batchFolders,
+                            roomId: roomId);
+                        var msgId = Guid.NewGuid();
+                        await writer.WriteAsync(
+                            new BotMessageStartEvent(roomId, msgId, bot.Id, bot.Name, bot.AvatarIcon, bot.AvatarColor, DateTimeOffset.UtcNow),
+                            runCt);
+
+                        var contextMessages = BuildMeaiMessages(
+                            history,
+                            bot.Name,
+                            enabledBots,
+                            room.MemorySummary,
+                            room.Rules,
+                            wikiContext: wikiContext,
+                            roomProjectContext: room.ProjectContext,
+                            roomAllowedFolders: batchFolders,
+                            turboMode: room.TurboModeEnabled);
+
+                        var sb = new StringBuilder();
+                        long? batchTurnTokens = null;
+                        await foreach (var update in botAgent.RunStreamingAsync(contextMessages, cancellationToken: runCt))
+                        {
+                            if (!string.IsNullOrEmpty(update.Text))
+                            {
+                                sb.Append(update.Text);
+                                await writer.WriteAsync(
+                                    new BotMessageDeltaEvent(roomId, msgId, bot.Id, update.Text, DateTimeOffset.UtcNow),
+                                    runCt);
+                            }
+
+                            foreach (var content in update.Contents)
+                            {
+                                if (content is TextReasoningContent reasoning && !string.IsNullOrEmpty(reasoning.Text))
+                                {
+                                    await writer.WriteAsync(
+                                        new BotReasoningDeltaEvent(roomId, msgId, bot.Id, reasoning.Text, DateTimeOffset.UtcNow),
+                                        runCt);
+                                }
+                                else if (content is UsageContent usage)
+                                {
+                                    var t = RunTokenMeter.ProviderTokens(usage.Details);
+                                    if (t.HasValue)
+                                    {
+                                        batchTurnTokens = t.Value;
+                                    }
+                                }
+                            }
+                        }
+
+                        var finalContent = ReasoningSanitizer.Strip(sb.ToString());
+                        var createdAt = DateTimeOffset.UtcNow;
+                        await writer.WriteAsync(
+                            new BotMessageEndEvent(roomId, msgId, bot.Id, bot.Name, finalContent, createdAt),
+                            runCt);
+                        return (bot, msgId, finalContent, createdAt, batchTurnTokens);
+                    }).ToList();
+
+                    var batchResults = await Task.WhenAll(batchTasks);
+                    foreach (var res in batchResults)
+                    {
+                        tokenMeter.Add(res.batchTurnTokens, res.finalContent.Length);
+                        var msg = new DataChatMessage
+                        {
+                            Id = res.msgId,
+                            ChatRoomId = roomId,
+                            Role = "assistant",
+                            BotDefinitionId = res.bot.Id,
+                            SenderName = res.bot.Name,
+                            Content = res.finalContent,
+                            ToolCallsJson = "[]",
+                            CreatedAt = res.createdAt
+                        };
+                        db.ChatMessages.Add(msg);
+                        history.Add(msg);
+                        turnsCompleted++;
+                        lastSpeakerBotId = res.bot.Id;
+                        lastMessageText = res.finalContent;
+                    }
+
+                    await db.SaveChangesAsync(runCt);
+                    continue;
+                }
+
                 BotDefinition? nextBot = null;
                 if (mentionedBots.Count > 0)
                 {

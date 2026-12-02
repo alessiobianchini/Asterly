@@ -1984,6 +1984,38 @@ public partial class GroupChatOrchestratorTests
         Assert.Equal(RunLimits.Read(null), new RunLimits(50, 5_000_000));
     }
 
+    [Fact]
+    public async Task RunRoomTurnAsync_MultipleMentionedBots_ExecuteAndPersistAll()
+    {
+        var (db, conn) = await CreateSqliteDbAsync();
+        await using var _ = conn;
+        await using var __ = db;
+
+        var endpoint = CreateDefaultEndpoint();
+        var botA = CreateBot("BotA", endpoint);
+        var botB = CreateBot("BotB", endpoint);
+        var room = await SeedRoomAsync(db, endpoint, 5, botA, botB);
+
+        var fakeClient = new ScriptedChatClient(
+            selectorResponses: ["DONE"],
+            botResponses: new Dictionary<string, Queue<string>>
+            {
+                ["BotA"] = new(["Reply from A"]),
+                ["BotB"] = new(["Reply from B"])
+            });
+        var orchestrator = CreateOrchestrator(db, fakeClient);
+        var events = new List<OrchestratorEvent>();
+
+        await foreach (var evt in orchestrator.RunRoomTurnAsync(room.Id, "@BotA @BotB please review"))
+        {
+            events.Add(evt);
+        }
+
+        var ended = events.OfType<BotMessageEndEvent>().Select(e => e.Content).ToList();
+        Assert.Contains("Reply from A", ended);
+        Assert.Contains("Reply from B", ended);
+    }
+
     // 0.001 minutes = 60 ms.
     private static Microsoft.Extensions.Configuration.IConfiguration ShortApprovalTimeout() =>
         new Microsoft.Extensions.Configuration.ConfigurationBuilder()
