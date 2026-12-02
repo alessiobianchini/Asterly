@@ -4,12 +4,15 @@ import {
   archiveRoom,
   createRoom,
   deleteRoom,
+  getRoomIndexStatus,
+  refreshRoomIndex,
   updateRoom,
   updateRoomBots,
 } from '../../api/client'
 import type {
   BotResponse,
   PluginResponse,
+  RoomIndexStatus,
   RoomResponse,
 } from '../../types/api'
 import { BotAvatar } from '../BotAvatar'
@@ -89,6 +92,8 @@ export function RoomsSettingsTab({
     initialRoom ? roomToForm(initialRoom) : emptyRoomForm(bots),
   )
   const [isSaving, setIsSaving] = useState(false)
+  const [indexStatus, setIndexStatus] = useState<RoomIndexStatus | null>(null)
+  const [isRefreshingIndex, setIsRefreshingIndex] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const groupRooms = rooms.filter((r) => !r.isDirect)
@@ -120,6 +125,7 @@ export function RoomsSettingsTab({
   function openCreateForm() {
     setEditingId(null)
     setForm(emptyRoomForm(bots))
+    setIndexStatus(null)
     setError(null)
     setIsFormOpen(true)
   }
@@ -127,7 +133,13 @@ export function RoomsSettingsTab({
   function openEditForm(room: RoomResponse) {
     setEditingId(room.id)
     setForm(roomToForm(room))
+    setIndexStatus(null)
     setError(null)
+    if (parsePluginBindings(room.allowedFoldersJson).length > 0) {
+      void getRoomIndexStatus(room.id)
+        .then(setIndexStatus)
+        .catch(() => {})
+    }
     setIsFormOpen(true)
   }
 
@@ -415,6 +427,42 @@ export function RoomsSettingsTab({
             <p className="mt-1 text-xs text-slate-500">
               Bots in this room get built-in read-only filesystem tools scoped to these folders without needing an MCP server.
             </p>
+            {editingId && form.allowedFoldersText.trim().length > 0 && (
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+                <div>
+                  {indexStatus?.errorMessage ? (
+                    <span className="text-red-600">Index error: {indexStatus.errorMessage}</span>
+                  ) : indexStatus ? (
+                    <span>
+                      Code index: <strong>{indexStatus.indexedFileCount}</strong> files
+                      {indexStatus.lastIndexedAt
+                        ? ` (updated ${new Date(indexStatus.lastIndexedAt).toLocaleTimeString()})`
+                        : ''}
+                    </span>
+                  ) : (
+                    <span>Code index: not yet indexed</span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  disabled={isRefreshingIndex}
+                  onClick={async () => {
+                    setIsRefreshingIndex(true)
+                    try {
+                      const status = await refreshRoomIndex(editingId)
+                      setIndexStatus(status)
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : 'Failed to refresh code index.')
+                    } finally {
+                      setIsRefreshingIndex(false)
+                    }
+                  }}
+                  className="rounded border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                >
+                  {isRefreshingIndex ? 'Indexing...' : 'Refresh Index'}
+                </button>
+              </div>
+            )}
           </div>
 
           <div>

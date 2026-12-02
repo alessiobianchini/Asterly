@@ -174,6 +174,13 @@ export interface RoomUpsertRequest {
   allowedFoldersJson?: string
 }
 
+export interface RoomIndexStatus {
+  state: 'Idle' | 'Indexing' | 'Ready' | 'Error' | number
+  indexedFileCount: number
+  lastIndexedAt?: string | null
+  errorMessage?: string | null
+}
+
 export interface ChatMessageToolCall {
   id: string
   name: string

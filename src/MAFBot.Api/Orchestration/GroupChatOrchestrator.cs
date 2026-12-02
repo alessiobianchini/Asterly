@@ -345,7 +345,8 @@ public sealed class GroupChatOrchestrator(
                     enabledPlugins,
                     roomPluginBindings,
                     turboMode: room.TurboModeEnabled,
-                    allowedFolders: roomAllowedFolders);
+                    allowedFolders: roomAllowedFolders,
+                    roomId: roomId);
                 var messageId = Guid.NewGuid();
 
                 await writer.WriteAsync(

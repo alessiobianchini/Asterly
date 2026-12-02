@@ -1,4 +1,5 @@
 import type {
+  RoomIndexStatus,
   BotResponse,
   BotSkillCatalog,
   BotUpsertRequest,
@@ -166,6 +167,16 @@ export function updateRoomBots(roomId: string, botIds: string[]): Promise<RoomRe
   return requestJson<RoomResponse>(`/api/rooms/${roomId}/bots`, {
     method: 'PUT',
     body: JSON.stringify({ botIds }),
+  })
+}
+
+export function getRoomIndexStatus(roomId: string): Promise<RoomIndexStatus> {
+  return requestJson<RoomIndexStatus>(`/api/rooms/${roomId}/index`)
+}
+
+export function refreshRoomIndex(roomId: string): Promise<RoomIndexStatus> {
+  return requestJson<RoomIndexStatus>(`/api/rooms/${roomId}/index`, {
+    method: 'POST',
   })
 }
 
