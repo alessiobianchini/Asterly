@@ -31,6 +31,7 @@ interface RoomFormState {
   maxTokensPerRun: number
   mentionOnly: boolean
   rules: string
+  allowedFoldersText: string
   botIds: string[]
   pluginIds: string[]
 }
@@ -42,6 +43,7 @@ function emptyRoomForm(defaultBots: BotResponse[]): RoomFormState {
     maxTokensPerRun: 0,
     mentionOnly: false,
     rules: '',
+    allowedFoldersText: '',
     botIds: defaultBots.filter((b) => b.isEnabled).map((b) => b.id),
     pluginIds: [],
   }
@@ -54,6 +56,7 @@ function roomToForm(room: RoomResponse): RoomFormState {
     maxTokensPerRun: room.maxTokensPerRun ?? 0,
     mentionOnly: room.mentionOnly ?? false,
     rules: room.rules ?? '',
+    allowedFoldersText: parsePluginBindings(room.allowedFoldersJson).join('\n'),
     botIds: room.bots.map((b) => b.id),
     pluginIds: parsePluginBindings(room.pluginBindingsJson),
   }
@@ -166,6 +169,12 @@ export function RoomsSettingsTab({
     // 0 = use the global cap; the server rejects values above it with a clear message.
     const maxTokensPerRun = Math.max(0, Math.floor(Number(form.maxTokensPerRun) || 0))
     const pluginBindingsJson = JSON.stringify(form.pluginIds)
+    const allowedFoldersJson = JSON.stringify(
+      form.allowedFoldersText
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean),
+    )
 
     try {
       if (editingId) {
@@ -176,6 +185,7 @@ export function RoomsSettingsTab({
           mentionOnly: form.mentionOnly,
           rules: form.rules.trim(),
           pluginBindingsJson,
+          allowedFoldersJson,
         })
         updated = await updateRoomBots(editingId, form.botIds)
         onRoomsChange(rooms.map((r) => (r.id === editingId ? updated : r)))
@@ -188,6 +198,7 @@ export function RoomsSettingsTab({
           rules: form.rules.trim(),
           botIds: form.botIds,
           pluginBindingsJson,
+          allowedFoldersJson,
         })
         onRoomsChange([...rooms, created])
       }
@@ -363,6 +374,23 @@ export function RoomsSettingsTab({
             />
             <p className="mt-1 text-xs text-slate-500">
               Every bot in this room follows these rules. They override each bot&apos;s own prompt, never the platform safety rules.
+            </p>
+          </div>
+
+          <div>
+            <label htmlFor="room-allowed-folders" className="block text-sm font-medium text-slate-700">
+              Allowed folders (optional, one path per line)
+            </label>
+            <textarea
+              id="room-allowed-folders"
+              rows={3}
+              value={form.allowedFoldersText}
+              onChange={(e) => setForm((f) => ({ ...f, allowedFoldersText: e.target.value }))}
+              placeholder="e.g. D:\Git\MyProject"
+              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+            />
+            <p className="mt-1 text-xs text-slate-500">
+              Bots in this room get built-in read-only filesystem tools scoped to these folders without needing an MCP server.
             </p>
           </div>
 

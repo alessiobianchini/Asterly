@@ -156,6 +156,12 @@ public static class MafBotHost
             await EnsureColumnExistsAsync(
                 db,
                 "ChatRooms",
+                "AllowedFoldersJson",
+                "ALTER TABLE \"ChatRooms\" ADD COLUMN \"AllowedFoldersJson\" TEXT NOT NULL DEFAULT '[]';",
+                cancellationToken);
+            await EnsureColumnExistsAsync(
+                db,
+                "ChatRooms",
                 "IsDirect",
                 "ALTER TABLE \"ChatRooms\" ADD COLUMN \"IsDirect\" INTEGER NOT NULL DEFAULT 0;",
                 cancellationToken);

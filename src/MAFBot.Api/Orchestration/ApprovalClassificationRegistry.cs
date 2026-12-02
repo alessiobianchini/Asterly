@@ -18,6 +18,8 @@ public enum ApprovalMode
     Turbo
 }
 
+public sealed record ApprovalToolMetadata(ApprovalTier Tier, bool IsContextSensitive, string Source);
+
 public sealed record ApprovalClassificationOptions(IReadOnlyDictionary<string, ApprovalTier> Overrides)
 {
     public static ApprovalClassificationOptions Read(IConfiguration? configuration)
@@ -106,13 +108,7 @@ public static class ApprovalClassificationRegistry
         var text = FlattenArguments(arguments);
         var command = GetCommand(arguments);
         var normalizedName = toolName.Trim().ToLowerInvariant();
-        var knownTier = ClassifyToolName(normalizedName);
-        var defaultTier = knownTier ?? ApprovalTier.Tier3;
-        var tier = overrides is not null && overrides.TryGetValue(toolName.Trim(), out var overriddenTier)
-            ? knownTier >= ApprovalTier.Tier2
-                ? Max(defaultTier, overriddenTier)
-                : overriddenTier
-            : defaultTier;
+        var tier = GetToolMetadata(toolName, overrides).Tier;
 
         if (PathTraversal.IsMatch(text) || ContainsOutOfWorkspaceAbsolutePath(arguments, command))
         {
@@ -172,6 +168,34 @@ public static class ApprovalClassificationRegistry
         }
 
         return tier;
+    }
+
+    public static ApprovalToolMetadata GetToolMetadata(
+        string toolName,
+        IReadOnlyDictionary<string, ApprovalTier>? overrides = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(toolName);
+
+        var normalizedName = toolName.Trim().ToLowerInvariant();
+        var knownTier = ClassifyToolName(normalizedName);
+        var tier = knownTier ?? ApprovalTier.Tier3;
+        var source = knownTier.HasValue ? "built-in" : "fail-closed";
+        if (overrides is not null && overrides.TryGetValue(toolName.Trim(), out var overriddenTier))
+        {
+            tier = knownTier >= ApprovalTier.Tier2
+                ? Max(tier, overriddenTier)
+                : overriddenTier;
+            source = knownTier.HasValue ? "built-in+override" : "override";
+        }
+
+        return new ApprovalToolMetadata(
+            tier,
+            IsTerminalTool(normalizedName) ||
+            normalizedName.StartsWith("file_", StringComparison.Ordinal) ||
+            normalizedName.EndsWith("_file", StringComparison.Ordinal) ||
+            normalizedName.StartsWith("http_", StringComparison.Ordinal) ||
+            HasAnyToken(normalizedName, "test", "tests"),
+            source);
     }
 
     public static bool RequiresApproval(
