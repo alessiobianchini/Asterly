@@ -31,6 +31,7 @@ interface RoomFormState {
   maxTokensPerRun: number
   mentionOnly: boolean
   rules: string
+  projectContext: string
   allowedFoldersText: string
   botIds: string[]
   pluginIds: string[]
@@ -43,6 +44,7 @@ function emptyRoomForm(defaultBots: BotResponse[]): RoomFormState {
     maxTokensPerRun: 0,
     mentionOnly: false,
     rules: '',
+    projectContext: '',
     allowedFoldersText: '',
     botIds: defaultBots.filter((b) => b.isEnabled).map((b) => b.id),
     pluginIds: [],
@@ -56,6 +58,7 @@ function roomToForm(room: RoomResponse): RoomFormState {
     maxTokensPerRun: room.maxTokensPerRun ?? 0,
     mentionOnly: room.mentionOnly ?? false,
     rules: room.rules ?? '',
+    projectContext: room.projectContext ?? '',
     allowedFoldersText: parsePluginBindings(room.allowedFoldersJson).join('\n'),
     botIds: room.bots.map((b) => b.id),
     pluginIds: parsePluginBindings(room.pluginBindingsJson),
@@ -184,6 +187,7 @@ export function RoomsSettingsTab({
           maxTokensPerRun,
           mentionOnly: form.mentionOnly,
           rules: form.rules.trim(),
+          projectContext: form.projectContext.trim(),
           pluginBindingsJson,
           allowedFoldersJson,
         })
@@ -196,6 +200,7 @@ export function RoomsSettingsTab({
           maxTokensPerRun,
           mentionOnly: form.mentionOnly,
           rules: form.rules.trim(),
+          projectContext: form.projectContext.trim(),
           botIds: form.botIds,
           pluginBindingsJson,
           allowedFoldersJson,
@@ -374,6 +379,24 @@ export function RoomsSettingsTab({
             />
             <p className="mt-1 text-xs text-slate-500">
               Every bot in this room follows these rules. They override each bot&apos;s own prompt, never the platform safety rules.
+            </p>
+          </div>
+
+          <div>
+            <label htmlFor="room-project-context" className="block text-sm font-medium text-slate-700">
+              Project context (optional)
+            </label>
+            <textarea
+              id="room-project-context"
+              rows={4}
+              maxLength={4000}
+              value={form.projectContext}
+              onChange={(e) => setForm((f) => ({ ...f, projectContext: e.target.value }))}
+              placeholder="e.g. .NET 11 API and React client. Prefer focused changes; validate backend with dotnet test."
+              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+            />
+            <p className="mt-1 text-xs text-slate-500">
+              Shared only with bots in this room. Add the stack, layout, conventions, or expected checks; this does not enable tools or change approvals.
             </p>
           </div>
 

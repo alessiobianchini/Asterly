@@ -795,6 +795,54 @@ public class MultiProviderLlmTests
     }
 
     [Fact]
+    public async Task RoomsApi_ProjectContext_PersistsKeepClearAndIsAuditedSafely()
+    {
+        var handler = new RecordingHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
+        await using var fixture = new TestApiFixture(handler);
+        using var client = fixture.CreateClient();
+
+        var created = await (await client.PostAsJsonAsync("/api/rooms", new
+        {
+            name = "project-room",
+            projectContext = "  Stack: .NET 11.  "
+        })).Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+        var roomId = created.GetProperty("id").GetGuid();
+        Assert.Equal("Stack: .NET 11.", created.GetProperty("projectContext").GetString());
+
+        var kept = await (await client.PutAsJsonAsync($"/api/rooms/{roomId}", new { name = "project-room" }))
+            .Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+        Assert.Equal("Stack: .NET 11.", kept.GetProperty("projectContext").GetString());
+
+        var tooLong = await client.PutAsJsonAsync($"/api/rooms/{roomId}", new
+        {
+            name = "project-room",
+            projectContext = new string('x', 4001)
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, tooLong.StatusCode);
+        Assert.Contains("4000", await tooLong.Content.ReadAsStringAsync());
+
+        await client.PutAsJsonAsync($"/api/rooms/{roomId}", new
+        {
+            name = "project-room",
+            projectContext = "Uses api_key=project-secret-value."
+        });
+        await client.PutAsJsonAsync($"/api/rooms/{roomId}", new { name = "project-room", projectContext = "" });
+
+        using var scope = fixture.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<MafBotDbContext>();
+        var entries = await db.AuditEntries.AsNoTracking()
+            .Where(a => a.Action == "room.instructions_changed" && a.ChatRoomId == roomId)
+            .OrderBy(a => a.CreatedAt)
+            .ToListAsync();
+        Assert.Equal(3, entries.Count);
+        Assert.All(entries, entry => Assert.Equal("project-context", entry.Target));
+        Assert.Equal("Stack: .NET 11.", entries[0].Detail);
+        Assert.DoesNotContain("project-secret-value", entries[1].Detail);
+        Assert.StartsWith("Uses api_key=***", entries[1].Detail);
+        Assert.Equal("(cleared)", entries[2].Detail);
+    }
+
+    [Fact]
     public async Task RoomsApi_RulesChanges_AreAuditedRedactedAndTruncated()
     {
         var handler = new RecordingHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
@@ -877,6 +925,43 @@ public class MultiProviderLlmTests
         string? RulesOf(string name) => rooms!.First(r => r.GetProperty("name").GetString() == name).GetProperty("rules").GetString();
         Assert.Equal("Be brief.", RulesOf("ruled"));
         Assert.Equal("Use English.", RulesOf("imported-ruled"));
+    }
+
+    [Fact]
+    public async Task SettingsTransfer_RoundTripsProjectContext_AndOldBundlesKeepIt()
+    {
+        var handler = new RecordingHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
+        await using var fixture = new TestApiFixture(handler);
+        using var client = fixture.CreateClient();
+
+        await client.PostAsJsonAsync("/api/rooms", new { name = "projected", projectContext = "Stack: React." });
+        var export = await client.GetFromJsonAsync<JsonElement>("/api/settings/export", JsonOptions);
+        Assert.Equal(
+            "Stack: React.",
+            export.GetProperty("rooms").EnumerateArray().First(r => r.GetProperty("name").GetString() == "projected")
+                .GetProperty("projectContext").GetString());
+
+        var import = await client.PostAsJsonAsync("/api/settings/import", new
+        {
+            mode = "merge",
+            bundle = new
+            {
+                schemaVersion = 1,
+                exportedAt = DateTimeOffset.UtcNow,
+                includesSecrets = false,
+                rooms = new object[]
+                {
+                    new { name = "projected", maxConsecutiveTurns = 4, botNames = Array.Empty<string>(), pluginBindings = Array.Empty<string>() },
+                    new { name = "imported-project", maxConsecutiveTurns = 4, projectContext = "Run pnpm test.", botNames = Array.Empty<string>(), pluginBindings = Array.Empty<string>() }
+                }
+            }
+        });
+        Assert.Equal(HttpStatusCode.OK, import.StatusCode);
+
+        var rooms = await client.GetFromJsonAsync<List<JsonElement>>("/api/rooms", JsonOptions);
+        string? ContextOf(string name) => rooms!.First(r => r.GetProperty("name").GetString() == name).GetProperty("projectContext").GetString();
+        Assert.Equal("Stack: React.", ContextOf("projected"));
+        Assert.Equal("Run pnpm test.", ContextOf("imported-project"));
     }
 
     [Fact]

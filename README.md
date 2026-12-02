@@ -58,6 +58,8 @@ Open **Wiki** from the chat header to browse and edit Markdown pages. Pages are 
 
 Use `[[Page]]` or `[[Page|display text]]` to link pages. The editor offers link suggestions, previews Markdown as you type, reports backlinks, supports page moves/renames, and warns about orphaned backlinks before deletion. `Ctrl+P` opens the wiki quick switcher. In chat, include `@wiki` followed by a topic or question to add relevant local wiki pages to the bots' context.
 
+For project-specific code workflows, configure **Settings > Rooms > Project context** and assign the room only the tools it needs. Context stays scoped to that room; workspace access and approvals remain governed by plugin and bot settings. See [software-development rooms](docs/room-rules.md#software-development-rooms).
+
 ### Role-based Default Skills
 
 Bots receive a small bundled set of reusable prompt skills selected for their role. Open **Settings > Bots > Edit >
