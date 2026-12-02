@@ -1,0 +1,226 @@
+# Instructions
+
+- Following Playwright test failed.
+- Explain why, be concise, respect Playwright best practices.
+- Provide a snippet of code with the fix, if possible.
+
+# Test info
+
+- Name: src\mafbot-web\e2e\ui.spec.ts >> light 320px chat and settings audit
+- Location: src\mafbot-web\e2e\ui.spec.ts:98:5
+
+# Error details
+
+```
+Error: page.goto: Protocol error (Page.navigate): Cannot navigate to invalid URL
+Call log:
+  - navigating to "/", waiting until "load"
+
+```
+
+# Test source
+
+```ts
+  2   | import { expect, test, type Locator, type Page } from '@playwright/test'
+  3   | 
+  4   | declare global {
+  5   |   interface Window {
+  6   |     pushChunk: (event: unknown) => void
+  7   |     closeStream: () => void
+  8   |   }
+  9   | }
+  10  | 
+  11  | const bot = {
+  12  |   id: 'bot-1', name: 'Researcher', roleDescription: 'Research and evidence',
+  13  |   systemPrompt: 'Research carefully.', isEnabled: true, avatarIcon: 'Search', avatarColor: '#6366f1',
+  14  |   llmEndpointId: null, hasApiKeyOverride: false, approvalPolicy: 'CriticalOnly',
+  15  |   pluginBindingsJson: '[]', mcpServerIdsJson: '[]', createdAt: '2026-01-01T10:00:00Z',
+  16  | }
+  17  | const room = {
+  18  |   id: 'room-1', name: '#release', maxConsecutiveTurns: 6, turboModeEnabled: false,
+  19  |   bots: [bot], pluginBindingsJson: '[]', createdAt: '2026-01-01T10:00:00Z',
+  20  | }
+  21  | const approval = {
+  22  |   id: 'approval-1', chatRoomId: room.id, botDefinitionId: bot.id, botName: bot.name,
+  23  |   title: 'Deploy release', rationale: 'Deploy after reviewing the release checklist.',
+  24  |   impact: 'Service restart', status: 'Pending', createdAt: '2026-01-01T10:01:00Z',
+  25  | }
+  26  | 
+  27  | async function seed(page: Page, approvalStatus = 'Pending') {
+  28  |   await page.route('**/api/**', async (route) => {
+  29  |     const path = new URL(route.request().url()).pathname
+  30  |     if (!path.startsWith('/api/')) return route.continue()
+  31  |     let data: unknown = []
+  32  |     if (path === '/api/rooms') data = [room]
+  33  |     if (path === '/api/bots') data = [bot]
+  34  |     if (path === '/api/endpoints') data = [{
+  35  |       id: 'endpoint-1', name: 'Local endpoint', provider: 'OpenAiCompatible',
+  36  |       baseUrl: 'http://localhost:1234/v1', modelId: 'test-model', hasApiKey: false,
+  37  |       isDefault: true, createdAt: bot.createdAt,
+  38  |     }]
+  39  |     if (path === '/api/plugins') data = [{
+  40  |       id: 'plugin-1', name: 'Filesystem', kind: 'Native', endpointOrCommand: 'filesystem',
+  41  |       isEnabled: true, configJson: '{}', createdAt: bot.createdAt,
+  42  |     }]
+  43  |     if (path.endsWith('/status')) data = { isRunning: false }
+  44  |     if (path.endsWith('/approvals')) data = [{ ...approval, status: approvalStatus }]
+  45  |     if (path.endsWith('/messages')) data = Array.from({ length: 16 }, (_, index) => ({
+  46  |       id: `message-${index}`, chatRoomId: room.id, role: index % 2 ? 'assistant' : 'user',
+  47  |       botDefinitionId: index % 2 ? bot.id : null, senderName: index % 2 ? bot.name : 'User',
+  48  |       content: index === 15 ? `A long link: https://example.com/${'long-path'.repeat(30)}\n\`\`\`ts\nconst result = '${'long-code'.repeat(30)}'\n\`\`\`` : `Release message ${index}. ${'Review the checklist and deployment plan. '.repeat(5)}`,
+  49  |       createdAt: `2026-01-01T10:00:${String(index).padStart(2, '0')}Z`,
+  50  |     }))
+  51  |     await route.fulfill({ json: data })
+  52  |   })
+  53  | }
+  54  | 
+  55  | async function assertAccessible(page: Page) {
+  56  |   const result = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()
+  57  |   expect(result.violations.map(({ id, nodes }) => ({ id, nodes: nodes.map(({ target, failureSummary }) => ({ target, failureSummary })) }))).toEqual([])
+  58  | }
+  59  | 
+  60  | async function assertContained(page: Page) {
+  61  |   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  62  | }
+  63  | 
+  64  | async function assertSolidContrast(locator: Locator) {
+  65  |   const ratio = await locator.evaluate((element) => {
+  66  |     const context = document.createElement('canvas').getContext('2d')
+  67  |     if (!context) throw new Error('Canvas color conversion unavailable')
+  68  |     const luminance = (color: string) => {
+  69  |       context.fillStyle = color
+  70  |       context.fillRect(0, 0, 1, 1)
+  71  |       const channels = [...context.getImageData(0, 0, 1, 1).data].slice(0, 3).map((channel) => {
+  72  |         const value = channel / 255
+  73  |         return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+  74  |       })
+  75  |       return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722
+  76  |     }
+  77  |     const style = getComputedStyle(element)
+  78  |     const foreground = luminance(style.color)
+  79  |     const background = luminance(style.backgroundColor)
+  80  |     return (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05)
+  81  |   })
+  82  |   expect(ratio, 'Solid status badge text must meet WCAG AA').toBeGreaterThanOrEqual(4.5)
+  83  | }
+  84  | 
+  85  | for (const colorScheme of ['light', 'dark'] as const) {
+  86  |   test(`${colorScheme} approval status badges have readable contrast`, async ({ page }) => {
+  87  |     await page.emulateMedia({ colorScheme })
+  88  |     for (const status of ['Pending', 'Approved', 'Rejected']) {
+  89  |       await seed(page, status)
+  90  |       await page.goto('/')
+  91  |       await expect(page.getByText(status, { exact: true })).toBeVisible()
+  92  |       await assertSolidContrast(page.getByText(status, { exact: true }))
+  93  |       await page.unrouteAll({ behavior: 'wait' })
+  94  |     }
+  95  |   })
+  96  | 
+  97  |   for (const width of [320, 375, 768, 1024, 1440]) {
+  98  |     test(`${colorScheme} ${width}px chat and settings audit`, async ({ page }) => {
+  99  |       await page.emulateMedia({ colorScheme })
+  100 |       await page.setViewportSize({ width, height: 900 })
+  101 |       await seed(page)
+> 102 |       await page.goto('/')
+      |                  ^ Error: page.goto: Protocol error (Page.navigate): Cannot navigate to invalid URL
+  103 |       await expect(page.getByRole('heading', { name: '#release' })).toBeVisible()
+  104 |       await expect(page.getByRole('button', { name: 'Export', exact: true })).toBeEnabled()
+  105 |       await expect(page.getByRole('button', { name: 'Export', exact: true })).toHaveCSS('opacity', '1')
+  106 |       await assertContained(page)
+  107 |       await assertAccessible(page)
+  108 |       if (width !== 320) await expect(page).toHaveScreenshot(`chat-${colorScheme}-${width}.png`, { fullPage: true })
+  109 |       if (width < 640) {
+  110 |         await page.getByRole('button', { name: 'Show chats' }).click()
+  111 |         await assertContained(page)
+  112 |         await assertAccessible(page)
+  113 |         await page.getByRole('navigation', { name: 'Chat rooms', exact: true }).getByRole('button', { name: /^#release/ }).click()
+  114 |         await expect(page.getByRole('button', { name: 'Show chats' })).toHaveAttribute('aria-expanded', 'false')
+  115 |       } else {
+  116 |         await page.getByRole('navigation', { name: 'Chat rooms', exact: true }).getByRole('button', { name: /^#release/ }).hover()
+  117 |         await assertAccessible(page)
+  118 |       }
+  119 |       await page.getByRole('button', { name: 'Clear', exact: true }).hover()
+  120 |       await assertAccessible(page)
+  121 |       await page.goto('/settings')
+  122 |       await expect(page.getByRole('heading', { name: 'Bots', exact: true })).toBeVisible()
+  123 |       for (const [tab, add] of [['Bots', 'New Bot'], ['Rooms', 'New Room'], ['LLM Endpoints', 'New Endpoint'], ['Plugins & MCP', 'Add Plugin']] as const) {
+  124 |         await page.getByRole('tab', { name: tab, exact: true }).click()
+  125 |         await assertContained(page)
+  126 |         await assertAccessible(page)
+  127 |         if (width !== 320) await expect(page).toHaveScreenshot(`${tab.replaceAll(/[^a-z]/gi, '')}-${colorScheme}-${width}.png`, { fullPage: true })
+  128 |         await page.getByRole('button', { name: add, exact: true }).click()
+  129 |         await assertContained(page)
+  130 |         await assertAccessible(page)
+  131 |         if (width !== 320) await expect(page).toHaveScreenshot(`${tab.replaceAll(/[^a-z]/gi, '')}-editor-${colorScheme}-${width}.png`, { fullPage: true })
+  132 |       }
+  133 |     })
+  134 |   }
+  135 | }
+  136 | 
+  137 | test('keyboard focus, scroll pause/resume, and reduced motion', async ({ page }) => {
+  138 |   await seed(page)
+  139 |   await page.goto('/')
+  140 |   const viewport = page.getByRole('main', { name: 'Conversation' })
+  141 |   await expect(page.getByRole('heading', { name: '#release' })).toBeVisible()
+  142 |   await expect.poll(() => viewport.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(1)
+  143 |   await viewport.evaluate((el) => { el.scrollTop -= 200 })
+  144 |   const jump = page.getByRole('button', { name: 'Scroll to bottom' })
+  145 |   await expect(jump).toBeVisible()
+  146 |   await jump.click()
+  147 |   await expect(jump).toBeHidden()
+  148 |   await expect.poll(() => viewport.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(1)
+  149 |   await page.getByRole('link', { name: 'Settings', exact: true }).focus()
+  150 |   await page.keyboard.press('Tab')
+  151 |   const outline = await page.evaluate(() => getComputedStyle(document.activeElement!).outlineStyle)
+  152 |   expect(outline).toBe('solid')
+  153 |   await page.getByRole('textbox', { name: 'Message', exact: true }).fill('@Res')
+  154 |   await expect(page.getByRole('option', { name: /Researcher/ })).toHaveAttribute('aria-selected', 'true')
+  155 |   await assertAccessible(page)
+  156 |   await page.keyboard.press('Enter')
+  157 |   await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toHaveValue('@Researcher ')
+  158 | })
+  159 | 
+  160 | for (const colorScheme of ['light', 'dark'] as const) {
+  161 |   test(`${colorScheme} continuous responsive sweep`, async ({ page }) => {
+  162 |     await page.emulateMedia({ colorScheme })
+  163 |     await seed(page)
+  164 |     const widths = [...new Set([640, 641, 1024, 1025, ...Array.from({ length: 41 }, (_, index) => 320 + index * 32)])]
+  165 |     for (const section of ['chat', 'Bots', 'Rooms', 'LLM Endpoints', 'Plugins & MCP']) {
+  166 |       if (section === 'chat') {
+  167 |         await page.goto('/')
+  168 |         await expect(page.getByRole('button', { name: 'Export', exact: true })).toBeEnabled()
+  169 |       } else {
+  170 |         if (section === 'Bots') await page.goto('/settings')
+  171 |         await page.getByRole('tab', { name: section, exact: true }).click()
+  172 |         await expect(page.getByRole('heading', { name: section === 'Rooms' ? 'Chat Rooms' : section, exact: true })).toBeVisible()
+  173 |       }
+  174 |       for (const width of widths) {
+  175 |         await page.setViewportSize({ width, height: 640 })
+  176 |         await assertContained(page)
+  177 |         if (section === 'chat') {
+  178 |           expect(await page.getByRole('button', { name: /chats$/ }).isVisible()).toBe(width <= 640)
+  179 |         }
+  180 |       }
+  181 |     }
+  182 |   })
+  183 | 
+  184 |   for (const width of [375, 1440]) {
+  185 |     test(`${colorScheme} ${width}px follows streamed tokens without moving history or page chrome`, async ({ page }) => {
+  186 |       await page.emulateMedia({ colorScheme })
+  187 |       await page.setViewportSize({ width, height: 900 })
+  188 |       await seed(page)
+  189 |       await page.addInitScript(() => {
+  190 |         const originalFetch = window.fetch
+  191 |         window.fetch = (input, init) => {
+  192 |           if (typeof input === 'string' && input.endsWith('/chat')) {
+  193 |             return Promise.resolve(new Response(new ReadableStream({
+  194 |               start(controller) {
+  195 |                 window.pushChunk = (event) => controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`))
+  196 |                 window.closeStream = () => controller.close()
+  197 |               },
+  198 |             }), { headers: { 'Content-Type': 'text/event-stream' } }))
+  199 |           }
+  200 |           return originalFetch(input, init)
+  201 |         }
+  202 |       })
+```

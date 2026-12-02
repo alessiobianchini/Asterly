@@ -1,0 +1,9 @@
+tree 741db0829b1e5a645ff6452a6058dde1c2ad7b93
+parent 0581ddd8f8a235199119ca08438b6e1f88f54b5d
+parent 865393dc1e365870b7c2f3ded89172f8d0ce815a
+author Alessio Bianchini <alessio.bianchini@doit.it> 1796132636 +0100
+committer Alessio Bianchini <alessio.bianchini@doit.it> 1796132636 +0100
+
+Merge pull request #29 from alessiobianchini/alessiobianchini-architecture-security-docs
+
+docs: document architecture and security model
