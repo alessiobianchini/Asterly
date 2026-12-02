@@ -463,6 +463,18 @@ public sealed class GroupChatOrchestrator(
 
                         foreach (var content in update.Contents)
                         {
+                            if (content is TextReasoningContent reasoning && !string.IsNullOrEmpty(reasoning.Text))
+                            {
+                                await writer.WriteAsync(
+                                    new BotReasoningDeltaEvent(
+                                        roomId,
+                                        messageId,
+                                        nextBot.Id,
+                                        reasoning.Text,
+                                        DateTimeOffset.UtcNow),
+                                    runCt);
+                                continue;
+                            }
                             if (content is ToolApprovalRequestContent approvalRequest)
                             {
                                 approvalRequests.Add(approvalRequest);

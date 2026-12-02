@@ -741,6 +741,19 @@ export function ChatPage() {
                       ))}
                     </div>
                   )}
+                  {!isUser && msg.reasoning && (
+                    <details
+                      open={msg.isStreaming && !msg.content}
+                      className="mb-2 rounded-lg border border-slate-200/80 bg-slate-50/80 px-3 py-2 text-xs text-slate-600"
+                    >
+                      <summary className="cursor-pointer select-none font-medium text-slate-500">
+                        Thinking
+                      </summary>
+                      <div className="mt-1.5 whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-slate-500">
+                        {msg.reasoning}
+                      </div>
+                    </details>
+                  )}
                   {isUser ? (
                     <div className="whitespace-pre-wrap leading-relaxed">{msg.content}</div>
                   ) : msg.content ? (
