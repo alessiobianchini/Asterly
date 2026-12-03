@@ -8,7 +8,6 @@ import {
   MoreHorizontal,
   Pencil,
   Settings,
-  ShieldAlert,
   Trash2,
 } from 'lucide-react'
 import type { BotResponse, PendingApprovalResponse, RoomResponse } from '../types/api'
