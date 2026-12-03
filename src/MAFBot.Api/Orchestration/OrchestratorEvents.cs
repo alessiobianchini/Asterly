@@ -51,6 +51,8 @@ public sealed record BotMessageEndEvent(
     Guid BotId,
     string BotName,
     string Content,
+    string? ModelName,
+    long? TokenCount,
     DateTimeOffset Timestamp) : OrchestratorEvent(RoomId, Timestamp);
 
 /// <summary>

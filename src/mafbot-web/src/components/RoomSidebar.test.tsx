@@ -249,7 +249,23 @@ describe('RoomSidebar room actions', () => {
 
   it('renders Bots section with enabled bots count', () => {
     const bots = [
-      { id: 'bot-1', name: 'TestBot', avatarIcon: 'Bot', avatarColor: 'blue', roleDescription: 'A test bot', isEnabled: true, systemPrompt: '', model: 'test' },
+      { 
+        id: 'bot-1', 
+        name: 'TestBot', 
+        avatarIcon: 'Bot', 
+        avatarColor: 'blue', 
+        roleDescription: 'A test bot', 
+        isEnabled: true, 
+        systemPrompt: '', 
+        llmEndpointId: null,
+        baseUrlOverride: null,
+        hasApiKeyOverride: false,
+        modelIdOverride: null,
+        approvalPolicy: 'Auto',
+        pluginBindingsJson: '[]',
+        mcpServerIdsJson: '[]',
+        createdAt: '2026-11-30T10:00:00Z',
+      },
     ]
     renderSidebar({ allBots: bots })
 
