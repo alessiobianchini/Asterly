@@ -261,7 +261,7 @@ describe('RoomSidebar room actions', () => {
         baseUrlOverride: null,
         hasApiKeyOverride: false,
         modelIdOverride: null,
-        approvalPolicy: 'None',
+        approvalPolicy: 'None' as const,
         pluginBindingsJson: '[]',
         mcpServerIdsJson: '[]',
         createdAt: '2026-11-30T10:00:00Z',

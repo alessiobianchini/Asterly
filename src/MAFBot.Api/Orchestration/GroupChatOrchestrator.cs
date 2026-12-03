@@ -16,18 +16,6 @@ using MeaiChatMessage = Microsoft.Extensions.AI.ChatMessage;
 
 namespace MAFBot.Api.Orchestration;
 
-    private static string? TryParseModelName(string modelId)
-    {
-        var parts = modelId.Split('/');
-        if (parts.Length >= 2)
-        {
-            var provider = parts[0].ToLowerInvariant();
-            var model = parts[1];
-            return $"{provider}/{model}";
-        }
-        return null;
-    }
-
 /// <summary>
 /// Executes multi-bot group chat turns with @mention routing, autonomous speaker selection,
 /// SQLite persistence, and Human-in-the-Loop (HITL) approval pauses.
@@ -641,10 +629,6 @@ public sealed class GroupChatOrchestrator(
 
                 if (approvalRejected)
                 {
-                    var modelId = nextBot.LlmEndpoint?.ModelId ?? nextBot.ModelIdOverride;
-                    var modelName = !string.IsNullOrWhiteSpace(modelId)
-                        ? TryParseModelName(modelId) ?? modelId
-                        : null;
                     await writer.WriteAsync(
                         new BotMessageEndEvent(
                             roomId,
@@ -652,9 +636,9 @@ public sealed class GroupChatOrchestrator(
                             nextBot.Id,
                             nextBot.Name,
                             contentBuilder.ToString(),
-                            DateTimeOffset.UtcNow,
-                            modelName,
-                            0),
+                            ResolveModelName(nextBot),
+                            0,
+                            DateTimeOffset.UtcNow),
                         runCt);
 
                     await writer.WriteAsync(
@@ -681,10 +665,6 @@ public sealed class GroupChatOrchestrator(
 
                     if (!resolution.Approved)
                     {
-                        var modelId2 = nextBot.LlmEndpoint?.ModelId ?? nextBot.ModelIdOverride;
-                        var modelName2 = !string.IsNullOrWhiteSpace(modelId2)
-                            ? TryParseModelName(modelId2) ?? modelId2
-                            : null;
                         await writer.WriteAsync(
                             new BotMessageEndEvent(
                                 roomId,
@@ -692,9 +672,9 @@ public sealed class GroupChatOrchestrator(
                                 nextBot.Id,
                                 nextBot.Name,
                                 draftContent,
-                                DateTimeOffset.UtcNow,
-                                modelName2,
-                                0),
+                                ResolveModelName(nextBot),
+                                0,
+                                DateTimeOffset.UtcNow),
                             runCt);
 
                         await writer.WriteAsync(
@@ -709,10 +689,6 @@ public sealed class GroupChatOrchestrator(
                 }
 
                 var finalContent = StripLeadingSpeakerPrefixes(ReasoningSanitizer.Strip(contentBuilder.ToString()), speakerNames).Trim();
-            var modelId = nextBot.LlmEndpoint?.ModelId ?? nextBot.ModelIdOverride;
-            var modelName = !string.IsNullOrWhiteSpace(modelId) 
-                ? TryParseModelName(modelId) ?? modelId 
-                : null;
                 if (string.IsNullOrWhiteSpace(finalContent) && turnToolCalls.Count > 0)
                 {
                     // Never persist whitespace-only messages: give tool-only turns a visible placeholder.
@@ -721,10 +697,6 @@ public sealed class GroupChatOrchestrator(
 
                 if (string.IsNullOrWhiteSpace(finalContent) && turnToolCalls.Count == 0)
                 {
-                    var modelId = nextBot.LlmEndpoint?.ModelId ?? nextBot.ModelIdOverride;
-                    var modelName = !string.IsNullOrWhiteSpace(modelId)
-                        ? TryParseModelName(modelId) ?? modelId
-                        : null;
                     await writer.WriteAsync(
                         new BotMessageEndEvent(
                             roomId,
@@ -732,9 +704,9 @@ public sealed class GroupChatOrchestrator(
                             nextBot.Id,
                             nextBot.Name,
                             string.Empty,
-                            DateTimeOffset.UtcNow,
-                            modelName,
-                            0),
+                            ResolveModelName(nextBot),
+                            0,
+                            DateTimeOffset.UtcNow),
                         runCt);
 
                     if (tokenLimitHitMidStream)
@@ -800,10 +772,6 @@ public sealed class GroupChatOrchestrator(
                 secondLastSpeakerBotId = lastSpeakerBotId;
                 lastSpeakerBotId = nextBot.Id;
 
-                var modelId = nextBot.LlmEndpoint?.ModelId ?? nextBot.ModelIdOverride;
-                var modelName = !string.IsNullOrWhiteSpace(modelId)
-                    ? TryParseModelName(modelId) ?? modelId
-                    : null;
                 var tokenCount = tokenMeter.Add(turnUsageTokens, turnInputChars + contentBuilder.Length);
                 await writer.WriteAsync(
                     new BotMessageEndEvent(
@@ -812,9 +780,9 @@ public sealed class GroupChatOrchestrator(
                         nextBot.Id,
                         nextBot.Name,
                         finalContent,
-                        DateTimeOffset.UtcNow,
-                        modelName,
-                        tokenCount),
+                        ResolveModelName(nextBot),
+                        tokenCount,
+                        DateTimeOffset.UtcNow),
                     runCt);
 
                 turnsCompleted++;
@@ -1462,6 +1430,26 @@ public sealed class GroupChatOrchestrator(
         }
 
         return value.ToString();
+    }
+
+    private static string? ResolveModelName(BotDefinition bot)
+    {
+        var modelId = bot.ModelIdOverride ?? bot.LlmEndpoint?.ModelId;
+        return !string.IsNullOrWhiteSpace(modelId)
+            ? TryParseModelName(modelId) ?? modelId
+            : null;
+    }
+
+    private static string? TryParseModelName(string modelId)
+    {
+        var parts = modelId.Split('/');
+        if (parts.Length >= 2)
+        {
+            var provider = parts[0].ToLowerInvariant();
+            var model = parts[1];
+            return $"{provider}/{model}";
+        }
+        return null;
     }
 }
 
