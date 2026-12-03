@@ -231,6 +231,7 @@ public sealed class GroupChatOrchestrator(
             var isUnlimited = room.MaxConsecutiveTurns == 0;
             var maxTurns = runLimits.EffectiveTurns(room.MaxConsecutiveTurns);
             var maxTokens = runLimits.EffectiveTokens(room.MaxTokensPerRun);
+            var isTokenUnlimited = maxTokens <= 0;
 
             async Task FinishOnLimitAsync(string limitKind, string reason, long used, long limit)
             {
@@ -415,7 +416,7 @@ public sealed class GroupChatOrchestrator(
                                 (details.TotalTokenCount ?? (details.InputTokenCount ?? 0) + (details.OutputTokenCount ?? 0));
 
                             // Enforce token budget mid-stream: stop streaming as soon as usage reaches the run limit.
-                            if (tokenMeter.Total + turnUsageTokens.Value >= maxTokens)
+                            if (!isTokenUnlimited && tokenMeter.Total + turnUsageTokens.Value >= maxTokens)
                             {
                                 tokenLimitHitMidStream = true;
                                 break;
@@ -792,7 +793,7 @@ public sealed class GroupChatOrchestrator(
                     nextBot.Name, roomId, turnTokens, turnUsageTokens is null ? "estimated" : "provider",
                     tokenMeter.Total, maxTokens, tokenMeter.Estimated ? "estimated" : "provider");
 
-                if (tokenMeter.Total >= maxTokens)
+                if (!isTokenUnlimited && tokenMeter.Total >= maxTokens)
                 {
                     await FinishOnLimitAsync(
                         "tokens",
