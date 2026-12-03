@@ -14,12 +14,22 @@ public static class TerminalCommandClassifier
         "ls", "dir", "pwd", "cat", "type", "head", "tail", "wc", "grep", "rg", "findstr", "find", "tree",
         "get-content", "get-childitem", "gci", "select-string", "get-location", "get-item", "test-path",
         "measure-object", "select-object", "sort-object", "where-object", "format-table", "format-list",
-        "write-output", "echo", "sort", "uniq", "which", "where", "get-command", "git"
+        "write-output", "echo", "sort", "uniq", "which", "where", "get-command", "git", "cd", "set-location", "gh"
     };
 
     private static readonly HashSet<string> ReadOnlyGitSubcommands = new(StringComparer.OrdinalIgnoreCase)
     {
         "status", "log", "diff", "show", "ls-files", "rev-parse", "blame", "shortlog", "describe", "remote", "config"
+    };
+
+    private static readonly HashSet<string> ReadOnlyGhResources = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "run", "issue", "pr", "release", "repo", "workflow", "auth"
+    };
+
+    private static readonly HashSet<string> ReadOnlyGhActions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "list", "view", "status", "checks"
     };
 
     // Git global options that cannot change what a read-only subcommand does.
@@ -178,12 +188,19 @@ public static class TerminalCommandClassifier
 
     public static bool IsReadOnly(string command)
     {
-        if (string.IsNullOrWhiteSpace(command) || Forbidden.IsMatch(command))
+        if (string.IsNullOrWhiteSpace(command))
         {
             return false;
         }
 
-        foreach (var rawSegment in Separators.Split(command))
+        // Harmless stderr-to-stdout merge ("2>&1") does not write files or redirect to disk.
+        var normalized = Regex.Replace(command, @"(?:^|\s)2>&1(?=\s|$)", " ");
+        if (Forbidden.IsMatch(normalized))
+        {
+            return false;
+        }
+
+        foreach (var rawSegment in Separators.Split(normalized))
         {
             var segment = rawSegment.Trim();
             if (segment.Length == 0)
@@ -242,6 +259,21 @@ public static class TerminalCommandClassifier
 
                 if (sub.Equals("config", StringComparison.OrdinalIgnoreCase) &&
                     !tokens.Any(t => t is "--get" or "--list" or "-l" or "--get-all"))
+                {
+                    return false;
+                }
+            }
+
+            if (name.Equals("gh", StringComparison.OrdinalIgnoreCase))
+            {
+                if (tokens.Length == 2 && tokens[1].Equals("status", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (tokens.Length < 3 ||
+                    !ReadOnlyGhResources.Contains(tokens[1]) ||
+                    !ReadOnlyGhActions.Contains(tokens[2]))
                 {
                     return false;
                 }

@@ -205,7 +205,9 @@ public class LocalTerminalPluginProviderTests
     [InlineData("git remote add evil https://example.com/x.git", false)]
     [InlineData("git checkout main", false)]
     [InlineData("cat x | tee y", false)]
-    [InlineData("git status 2>&1", false)]
+    [InlineData("git status 2>&1", true)]
+    [InlineData("cd D:\\Git\\Ale\\MAFBot; gh run list --limit 5 --json databaseId,displayTitle,conclusion,createdAt 2>&1", true)]
+    [InlineData("gh issue create --title x", false)]
     public void TerminalCommandClassifier_IsConservative(string command, bool expected)
     {
         Assert.Equal(expected, TerminalCommandClassifier.IsReadOnly(command));
