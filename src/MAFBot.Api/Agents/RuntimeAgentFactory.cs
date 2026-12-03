@@ -167,13 +167,23 @@ public sealed class RuntimeAgentFactory(
             _ => false
         };
 
+    private const string AntiHallucinationPolicy = """
+        [Strict Anti-Hallucination Policy]
+        - Never state file paths, symbol names, command outputs, test results, issue/PR numbers, CI statuses, or merge states unless you directly observed them in tool output during this run.
+        - Never claim "done", "passing", "fixed", or "merged" without running the verification command/tool after your final edit and observing its actual output.
+        - If a command or tool fails or is unavailable, report the exact error and stop instead of guessing or inventing workarounds.
+        """;
+
     private static string BuildInstructions(BotDefinition bot)
     {
-        var instructions = string.IsNullOrWhiteSpace(bot.RoleDescription)
+        var baseInstructions = string.IsNullOrWhiteSpace(bot.RoleDescription)
             ? bot.SystemPrompt
             : string.IsNullOrWhiteSpace(bot.SystemPrompt)
                 ? $"Role: {bot.RoleDescription}"
                 : $"Role: {bot.RoleDescription}\n\n{bot.SystemPrompt}";
+        var instructions = string.IsNullOrWhiteSpace(baseInstructions)
+            ? AntiHallucinationPolicy
+            : $"{baseInstructions}\n\n{AntiHallucinationPolicy}";
         var skills = DefaultSkillCatalog.Select(bot);
         if (skills.Count == 0)
         {
