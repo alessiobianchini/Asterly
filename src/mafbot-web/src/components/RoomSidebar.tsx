@@ -1,6 +1,15 @@
 import { Link } from 'react-router-dom'
-import { useRef, useState } from 'react'
-import { Archive, Hash, MoreHorizontal, Pencil, Settings, ShieldAlert, Trash2 } from 'lucide-react'
+import { useRef, useState, useEffect } from 'react'
+import {
+  Archive,
+  ChevronDown,
+  ChevronUp,
+  Hash,
+  MoreHorizontal,
+  Pencil,
+  Settings,
+  Trash2,
+} from 'lucide-react'
 import type { BotResponse, PendingApprovalResponse, RoomResponse } from '../types/api'
 import { BotAvatar } from './BotAvatar'
 
@@ -14,6 +23,65 @@ export interface RoomSidebarProps {
   onArchiveRoom: (roomId: string, isArchived: boolean) => void
   onDeleteRoom: (roomId: string) => void
   pendingApprovals?: PendingApprovalResponse[]
+}
+
+interface CollapsibleSectionProps {
+  id: string
+  label: string
+  icon?: React.ReactNode
+  count?: number | null
+  children: React.ReactNode
+  defaultOpen?: boolean
+  className?: string
+}
+
+function CollapsibleSection({
+  id,
+  label,
+  icon,
+  count = null,
+  children,
+  defaultOpen = true,
+  className = '',
+}: CollapsibleSectionProps) {
+  const [isOpen, setIsOpen] = useState(defaultOpen)
+  const toggleRef = useRef<HTMLButtonElement | null>(null)
+
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem(`sidebar-${id}`)
+      if (stored !== null) setIsOpen(stored === 'true')
+    } catch { /* localStorage unavailable */ }
+  }, [id])
+
+  function handleToggle(open: boolean): void {
+    setIsOpen(open)
+    try { localStorage.setItem(`sidebar-${id}`, String(open)) } catch { /* ignore */ }
+  }
+
+  return (
+    <section className={className}>
+      <button
+        ref={toggleRef}
+        type="button"
+        onClick={() => handleToggle(!isOpen)}
+        aria-expanded={isOpen}
+        className={`flex w-full items-center gap-1.5 rounded-md py-1.5 text-left text-caption font-semibold uppercase tracking-wider transition hover:text-slate-600 ${
+          isOpen ? 'text-slate-500' : 'text-slate-400'
+        }`}
+      >
+        {icon}
+        <span>{label}</span>
+        {count !== null && (
+          <span className="ml-auto text-micro font-normal not-italic">{count}</span>
+        )}
+        <span className="ml-auto shrink-0" aria-hidden="true">
+          {isOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+        </span>
+      </button>
+      {isOpen && <div className="mt-0.5">{children}</div>}
+    </section>
+  )
 }
 
 interface RoomNavigationItemProps {
@@ -188,37 +256,25 @@ export function RoomSidebar({
       </div>
 
       <div className="flex-1 space-y-5 overflow-y-auto p-3">
-        <div className="px-2 text-caption font-semibold uppercase tracking-wider text-slate-400">
-          Chats
-        </div>
-        {pendingApprovals.length > 0 && (
-          <section>
-            <nav className="space-y-0.5" aria-label="Pending approvals">
-              <div className="mb-1.5 flex items-center gap-1.5 px-2 text-caption font-semibold uppercase tracking-wider text-slate-400">
-                <ShieldAlert className="h-3.5 w-3.5 text-amber-500" aria-hidden="true" />
-                Pending approvals ({pendingApprovals.length})
-              </div>
-              {pendingApprovals.map((approval) => (
-                <button
-                  key={approval.id}
-                  type="button"
-                  onClick={() => { onSelectRoom(approval.chatRoomId); closeNavigation() }}
-                  className="flex w-full flex-col rounded-lg px-2.5 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-100"
-                >
-                  <span className="truncate font-medium">{approval.title}</span>
-                  <span className="truncate text-slate-500">
-                    {approval.botName} · {rooms.find((r) => r.id === approval.chatRoomId)?.name ?? 'Unknown room'}
-                  </span>
-                </button>
-              ))}
-            </nav>
-          </section>
-        )}
+        <CollapsibleSection id="approvals" label="Pending approvals" count={pendingApprovals.length} defaultOpen={pendingApprovals.length > 0}>
+          <nav className="space-y-0.5" aria-label="Pending approvals">
+            {pendingApprovals.map((approval) => (
+              <button
+                key={approval.id}
+                type="button"
+                onClick={() => { onSelectRoom(approval.chatRoomId); closeNavigation() }}
+                className="flex w-full flex-col rounded-lg px-2.5 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-100"
+              >
+                <span className="truncate font-medium">{approval.title}</span>
+                <span className="truncate text-slate-500">
+                  {approval.botName} · {rooms.find((r) => r.id === approval.chatRoomId)?.name ?? 'Unknown room'}
+                </span>
+              </button>
+            ))}
+          </nav>
+        </CollapsibleSection>
 
-        <section>
-          <div className="mb-1.5 px-2 text-caption font-semibold uppercase tracking-wider text-slate-400">
-            Rooms
-          </div>
+        <CollapsibleSection id="rooms" label="Rooms" count={activeRooms.length}>
           <nav className="space-y-0.5" aria-label="Chat rooms">
             {activeRooms.length === 0 ? (
               <p className="px-2 py-1.5 text-xs text-slate-400">
@@ -241,14 +297,11 @@ export function RoomSidebar({
               ))
             )}
           </nav>
-        </section>
+        </CollapsibleSection>
 
         {archivedRooms.length > 0 && (
-          <details className="px-2">
-            <summary className="cursor-pointer rounded-md py-1 text-caption font-semibold uppercase tracking-wider text-slate-400 hover:text-slate-600">
-              Archived ({archivedRooms.length})
-            </summary>
-            <nav className="mt-1 space-y-0.5" aria-label="Archived chat rooms">
+          <CollapsibleSection id="archived" label="Archived" count={archivedRooms.length} defaultOpen={false}>
+            <nav className="space-y-0.5" aria-label="Archived chat rooms">
               {archivedRooms.map((room) => (
                 <RoomNavigationItem
                   key={room.id}
@@ -262,13 +315,10 @@ export function RoomSidebar({
                 />
               ))}
             </nav>
-          </details>
+          </CollapsibleSection>
         )}
 
-        <section>
-          <div className="mb-1.5 px-2 text-caption font-semibold uppercase tracking-wider text-slate-400">
-            Bots
-          </div>
+        <CollapsibleSection id="bots" label="Bots" count={enabledBots.length}>
           <nav className="space-y-0.5" aria-label="Direct bot chats">
             {enabledBots.length === 0 ? (
               <p className="px-2 py-1.5 text-xs text-slate-400">
@@ -310,7 +360,7 @@ export function RoomSidebar({
               })
             )}
           </nav>
-        </section>
+        </CollapsibleSection>
       </div>
 
       <div className="border-t border-slate-200 p-3">

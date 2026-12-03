@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { RoomSidebar } from './RoomSidebar'
@@ -58,6 +58,11 @@ function renderSidebar({
   return onSelectRoom
 }
 
+beforeEach(() => {
+  vi.resetModules()
+  localStorage.clear()
+})
+
 afterEach(() => {
   vi.restoreAllMocks()
 })
@@ -90,8 +95,11 @@ describe('RoomSidebar pending approvals', () => {
     const onSelectRoom = vi.fn()
     renderSidebar({ onSelectRoom })
 
+    // The count is shown in the collapsible section header button
+    const header = screen.getByRole('button', { name: /pending approvals.*1/i })
+    expect(header).toBeInTheDocument()
     const list = screen.getByRole('navigation', { name: /pending approvals/i })
-    expect(list).toHaveTextContent('Pending approvals (1)')
+    expect(list).toBeInTheDocument()
     const item = screen.getByRole('button', { name: /restart the service/i })
     expect(item).toHaveTextContent('Deployer')
     expect(item).toHaveTextContent('ops')
@@ -138,6 +146,10 @@ describe('RoomSidebar room actions', () => {
     )
     renderSidebar({ roomList: archivedRooms, onArchiveRoom })
 
+    // Expand the archived section first (defaults to closed)
+    fireEvent.click(screen.getByRole('button', { name: /archived/i }))
+    
+    // Now click the room action button (now visible since section is open)
     fireEvent.click(screen.getByRole('button', { name: 'Room actions for release' }))
     fireEvent.click(screen.getByRole('button', { name: 'Unarchive room' }))
 
@@ -165,5 +177,24 @@ describe('RoomSidebar room actions', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Delete room' }))
 
     expect(onDeleteRoom).not.toHaveBeenCalled()
+  })
+
+  it('toggles sections open and closed with aria-expanded', () => {
+    const archivedRooms = rooms.map((room) =>
+      room.id === 'room-1' ? { ...room, isArchived: true } : room,
+    )
+    renderSidebar({ roomList: archivedRooms })
+    
+    // Archived section starts closed by default
+    const archivedBtn = screen.getByRole('button', { name: /archived/i })
+    expect(archivedBtn).toHaveAttribute('aria-expanded', 'false')
+    
+    // Expand it
+    fireEvent.click(archivedBtn)
+    expect(archivedBtn).toHaveAttribute('aria-expanded', 'true')
+    
+    // Collapse it again
+    fireEvent.click(archivedBtn)
+    expect(archivedBtn).toHaveAttribute('aria-expanded', 'false')
   })
 })
