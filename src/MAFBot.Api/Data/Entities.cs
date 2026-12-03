@@ -185,6 +185,17 @@ public class PluginRegistryEntry
 }
 
 /// <summary>
+/// Global application settings stored as key-value pairs.
+/// Persisted across restarts; default values are applied on first run.
+/// </summary>
+public class AppSetting
+{
+    public string Key { get; set; } = string.Empty;
+    public string Value { get; set; } = string.Empty;
+    public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+/// <summary>
 /// Append-only audit record (approval decisions, tool executions). Deliberately has no foreign keys,
 /// so entries survive room deletion and message clearing.
 /// </summary>

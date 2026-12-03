@@ -268,6 +268,15 @@ public static class MafBotHost
                     "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;",
                     cancellationToken);
             }
+            // AppSettings table for runtime flags (keep-away, etc.)
+            await db.Database.ExecuteSqlRawAsync(
+                """
+                CREATE TABLE IF NOT EXISTS "AppSettings" (
+                    "Key" TEXT NOT NULL CONSTRAINT "PK_AppSettings" PRIMARY KEY,
+                    "Value" TEXT NOT NULL,
+                    "UpdatedAt" INTEGER NOT NULL);
+                """,
+                cancellationToken);
             await SecretMigration.RunAsync(
                 db,
                 scope.ServiceProvider.GetRequiredService<SecretProtector>(),
@@ -318,6 +327,7 @@ public static class MafBotHost
         app.MapRoomsEndpoints();
         app.MapPluginsEndpoints();
         app.MapSettingsTransferEndpoints();
+        app.MapAppSettingsApi();
         app.MapChatAguiEndpoints();
         app.MapAuditEndpoints();
         app.MapWikiEndpoints();

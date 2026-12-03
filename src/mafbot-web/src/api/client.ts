@@ -424,3 +424,15 @@ export async function openRoomChatStream(
 
   return response
 }
+
+
+export function fetchAppSettings(): Promise<Record<string, string>> {
+  return requestJson<Record<string, string>>('/api/app-settings')
+}
+
+export function updateAppSettings(settings: Record<string, string>): Promise<void> {
+  return requestJson<void>('/api/app-settings', {
+    method: 'PUT',
+    body: JSON.stringify({ Settings: settings }),
+  })
+}

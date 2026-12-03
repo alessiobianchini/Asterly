@@ -16,6 +16,7 @@ public class MafBotDbContext(DbContextOptions<MafBotDbContext> options) : DbCont
     public DbSet<PendingApproval> PendingApprovals => Set<PendingApproval>();
     public DbSet<PluginRegistryEntry> PluginRegistryEntries => Set<PluginRegistryEntry>();
     public DbSet<AuditEntry> AuditEntries => Set<AuditEntry>();
+    public DbSet<AppSetting> AppSettings => Set<AppSetting>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
@@ -102,6 +103,13 @@ public class MafBotDbContext(DbContextOptions<MafBotDbContext> options) : DbCont
         {
             entity.HasKey(p => p.Id);
             entity.HasIndex(p => p.Name).IsUnique();
+        });
+
+        modelBuilder.Entity<AppSetting>(entity =>
+        {
+            entity.HasKey(a => a.Key);
+            entity.Property(a => a.Key).IsRequired().HasMaxLength(100);
+            entity.Property(a => a.Value).IsRequired().HasMaxLength(500);
         });
     }
 }
