@@ -44,7 +44,14 @@ function CollapsibleSection({
   defaultOpen = true,
   className = '',
 }: CollapsibleSectionProps) {
-  const [isOpen, setIsOpen] = useState(defaultOpen)
+  const storedStateRef = useRef<string | null>(null)
+  const [isOpen, setIsOpen] = useState(() => {
+    try {
+      const stored = localStorage.getItem(`sidebar-${id}`)
+      return stored !== null ? stored === 'true' : defaultOpen
+    } catch { /* localStorage unavailable */ }
+    return defaultOpen
+  })
   const toggleRef = useRef<HTMLButtonElement | null>(null)
 
   useEffect(() => {
