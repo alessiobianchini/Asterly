@@ -14,13 +14,15 @@ public sealed record RunLimits(int MaxTurnsPerRun, long MaxTokensPerRun)
 
     public static RunLimits Read(IConfiguration? configuration) => new(
         int.TryParse(configuration?["Limits:MaxTurnsPerRun"], out var turns) && turns > 0 ? turns : DefaultMaxTurnsPerRun,
-        long.TryParse(configuration?["Limits:MaxTokensPerRun"], out var tokens) && tokens > 0 ? tokens : DefaultMaxTokensPerRun);
+        long.TryParse(configuration?["Limits:MaxTokensPerRun"], out var tokens) && tokens >= 0 ? tokens : DefaultMaxTokensPerRun);
 
     public int EffectiveTurns(int roomMaxConsecutiveTurns) =>
         roomMaxConsecutiveTurns > 0 ? Math.Min(roomMaxConsecutiveTurns, MaxTurnsPerRun) : MaxTurnsPerRun;
 
     public long EffectiveTokens(int? roomMaxTokensPerRun) =>
-        roomMaxTokensPerRun is > 0 ? Math.Min(roomMaxTokensPerRun.Value, MaxTokensPerRun) : MaxTokensPerRun;
+        MaxTokensPerRun <= 0
+            ? (roomMaxTokensPerRun is > 0 ? roomMaxTokensPerRun.Value : 0)
+            : (roomMaxTokensPerRun is > 0 ? Math.Min(roomMaxTokensPerRun.Value, MaxTokensPerRun) : MaxTokensPerRun);
 
     public static long EstimateTokens(long characters) => (characters + CharsPerToken - 1) / CharsPerToken;
 }

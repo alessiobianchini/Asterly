@@ -1971,6 +1971,7 @@ public partial class GroupChatOrchestratorTests
     [Theory]
     [InlineData(null, null, 50, 5_000_000L)]
     [InlineData("12", "3000", 12, 3000L)]
+    [InlineData("12", "0", 12, 0L)]
     [InlineData("0", "-5", 50, 5_000_000L)]
     public void RunLimits_Read_FallsBackToDefaultsForMissingOrInvalidValues(string? turns, string? tokens, int expectedTurns, long expectedTokens)
     {
