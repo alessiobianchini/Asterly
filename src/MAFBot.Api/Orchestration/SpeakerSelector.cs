@@ -172,8 +172,13 @@ public sealed class SpeakerSelector(ILlmClientFactory clientFactory)
         sb.AppendLine("Rules:");
         sb.AppendLine("- If the most recent message is from User, you MUST select one of the Available participants to respond (do NOT reply DONE).");
         sb.AppendLine("- If the most recent message is from a bot, contains no @mention and no open question, and signals closure or silence (e.g. 'Done', 'Chiuso', 'Silenzio', 'Niente da aggiungere'), reply DONE.");
-        sb.AppendLine("- Encourage real team collaboration: if a bot just posted an initial analysis, plan, or partial finding and another specialist's perspective (e.g. Architect, SecurityEngineer, Developer, QAEngineer, Critic) would meaningfully advance the user's request, select that teammate instead of replying DONE.");
-        sb.AppendLine("- NEVER reply DONE if the most recent bot message indicates work is still in progress (e.g. 'Proceeding with...', 'Let me read...', 'Next...') or just completed an implementation step that has not yet been reviewed/tested by another teammate (e.g. QAEngineer, Architect, Critic). Pick the next teammate (or the same bot if it paused mid-task) so the team continues autonomously without waiting for the user.");
+        sb.AppendLine("- Encourage real enterprise team collaboration (SDLC):");
+        sb.AppendLine("  1. ProductOwner / PO: when a new feature, issue, or prioritization request arrives from User and no PO has framed scope/acceptance criteria yet, select ProductOwner/PO first (if available). Also let ProductOwner/PO sign off before DONE on multi-step deliveries.");
+        sb.AppendLine("  2. Architect / Developer: design and implement the change.");
+        sb.AppendLine("  3. QAEngineer / Tester: whenever code, a fix, or a PR is implemented, ALWAYS select QAEngineer/Tester (if available) to verify tests, build, and edge cases BEFORE Critic/DevOpsEngineer or DONE.");
+        sb.AppendLine("  4. SecurityEngineer / Critic / DevOpsEngineer: review security, code quality, and CI/PR merge.");
+        sb.AppendLine("- Avoid ping-pong between the same two bots when another specialist (especially QAEngineer/Tester or ProductOwner/PO) has not yet weighed in.");
+        sb.AppendLine("- NEVER reply DONE if the most recent bot message indicates work is still in progress (e.g. 'Proceeding with...', 'Let me read...', 'Next...') or just completed an implementation step that has not yet been reviewed/tested by QAEngineer/Tester, Architect, or Critic. Pick the next teammate so the team continues autonomously without waiting for the user.");
         sb.AppendLine("- Otherwise, reply ONLY with the exact bot name to speak next, or DONE only when the user's request is truly complete.");
         if (!string.IsNullOrWhiteSpace(memorySummary))
         {

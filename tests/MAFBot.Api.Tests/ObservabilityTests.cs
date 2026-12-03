@@ -135,7 +135,7 @@ public sealed class ObservabilityTests : IDisposable
             NullLogger.Instance,
             Guid.NewGuid());
 
-        writer.TryWrite(new BotMessageEndEvent(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "bot", "reply", DateTimeOffset.UtcNow));
+        writer.TryWrite(new BotMessageEndEvent(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "bot", "reply", null, null, DateTimeOffset.UtcNow));
         writer.TryWrite(new RunErrorEvent(Guid.NewGuid(), "failed", DateTimeOffset.UtcNow));
 
         Assert.Contains(measurements, item => item.Name == "mafbot.turns.completed");
