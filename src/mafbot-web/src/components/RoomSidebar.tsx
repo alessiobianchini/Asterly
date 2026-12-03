@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { useRef, useState, useEffect } from 'react'
+import { useRef, useState } from 'react'
 import {
   Archive,
   ChevronDown,
@@ -44,15 +44,14 @@ function CollapsibleSection({
   defaultOpen = true,
   className = '',
 }: CollapsibleSectionProps) {
-  const [isOpen, setIsOpen] = useState(defaultOpen)
-  const toggleRef = useRef<HTMLButtonElement | null>(null)
-
-  useEffect(() => {
+  const [isOpen, setIsOpen] = useState(() => {
     try {
       const stored = localStorage.getItem(`sidebar-${id}`)
-      if (stored !== null) setIsOpen(stored === 'true')
+      if (stored !== null) return stored === 'true'
     } catch { /* localStorage unavailable */ }
-  }, [id])
+    return defaultOpen
+  })
+  const toggleRef = useRef<HTMLButtonElement | null>(null)
 
   function handleToggle(open: boolean): void {
     setIsOpen(open)
