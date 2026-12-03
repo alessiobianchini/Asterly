@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { RoomSidebar } from './RoomSidebar'
-import type { PendingApprovalResponse, RoomResponse } from '../types/api'
+import type { BotResponse, PendingApprovalResponse, RoomResponse } from '../types/api'
 
 const rooms: RoomResponse[] = [
   { id: 'room-1', name: 'release', maxConsecutiveTurns: 6, pluginBindingsJson: '[]', createdAt: '2026-11-30T10:00:00Z', bots: [], turboModeEnabled: false },
@@ -32,6 +32,7 @@ function renderSidebar({
   onEditRoom = vi.fn(),
   onArchiveRoom = vi.fn(),
   onDeleteRoom = vi.fn(),
+  allBots = [],
 }: {
   onSelectRoom?: (roomId: string) => void
   pendingApprovals?: PendingApprovalResponse[]
@@ -39,13 +40,14 @@ function renderSidebar({
   onEditRoom?: (roomId: string) => void
   onArchiveRoom?: (roomId: string, isArchived: boolean) => void
   onDeleteRoom?: (roomId: string) => void
+  allBots?: BotResponse[]
 } = {}) {
   render(
     <MemoryRouter>
       <RoomSidebar
         rooms={roomList}
         activeRoomId="room-1"
-        allBots={[]}
+        allBots={allBots}
         onSelectRoom={onSelectRoom}
         onSelectBot={vi.fn()}
         pendingApprovals={pendingApprovals}
@@ -95,11 +97,16 @@ describe('RoomSidebar pending approvals', () => {
     const onSelectRoom = vi.fn()
     renderSidebar({ onSelectRoom })
 
-    // The count is shown in the collapsible section header button
-    const header = screen.getByRole('button', { name: /pending approvals.*1/i })
-    expect(header).toBeInTheDocument()
+    // The "Pending approvals" section header is a button with count
+    const sectionBtn = screen.getByRole('button', { name: /pending approvals.*1/i })
+    expect(sectionBtn).toBeInTheDocument()
+    expect(sectionBtn).toHaveAttribute('aria-expanded', 'true')
+
+    // The list is a nav with aria-label
     const list = screen.getByRole('navigation', { name: /pending approvals/i })
     expect(list).toBeInTheDocument()
+    
+    // The approval item is a button
     const item = screen.getByRole('button', { name: /restart the service/i })
     expect(item).toHaveTextContent('Deployer')
     expect(item).toHaveTextContent('ops')
@@ -110,7 +117,7 @@ describe('RoomSidebar pending approvals', () => {
 
   it('hides the section when nothing is pending', () => {
     renderSidebar({ pendingApprovals: [] })
-    expect(screen.queryByRole('navigation', { name: /pending approvals/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /pending approvals/i })).not.toBeInTheDocument()
   })
 })
 
@@ -146,9 +153,14 @@ describe('RoomSidebar room actions', () => {
     )
     renderSidebar({ roomList: archivedRooms, onArchiveRoom })
 
-    // Expand the archived section first (defaults to closed)
-    fireEvent.click(screen.getByRole('button', { name: /archived/i }))
-    
+    // The "Archived" section header is a button (starts closed by default)
+    const archivedSectionBtn = screen.getByRole('button', { name: /archived.*1/i })
+    expect(archivedSectionBtn).toHaveAttribute('aria-expanded', 'false')
+
+    // Expand the archived section
+    fireEvent.click(archivedSectionBtn)
+    expect(archivedSectionBtn).toHaveAttribute('aria-expanded', 'true')
+
     // Now click the room action button (now visible since section is open)
     fireEvent.click(screen.getByRole('button', { name: 'Room actions for release' }))
     fireEvent.click(screen.getByRole('button', { name: 'Unarchive room' }))
@@ -179,22 +191,80 @@ describe('RoomSidebar room actions', () => {
     expect(onDeleteRoom).not.toHaveBeenCalled()
   })
 
+  it('shows active and archived rooms in separate collapsible sections', () => {
+    const archivedRooms = rooms.map((room) =>
+      room.id === 'room-1' ? { ...room, isArchived: true } : room,
+    )
+    renderSidebar({ roomList: archivedRooms })
+
+    // "Rooms" section header (active rooms)
+    const roomsSectionBtn = screen.getByRole('button', { name: /rooms.*1/i })
+    expect(roomsSectionBtn).toBeInTheDocument()
+    expect(roomsSectionBtn).toHaveAttribute('aria-expanded', 'true')
+
+    // "Archived" section header (starts closed)
+    const archivedSectionBtn = screen.getByRole('button', { name: /archived.*1/i })
+    expect(archivedSectionBtn).toBeInTheDocument()
+    expect(archivedSectionBtn).toHaveAttribute('aria-expanded', 'false')
+
+    // Release is archived, so it should be under archived (after expanding)
+    fireEvent.click(archivedSectionBtn)
+    expect(screen.getByRole('button', { name: /^release/i })).toBeInTheDocument()
+
+    // Ops is active
+    expect(screen.getByRole('button', { name: /^ops/i })).toBeInTheDocument()
+  })
+
+  it('shows pending approval count badge on room section', () => {
+    const onSelectRoom = vi.fn()
+    renderSidebar({ onSelectRoom, pendingApprovals: pending })
+
+    // The "Rooms" section header shows the count of active rooms (2 in default setup)
+    const roomsSectionBtn = screen.getByRole('button', { name: /rooms.*2/i })
+    expect(roomsSectionBtn).toBeInTheDocument()
+
+    // The "Pending approvals" section header shows count of 1
+    const approvalsSectionBtn = screen.getByRole('button', { name: /pending approvals.*1/i })
+    expect(approvalsSectionBtn).toBeInTheDocument()
+  })
+
   it('toggles sections open and closed with aria-expanded', () => {
     const archivedRooms = rooms.map((room) =>
       room.id === 'room-1' ? { ...room, isArchived: true } : room,
     )
     renderSidebar({ roomList: archivedRooms })
-    
+
     // Archived section starts closed by default
-    const archivedBtn = screen.getByRole('button', { name: /archived/i })
+    const archivedBtn = screen.getByRole('button', { name: /archived.*1/i })
     expect(archivedBtn).toHaveAttribute('aria-expanded', 'false')
-    
+
     // Expand it
     fireEvent.click(archivedBtn)
     expect(archivedBtn).toHaveAttribute('aria-expanded', 'true')
-    
+
     // Collapse it again
     fireEvent.click(archivedBtn)
     expect(archivedBtn).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('renders Bots section with enabled bots count', () => {
+    const bots = [
+      { id: 'bot-1', name: 'TestBot', avatarIcon: 'Bot', avatarColor: 'blue', roleDescription: 'A test bot', isEnabled: true, systemPrompt: '', model: 'test' },
+    ]
+    renderSidebar({ allBots: bots })
+
+    const botsSectionBtn = screen.getByRole('button', { name: /bots.*1/i })
+    expect(botsSectionBtn).toBeInTheDocument()
+    expect(botsSectionBtn).toHaveAttribute('aria-expanded', 'true')
+
+    // Bot item should be visible
+    expect(screen.getByRole('button', { name: /testbot/i })).toBeInTheDocument()
+  })
+
+  it('shows zero count for Bots section when no enabled bots', () => {
+    renderSidebar({ allBots: [] })
+
+    const botsSectionBtn = screen.getByRole('button', { name: /bots.*0/i })
+    expect(botsSectionBtn).toBeInTheDocument()
   })
 })

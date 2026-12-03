@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { useRef, useState, useEffect } from 'react'
+import { useRef, useState } from 'react'
 import {
   Archive,
   ChevronDown,
@@ -44,15 +44,14 @@ function CollapsibleSection({
   defaultOpen = true,
   className = '',
 }: CollapsibleSectionProps) {
-  const [isOpen, setIsOpen] = useState(defaultOpen)
-  const toggleRef = useRef<HTMLButtonElement | null>(null)
-
-  useEffect(() => {
+  const [isOpen, setIsOpen] = useState(() => {
     try {
       const stored = localStorage.getItem(`sidebar-${id}`)
-      if (stored !== null) setIsOpen(stored === 'true')
+      if (stored !== null) return stored === 'true'
     } catch { /* localStorage unavailable */ }
-  }, [id])
+    return defaultOpen
+  })
+  const toggleRef = useRef<HTMLButtonElement | null>(null)
 
   function handleToggle(open: boolean): void {
     setIsOpen(open)
@@ -73,7 +72,9 @@ function CollapsibleSection({
         {icon}
         <span>{label}</span>
         {count !== null && (
-          <span className="ml-auto text-micro font-normal not-italic">{count}</span>
+          <span className="ml-auto shrink-0 rounded-full border border-[var(--maf-line)] bg-slate-100 px-1.5 py-0.5 text-micro font-medium text-slate-700 dark:border-[var(--maf-line)] dark:bg-slate-800 dark:text-slate-200">
+            {count}
+          </span>
         )}
         <span className="ml-auto shrink-0" aria-hidden="true">
           {isOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
@@ -144,7 +145,7 @@ function RoomNavigationItem({
             <Hash className="h-3.5 w-3.5 shrink-0 text-slate-400" />
             <span className="truncate">{room.name}</span>
           </span>
-          <span className="shrink-0 rounded-full bg-slate-200/70 px-1.5 py-0.5 text-micro font-medium text-slate-600">
+          <span className="shrink-0 rounded-full border border-[var(--maf-line)] bg-slate-100 px-1.5 py-0.5 text-micro font-medium text-slate-700 dark:border-[var(--maf-line)] dark:bg-slate-800 dark:text-slate-200">
             {room.bots.length}
           </span>
         </button>
@@ -255,24 +256,26 @@ export function RoomSidebar({
         </div>
       </div>
 
-      <div className="flex-1 space-y-5 overflow-y-auto p-3">
-        <CollapsibleSection id="approvals" label="Pending approvals" count={pendingApprovals.length} defaultOpen={pendingApprovals.length > 0}>
-          <nav className="space-y-0.5" aria-label="Pending approvals">
-            {pendingApprovals.map((approval) => (
-              <button
-                key={approval.id}
-                type="button"
-                onClick={() => { onSelectRoom(approval.chatRoomId); closeNavigation() }}
-                className="flex w-full flex-col rounded-lg px-2.5 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-100"
-              >
-                <span className="truncate font-medium">{approval.title}</span>
-                <span className="truncate text-slate-500">
-                  {approval.botName} · {rooms.find((r) => r.id === approval.chatRoomId)?.name ?? 'Unknown room'}
-                </span>
-              </button>
-            ))}
-          </nav>
-        </CollapsibleSection>
+      <div className="custom-scrollbar flex-1 space-y-5 overflow-y-auto p-3">
+        {pendingApprovals.length > 0 && (
+          <CollapsibleSection id="approvals" label="Pending approvals" count={pendingApprovals.length} defaultOpen={true}>
+            <nav className="space-y-0.5" aria-label="Pending approvals">
+              {pendingApprovals.map((approval) => (
+                <button
+                  key={approval.id}
+                  type="button"
+                  onClick={() => { onSelectRoom(approval.chatRoomId); closeNavigation() }}
+                  className="flex w-full flex-col rounded-lg px-2.5 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-100"
+                >
+                  <span className="truncate font-medium">{approval.title}</span>
+                  <span className="truncate text-slate-500">
+                    {approval.botName} · {rooms.find((r) => r.id === approval.chatRoomId)?.name ?? 'Unknown room'}
+                  </span>
+                </button>
+              ))}
+            </nav>
+          </CollapsibleSection>
+        )}
 
         <CollapsibleSection id="rooms" label="Rooms" count={activeRooms.length}>
           <nav className="space-y-0.5" aria-label="Chat rooms">
