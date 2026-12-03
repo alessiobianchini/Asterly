@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using MAFBot.Api;
+using MAFBot.Desktop.Services;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
@@ -31,6 +32,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private WebApplication? _webApp;
     private UpdateCheckResult? _availableUpdate;
     private bool _isUpdatingOrChecking;
+    private readonly KeepAwayService _keepAwayService = new();
 
     public TrayApplicationContext(string[] args)
     {
@@ -153,6 +155,16 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 "Asterly Ready",
                 $"Running at {_url}. Double-click the tray icon to open.",
                 ToolTipIcon.Info);
+            
+            // Start sleep prevention if enabled
+            try
+            {
+                await _keepAwayService.StartAsync(_cts.Token);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                LogError("Failed to start Keep-Away service", ex);
+            }
         }
         catch (OperationCanceledException) when (_cts.IsCancellationRequested)
         {
@@ -199,6 +211,20 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 // Ignore cleanup failure.
             }
 
+            // Stop sleep prevention
+            try
+            {
+                await _keepAwayService.StopAsync(_cts.Token);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                LogError("Failed to stop Keep-Away service", ex);
+            }
+            finally
+            {
+                _keepAwayService.Dispose();
+            }
+            
             _notifyIcon.Visible = false;
             _notifyIcon.Dispose();
             _trayIcon.Dispose();
