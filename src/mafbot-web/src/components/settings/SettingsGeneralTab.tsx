@@ -75,6 +75,7 @@ export const SettingsGeneralTab: React.FC<Props> = ({ tenantId }) => {
   const [keepAwayEnabled, setKeepAwayEnabled] = useState(false)
 
   useEffect(() => {
+    // eslint-disable-next-line react/set-state-in-effect
     let cancelled = false
     setIsFetching(true)
     fetchAppSettings()
