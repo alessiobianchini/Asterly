@@ -78,7 +78,7 @@ describe('SlideOver', () => {
     const backdrop = document.querySelector('[aria-hidden="true"]')
     if (backdrop) {
       await act(async () => {
-        backdrop.click()
+        (backdrop as HTMLElement).click()
       })
       expect(defaultProps.onClose).toHaveBeenCalledTimes(1)
     }
@@ -95,7 +95,7 @@ describe('SlideOver', () => {
     const backdrop = document.querySelector('[aria-hidden="true"]')
     if (backdrop) {
       await act(async () => {
-        backdrop.click()
+        (backdrop as HTMLElement).click()
       })
       expect(defaultProps.onClose).not.toHaveBeenCalled()
     }
