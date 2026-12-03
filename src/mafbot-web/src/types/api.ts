@@ -213,6 +213,8 @@ export interface ChatMessageResponse {
   isStreaming?: boolean
   reasoning?: string
   toolCalls?: ChatMessageToolCall[]
+  modelName?: string | null
+  tokenCount?: number | null
 }
 
 export interface PendingApprovalResponse {
@@ -270,6 +272,10 @@ export type AguiEvent =
       botName: string
       /** Final saved text; absent from older servers. */
       content?: string
+      /** Model name used (e.g., "openai/gpt-4o"); absent from older servers. */
+      modelName?: string
+      /** Token count for this message; absent from older servers. */
+      tokenCount?: number
       timestamp: string
     }
   | {
