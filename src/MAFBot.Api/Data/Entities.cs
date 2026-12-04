@@ -119,6 +119,22 @@ public class ChatRoom
 }
 
 /// <summary>
+/// A searchable slice of room history, written when messages are folded into <see cref="ChatRoom.MemorySummary"/>.
+/// Full-text indexed (SQLite FTS5) by <c>RoomMemoryIndex</c>.
+/// </summary>
+public class RoomMemoryChunk
+{
+    public Guid Id { get; set; }
+    public Guid ChatRoomId { get; set; }
+    public ChatRoom ChatRoom { get; set; } = null!;
+    public string Content { get; set; } = string.Empty;
+
+    /// <summary>Space-separated tags (sender names) also searched by the index.</summary>
+    public string Tags { get; set; } = string.Empty;
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+/// <summary>
 /// Join entity assigning a <see cref="BotDefinition"/> to a <see cref="ChatRoom"/>.
 /// </summary>
 public class RoomBot

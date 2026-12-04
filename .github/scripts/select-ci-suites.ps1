@@ -13,7 +13,7 @@ function Get-CiSuiteSelection {
     $web = $false
     $e2e = $false
     $uiAudit = $false
-    $packaging = $false
+    $desktop = $false
     $runAll = $false
     $reasons = [System.Collections.Generic.List[string]]::new()
 
@@ -39,23 +39,20 @@ function Get-CiSuiteSelection {
             $path -match '^src/mafbot-web/(?:package\.json|pnpm-lock\.yaml|vite\.config\.[^/]+|tsconfig\.[^/]+)$') {
             $runAll = $true
             $reasons.Add("Shared configuration or workflow path '$path'; running every CI suite.")
-            if ($path -match '^\.github/workflows/release-desktop\.yml$') {
-                $packaging = $true
-            }
             continue
         }
 
         if ($path -match '^installer/' -or $path -match '^src/MAFBot\.Desktop/') {
-            $packaging = $true
             $runAll = $true
-            $reasons.Add("Packaging path '$path'; running every CI suite and retaining the release packaging gate.")
+            $reasons.Add("Desktop or installer path '$path'; running every CI suite, including the Desktop build.")
             continue
         }
 
         if ($path -match '^src/(?:MAFBot\.Api|MAFBot\.ServiceDefaults|MAFBot\.AppHost)/') {
             $backend = $true
             $e2e = $true
-            $reasons.Add("Backend or service-host path '$path'; running backend and end-to-end suites.")
+            $desktop = $true
+            $reasons.Add("Backend or service-host path '$path'; running backend, end-to-end, and Desktop build suites.")
             continue
         }
 
@@ -109,6 +106,7 @@ function Get-CiSuiteSelection {
         $web = $true
         $e2e = $true
         $uiAudit = $true
+        $desktop = $true
     }
 
     [pscustomobject]@{
@@ -116,7 +114,7 @@ function Get-CiSuiteSelection {
         Web = $web
         E2E = $e2e
         UiAudit = $uiAudit
-        Packaging = $packaging
+        Desktop = $desktop
         RunAll = $runAll
         Reasons = @($reasons | Select-Object -Unique)
     }

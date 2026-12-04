@@ -306,8 +306,16 @@ describe('ChatPage', () => {
     setupDefaultFetchMock({ approvals: [] })
     renderChatPage()
 
-    await screen.findByRole('button', { name: 'Turbo Mode off' })
-    fireEvent.keyDown(window, { key: 't', ctrlKey: true, shiftKey: true })
+    // Press the shortcut the instant the toggle renders (as a slow CI runner can): it must already work.
+    await new Promise<void>((resolve) => {
+      const observer = new MutationObserver(() => {
+        if (!screen.queryByRole('button', { name: 'Turbo Mode off' })) return
+        observer.disconnect()
+        fireEvent.keyDown(window, { key: 't', ctrlKey: true, shiftKey: true })
+        resolve()
+      })
+      observer.observe(document.body, { childList: true, subtree: true, attributes: true })
+    })
 
     expect(await screen.findByRole('button', { name: 'Turbo Mode on' })).toHaveAttribute('aria-pressed', 'true')
   })
@@ -513,9 +521,16 @@ describe('ChatPage', () => {
     })
     setupDefaultFetchMock({
       approvals: [],
-      onChat: () => new Response(stream.readable, {
-        headers: { 'Content-Type': 'text/event-stream' },
-      }),
+      onChat: (_url, init) => {
+        // Like a real fetch, abort errors the body; otherwise closing it after Stop looks like a cut stream
+        // and the hook enters 'following' recovery, which re-disables the composer (flaky focus timing).
+        init?.signal?.addEventListener('abort', () => {
+          void writer.abort(new DOMException('The operation was aborted.', 'AbortError')).catch(() => {})
+        })
+        return new Response(stream.readable, {
+          headers: { 'Content-Type': 'text/event-stream' },
+        })
+      },
     })
     renderChatPage()
 
@@ -543,7 +558,8 @@ describe('ChatPage', () => {
       })
     }
     await waitFor(() => expect(input).not.toBeDisabled())
-    await act(async () => { await writer.close() })
+    await act(async () => { await writer.close().catch(() => {}) }) // already errored after Stop
+    expect(input).not.toBeDisabled() // no stream-recovery round-trip after a finished or stopped run
     await waitFor(() => expect(input).toHaveFocus())
   })
 
