@@ -492,6 +492,7 @@ public static class RoomsEndpoints
             var approvals = await db.PendingApprovals.Where(a => a.ChatRoomId == id).ToListAsync(ct);
             db.ChatMessages.RemoveRange(messages);
             db.PendingApprovals.RemoveRange(approvals);
+            db.RoomMemoryChunks.RemoveRange(await db.RoomMemoryChunks.Where(c => c.ChatRoomId == id).ToListAsync(ct));
             room.MemorySummary = string.Empty;
             room.CompactedThroughCreatedAt = null;
             room.MemoryUpdatedAt = null;

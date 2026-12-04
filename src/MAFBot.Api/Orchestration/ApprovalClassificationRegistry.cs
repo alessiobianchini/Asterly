@@ -233,7 +233,7 @@ public static class ApprovalClassificationRegistry
             "devops_query_work_items" or "devops_get_work_item" or
             "web_search" or "web_fetch" or "sql_query_readonly" or
             "read_file" or "file_read" or "run_tests"
-                or "room_list_directory" or "room_read_file" or "room_search_files" or "room_search_code" => ApprovalTier.Tier0,
+                or "room_list_directory" or "room_read_file" or "room_search_files" or "room_search_code" or "memory_search" => ApprovalTier.Tier0,
             "write_file" or "edit_file" or "create_file" or
             "file_write" or "file_edit" or "file_create" or
             "room_write_file" or "room_edit_file" => ApprovalTier.Tier1,
