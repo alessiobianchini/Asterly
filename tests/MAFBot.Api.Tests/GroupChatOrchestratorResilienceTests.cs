@@ -45,14 +45,15 @@ public partial class GroupChatOrchestratorTests
         IConfiguration config,
         IEnumerable<MAFBot.Api.Plugins.IBotPluginProvider>? pluginProviders = null,
         Action<MafBotDbContext, ChatRoom>? setup = null,
-        Action<IServiceCollection>? configureServices = null)
+        Action<IServiceCollection>? configureServices = null,
+        int maxTurns = 1)
     {
         var (db, conn) = await CreateSqliteDbAsync();
         await using var _ = conn;
         await using var __ = db;
         var endpoint = CreateDefaultEndpoint();
         var bot = CreateBot("BotA", endpoint);
-        var room = await SeedRoomAsync(db, endpoint, 1, bot);
+        var room = await SeedRoomAsync(db, endpoint, maxTurns, bot);
         setup?.Invoke(db, room);
         await db.SaveChangesAsync();
 
