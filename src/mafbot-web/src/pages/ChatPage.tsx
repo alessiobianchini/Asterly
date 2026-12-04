@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Activity, ArrowDown, BookOpen, Check, Copy, Download, Eraser, Loader2, Paperclip, RotateCcw, Search, Send, Settings, ShieldAlert, Square, Wrench, Zap } from 'lucide-react'
 import {
@@ -224,7 +224,9 @@ export function ChatPage() {
     }
   }, [activeRoom])
 
-  useEffect(() => {
+  // Layout effect: the listener must track the active room in the same commit that renders the toggle,
+  // otherwise a shortcut pressed right after the room loads is handled by the stale (no-room) listener.
+  useLayoutEffect(() => {
     function handleTurboShortcut(event: globalThis.KeyboardEvent) {
       if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 't' && activeRoom) {
         event.preventDefault()
