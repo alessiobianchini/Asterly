@@ -1,0 +1,16 @@
+{
+  "name": "Asterly — Multi-Agent Workspace",
+  "short_name": "Asterly",
+  "description": "Multi-agent workspace for orchestrating AI agents, collaborating in chat rooms, and managing shared knowledge.",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#24234f",
+  "theme_color": "#24234f",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/brand-mark.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}

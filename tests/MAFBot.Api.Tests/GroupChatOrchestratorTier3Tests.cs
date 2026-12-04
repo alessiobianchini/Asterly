@@ -222,7 +222,9 @@ public partial class GroupChatOrchestratorTests
             IReadOnlyList<string>? additionalPluginBindings = null,
             bool turboMode = false,
             IReadOnlyList<string>? allowedFolders = null,
-            Guid? roomId = null) =>
+            Guid? roomId = null,
+            string? roomBotModelIdOverride = null,
+            string? roomModelIdOverride = null) =>
             new Microsoft.Agents.AI.ChatClientAgent(client, new Microsoft.Agents.AI.ChatClientAgentOptions
             {
                 Name = bot.Name,

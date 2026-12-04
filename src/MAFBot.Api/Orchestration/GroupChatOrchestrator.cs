@@ -103,12 +103,13 @@ public sealed class GroupChatOrchestrator(
 
         // RunId is also the user message id, i.e. the AG-UI runId: logs, events and the UI share one id.
         var runId = Guid.NewGuid();
+        var runTaint = RunTaint.BeginRun(); // #109: flows to tool approval checks of every bot in this run
         await using var scope = scopeFactory.CreateAsyncScope();
         var logger = scope.ServiceProvider.GetService<ILogger<GroupChatOrchestrator>>()
             ?? (ILogger)Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
         var metrics = scope.ServiceProvider.GetService<MafBotMetrics>();
         using var logScope = logger.BeginScope(new Dictionary<string, object> { ["RunId"] = runId, ["RoomId"] = roomId });
-        writer = new RunTelemetryWriter(writer, metrics, logger, runId);
+        writer = new RunTelemetryWriter(writer, metrics, logger, runId, scope.ServiceProvider.GetService<RunNotificationFeed>());
 
         try
         {
@@ -407,6 +408,7 @@ public sealed class GroupChatOrchestrator(
                 IReadOnlyList<string> roomAllowedFolders = string.IsNullOrWhiteSpace(room.AllowedFoldersJson)
                     ? []
                     : JsonSerializer.Deserialize<List<string>>(room.AllowedFoldersJson) ?? [];
+                var roomBotModelIdOverride = room.RoomBots.FirstOrDefault(rb => rb.BotDefinitionId == nextBot.Id)?.ModelIdOverride;
                 var agent = agentFactory.CreateAgent(
                     nextBot,
                     botEndpoint,
@@ -414,7 +416,11 @@ public sealed class GroupChatOrchestrator(
                     roomPluginBindings,
                     turboMode: room.TurboModeEnabled,
                     allowedFolders: roomAllowedFolders,
-                    roomId: roomId);
+                    roomId: roomId,
+                    roomBotModelIdOverride: roomBotModelIdOverride,
+                    roomModelIdOverride: room.ModelIdOverride);
+                var modelName = ResolveModelName(RuntimeAgentFactory.ResolveModelId(
+                    roomBotModelIdOverride, room.ModelIdOverride, nextBot.ModelIdOverride, botEndpoint.ModelId));
                 var messageId = Guid.NewGuid();
 
                 await writer.WriteAsync(
@@ -558,6 +564,7 @@ public sealed class GroupChatOrchestrator(
                             }
                             else if (content is FunctionCallContent fnCall)
                             {
+                                runTaint.Mark(fnCall.Name);
                                 turnToolCalls.Add(new TurnToolCall(fnCall.CallId, fnCall.Name, "pending", null));
                                 toolCallArgs[fnCall.CallId] = fnCall.Arguments;
                                 await writer.WriteAsync(
@@ -634,6 +641,22 @@ public sealed class GroupChatOrchestrator(
 
                         var (title, rationale, impact) = ExtractApprovalDetails(request, nextBot.Name);
                         string? supervisorReason = null;
+                        if (request.ToolCall is FunctionCallContent outboundCall &&
+                            RunTaint.IsOutbound(outboundCall.Name) && runTaint.IsTainted)
+                        {
+                            db.AuditEntries.Add(AuditLog.Create(
+                                "approval.taint",
+                                roomId,
+                                nextBot.Name,
+                                outboundCall.Name,
+                                "escalate",
+                                $"Private data was read earlier in this run (first: {runTaint.Source}).\n{AuditLog.RedactArguments(outboundCall.Arguments)}",
+                                AuditLog.SystemActor,
+                                runId: runId));
+                            await db.SaveChangesAsync(runCt);
+                            rationale = $"This run already read private data (first via {runTaint.Source}); " +
+                                $"approve only if this outbound request cannot leak it.\n\n{rationale}";
+                        }
                         if (room.TurboModeEnabled && turboSupervisor is not null)
                         {
                             var functionCall = request.ToolCall as FunctionCallContent;
@@ -744,7 +767,7 @@ public sealed class GroupChatOrchestrator(
                     }
 
                     await writer.WriteAsync(
-                        new BotMessageEndEvent(roomId, messageId, nextBot.Id, nextBot.Name, string.Empty, ResolveModelName(nextBot), 0, DateTimeOffset.UtcNow),
+                        new BotMessageEndEvent(roomId, messageId, nextBot.Id, nextBot.Name, string.Empty, modelName, 0, DateTimeOffset.UtcNow),
                         runCt);
                     continue;
                 }
@@ -758,7 +781,7 @@ public sealed class GroupChatOrchestrator(
                             nextBot.Id,
                             nextBot.Name,
                             contentBuilder.ToString(),
-                            ResolveModelName(nextBot),
+                            modelName,
                             0,
                             DateTimeOffset.UtcNow),
                         runCt);
@@ -794,7 +817,7 @@ public sealed class GroupChatOrchestrator(
                                 nextBot.Id,
                                 nextBot.Name,
                                 draftContent,
-                                ResolveModelName(nextBot),
+                                modelName,
                                 0,
                                 DateTimeOffset.UtcNow),
                             runCt);
@@ -826,7 +849,7 @@ public sealed class GroupChatOrchestrator(
                             nextBot.Id,
                             nextBot.Name,
                             string.Empty,
-                            ResolveModelName(nextBot),
+                            modelName,
                             0,
                             DateTimeOffset.UtcNow),
                         runCt);
@@ -913,7 +936,7 @@ public sealed class GroupChatOrchestrator(
                         nextBot.Id,
                         nextBot.Name,
                         finalContent,
-                        ResolveModelName(nextBot),
+                        modelName,
                         tokenCount,
                         DateTimeOffset.UtcNow),
                     runCt);
@@ -1654,9 +1677,8 @@ public sealed class GroupChatOrchestrator(
         return value.ToString();
     }
 
-    private static string? ResolveModelName(BotDefinition bot)
+    private static string? ResolveModelName(string? modelId)
     {
-        var modelId = bot.ModelIdOverride ?? bot.LlmEndpoint?.ModelId;
         return !string.IsNullOrWhiteSpace(modelId)
             ? TryParseModelName(modelId) ?? modelId
             : null;

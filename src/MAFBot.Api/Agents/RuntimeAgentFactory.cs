@@ -14,7 +14,8 @@ public sealed class RuntimeAgentFactory(
     ILlmClientFactory clientFactory,
     IEnumerable<IBotPluginProvider>? pluginProviders = null,
     ApprovalClassificationOptions? approvalOptions = null,
-    RoomCodeIndexService? roomCodeIndex = null) : IRuntimeAgentFactory
+    RoomCodeIndexService? roomCodeIndex = null,
+    IServiceScopeFactory? scopeFactory = null) : IRuntimeAgentFactory
 {
     private readonly ApprovalClassificationOptions approvalOptions =
         approvalOptions ?? new ApprovalClassificationOptions(new Dictionary<string, ApprovalTier>(StringComparer.OrdinalIgnoreCase));
@@ -26,7 +27,9 @@ public sealed class RuntimeAgentFactory(
         IReadOnlyList<string>? additionalPluginBindings = null,
         bool turboMode = false,
         IReadOnlyList<string>? allowedFolders = null,
-        Guid? roomId = null)
+        Guid? roomId = null,
+        string? roomBotModelIdOverride = null,
+        string? roomModelIdOverride = null)
     {
         ArgumentNullException.ThrowIfNull(bot);
         ArgumentNullException.ThrowIfNull(endpoint);
@@ -40,7 +43,7 @@ public sealed class RuntimeAgentFactory(
             ApiKey = SecretProtector.Readable(bot.ApiKeyOverride) is { } overrideKey && !string.IsNullOrWhiteSpace(overrideKey)
                 ? overrideKey
                 : SecretProtector.Readable(endpoint.ApiKey) ?? string.Empty,
-            ModelId = !string.IsNullOrWhiteSpace(bot.ModelIdOverride) ? bot.ModelIdOverride : endpoint.ModelId,
+            ModelId = ResolveModelId(roomBotModelIdOverride, roomModelIdOverride, bot.ModelIdOverride, endpoint.ModelId),
             ApiVersion = endpoint.ApiVersion,
             IsDefault = endpoint.IsDefault
         };
@@ -57,6 +60,11 @@ public sealed class RuntimeAgentFactory(
         if (allowedFolders is { Count: > 0 })
         {
             tools.AddRange(RoomFilesystemTools.CreateTools(allowedFolders, roomCodeIndex, roomId));
+        }
+
+        if (scopeFactory is not null && roomId is { } memoryRoomId)
+        {
+            tools.Add(RoomMemoryIndex.CreateSearchTool(scopeFactory, memoryRoomId));
         }
 
         if (enabledPlugins is { Count: > 0 } && pluginProviders is not null)
@@ -137,7 +145,9 @@ public sealed class RuntimeAgentFactory(
                 suppressApproval: !shouldRequireApproval);
             tools[index] = shouldRequireApproval
                 ? new ApprovalRequiredAIFunction(annotatedFunction)
-                : annotatedFunction;
+                : !turboMode && bot.ApprovalPolicy == ApprovalPolicy.CriticalOnly && RunTaint.IsOutbound(function.Name)
+                    ? new TaintGatedAIFunction(annotatedFunction) // #109: approval once the run has read private data
+                    : annotatedFunction;
         }
 
         var options = new ChatClientAgentOptions
@@ -153,6 +163,17 @@ public sealed class RuntimeAgentFactory(
 
         return new ChatClientAgent(chatClient, options);
     }
+
+    /// <summary>
+    /// Effective model precedence: room bot override, room override, bot override, then the endpoint default.
+    /// </summary>
+    public static string ResolveModelId(
+        string? roomBotModelIdOverride,
+        string? roomModelIdOverride,
+        string? botModelIdOverride,
+        string endpointModelId) =>
+        new[] { roomBotModelIdOverride, roomModelIdOverride, botModelIdOverride }
+            .FirstOrDefault(m => !string.IsNullOrWhiteSpace(m))?.Trim() ?? endpointModelId;
 
     private static bool IsTrustedToolProvider(IBotPluginProvider provider, string toolName) =>
         toolName.ToLowerInvariant() switch

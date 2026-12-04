@@ -96,6 +96,7 @@ public static class MafBotHost
         builder.Services.AddSingleton<SpeakerSelector>();
         builder.Services.AddSingleton<ITier3Supervisor, LlmTier3Supervisor>();
         builder.Services.AddSingleton<MafBotMetrics>();
+        builder.Services.AddSingleton<RunNotificationFeed>();
         builder.Services.AddScoped<IGroupChatOrchestrator, GroupChatOrchestrator>();
         builder.Services.ConfigureHttpJsonOptions(options =>
             options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
@@ -234,6 +235,18 @@ public static class MafBotHost
                 "ProjectContext",
                 "ALTER TABLE \"ChatRooms\" ADD COLUMN \"ProjectContext\" TEXT NOT NULL DEFAULT '';",
                 cancellationToken);
+            await EnsureColumnExistsAsync(
+                db,
+                "ChatRooms",
+                "ModelIdOverride",
+                "ALTER TABLE \"ChatRooms\" ADD COLUMN \"ModelIdOverride\" TEXT NULL;",
+                cancellationToken);
+            await EnsureColumnExistsAsync(
+                db,
+                "RoomBots",
+                "ModelIdOverride",
+                "ALTER TABLE \"RoomBots\" ADD COLUMN \"ModelIdOverride\" TEXT NULL;",
+                cancellationToken);
             // EnsureCreated never adds tables to an existing database; mirror the EF model idempotently.
             await db.Database.ExecuteSqlRawAsync(
                 """
@@ -263,6 +276,7 @@ public static class MafBotHost
             await db.Database.ExecuteSqlRawAsync(
                 "CREATE INDEX IF NOT EXISTS \"IX_AuditEntries_RunId\" ON \"AuditEntries\" (\"RunId\");",
                 cancellationToken);
+            await RoomMemoryIndex.EnsureSchemaAsync(db, cancellationToken);
             if (!connectionString.Contains(":memory:", StringComparison.OrdinalIgnoreCase))
             {
                 await db.Database.ExecuteSqlRawAsync(
