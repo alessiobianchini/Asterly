@@ -233,6 +233,18 @@ public static class MafBotHost
                 "ProjectContext",
                 "ALTER TABLE \"ChatRooms\" ADD COLUMN \"ProjectContext\" TEXT NOT NULL DEFAULT '';",
                 cancellationToken);
+            await EnsureColumnExistsAsync(
+                db,
+                "ChatRooms",
+                "ModelIdOverride",
+                "ALTER TABLE \"ChatRooms\" ADD COLUMN \"ModelIdOverride\" TEXT NULL;",
+                cancellationToken);
+            await EnsureColumnExistsAsync(
+                db,
+                "RoomBots",
+                "ModelIdOverride",
+                "ALTER TABLE \"RoomBots\" ADD COLUMN \"ModelIdOverride\" TEXT NULL;",
+                cancellationToken);
             // EnsureCreated never adds tables to an existing database; mirror the EF model idempotently.
             await db.Database.ExecuteSqlRawAsync(
                 """

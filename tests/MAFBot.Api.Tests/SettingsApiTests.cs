@@ -451,6 +451,70 @@ public class SettingsApiTests
     }
 
     [Fact]
+    public async Task Rooms_ModelOverridesPersistClearAndRoundTripThroughSettings()
+    {
+        await using var fixture = CreateFixture();
+        using var client = fixture.CreateClient();
+        var bots = await client.GetFromJsonAsync<List<JsonElement>>("/api/bots", JsonOptions);
+        Assert.NotNull(bots);
+        var botId = bots[0].GetProperty("id").GetGuid();
+        var botName = bots[0].GetProperty("name").GetString()!;
+
+        using var createResponse = await client.PostAsJsonAsync("/api/rooms", new
+        {
+            name = "#model-override-test",
+            maxConsecutiveTurns = 2,
+            botIds = new[] { botId },
+            modelIdOverride = " room-model ",
+            botModelIdOverrides = new Dictionary<Guid, string> { [botId] = "room-bot-model" }
+        });
+        Assert.Equal(HttpStatusCode.Created, createResponse.StatusCode);
+        var room = await createResponse.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+        var roomId = room.GetProperty("id").GetGuid();
+        Assert.Equal("room-model", room.GetProperty("modelIdOverride").GetString());
+        Assert.Equal("room-bot-model", room.GetProperty("bots")[0].GetProperty("modelIdOverride").GetString());
+
+        var exported = await client.GetFromJsonAsync<JsonElement>("/api/settings/export", JsonOptions);
+        var exportedRoom = Assert.Single(exported.GetProperty("rooms").EnumerateArray(), r =>
+            r.GetProperty("name").GetString() == "#model-override-test");
+        Assert.Equal("room-model", exportedRoom.GetProperty("modelIdOverride").GetString());
+        Assert.Equal("room-bot-model", exportedRoom.GetProperty("botModelIdOverrides").GetProperty(botName).GetString());
+
+        // Omitted overrides are kept; an empty override and a map without the bot clear them.
+        using var keepResponse = await client.PutAsJsonAsync($"/api/rooms/{roomId}/bots", new { botIds = new[] { botId } });
+        var kept = await keepResponse.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+        Assert.Equal("room-bot-model", kept.GetProperty("bots")[0].GetProperty("modelIdOverride").GetString());
+        using var clearBotResponse = await client.PutAsJsonAsync($"/api/rooms/{roomId}/bots",
+            new { botIds = new[] { botId }, botModelIdOverrides = new Dictionary<Guid, string>() });
+        var clearedBot = await clearBotResponse.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+        Assert.Equal(JsonValueKind.Null, clearedBot.GetProperty("bots")[0].GetProperty("modelIdOverride").ValueKind);
+        using var clearRoomResponse = await client.PutAsJsonAsync($"/api/rooms/{roomId}",
+            new { name = "#model-override-test", maxConsecutiveTurns = 2, modelIdOverride = "" });
+        var clearedRoom = await clearRoomResponse.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+        Assert.Equal(JsonValueKind.Null, clearedRoom.GetProperty("modelIdOverride").ValueKind);
+
+        using var importResponse = await client.PostAsJsonAsync("/api/settings/import", new
+        {
+            bundle = new
+            {
+                schemaVersion = 1,
+                exportedAt = DateTimeOffset.UtcNow,
+                includesSecrets = false,
+                endpoints = Array.Empty<object>(),
+                plugins = Array.Empty<object>(),
+                bots = Array.Empty<object>(),
+                rooms = new[] { exportedRoom }
+            },
+            mode = "merge"
+        });
+        Assert.Equal(HttpStatusCode.OK, importResponse.StatusCode);
+        var rooms = await client.GetFromJsonAsync<List<JsonElement>>("/api/rooms", JsonOptions);
+        var imported = Assert.Single(rooms!, r => r.GetProperty("id").GetGuid() == roomId);
+        Assert.Equal("room-model", imported.GetProperty("modelIdOverride").GetString());
+        Assert.Equal("room-bot-model", imported.GetProperty("bots")[0].GetProperty("modelIdOverride").GetString());
+    }
+
+    [Fact]
     public async Task SettingsTransfer_PreservesTurboModePreference()
     {
         await using var fixture = CreateFixture();

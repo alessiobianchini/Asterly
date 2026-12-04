@@ -26,7 +26,9 @@ public sealed class RuntimeAgentFactory(
         IReadOnlyList<string>? additionalPluginBindings = null,
         bool turboMode = false,
         IReadOnlyList<string>? allowedFolders = null,
-        Guid? roomId = null)
+        Guid? roomId = null,
+        string? roomBotModelIdOverride = null,
+        string? roomModelIdOverride = null)
     {
         ArgumentNullException.ThrowIfNull(bot);
         ArgumentNullException.ThrowIfNull(endpoint);
@@ -40,7 +42,7 @@ public sealed class RuntimeAgentFactory(
             ApiKey = SecretProtector.Readable(bot.ApiKeyOverride) is { } overrideKey && !string.IsNullOrWhiteSpace(overrideKey)
                 ? overrideKey
                 : SecretProtector.Readable(endpoint.ApiKey) ?? string.Empty,
-            ModelId = !string.IsNullOrWhiteSpace(bot.ModelIdOverride) ? bot.ModelIdOverride : endpoint.ModelId,
+            ModelId = ResolveModelId(roomBotModelIdOverride, roomModelIdOverride, bot.ModelIdOverride, endpoint.ModelId),
             ApiVersion = endpoint.ApiVersion,
             IsDefault = endpoint.IsDefault
         };
@@ -153,6 +155,17 @@ public sealed class RuntimeAgentFactory(
 
         return new ChatClientAgent(chatClient, options);
     }
+
+    /// <summary>
+    /// Effective model precedence: room bot override, room override, bot override, then the endpoint default.
+    /// </summary>
+    public static string ResolveModelId(
+        string? roomBotModelIdOverride,
+        string? roomModelIdOverride,
+        string? botModelIdOverride,
+        string endpointModelId) =>
+        new[] { roomBotModelIdOverride, roomModelIdOverride, botModelIdOverride }
+            .FirstOrDefault(m => !string.IsNullOrWhiteSpace(m))?.Trim() ?? endpointModelId;
 
     private static bool IsTrustedToolProvider(IBotPluginProvider provider, string toolName) =>
         toolName.ToLowerInvariant() switch
