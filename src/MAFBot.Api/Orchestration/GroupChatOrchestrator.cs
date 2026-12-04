@@ -119,6 +119,7 @@ public sealed class GroupChatOrchestrator(
             var approvalTimeout = ReadApprovalTimeout(configuration);
             var runLimits = RunLimits.Read(configuration);
             var resilience = ResilienceOptions.Read(configuration);
+            var maxWatchdogResumes = ReadMaxWatchdogResumes(configuration);
 
             runCts = runRegistry.TryRegisterRun(roomId, replaceActiveRun, runId);
             if (runCts is null)
@@ -257,6 +258,53 @@ public sealed class GroupChatOrchestrator(
             var pingPongStreak = 0;
             var pendingMentionQueue = new List<BotDefinition>();
             var recentTurns = new List<(Guid BotId, string NormalizedContent, int ToolCount)>();
+            // Watchdog: bounded auto-resume of non-fatal stalls (issue #96). Every resume is audited.
+            var watchdogResumes = 0;
+            BotDefinition? watchdogBot = null;
+            string? watchdogNudge = null;
+            string? unfinishedTurnKind = null;
+
+            // Re-runs the same bot on the next turn when budget and the turn limit allow; false means let the run end.
+            async Task<bool> TryWatchdogResumeAsync(BotDefinition bot, string kind, string detail, string? nudge, int turn)
+            {
+                if (watchdogResumes >= maxWatchdogResumes || turn + 1 >= maxTurns || runCt.IsCancellationRequested)
+                {
+                    return false;
+                }
+
+                watchdogResumes++;
+                watchdogBot = bot;
+                watchdogNudge = nudge;
+                db.AuditEntries.Add(AuditLog.Create(
+                    "orchestrator.watchdog.resume",
+                    roomId,
+                    bot.Name,
+                    kind,
+                    $"resume {watchdogResumes}/{maxWatchdogResumes}",
+                    detail,
+                    AuditLog.SystemActor,
+                    runId: runId));
+                await db.SaveChangesAsync(runCt);
+                logger.LogInformation("Watchdog resumed {BotName} in room {RoomId} ({Kind}, {Resume}/{Max})", bot.Name, roomId, kind, watchdogResumes, maxWatchdogResumes);
+                await writer.WriteAsync(
+                    new OrchestratorStatusEvent(roomId, "watchdog_resume", $"Watchdog: resuming {bot.Name} ({detail})", DateTimeOffset.UtcNow),
+                    runCt);
+                return true;
+            }
+
+            // The run is about to end on its own: resume the last speaker if its turn looked unfinished.
+            async Task<bool> TryResumeUnfinishedAsync(int turn)
+            {
+                var lastBot = enabledBots.FirstOrDefault(b => b.Id == lastSpeakerBotId);
+                return unfinishedTurnKind is { } kind && lastBot is not null && await TryWatchdogResumeAsync(
+                    lastBot,
+                    kind,
+                    kind == "tools_without_text" ? "tools executed, no text response" : "work still in progress",
+                    kind == "tools_without_text"
+                        ? "Watchdog: your previous turn executed tools but returned no text. Continue the task and report the results you observed."
+                        : "Watchdog: your previous message said the work is still in progress. Continue with the next step, or state clearly that the task is complete or what blocks it.",
+                    turn);
+            }
 
             for (var turn = 0; turn < maxTurns; turn++)
             {
@@ -266,8 +314,12 @@ public sealed class GroupChatOrchestrator(
                     ? enabledBots.Where(b => b.Id != lastSpeakerBotId.Value).ToList()
                     : enabledBots;
 
-                var mentionedBots = speakerSelector.ExtractMentionedBots(lastMessageText, mentionCandidates);
-                BotDefinition? nextBot = null;
+                // A watchdog resume takes this turn; @mentions in the stalled message stay unread until it ends.
+                var nextBot = watchdogBot;
+                watchdogBot = null;
+                var mentionedBots = nextBot is null
+                    ? speakerSelector.ExtractMentionedBots(lastMessageText, mentionCandidates)
+                    : [];
                 if (mentionedBots.Count > 0)
                 {
                     nextBot = mentionedBots[0];
@@ -279,7 +331,7 @@ public sealed class GroupChatOrchestrator(
                         }
                     }
                 }
-                else
+                else if (nextBot is null)
                 {
                     var queuedIdx = pendingMentionQueue.FindIndex(b => !lastSpeakerBotId.HasValue || b.Id != lastSpeakerBotId.Value);
                     if (queuedIdx >= 0)
@@ -296,6 +348,11 @@ public sealed class GroupChatOrchestrator(
                         if (turnsCompleted == 0)
                         {
                             nextBot = enabledBots[0];
+                        }
+                        else if (await TryResumeUnfinishedAsync(turn))
+                        {
+                            nextBot = watchdogBot!;
+                            watchdogBot = null;
                         }
                         else
                         {
@@ -324,6 +381,12 @@ public sealed class GroupChatOrchestrator(
                             runCt);
 
                         nextBot = await speakerSelector.SelectNextBotAsync(enabledBots, history, defaultEndpoint, runCt, room.MemorySummary, tokenMeter, llmPolicy);
+                        if (nextBot is null && await TryResumeUnfinishedAsync(turn))
+                        {
+                            nextBot = watchdogBot!;
+                            watchdogBot = null;
+                        }
+
                         if (nextBot is null)
                         {
                             await writer.WriteAsync(
@@ -372,6 +435,13 @@ public sealed class GroupChatOrchestrator(
                     roomProjectContext: room.ProjectContext,
                     roomAllowedFolders: roomAllowedFolders,
                     turboMode: room.TurboModeEnabled);
+                if (watchdogNudge is not null)
+                {
+                    turnMessages.Add(new MeaiChatMessage(ChatRole.User, watchdogNudge));
+                    watchdogNudge = null;
+                }
+
+                unfinishedTurnKind = null;
                 var contentBuilder = new StringBuilder();
                 var turnToolCalls = new List<TurnToolCall>();
                 var approvalRejected = false;
@@ -385,6 +455,8 @@ public sealed class GroupChatOrchestrator(
                 var firstRound = true;
                 var tokenLimitHitMidStream = false;
 
+                try
+                {
                 while (true)
                 {
                     var approvalRequests = new List<ToolApprovalRequestContent>();
@@ -626,6 +698,22 @@ public sealed class GroupChatOrchestrator(
 
                     turnMessages = [new MeaiChatMessage(ChatRole.User, responseContents)];
                 }
+                }
+                catch (LlmCallException ex) when (
+                    contentBuilder.Length == 0 && turnToolCalls.Count == 0 && IsTransientLlmFailure(ex) &&
+                    watchdogResumes < maxWatchdogResumes && turn + 1 < maxTurns)
+                {
+                    // Nothing was shown or executed yet: close the empty bubble and run the same bot again.
+                    if (!await TryWatchdogResumeAsync(nextBot, "transient_error", ex.Message, nudge: null, turn))
+                    {
+                        throw;
+                    }
+
+                    await writer.WriteAsync(
+                        new BotMessageEndEvent(roomId, messageId, nextBot.Id, nextBot.Name, string.Empty, ResolveModelName(nextBot), 0, DateTimeOffset.UtcNow),
+                        runCt);
+                    continue;
+                }
 
                 if (approvalRejected)
                 {
@@ -692,7 +780,7 @@ public sealed class GroupChatOrchestrator(
                 if (string.IsNullOrWhiteSpace(finalContent) && turnToolCalls.Count > 0)
                 {
                     // Never persist whitespace-only messages: give tool-only turns a visible placeholder.
-                    finalContent = "(tools executed, no text response)";
+                    finalContent = ToolsOnlyPlaceholder;
                 }
 
                 if (string.IsNullOrWhiteSpace(finalContent) && turnToolCalls.Count == 0)
@@ -718,6 +806,16 @@ public sealed class GroupChatOrchestrator(
                             tokenMeter.Total,
                             maxTokens);
                         return;
+                    }
+
+                    if (!approvalExpired && await TryWatchdogResumeAsync(
+                            nextBot,
+                            "empty_response",
+                            "bot produced an empty response",
+                            "Watchdog: your previous reply was empty. Continue the task and report what you did or what blocks you.",
+                            turn))
+                    {
+                        continue;
                     }
 
                     await writer.WriteAsync(
@@ -754,6 +852,7 @@ public sealed class GroupChatOrchestrator(
                 await db.SaveChangesAsync(runCt);
                 history.Add(botMsg);
                 lastMessageText = finalContent;
+                unfinishedTurnKind = UnfinishedTurnKind(finalContent, turnToolCalls.Count);
 
                 // Length of the current tool-free A <-> B alternation ending with this turn.
                 if (turnToolCalls.Count > 0)
@@ -1048,6 +1147,37 @@ public sealed class GroupChatOrchestrator(
             ? TimeSpan.FromMinutes(minutes)
             : TimeSpan.FromMinutes(30);
 
+    /// <summary>
+    /// Reads "Watchdog:MaxResumes": how many stalls one run may auto-resume (default 2; 0 disables the watchdog).
+    /// </summary>
+    internal static int ReadMaxWatchdogResumes(IConfiguration? configuration) =>
+        configuration?.GetValue<int?>("Watchdog:MaxResumes") is int resumes and >= 0 ? resumes : 2;
+
+    // Same classification the retry policy uses; a timeout surfaces as a cancellation of the attempt.
+    private static bool IsTransientLlmFailure(LlmCallException ex) =>
+        ex.InnerException is OperationCanceledException ||
+        (ex.InnerException is { } inner && LlmResilience.Classify(inner) is not null);
+
+    // ponytail: keyword heuristic on the end of the message; the bot's own @mentions and questions are left alone.
+    private static readonly Regex InProgressRegex = new(
+        @"\b(proceeding\s+with|let\s+me\s+(now\s+)?(read|check|run|look|start|continue)|next,?\s+I(\s+will|'ll)|I(\s+will|'ll)\s+now|now\s+I(\s+will|'ll)|procedo\s+con|ora\s+procedo|adesso\s+(procedo|passo))\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Why a persisted bot turn looks unfinished, or null: "tools_without_text" for a tool-only turn, "work_in_progress"
+    /// when its last lines announce more work without @mentioning anyone or asking the user anything.
+    /// </summary>
+    internal static string? UnfinishedTurnKind(string content, int toolCount)
+    {
+        if (toolCount > 0 && content == ToolsOnlyPlaceholder)
+        {
+            return "tools_without_text";
+        }
+
+        var tail = content.Length > 300 ? content[^300..] : content;
+        return !content.Contains('@') && !tail.Contains('?') && InProgressRegex.IsMatch(tail) ? "work_in_progress" : null;
+    }
+
     public async Task<bool> ResolveApprovalAsync(
         Guid approvalId,
         bool approved,
@@ -1083,6 +1213,8 @@ public sealed class GroupChatOrchestrator(
     public bool CancelRoomRun(Guid roomId) => runRegistry.CancelRun(roomId);
 
     private const int MaxContextMessages = 30;
+
+    private const string ToolsOnlyPlaceholder = "(tools executed, no text response)";
 
     internal static List<MeaiChatMessage> BuildMeaiMessages(
         IReadOnlyList<DataChatMessage> history,
