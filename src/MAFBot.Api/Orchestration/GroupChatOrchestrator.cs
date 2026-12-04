@@ -407,6 +407,7 @@ public sealed class GroupChatOrchestrator(
                 IReadOnlyList<string> roomAllowedFolders = string.IsNullOrWhiteSpace(room.AllowedFoldersJson)
                     ? []
                     : JsonSerializer.Deserialize<List<string>>(room.AllowedFoldersJson) ?? [];
+                var roomBotModelIdOverride = room.RoomBots.FirstOrDefault(rb => rb.BotDefinitionId == nextBot.Id)?.ModelIdOverride;
                 var agent = agentFactory.CreateAgent(
                     nextBot,
                     botEndpoint,
@@ -414,7 +415,11 @@ public sealed class GroupChatOrchestrator(
                     roomPluginBindings,
                     turboMode: room.TurboModeEnabled,
                     allowedFolders: roomAllowedFolders,
-                    roomId: roomId);
+                    roomId: roomId,
+                    roomBotModelIdOverride: roomBotModelIdOverride,
+                    roomModelIdOverride: room.ModelIdOverride);
+                var modelName = ResolveModelName(RuntimeAgentFactory.ResolveModelId(
+                    roomBotModelIdOverride, room.ModelIdOverride, nextBot.ModelIdOverride, botEndpoint.ModelId));
                 var messageId = Guid.NewGuid();
 
                 await writer.WriteAsync(
@@ -744,7 +749,7 @@ public sealed class GroupChatOrchestrator(
                     }
 
                     await writer.WriteAsync(
-                        new BotMessageEndEvent(roomId, messageId, nextBot.Id, nextBot.Name, string.Empty, ResolveModelName(nextBot), 0, DateTimeOffset.UtcNow),
+                        new BotMessageEndEvent(roomId, messageId, nextBot.Id, nextBot.Name, string.Empty, modelName, 0, DateTimeOffset.UtcNow),
                         runCt);
                     continue;
                 }
@@ -758,7 +763,7 @@ public sealed class GroupChatOrchestrator(
                             nextBot.Id,
                             nextBot.Name,
                             contentBuilder.ToString(),
-                            ResolveModelName(nextBot),
+                            modelName,
                             0,
                             DateTimeOffset.UtcNow),
                         runCt);
@@ -794,7 +799,7 @@ public sealed class GroupChatOrchestrator(
                                 nextBot.Id,
                                 nextBot.Name,
                                 draftContent,
-                                ResolveModelName(nextBot),
+                                modelName,
                                 0,
                                 DateTimeOffset.UtcNow),
                             runCt);
@@ -826,7 +831,7 @@ public sealed class GroupChatOrchestrator(
                             nextBot.Id,
                             nextBot.Name,
                             string.Empty,
-                            ResolveModelName(nextBot),
+                            modelName,
                             0,
                             DateTimeOffset.UtcNow),
                         runCt);
@@ -913,7 +918,7 @@ public sealed class GroupChatOrchestrator(
                         nextBot.Id,
                         nextBot.Name,
                         finalContent,
-                        ResolveModelName(nextBot),
+                        modelName,
                         tokenCount,
                         DateTimeOffset.UtcNow),
                     runCt);
@@ -1654,9 +1659,8 @@ public sealed class GroupChatOrchestrator(
         return value.ToString();
     }
 
-    private static string? ResolveModelName(BotDefinition bot)
+    private static string? ResolveModelName(string? modelId)
     {
-        var modelId = bot.ModelIdOverride ?? bot.LlmEndpoint?.ModelId;
         return !string.IsNullOrWhiteSpace(modelId)
             ? TryParseModelName(modelId) ?? modelId
             : null;

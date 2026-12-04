@@ -109,7 +109,11 @@ public static partial class SettingsTransferEndpoints
                     r.Rules,
                     r.TurboModeEnabled,
                     r.IsArchived,
-                    r.ProjectContext)).ToList());
+                    r.ProjectContext,
+                    r.ModelIdOverride ?? string.Empty,
+                    r.RoomBots
+                        .Where(rb => rb.ModelIdOverride is not null && botNameById.ContainsKey(rb.BotDefinitionId))
+                        .ToDictionary(rb => botNameById[rb.BotDefinitionId], rb => rb.ModelIdOverride!))).ToList());
 
             return Results.Ok(bundle);
         });
@@ -301,6 +305,11 @@ public static partial class SettingsTransferEndpoints
                         db, entity.Id, entity.ProjectContext, newProjectContext, httpContext);
                     entity.ProjectContext = newProjectContext;
                 }
+                if (item.ModelIdOverride is not null)
+                {
+                    // Bundles exported before model overrides existed omit it: keep the stored override.
+                    entity.ModelIdOverride = RoomsEndpoints.NormalizeModelId(item.ModelIdOverride);
+                }
                 if (item.TurboModeEnabled is { } turboModeEnabled)
                 {
                     entity.TurboModeEnabled = turboModeEnabled;
@@ -320,7 +329,10 @@ public static partial class SettingsTransferEndpoints
                         {
                             ChatRoomId = entity.Id,
                             BotDefinitionId = resolvedBot.Id,
-                            DisplayOrder = order++
+                            DisplayOrder = order++,
+                            ModelIdOverride = RoomsEndpoints.NormalizeModelId(
+                                item.BotModelIdOverrides?.FirstOrDefault(kv =>
+                                    string.Equals(kv.Key.Trim(), botName.Trim(), StringComparison.OrdinalIgnoreCase)).Value)
                         });
                     }
                 }
@@ -536,7 +548,9 @@ public static partial class SettingsTransferEndpoints
         string? Rules = null,
         bool? TurboModeEnabled = null,
         bool? IsArchived = null,
-        string? ProjectContext = null);
+        string? ProjectContext = null,
+        string? ModelIdOverride = null,
+        IReadOnlyDictionary<string, string>? BotModelIdOverrides = null);
 
     public sealed record SettingsImportRequest(
         SettingsExportBundle? Bundle,

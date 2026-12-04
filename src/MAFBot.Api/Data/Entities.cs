@@ -99,6 +99,9 @@ public class ChatRoom
 
     /// <summary>Project-specific context and conventions shared only with bots in this room.</summary>
     public string ProjectContext { get; set; } = string.Empty;
+
+    /// <summary>Model used by every bot in this room unless the room bot overrides it; null = bot/endpoint model.</summary>
+    public string? ModelIdOverride { get; set; }
     public Guid? DirectBotId { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 
@@ -143,6 +146,9 @@ public class RoomBot
     public BotDefinition BotDefinition { get; set; } = null!;
 
     public int DisplayOrder { get; set; }
+
+    /// <summary>Model for this bot in this room only; wins over the room and bot overrides.</summary>
+    public string? ModelIdOverride { get; set; }
 }
 
 /// <summary>
