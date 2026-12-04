@@ -127,6 +127,65 @@ internal static partial class Observability
         }
     }
 
+    /// <summary>
+    /// Authenticated probe of an LLM endpoint: GET /models with Bearer token (if apiKey provided).
+    /// For keyless local endpoints (Ollama, LM Studio), sends request without Authorization header.
+    /// Returns: "reachable" (200), "credentials_rejected" (401/403), "unreachable" (network error or non-2xx), or "not_configured".
+    /// Never logs or exposes the API key.
+    /// </summary>
+    internal static async Task<string> ProbeLlmEndpointAuthAsync(
+        string? baseUrl,
+        string? apiKey,
+        IHttpClientFactory httpClientFactory,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(baseUrl) ||
+            !Uri.TryCreate(baseUrl, UriKind.Absolute, out var endpointUri) ||
+            (endpointUri.Scheme != Uri.UriSchemeHttp && endpointUri.Scheme != Uri.UriSchemeHttps))
+        {
+            return "not_configured";
+        }
+
+        var modelsUri = new UriBuilder(endpointUri)
+        {
+            Path = endpointUri.AbsolutePath.TrimEnd('/') + "/models",
+            UserName = string.Empty,
+            Password = string.Empty,
+            Query = string.Empty,
+            Fragment = string.Empty
+        }.Uri;
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(HealthProbeTimeout);
+        using var request = new HttpRequestMessage(HttpMethod.Get, modelsUri);
+
+        if (!string.IsNullOrWhiteSpace(apiKey))
+        {
+            request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", apiKey);
+        }
+
+        try
+        {
+            using var client = httpClientFactory.CreateClient(HealthProbeClientName);
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+
+            return response.StatusCode switch
+            {
+                System.Net.HttpStatusCode.OK => "reachable",
+                System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden => "credentials_rejected",
+                _ => "unreachable"
+            };
+        }
+        catch (HttpRequestException)
+        {
+            return "unreachable";
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return "unreachable";
+        }
+    }
+
     internal static string KeyringStatus(SecretProtector protector)
     {
         const string probe = "mafbot-health-probe";

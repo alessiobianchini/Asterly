@@ -20,10 +20,14 @@ public class SystemDoctorTests
     [Fact]
     public async Task Doctor_HealthySetup_ReportsOkChecksForEachArea()
     {
-        await using var fixture = new DoctorFixture(HttpStatusCode.Unauthorized);
+        // HEAD on base URL returns 200, GET /models returns 200 (credentials valid)
+        await using var fixture = new DoctorFixture(new Dictionary<string, HttpStatusCode>
+        {
+            ["*"] = HttpStatusCode.OK
+        });
         await fixture.SeedAsync(db =>
         {
-            db.LlmEndpoints.Add(Endpoint("primary", SecretUrl, isDefault: true));
+            db.LlmEndpoints.Add(Endpoint("primary", SecretUrl, isDefault: true, "sk-test-key"));
             db.PluginRegistryEntries.Add(Plugin("good-plugin", StubPluginProvider.OkKind));
         });
 
@@ -40,10 +44,10 @@ public class SystemDoctorTests
     [Fact]
     public async Task Doctor_UnreachableEndpointAndFailingPlugin_AreErrorsWithoutLeakingUrlsOrSecrets()
     {
-        await using var fixture = new DoctorFixture(throwOnSend: true);
+        await using var fixture = new DoctorFixture(new Dictionary<string, HttpStatusCode> { ["*"] = HttpStatusCode.OK }, throwOnSend: true);
         await fixture.SeedAsync(db =>
         {
-            db.LlmEndpoints.Add(Endpoint("primary", SecretUrl, isDefault: true));
+            db.LlmEndpoints.Add(Endpoint("primary", SecretUrl, isDefault: true, "sk-test-key"));
             db.PluginRegistryEntries.Add(Plugin("bad-plugin", StubPluginProvider.FailKind));
         });
 
@@ -68,7 +72,7 @@ public class SystemDoctorTests
     [Fact]
     public async Task Doctor_NoEndpointConfigured_Warns()
     {
-        await using var fixture = new DoctorFixture(HttpStatusCode.OK);
+        await using var fixture = new DoctorFixture(new Dictionary<string, HttpStatusCode> { ["*"] = HttpStatusCode.OK });
 
         var report = await fixture.GetDoctorAsync();
 
@@ -80,7 +84,7 @@ public class SystemDoctorTests
     [Fact]
     public async Task Doctor_DisabledPluginsAreNotChecked()
     {
-        await using var fixture = new DoctorFixture(HttpStatusCode.OK);
+        await using var fixture = new DoctorFixture(new Dictionary<string, HttpStatusCode> { ["*"] = HttpStatusCode.OK });
         await fixture.SeedAsync(db =>
         {
             db.LlmEndpoints.Add(Endpoint("primary", "http://localhost:9/v1", isDefault: true));
@@ -107,7 +111,7 @@ public class SystemDoctorTests
         {
             RunGit(folder, "init", "-q");
             await File.WriteAllTextAsync(Path.Combine(folder, "new.txt"), "x");
-            await using var fixture = new DoctorFixture(HttpStatusCode.OK);
+            await using var fixture = new DoctorFixture(new Dictionary<string, HttpStatusCode> { ["*"] = HttpStatusCode.OK });
             await fixture.SeedAsync(db =>
             {
                 db.LlmEndpoints.Add(Endpoint("primary", "http://localhost:9/v1", isDefault: true));
@@ -148,11 +152,115 @@ public class SystemDoctorTests
     [Fact]
     public async Task Doctor_RequiresAuthentication()
     {
-        await using var fixture = new DoctorFixture(HttpStatusCode.OK);
+        await using var fixture = new DoctorFixture(new Dictionary<string, HttpStatusCode> { ["*"] = HttpStatusCode.OK });
 
         var response = await fixture.CreateAnonymousClient().GetAsync("/api/system/doctor");
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Doctor_LlmEndpoint_CredentialsValid_ReportsOk()
+    {
+        // HEAD on base URL returns 200, GET /models returns 200 (credentials valid)
+        await using var fixture = new DoctorFixture(new Dictionary<string, HttpStatusCode> { ["*"] = HttpStatusCode.OK });
+        await fixture.SeedAsync(db =>
+        {
+            db.LlmEndpoints.Add(Endpoint("primary", "https://api.example.com/v1", isDefault: true, "sk-test-key"));
+        });
+
+        var report = await fixture.GetDoctorAsync();
+        var llm = Assert.Single(Checks(report), c => c.Category == "llm");
+        Assert.Equal("ok", llm.Status);
+    }
+
+    [Fact]
+    public async Task Doctor_LlmEndpoint_CredentialsRejected_401_ReturnsErrorWithHint()
+    {
+        // HEAD on base URL returns 200, GET /models returns 401 (credentials rejected)
+        await using var fixture = new DoctorFixture(new Dictionary<string, HttpStatusCode>
+        {
+            ["*"] = HttpStatusCode.OK,
+            ["/v1/models"] = HttpStatusCode.Unauthorized
+        });
+        await fixture.SeedAsync(db =>
+        {
+            db.LlmEndpoints.Add(Endpoint("primary", "https://api.example.com/v1", isDefault: true, "sk-test-key"));
+        });
+
+        var report = await fixture.GetDoctorAsync();
+        var llm = Assert.Single(Checks(report), c => c.Category == "llm");
+        Assert.Equal("error", llm.Status);
+        Assert.Contains("API key", llm.Message);
+    }
+
+    [Fact]
+    public async Task Doctor_LlmEndpoint_CredentialsRejected_403_ReturnsErrorWithHint()
+    {
+        // HEAD on base URL returns 200, GET /models returns 403 (credentials rejected)
+        await using var fixture = new DoctorFixture(new Dictionary<string, HttpStatusCode>
+        {
+            ["*"] = HttpStatusCode.OK,
+            ["/v1/models"] = HttpStatusCode.Forbidden
+        });
+        await fixture.SeedAsync(db =>
+        {
+            db.LlmEndpoints.Add(Endpoint("primary", "https://api.example.com/v1", isDefault: true, "sk-test-key"));
+        });
+
+        var report = await fixture.GetDoctorAsync();
+        var llm = Assert.Single(Checks(report), c => c.Category == "llm");
+        Assert.Equal("error", llm.Status);
+        Assert.Contains("API key", llm.Message);
+    }
+
+    [Fact]
+    public async Task Doctor_LlmEndpoint_ServerError_5xx_ReturnsError()
+    {
+        // HEAD on base URL returns 200, GET /models returns 500 (server error)
+        await using var fixture = new DoctorFixture(new Dictionary<string, HttpStatusCode>
+        {
+            ["*"] = HttpStatusCode.OK,
+            ["/v1/models"] = HttpStatusCode.InternalServerError
+        });
+        await fixture.SeedAsync(db =>
+        {
+            db.LlmEndpoints.Add(Endpoint("primary", "https://api.example.com/v1", isDefault: true, "sk-test-key"));
+        });
+
+        var report = await fixture.GetDoctorAsync();
+        var llm = Assert.Single(Checks(report), c => c.Category == "llm");
+        Assert.Equal("error", llm.Status);
+    }
+
+    [Fact]
+    public async Task Doctor_LlmEndpoint_KeylessEndpoint200_StaysOk()
+    {
+        // Keyless local endpoints (Ollama, LM Studio) are valid: GET /models without Authorization header returns 200 -> ok
+        await using var fixture = new DoctorFixture(new Dictionary<string, HttpStatusCode> { ["*"] = HttpStatusCode.OK });
+        await fixture.SeedAsync(db =>
+        {
+            db.LlmEndpoints.Add(Endpoint("local", "http://localhost:11434/v1", isDefault: true));
+        });
+
+        var report = await fixture.GetDoctorAsync();
+        var llm = Assert.Single(Checks(report), c => c.Category == "llm");
+        Assert.Equal("ok", llm.Status);
+    }
+
+    [Fact]
+    public async Task Doctor_LlmEndpoint_NetworkFailure_ReturnsError()
+    {
+        // Both HEAD and GET /models fail with network error
+        await using var fixture = new DoctorFixture(new Dictionary<string, HttpStatusCode> { ["*"] = HttpStatusCode.OK }, throwOnSend: true);
+        await fixture.SeedAsync(db =>
+        {
+            db.LlmEndpoints.Add(Endpoint("primary", "https://api.example.com/v1", isDefault: true, "sk-test-key"));
+        });
+
+        var report = await fixture.GetDoctorAsync();
+        var llm = Assert.Single(Checks(report), c => c.Category == "llm");
+        Assert.Equal("error", llm.Status);
     }
 
     private static List<CheckDto> Checks(JsonElement report) =>
@@ -160,12 +268,13 @@ public class SystemDoctorTests
 
     private static CheckDto Single(List<CheckDto> checks, string id) => Assert.Single(checks, c => c.Id == id);
 
-    private static LlmEndpoint Endpoint(string name, string baseUrl, bool isDefault) => new()
+    private static LlmEndpoint Endpoint(string name, string baseUrl, bool isDefault, string? apiKey = null) => new()
     {
         Id = Guid.NewGuid(),
         Name = name,
         BaseUrl = baseUrl,
         ModelId = "m",
+        ApiKey = apiKey ?? string.Empty,
         IsDefault = isDefault
     };
 
@@ -221,6 +330,11 @@ public class SystemDoctorTests
         private readonly WebApplicationFactory<Program> factory;
 
         public DoctorFixture(HttpStatusCode status = HttpStatusCode.OK, bool throwOnSend = false)
+            : this(new Dictionary<string, HttpStatusCode> { ["*"] = status }, throwOnSend)
+        {
+        }
+
+        public DoctorFixture(Dictionary<string, HttpStatusCode> statusByPath, bool throwOnSend = false)
         {
             factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
             {
@@ -231,7 +345,7 @@ public class SystemDoctorTests
                     services.AddSingleton<IBotPluginProvider>(new StubPluginProvider(StubPluginProvider.OkKind));
                     services.AddSingleton<IBotPluginProvider>(new StubPluginProvider(StubPluginProvider.FailKind));
                     services.AddHttpClient(Observability.HealthProbeClientName)
-                        .ConfigurePrimaryHttpMessageHandler(() => new StubHandler(status, throwOnSend));
+                        .ConfigurePrimaryHttpMessageHandler(() => new StubHandler(statusByPath, throwOnSend));
                 });
             });
         }
@@ -280,12 +394,34 @@ public class SystemDoctorTests
             }
         }
 
-        private sealed class StubHandler(HttpStatusCode status, bool throwOnSend) : HttpMessageHandler
+        private sealed class StubHandler(Dictionary<string, HttpStatusCode> statusByPath, bool throwOnSend) : HttpMessageHandler
         {
-            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-                throwOnSend
-                    ? throw new HttpRequestException($"No connection could be made to {request.RequestUri}")
-                    : Task.FromResult(new HttpResponseMessage(status));
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            {
+                if (throwOnSend)
+                {
+                    throw new HttpRequestException($"No connection could be made to {request.RequestUri}");
+                }
+
+                var path = request.RequestUri?.AbsolutePath ?? "/";
+                var method = request.Method.Method;
+
+                // Prefer most specific match: exact "METHOD path" > exact path > wildcard "*"
+                if (statusByPath.TryGetValue($"{method} {path}", out var methodPathStatus))
+                {
+                    return Task.FromResult(new HttpResponseMessage(methodPathStatus));
+                }
+                if (statusByPath.TryGetValue(path, out var pathStatus))
+                {
+                    return Task.FromResult(new HttpResponseMessage(pathStatus));
+                }
+                if (statusByPath.TryGetValue("*", out var wildcardStatus))
+                {
+                    return Task.FromResult(new HttpResponseMessage(wildcardStatus));
+                }
+
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+            }
         }
     }
 
