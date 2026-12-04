@@ -5,6 +5,9 @@ on:
     branches: [main, 'feat/**']
   pull_request:
     branches: [main]
+  schedule:
+    # Weekly full run so new advisories against unchanged dependencies fail on main.
+    - cron: '0 5 * * 1'
 
 permissions:
   contents: read
@@ -56,6 +59,14 @@ jobs:
       - name: Restore
         if: steps.suites.outputs.backend == 'true'
         run: dotnet restore MAFBot.sln
+
+      - name: Fail on High or Critical NuGet advisories
+        if: steps.suites.outputs.backend == 'true'
+        shell: pwsh
+        run: |
+          dotnet restore src/MAFBot.Desktop/MAFBot.Desktop.csproj
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & ./.github/scripts/Assert-NoVulnerablePackages.ps1 -Projects MAFBot.sln, src/MAFBot.Desktop/MAFBot.Desktop.csproj
 
       - name: Build
         if: steps.suites.outputs.backend == 'true'
@@ -121,6 +132,10 @@ jobs:
       - name: Install dependencies
         if: steps.suites.outputs.web == 'true' || steps.suites.outputs.e2e == 'true'
         run: pnpm --dir src/mafbot-web install --frozen-lockfile
+
+      - name: Fail on High or Critical npm advisories
+        if: steps.suites.outputs.web == 'true' || steps.suites.outputs.e2e == 'true'
+        run: pnpm --dir src/mafbot-web audit --audit-level high
 
       - name: Lint
         if: steps.suites.outputs.web == 'true'
