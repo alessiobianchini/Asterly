@@ -43,9 +43,9 @@ export function SystemDoctorPanel() {
       className="mb-6 rounded-xl border border-slate-200 bg-white p-4"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           <Stethoscope className="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true" />
-          <h2 id="system-doctor-heading" className="text-sm font-semibold text-slate-900">
+          <h2 id="system-doctor-heading" className="whitespace-nowrap text-sm font-semibold text-slate-900">
             System diagnostics
           </h2>
           {report && overall ? (
