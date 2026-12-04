@@ -81,3 +81,16 @@ approval comments are not necessarily secret-redacted. Entries include timestamp
 actor, OS user, or client IP. The table has no room foreign key, so entries survive room deletion and chat-history
 clearing. The authenticated, read-only `GET /api/audit` endpoint accepts optional `roomId`, `runId`, and `limit`
 filters (default 200, maximum 1,000).
+Entries older than `Audit:RetentionDays` (default 180; `0` keeps everything) are deleted once a day, the only
+deletion path.
+
+### Backup and restore
+
+`POST /api/system/backup` (authenticated) writes a consistent copy of the live database with SQLite `VACUUM INTO`,
+which is safe while MAFBot is running in WAL mode, unlike copying the file. Backups go to `<database>.backups/`,
+readable only by the current OS user, as `mafbot-backup-<UTC time>.db`; the newest 10 are kept. The response returns
+the backup `path` and `sizeBytes`. A backup contains everything in the database, including encrypted secrets that only
+the original keyring can read: store it as you store the keyring.
+
+To restore: stop MAFBot, delete the `-wal` and `-shm` files next to the database, replace the database file with the
+backup, and start MAFBot again.

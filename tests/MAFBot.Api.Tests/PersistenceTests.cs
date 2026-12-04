@@ -380,7 +380,9 @@ public class PersistenceTests
             SqliteConnection.ClearAllPools();
 
             await using var factory = new WebApplicationFactory<Program>()
-                .WithWebHostBuilder(builder => builder.UseSetting("ConnectionStrings:DefaultConnection", $"Data Source={dbPath}"));
+                .WithWebHostBuilder(builder => builder
+                    .UseSetting("ConnectionStrings:DefaultConnection", $"Data Source={dbPath}")
+                    .UseSetting("Audit:RetentionDays", "0")); // the legacy row is dated 1970
             using var client = factory.CreateAuthenticatedClient();
 
             var entries = await client.GetFromJsonAsync<List<System.Text.Json.JsonElement>>("/api/audit");
