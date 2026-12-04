@@ -95,6 +95,7 @@ public static class MafBotHost
         builder.Services.AddSingleton<InMemoryRunRegistry>();
         builder.Services.AddSingleton<SpeakerSelector>();
         builder.Services.AddSingleton<MafBotMetrics>();
+        builder.Services.AddSingleton<RunNotificationFeed>();
         builder.Services.AddScoped<IGroupChatOrchestrator, GroupChatOrchestrator>();
         builder.Services.ConfigureHttpJsonOptions(options =>
             options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));

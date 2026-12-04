@@ -239,9 +239,9 @@ function setupDefaultFetchMock(overrides?: {
   })
 }
 
-function renderChatPage() {
+function renderChatPage(initialEntry = '/') {
   return render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[initialEntry]}>
       <ChatPage />
     </MemoryRouter>,
   )
@@ -267,6 +267,15 @@ describe('ChatPage', () => {
     fireEvent.click(toggle)
     expect(panel).toHaveAttribute('open')
     expect(screen.getByText(/Ask before deploying\./)).toBeInTheDocument()
+  })
+
+  it('opens the room named by ?room= (desktop notification links)', async () => {
+    const otherRoom = { ...seededRooms[0], id: 'room-ops', name: '#ops', rules: 'Ops rules only.' }
+    setupDefaultFetchMock({ approvals: [], rooms: [seededRooms[0], otherRoom] })
+    renderChatPage('/?room=room-ops')
+
+    expect(await screen.findByText('Room rules')).toBeInTheDocument()
+    expect(screen.getByText(/Ops rules only\./)).toBeInTheDocument()
   })
 
   it('shows no rules panel when the room has no rules', async () => {
