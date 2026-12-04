@@ -1569,7 +1569,11 @@ public sealed class GroupChatOrchestrator(
             ? rationale[..MaxRationaleChars] + $"...[truncated at {MaxRationaleChars} characters]"
             : rationale;
 
-    private sealed record ToolClaimRule(string Claim, System.Text.RegularExpressions.Regex Pattern, string[] VerifyingTools);
+    // AfterLastEdit: only a run that completed after the turn's last file edit counts (evidence must be fresh).
+    private sealed record ToolClaimRule(
+        string Claim, System.Text.RegularExpressions.Regex Pattern, string[] VerifyingTools, bool AfterLastEdit = false);
+
+    private static readonly string[] FileEditTools = ["room_write_file", "room_edit_file"];
 
     private static System.Text.RegularExpressions.Regex ClaimRegex(string pattern) =>
         new(pattern, System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
@@ -1593,7 +1597,20 @@ public sealed class GroupChatOrchestrator(
                 @"\bI\s+(?:have\s+)?(?:ran|run|executed)\s+(?:`|the\s+(?:command|script)\b)|\b(?:command|script)\s+(?:output|returned|printed)\b" +
                 @"|\bexit\s+code\s+\d+|\bho\s+eseguito\s+(il\s+)?comando"),
             ["terminal_exec", "terminal_exec_critical", "cli_run_agent"]),
+        // ponytail: keyword heuristic, conditional wording ("once tests pass") excluded by a lookbehind; the prompt policy covers the rest.
+        new("passing tests or build, a push or a merge",
+            ClaimRegex(
+                @"(?<!\b(?:once|when|until|unless|if|after|before|so\s+that|make\s+sure|quando|finch[eé]|se)\s+(?:the\s+|all\s+|(?:tutti\s+)?i\s+)?)" +
+                @"\b(?:tests?\s+(?:are\s+|now\s+)?(?:pass(?:es|ed|ing)?|green)\b|test\s+passano\b)" +
+                @"|\bbuild\s+(?:succeeded|passe[sd]|is\s+green|ok\b|riuscit[ao])" +
+                @"|\b(?:merged|pushed)\s+(?:the\s+|my\s+|this\s+)?(?:PR|pull\s+request|branch|changes|commits?)\b" +
+                @"|\b(?:PR|pull\s+request)\s+#?\d*\s*(?:was|has\s+been)\s+merged\b"),
+            ["terminal_exec", "terminal_exec_critical", "cli_run_agent"],
+            AfterLastEdit: true),
     ];
+
+    /// <summary>Closing sentence of every <see cref="UnverifiedToolClaimNotice"/>; the speaker selector keys on it.</summary>
+    public const string UnverifiedClaimMarker = "The result is not verified.";
 
     /// <summary>
     /// Returns a visible warning when a bot states a tool result (an issue created, a notification sent, a
@@ -1606,15 +1623,25 @@ public sealed class GroupChatOrchestrator(
             return null;
         }
 
+        var lastEdit = -1;
+        for (var i = 0; i < toolCalls.Count; i++)
+        {
+            if (toolCalls[i].Status == "done" && FileEditTools.Contains(toolCalls[i].Name))
+            {
+                lastEdit = i;
+            }
+        }
+
         var unverified = ToolClaimRules
             .Where(rule => rule.Pattern.IsMatch(content) &&
-                           !toolCalls.Any(c => c.Status == "done" && rule.VerifyingTools.Contains(c.Name)))
-            .Select(rule => $"{rule.Claim} (expected a completed {string.Join(", ", rule.VerifyingTools)} call)")
+                           !toolCalls.Where((_, i) => !rule.AfterLastEdit || i > lastEdit)
+                               .Any(c => c.Status == "done" && rule.VerifyingTools.Contains(c.Name)))
+            .Select(rule => $"{rule.Claim} (expected a completed {string.Join(", ", rule.VerifyingTools)} call{(rule.AfterLastEdit ? " after the last file edit" : string.Empty)})")
             .ToList();
 
         return unverified.Count == 0
             ? null
-            : $"⚠️ System note: this message refers to {string.Join("; and to ", unverified)}, but no such tool call completed successfully in this turn. The result is not verified.";
+            : $"⚠️ System note: this message refers to {string.Join("; and to ", unverified)}, but no such tool call completed successfully in this turn. {UnverifiedClaimMarker}";
     }
 
     private static string? GetStringArg(IDictionary<string, object?>? args, string key)
