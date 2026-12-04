@@ -795,11 +795,10 @@ public sealed class GroupChatOrchestrator(
                     return;
                 }
 
-                // Provider usage when reported, otherwise ~4 chars per token over prompt + reply.
-                var turnTokens = tokenMeter.Add(turnUsageTokens, turnInputChars + contentBuilder.Length);
+                // Provider usage when reported, otherwise ~4 chars per token over prompt + reply (counted once, above).
                 logger.LogInformation(
                     "Turn by {BotName} in room {RoomId} used {TurnTokens} tokens ({TokenSource}); run total {RunTokens}/{MaxTokens} ({RunTokenSource})",
-                    nextBot.Name, roomId, turnTokens, turnUsageTokens is null ? "estimated" : "provider",
+                    nextBot.Name, roomId, tokenCount, turnUsageTokens is null ? "estimated" : "provider",
                     tokenMeter.Total, maxTokens, tokenMeter.Estimated ? "estimated" : "provider");
 
                 if (!isTokenUnlimited && tokenMeter.Total >= maxTokens)
