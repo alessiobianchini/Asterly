@@ -153,6 +153,10 @@ public sealed class GroupChatOrchestrator(
             TurboSupervisor? turboSupervisor = room.TurboModeEnabled
                 ? new TurboSupervisor(TurboSupervisorOptions.Read(configuration))
                 : null;
+            var tier3Options = Tier3SupervisorOptions.Read(configuration);
+            var tier3Supervisor = room.TurboModeEnabled && tier3Options.Enabled
+                ? scope.ServiceProvider.GetService<ITier3Supervisor>()
+                : null;
 
             var defaultEndpoint = await db.LlmEndpoints
                 .OrderByDescending(e => e.IsDefault)
@@ -584,6 +588,36 @@ public sealed class GroupChatOrchestrator(
                             }
 
                             supervisorReason = decision.Reason;
+                            if (decision.AgentReviewable && tier3Supervisor is not null)
+                            {
+                                var verdict = await ReviewTier3Async(
+                                    tier3Supervisor,
+                                    new Tier3Review(nextBot.Name, toolName, AuditLog.RedactArguments(functionCall?.Arguments), decision.Reason, room.Rules),
+                                    defaultEndpoint,
+                                    tokenMeter,
+                                    tier3Options.Timeout,
+                                    runCt);
+                                db.AuditEntries.Add(AuditLog.Create(
+                                    "turbo.supervisor.agent",
+                                    roomId,
+                                    nextBot.Name,
+                                    toolName,
+                                    verdict.Outcome,
+                                    $"{verdict.Reason}\n{AuditLog.RedactArguments(functionCall?.Arguments)}",
+                                    AuditLog.SystemActor,
+                                    runId: runId));
+                                await db.SaveChangesAsync(runCt);
+
+                                if (verdict.Outcome == "allow")
+                                {
+                                    responseContents.Add(request.CreateResponse(true, $"Tier 3 supervisor: {verdict.Reason}"));
+                                    continue;
+                                }
+
+                                supervisorReason = $"{decision.Reason} Tier 3 supervisor: {verdict.Reason}";
+                                rationale = $"Tier 3 Supervisor ({verdict.Outcome}): {verdict.Reason}\n\n{rationale}";
+                            }
+
                             rationale = $"Turbo Mode Supervisor: {decision.Reason}\n\n{rationale}";
                         }
 
@@ -1038,6 +1072,36 @@ public sealed class GroupChatOrchestrator(
         static bool IsFirstResponse(AgentResponseUpdate update) =>
             !string.IsNullOrEmpty(update.Text) ||
             update.Contents.Any(c => c is not UsageContent && c is not TextContent { Text: null or "" });
+    }
+
+    /// <summary>
+    /// Asks the Tier 3 supervisor agent about an escalated Turbo Mode call. Outcome is "allow" or "escalate" from the
+    /// agent, or "timeout" / "error" (both escalate): only an explicit, in-time allow skips human approval.
+    /// </summary>
+    private static async Task<(string Outcome, string Reason)> ReviewTier3Async(
+        ITier3Supervisor supervisor,
+        Tier3Review review,
+        LlmEndpoint endpoint,
+        RunTokenMeter tokenMeter,
+        TimeSpan timeout,
+        CancellationToken runCt)
+    {
+        using var reviewCts = CancellationTokenSource.CreateLinkedTokenSource(runCt);
+        reviewCts.CancelAfter(timeout);
+        try
+        {
+            // WaitAsync also bounds an implementation that ignores its token.
+            var verdict = await supervisor.ReviewAsync(review, endpoint, tokenMeter, reviewCts.Token).WaitAsync(timeout, runCt);
+            return (verdict.Allow ? "allow" : "escalate", verdict.Reason);
+        }
+        catch (Exception ex) when (ex is TimeoutException || (ex is OperationCanceledException && !runCt.IsCancellationRequested))
+        {
+            return ("timeout", $"No answer within {timeout.TotalSeconds:0.###} s; escalating to human approval.");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return ("error", $"{SecretRedactor.Redact(ex.Message)}; escalating to human approval.");
+        }
     }
 
     /// <summary>
