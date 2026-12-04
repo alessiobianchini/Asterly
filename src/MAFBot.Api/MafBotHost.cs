@@ -55,6 +55,7 @@ public static class MafBotHost
         builder.Services.AddProblemDetails();
         builder.Services.Configure<WikiOptions>(builder.Configuration.GetSection("Wiki"));
         builder.Services.AddSingleton(TimeProvider.System);
+        builder.Services.AddSingleton<MAFBot.Api.Endpoints.AppSettingsNotifier>();
         builder.Services.AddSingleton<IWikiService, WikiService>();
         builder.Services.AddDbContext<MafBotDbContext>(options =>
             options.UseSqlite(connectionString)
@@ -94,7 +95,10 @@ public static class MafBotHost
         builder.Services.AddSingleton<IRuntimeAgentFactory, RuntimeAgentFactory>();
         builder.Services.AddSingleton<InMemoryRunRegistry>();
         builder.Services.AddSingleton<SpeakerSelector>();
+        builder.Services.AddSingleton<ITier3Supervisor, LlmTier3Supervisor>();
         builder.Services.AddSingleton<MafBotMetrics>();
+        builder.Services.AddHostedService<AuditRetentionService>();
+        builder.Services.AddSingleton<RunNotificationFeed>();
         builder.Services.AddScoped<IGroupChatOrchestrator, GroupChatOrchestrator>();
         builder.Services.ConfigureHttpJsonOptions(options =>
             options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
@@ -233,6 +237,18 @@ public static class MafBotHost
                 "ProjectContext",
                 "ALTER TABLE \"ChatRooms\" ADD COLUMN \"ProjectContext\" TEXT NOT NULL DEFAULT '';",
                 cancellationToken);
+            await EnsureColumnExistsAsync(
+                db,
+                "ChatRooms",
+                "ModelIdOverride",
+                "ALTER TABLE \"ChatRooms\" ADD COLUMN \"ModelIdOverride\" TEXT NULL;",
+                cancellationToken);
+            await EnsureColumnExistsAsync(
+                db,
+                "RoomBots",
+                "ModelIdOverride",
+                "ALTER TABLE \"RoomBots\" ADD COLUMN \"ModelIdOverride\" TEXT NULL;",
+                cancellationToken);
             // EnsureCreated never adds tables to an existing database; mirror the EF model idempotently.
             await db.Database.ExecuteSqlRawAsync(
                 """
@@ -262,12 +278,22 @@ public static class MafBotHost
             await db.Database.ExecuteSqlRawAsync(
                 "CREATE INDEX IF NOT EXISTS \"IX_AuditEntries_RunId\" ON \"AuditEntries\" (\"RunId\");",
                 cancellationToken);
+            await RoomMemoryIndex.EnsureSchemaAsync(db, cancellationToken);
             if (!connectionString.Contains(":memory:", StringComparison.OrdinalIgnoreCase))
             {
                 await db.Database.ExecuteSqlRawAsync(
                     "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;",
                     cancellationToken);
             }
+            // AppSettings table for global runtime flags (keep-awake).
+            await db.Database.ExecuteSqlRawAsync(
+                """
+                CREATE TABLE IF NOT EXISTS "AppSettings" (
+                    "Key" TEXT NOT NULL CONSTRAINT "PK_AppSettings" PRIMARY KEY,
+                    "Value" TEXT NOT NULL,
+                    "UpdatedAt" INTEGER NOT NULL);
+                """,
+                cancellationToken);
             await SecretMigration.RunAsync(
                 db,
                 scope.ServiceProvider.GetRequiredService<SecretProtector>(),
@@ -313,13 +339,16 @@ public static class MafBotHost
 
         app.MapGet("/api/health", () => Results.Ok(new { status = "ok" }));
         app.MapReadinessEndpoint();
+        app.MapSystemDoctorEndpoints();
         app.MapBotsEndpoints();
         app.MapLlmEndpoints();
         app.MapRoomsEndpoints();
         app.MapPluginsEndpoints();
         app.MapSettingsTransferEndpoints();
+        app.MapAppSettingsApi();
         app.MapChatAguiEndpoints();
         app.MapAuditEndpoints();
+        app.MapSystemBackupEndpoint();
         app.MapWikiEndpoints();
 
         // Unknown API routes must answer 404 JSON instead of falling through to the SPA's index.html.

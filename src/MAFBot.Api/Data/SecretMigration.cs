@@ -92,29 +92,8 @@ internal static class SecretMigration
         }
     }
 
-    private static async Task<string?> BackupAsync(DbConnection conn, CancellationToken ct)
-    {
-        var dataSource = conn.DataSource;
-        if (string.IsNullOrWhiteSpace(dataSource) || dataSource.Contains(":memory:", StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-
-        var dbPath = Path.GetFullPath(dataSource);
-        var backupDir = dbPath + ".backups";
-        RestrictedDirectory.Ensure(backupDir);
-        var backupPath = Path.Combine(
-            backupDir,
-            $"{Path.GetFileNameWithoutExtension(dbPath)}-pre-encryption-{DateTime.UtcNow:yyyyMMdd-HHmmss-fff}.db");
-
-        // VACUUM INTO produces a consistent copy even in WAL mode (a file copy could miss the -wal content).
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = "VACUUM INTO $path;";
-        AddParameter(cmd, "$path", backupPath);
-        await cmd.ExecuteNonQueryAsync(ct);
-        RestrictedDirectory.RestrictFile(backupPath);
-        return backupPath;
-    }
+    private static Task<string?> BackupAsync(DbConnection conn, CancellationToken ct) =>
+        DatabaseMaintenance.BackupAsync(conn, "pre-encryption", keep: int.MaxValue, ct);
 
     private static void AddParameter(DbCommand cmd, string name, object value)
     {

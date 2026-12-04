@@ -1,4 +1,5 @@
 import type {
+  AppSettings,
   FolderBrowseResponse,
   RoomIndexStatus,
   BotResponse,
@@ -19,6 +20,7 @@ import type {
   RoomResponse,
   SettingsExportBundle,
   SettingsImportResult,
+  SystemDoctorReport,
   WikiPage,
   WikiPageSummary,
   WikiRenameResult,
@@ -164,10 +166,15 @@ export function clearRoomMessages(roomId: string): Promise<void> {
   })
 }
 
-export function updateRoomBots(roomId: string, botIds: string[]): Promise<RoomResponse> {
+/** A supplied `botModelIdOverrides` map replaces every per-bot override; omit it to keep them. */
+export function updateRoomBots(
+  roomId: string,
+  botIds: string[],
+  botModelIdOverrides?: Record<string, string>,
+): Promise<RoomResponse> {
   return requestJson<RoomResponse>(`/api/rooms/${roomId}/bots`, {
     method: 'PUT',
-    body: JSON.stringify({ botIds }),
+    body: JSON.stringify({ botIds, botModelIdOverrides }),
   })
 }
 
@@ -291,6 +298,11 @@ export function discoverEndpointModels(endpointId: string): Promise<DiscoverMode
   return requestJson<DiscoverModelsResponse>(`/api/endpoints/${endpointId}/discover-models`, {
     method: 'POST',
   })
+}
+
+/** Runs the server-side diagnostics; slow (probes endpoints and plugins), so callers trigger it on demand. */
+export function fetchSystemDoctor(): Promise<SystemDoctorReport> {
+  return requestJson<SystemDoctorReport>('/api/system/doctor', { signal: AbortSignal.timeout(60_000) })
 }
 
 export function fetchPlugins(): Promise<PluginResponse[]> {
@@ -423,4 +435,16 @@ export async function openRoomChatStream(
   }
 
   return response
+}
+
+
+export function fetchAppSettings(): Promise<AppSettings> {
+  return requestJson<AppSettings>('/api/app-settings')
+}
+
+export function updateAppSettings(settings: AppSettings): Promise<AppSettings> {
+  return requestJson<AppSettings>('/api/app-settings', {
+    method: 'PUT',
+    body: JSON.stringify(settings),
+  })
 }

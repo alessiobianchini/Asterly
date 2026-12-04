@@ -17,6 +17,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="MAFBot.Desktop.Tests" />
+    <!-- Signed release builds pin the installer signer the updater must accept (set by release-desktop.yml). -->
+    <AssemblyMetadata Include="UpdateSignerSubject" Value="$(MAFBOT_UPDATE_SIGNER_SUBJECT)" Condition="'$(MAFBOT_UPDATE_SIGNER_SUBJECT)' != ''" />
+  </ItemGroup>
+
+  <ItemGroup>
     <EmbeddedResource Include="Assets\asterly.ico" LogicalName="MAFBot.Desktop.Assets.asterly.ico" />
     <Content Include="wwwroot\**\*" Condition="Exists('wwwroot')">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

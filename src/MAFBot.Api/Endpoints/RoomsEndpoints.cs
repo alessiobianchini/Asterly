@@ -185,6 +185,7 @@ public static class RoomsEndpoints
                 MaxTokensPerRun = request.MaxTokensPerRun is > 0 ? request.MaxTokensPerRun : null,
                 Rules = request.Rules?.Trim() ?? string.Empty,
                 ProjectContext = request.ProjectContext?.Trim() ?? string.Empty,
+                ModelIdOverride = NormalizeModelId(request.ModelIdOverride),
                 PluginBindingsJson = normalizedPluginsJson,
                 AllowedFoldersJson = normalizedFoldersJson
             };
@@ -195,7 +196,8 @@ public static class RoomsEndpoints
                 {
                     ChatRoomId = room.Id,
                     BotDefinitionId = distinctBotIds[i],
-                    DisplayOrder = i
+                    DisplayOrder = i,
+                    ModelIdOverride = NormalizeModelId(request.BotModelIdOverrides?.GetValueOrDefault(distinctBotIds[i]))
                 });
             }
 
@@ -295,6 +297,11 @@ public static class RoomsEndpoints
                 var newProjectContext = request.ProjectContext.Trim();
                 AuditProjectContextChange(db, room.Id, room.ProjectContext, newProjectContext, httpContext);
                 room.ProjectContext = newProjectContext;
+            }
+            if (request.ModelIdOverride is not null)
+            {
+                // Omitted keeps the override; an empty string clears it.
+                room.ModelIdOverride = NormalizeModelId(request.ModelIdOverride);
             }
             if (request.PluginBindingsJson is not null)
             {
@@ -435,6 +442,11 @@ public static class RoomsEndpoints
                 if (existingByBotId.TryGetValue(botId, out var existing))
                 {
                     existing.DisplayOrder = i;
+                    if (request.BotModelIdOverrides is not null)
+                    {
+                        // A supplied map replaces every override; a bot missing from it is cleared.
+                        existing.ModelIdOverride = NormalizeModelId(request.BotModelIdOverrides.GetValueOrDefault(botId));
+                    }
                 }
                 else
                 {
@@ -442,7 +454,8 @@ public static class RoomsEndpoints
                     {
                         ChatRoomId = room.Id,
                         BotDefinitionId = botId,
-                        DisplayOrder = i
+                        DisplayOrder = i,
+                        ModelIdOverride = NormalizeModelId(request.BotModelIdOverrides?.GetValueOrDefault(botId))
                     });
                 }
             }
@@ -492,6 +505,7 @@ public static class RoomsEndpoints
             var approvals = await db.PendingApprovals.Where(a => a.ChatRoomId == id).ToListAsync(ct);
             db.ChatMessages.RemoveRange(messages);
             db.PendingApprovals.RemoveRange(approvals);
+            db.RoomMemoryChunks.RemoveRange(await db.RoomMemoryChunks.Where(c => c.ChatRoomId == id).ToListAsync(ct));
             room.MemorySummary = string.Empty;
             room.CompactedThroughCreatedAt = null;
             room.MemoryUpdatedAt = null;
@@ -552,6 +566,9 @@ public static class RoomsEndpoints
 
     public const int MaxRoomRulesLength = 4000;
     public const int MaxRoomProjectContextLength = 4000;
+
+    internal static string? NormalizeModelId(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     /// <summary>
     /// Audits a rules change: first 200 characters, redacted, or "(cleared)". No entry when unchanged. When a run is
@@ -700,7 +717,8 @@ public static class RoomsEndpoints
                 rb.BotDefinition.AvatarIcon,
                 rb.BotDefinition.AvatarColor,
                 rb.BotDefinition.IsEnabled,
-                rb.DisplayOrder))
+                rb.DisplayOrder,
+                rb.ModelIdOverride))
             .ToList(),
         room.MemorySummary,
         room.MemoryUpdatedAt,
@@ -710,7 +728,8 @@ public static class RoomsEndpoints
         room.TurboModeEnabled,
         room.IsArchived,
         room.ProjectContext,
-        room.AllowedFoldersJson);
+        room.AllowedFoldersJson,
+        room.ModelIdOverride);
 
     public sealed record RoomUpsertRequest(
         string Name,
@@ -721,9 +740,14 @@ public static class RoomsEndpoints
         int? MaxTokensPerRun = null,
         string? Rules = null,
         string? ProjectContext = null,
-        string? AllowedFoldersJson = null);
+        string? AllowedFoldersJson = null,
+        string? ModelIdOverride = null,
+        IReadOnlyDictionary<Guid, string?>? BotModelIdOverrides = null);
 
-    public sealed record UpdateRoomBotsRequest(IReadOnlyList<Guid> BotIds);
+    /// <param name="BotModelIdOverrides">Per-bot model overrides; null keeps the stored ones.</param>
+    public sealed record UpdateRoomBotsRequest(
+        IReadOnlyList<Guid> BotIds,
+        IReadOnlyDictionary<Guid, string?>? BotModelIdOverrides = null);
 
     public sealed record UpdateRoomPluginsRequest(IReadOnlyList<string> PluginIds);
 
@@ -738,7 +762,8 @@ public static class RoomsEndpoints
         string AvatarIcon,
         string AvatarColor,
         bool IsEnabled,
-        int DisplayOrder);
+        int DisplayOrder,
+        string? ModelIdOverride = null);
 
     public sealed record RoomResponse(
         Guid Id,
@@ -757,7 +782,8 @@ public static class RoomsEndpoints
         bool TurboModeEnabled = false,
         bool IsArchived = false,
         string ProjectContext = "",
-        string AllowedFoldersJson = "[]");
+        string AllowedFoldersJson = "[]",
+        string? ModelIdOverride = null);
 
     public sealed record FolderEntry(string Name, string FullPath);
 

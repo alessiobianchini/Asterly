@@ -83,6 +83,15 @@ internal static partial class Observability
             .ThenBy(endpoint => endpoint.Name)
             .Select(endpoint => endpoint.BaseUrl)
             .FirstOrDefaultAsync(ct);
+        return await ProbeLlmEndpointAsync(baseUrl, httpClientFactory, ct);
+    }
+
+    /// <summary>HEAD probe of an LLM base URL: "reachable" (any HTTP answer), "unreachable" or "not_configured".</summary>
+    internal static async Task<string> ProbeLlmEndpointAsync(
+        string? baseUrl,
+        IHttpClientFactory httpClientFactory,
+        CancellationToken ct)
+    {
         if (string.IsNullOrWhiteSpace(baseUrl) ||
             !Uri.TryCreate(baseUrl, UriKind.Absolute, out var endpointUri) ||
             (endpointUri.Scheme != Uri.UriSchemeHttp && endpointUri.Scheme != Uri.UriSchemeHttps))
@@ -118,7 +127,7 @@ internal static partial class Observability
         }
     }
 
-    private static string KeyringStatus(SecretProtector protector)
+    internal static string KeyringStatus(SecretProtector protector)
     {
         const string probe = "mafbot-health-probe";
         try

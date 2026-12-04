@@ -179,6 +179,7 @@ public sealed class SpeakerSelector(ILlmClientFactory clientFactory)
         sb.AppendLine("  4. SecurityEngineer / Critic / DevOpsEngineer: review security, code quality, and CI/PR merge.");
         sb.AppendLine("- Avoid ping-pong between the same two bots when another specialist (especially QAEngineer/Tester or ProductOwner/PO) has not yet weighed in.");
         sb.AppendLine("- NEVER reply DONE if the most recent bot message indicates work is still in progress (e.g. 'Proceeding with...', 'Let me read...', 'Next...') or just completed an implementation step that has not yet been reviewed/tested by QAEngineer/Tester, Architect, or Critic. Pick the next teammate so the team continues autonomously without waiting for the user.");
+        sb.AppendLine($"- NEVER reply DONE when the most recent bot message contains \"{GroupChatOrchestrator.UnverifiedClaimMarker}\": the platform found a completion claim (tests/build passing, push, merge, created item) without a matching successful tool run. Select QAEngineer/Tester (or the bot that made the claim) to run the verification and report the observed output.");
         sb.AppendLine("- Otherwise, reply ONLY with the exact bot name to speak next, or DONE only when the user's request is truly complete.");
         if (!string.IsNullOrWhiteSpace(memorySummary))
         {

@@ -101,6 +101,23 @@ public sealed class AccessControlTests : IDisposable
         Assert.False(replay.Headers.Contains("Set-Cookie"));
     }
 
+    [Theory]
+    [InlineData("/?room=abc", "/?room=abc")]
+    [InlineData("//evil.example", "/")]
+    [InlineData("/\\evil.example", "/")]
+    [InlineData("https://evil.example", "/")]
+    public async Task LoginCode_RedirectsOnlyToLocalReturnUrl(string returnUrl, string expected)
+    {
+        await using var factory = CreateHost();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
+        var code = factory.Services.GetRequiredService<AccessGate>().IssueLoginCode();
+
+        var login = await client.GetAsync($"/auth/login?code={code}&returnUrl={Uri.EscapeDataString(returnUrl)}");
+
+        Assert.Equal(HttpStatusCode.Redirect, login.StatusCode);
+        Assert.Equal(expected, login.Headers.Location?.OriginalString);
+    }
+
     [Fact]
     public async Task LoginForm_AcceptsOnlyTheAccessToken()
     {

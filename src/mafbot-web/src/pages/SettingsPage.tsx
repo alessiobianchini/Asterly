@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { ArrowLeft, ArrowLeftRight, Bot, Download, Hash, Plug, Search, Server, Upload } from 'lucide-react'
+import { ArrowLeft, ArrowLeftRight, Bot, Download, Hash, Plug, Search, Server, SlidersHorizontal, Upload } from 'lucide-react'
 import {
   exportSettingsBundle,
   fetchBots,
@@ -13,6 +13,8 @@ import { BotsSettingsTab } from '../components/settings/BotsSettingsTab'
 import { EndpointsSettingsTab } from '../components/settings/EndpointsSettingsTab'
 import { PluginsSettingsTab } from '../components/settings/PluginsSettingsTab'
 import { RoomsSettingsTab } from '../components/settings/RoomsSettingsTab'
+import { SettingsGeneralTab } from '../components/settings/SettingsGeneralTab'
+import { SystemDoctorPanel } from '../components/settings/SystemDoctorPanel'
 import type {
   BotResponse,
   LlmEndpointResponse,
@@ -21,8 +23,8 @@ import type {
   SettingsExportBundle,
 } from '../types/api'
 
-type SettingsTab = 'bots' | 'rooms' | 'endpoints' | 'plugins' | 'transfer'
-const SETTINGS_TABS: readonly string[] = ['bots', 'rooms', 'endpoints', 'plugins', 'transfer']
+type SettingsTab = 'bots' | 'rooms' | 'endpoints' | 'plugins' | 'general' | 'transfer'
+const SETTINGS_TABS: readonly string[] = ['bots', 'rooms', 'endpoints', 'plugins', 'general', 'transfer']
 
 export function SettingsPage() {
   const location = useLocation()
@@ -149,6 +151,7 @@ export function SettingsPage() {
     { id: 'rooms', label: 'Rooms', Icon: Hash, keywords: 'chat rooms turns turbo members', items: rooms.map((r) => r.name) },
     { id: 'endpoints', label: 'LLM Endpoints', Icon: Server, keywords: 'models providers api keys openai azure anthropic gemini ollama', items: endpoints.map((e) => e.name) },
     { id: 'plugins', label: 'Plugins & MCP', Icon: Plug, keywords: 'mcp servers tools native', items: plugins.map((p) => p.name) },
+    { id: 'general', label: 'General', Icon: SlidersHorizontal, keywords: 'keep awake sleep power startup updates version', items: [] },
     { id: 'transfer', label: 'Import & Export', Icon: ArrowLeftRight, keywords: 'backup restore bundle json secrets transfer', items: [] },
   ]
   const needle = query.trim().toLowerCase()
@@ -283,6 +286,7 @@ export function SettingsPage() {
         </aside>
 
         <main className="min-w-0 flex-1">
+          <SystemDoctorPanel />
           <div id="settings-content" role="tabpanel" aria-labelledby={`settings-tab-${activeTab}`} tabIndex={0}>
             {transferNotice && (
               <div
@@ -336,6 +340,7 @@ export function SettingsPage() {
                     onPluginsChange={setPlugins}
                   />
                 )}
+                {activeTab === 'general' && <SettingsGeneralTab />}
                 {activeTab === 'transfer' && (
                   <section aria-labelledby="settings-transfer-heading" className="space-y-4">
                     <div>
