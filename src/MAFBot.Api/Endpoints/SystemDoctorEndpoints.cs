@@ -115,10 +115,11 @@ public static class SystemDoctor
     private static async Task<DoctorCheck?> CheckEndpointAsync(LlmEndpoint endpoint, IHttpClientFactory httpClientFactory, CancellationToken ct)
     {
         var label = endpoint.IsDefault ? $"'{endpoint.Name}' (default)" : $"'{endpoint.Name}'";
-        var probe = await Observability.ProbeLlmEndpointAsync(endpoint.BaseUrl, httpClientFactory, ct);
+        var probe = await Observability.ProbeLlmEndpointAuthAsync(endpoint.BaseUrl, endpoint.ApiKey, httpClientFactory, ct);
         var (status, message) = probe switch
         {
             "reachable" => (Ok, $"LLM endpoint {label} is reachable."),
+            "credentials_rejected" => (Error, $"LLM endpoint {label} rejected the API key (HTTP 401/403). Check the API key in Settings → LLM endpoints."),
             "not_configured" => (Error, $"LLM endpoint {label} has no valid http(s) base URL."),
             _ => (endpoint.IsDefault ? Error : Warn, $"LLM endpoint {label} is unreachable. Check that the server is running and the base URL is correct.")
         };
