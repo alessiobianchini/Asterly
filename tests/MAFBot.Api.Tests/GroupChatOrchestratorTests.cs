@@ -1905,7 +1905,8 @@ public partial class GroupChatOrchestratorTests
         var finished = Assert.Single(events.OfType<RunFinishedEvent>());
         Assert.Matches(@"^Token limit reached \((\d+)/1000, estimated\)$", finished.Reason);
         var used = long.Parse(System.Text.RegularExpressions.Regex.Match(finished.Reason, @"\((\d+)/").Groups[1].Value);
-        Assert.True(used > 1200, $"selector tokens must be added to the 1200 provider tokens, got {used}");
+        // A single bot turn reports 600 provider tokens; anything above that is the estimated selector usage.
+        Assert.True(used > 600, $"selector tokens must be added to the 600 provider tokens, got {used}");
 
         var audit = await db.AuditEntries.AsNoTracking().SingleAsync(a => a.Action == "run.limit_reached");
         Assert.Contains("\"estimated\":true", audit.Detail);
