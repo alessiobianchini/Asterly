@@ -413,3 +413,7 @@ export interface WikiRenameResult {
   page: WikiPage
   rewrittenBacklinks: WikiPageSummary[]
 }
+
+export interface AppSettings {
+  keepAwakeEnabled: boolean
+}

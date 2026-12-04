@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using MAFBot.Api;
+using MAFBot.Api.Endpoints;
 using MAFBot.Api.Data;
 using MAFBot.Api.Orchestration;
 using Microsoft.AspNetCore.Builder;
@@ -38,6 +40,9 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private WebApplication? _webApp;
     private UpdateCheckResult? _availableUpdate;
     private bool _isUpdatingOrChecking;
+    [DllImport("kernel32.dll")]
+    private static extern uint SetThreadExecutionState(uint esFlags);
+    private const uint EsContinuous = 0x80000000, EsSystemRequired = 0x1, EsDisplayRequired = 0x2;
     private RunNotificationFeed? _runNotifications;
     private Guid? _balloonRoomId;
 
@@ -183,6 +188,16 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 "Asterly Ready",
                 $"Running at {_url}. Double-click the tray icon to open.",
                 ToolTipIcon.Info);
+
+            try
+            {
+                _webApp.Services.GetRequiredService<AppSettingsNotifier>().Changed += s => ApplyKeepAwake(s.KeepAwakeEnabled);
+                ApplyKeepAwake((await AppSettingsApi.ReadAsync(_webApp.Services, _cts.Token)).KeepAwakeEnabled);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                LogError("Failed to apply keep-awake setting", ex);
+            }
         }
         catch (OperationCanceledException) when (_cts.IsCancellationRequested)
         {
@@ -234,6 +249,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 // Ignore cleanup failure.
             }
 
+            SetThreadExecutionState(EsContinuous); // release keep-awake; runs on the UI thread
             _notifyIcon.Visible = false;
             _notifyIcon.Dispose();
             _trayIcon.Dispose();
@@ -241,6 +257,13 @@ internal sealed class TrayApplicationContext : ApplicationContext
             _cts.Dispose();
             ExitThread();
         }
+    }
+
+    /// <summary>Execution state is per thread, so it is always set on the long-lived UI thread.</summary>
+    private void ApplyKeepAwake(bool enabled)
+    {
+        var flags = enabled ? EsContinuous | EsSystemRequired | EsDisplayRequired : EsContinuous;
+        _ui.Post(_ => SetThreadExecutionState(flags), null);
     }
 
     private void UpdateStatus(string text)
