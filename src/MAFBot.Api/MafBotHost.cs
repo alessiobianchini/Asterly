@@ -96,6 +96,7 @@ public static class MafBotHost
         builder.Services.AddSingleton<SpeakerSelector>();
         builder.Services.AddSingleton<ITier3Supervisor, LlmTier3Supervisor>();
         builder.Services.AddSingleton<MafBotMetrics>();
+        builder.Services.AddHostedService<AuditRetentionService>();
         builder.Services.AddSingleton<RunNotificationFeed>();
         builder.Services.AddScoped<IGroupChatOrchestrator, GroupChatOrchestrator>();
         builder.Services.ConfigureHttpJsonOptions(options =>
@@ -335,6 +336,7 @@ public static class MafBotHost
         app.MapSettingsTransferEndpoints();
         app.MapChatAguiEndpoints();
         app.MapAuditEndpoints();
+        app.MapSystemBackupEndpoint();
         app.MapWikiEndpoints();
 
         // Unknown API routes must answer 404 JSON instead of falling through to the SPA's index.html.
