@@ -827,7 +827,7 @@ public partial class GroupChatOrchestratorTests
                 ["BotA"] = new(["[BotA]:   "])
             });
 
-        var orchestrator = CreateOrchestrator(db, fakeClient);
+        var orchestrator = CreateOrchestrator(db, fakeClient, configuration: WatchdogConfig(maxResumes: 0));
         var events = new List<OrchestratorEvent>();
 
         await foreach (var ev in orchestrator.RunRoomTurnAsync(room.Id, "Hello"))
@@ -1473,7 +1473,7 @@ public partial class GroupChatOrchestratorTests
             selectorResponses: ["BotB"],
             botResponses: new Dictionary<string, Queue<string>> { ["BotA"] = new([" \n\t  \r\n "]) });
 
-        var orchestrator = CreateOrchestrator(db, fakeClient);
+        var orchestrator = CreateOrchestrator(db, fakeClient, configuration: WatchdogConfig(maxResumes: 0));
         var events = new List<OrchestratorEvent>();
 
         await foreach (var ev in orchestrator.RunRoomTurnAsync(room.Id, "@BotA hi"))
