@@ -315,8 +315,16 @@ describe('ChatPage', () => {
     setupDefaultFetchMock({ approvals: [] })
     renderChatPage()
 
-    await screen.findByRole('button', { name: 'Turbo Mode off' })
-    fireEvent.keyDown(window, { key: 't', ctrlKey: true, shiftKey: true })
+    // Press the shortcut the instant the toggle renders (as a slow CI runner can): it must already work.
+    await new Promise<void>((resolve) => {
+      const observer = new MutationObserver(() => {
+        if (!screen.queryByRole('button', { name: 'Turbo Mode off' })) return
+        observer.disconnect()
+        fireEvent.keyDown(window, { key: 't', ctrlKey: true, shiftKey: true })
+        resolve()
+      })
+      observer.observe(document.body, { childList: true, subtree: true, attributes: true })
+    })
 
     expect(await screen.findByRole('button', { name: 'Turbo Mode on' })).toHaveAttribute('aria-pressed', 'true')
   })
