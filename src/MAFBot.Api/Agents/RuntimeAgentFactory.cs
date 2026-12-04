@@ -14,7 +14,8 @@ public sealed class RuntimeAgentFactory(
     ILlmClientFactory clientFactory,
     IEnumerable<IBotPluginProvider>? pluginProviders = null,
     ApprovalClassificationOptions? approvalOptions = null,
-    RoomCodeIndexService? roomCodeIndex = null) : IRuntimeAgentFactory
+    RoomCodeIndexService? roomCodeIndex = null,
+    IServiceScopeFactory? scopeFactory = null) : IRuntimeAgentFactory
 {
     private readonly ApprovalClassificationOptions approvalOptions =
         approvalOptions ?? new ApprovalClassificationOptions(new Dictionary<string, ApprovalTier>(StringComparer.OrdinalIgnoreCase));
@@ -57,6 +58,11 @@ public sealed class RuntimeAgentFactory(
         if (allowedFolders is { Count: > 0 })
         {
             tools.AddRange(RoomFilesystemTools.CreateTools(allowedFolders, roomCodeIndex, roomId));
+        }
+
+        if (scopeFactory is not null && roomId is { } memoryRoomId)
+        {
+            tools.Add(RoomMemoryIndex.CreateSearchTool(scopeFactory, memoryRoomId));
         }
 
         if (enabledPlugins is { Count: > 0 } && pluginProviders is not null)
