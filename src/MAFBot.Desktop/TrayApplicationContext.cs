@@ -342,6 +342,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             var setupPath = await GitHubUpdateService.DownloadSetupAsync(
                 _updateHttpClient,
                 update.SetupDownloadUrl,
+                update.ChecksumsDownloadUrl,
                 update.LatestTag,
                 _cts.Token);
             GitHubUpdateService.LaunchSilentInstaller(setupPath);
@@ -352,7 +353,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             SetUpdateMenuItemText($"Update Available ({update.LatestTag})...");
             LogError("Update download failed", ex);
             MessageBox.Show(
-                $"Failed to download update: {ex.Message}",
+                $"The update was not installed: {ex.Message}\n\nYou can download it manually from {update.ReleaseUrl}",
                 "Asterly Update Error",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);

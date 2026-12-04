@@ -56,6 +56,12 @@ function Get-CiSuiteSelection {
             continue
         }
 
+        if ($path -match '^tests/MAFBot\.Desktop\.Tests/') {
+            $desktop = $true
+            $reasons.Add("Desktop test path '$path'; running the Desktop build and tests.")
+            continue
+        }
+
         if ($path -match '^tests/MAFBot\.Api\.Tests/') {
             $backend = $true
             $reasons.Add("Backend test path '$path'; running backend tests.")
