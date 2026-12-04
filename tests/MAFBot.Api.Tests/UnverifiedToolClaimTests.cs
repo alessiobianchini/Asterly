@@ -103,4 +103,53 @@ public class UnverifiedToolClaimTests
             "See https://github.com/acme/app/issues/3 for details.",
             []));
     }
+
+    [Theory]
+    [InlineData("All tests pass.")]
+    [InlineData("Tests are green and the build succeeded.")]
+    [InlineData("I merged the PR into main.")]
+    [InlineData("PR #12 has been merged.")]
+    [InlineData("I pushed the branch to origin.")]
+    [InlineData("Tutti i test passano.")]
+    public void Completion_claims_need_a_completed_verification_run(string content)
+    {
+        Assert.NotNull(GroupChatOrchestrator.UnverifiedToolClaimNotice(content, []));
+        Assert.Null(GroupChatOrchestrator.UnverifiedToolClaimNotice(
+            content,
+            [new TurnToolCall("c1", "room_edit_file", "done", null), new TurnToolCall("c2", "terminal_exec", "done", null)]));
+    }
+
+    [Fact]
+    public void A_verification_run_before_the_last_edit_does_not_verify_a_completion_claim()
+    {
+        var notice = GroupChatOrchestrator.UnverifiedToolClaimNotice(
+            "Fixed the bug, all tests pass.",
+            [
+                new TurnToolCall("c1", "terminal_exec", "done", null),
+                new TurnToolCall("c2", "room_write_file", "done", null),
+            ]);
+
+        Assert.NotNull(notice);
+        Assert.Contains("after the last file edit", notice);
+    }
+
+    [Theory]
+    [InlineData("Once the tests pass we can merge.")]
+    [InlineData("Please run the tests before the PR is merged?")]
+    public void Conditional_completion_wording_is_not_flagged(string content)
+    {
+        Assert.Null(GroupChatOrchestrator.UnverifiedToolClaimNotice(content, []));
+    }
+
+    [Fact]
+    public void Speaker_selector_is_told_to_reject_unverified_completion_claims()
+    {
+        var notice = GroupChatOrchestrator.UnverifiedToolClaimNotice("All tests pass.", [])!;
+        var prompt = SpeakerSelector.BuildSelectorPrompt(
+            [new MAFBot.Api.Data.BotDefinition { Name = "QAEngineer" }],
+            [new MAFBot.Api.Data.ChatMessage { Role = "assistant", SenderName = "Developer", Content = $"All tests pass.\n\n{notice}" }]);
+
+        Assert.Contains(GroupChatOrchestrator.UnverifiedClaimMarker, notice);
+        Assert.Contains($"NEVER reply DONE when the most recent bot message contains \"{GroupChatOrchestrator.UnverifiedClaimMarker}\"", prompt);
+    }
 }

@@ -5,6 +5,9 @@ on:
     branches: [main, 'feat/**']
   pull_request:
     branches: [main]
+  schedule:
+    # Weekly full run so new advisories against unchanged dependencies fail on main.
+    - cron: '0 5 * * 1'
 
 permissions:
   contents: read
@@ -22,7 +25,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -37,7 +40,7 @@ jobs:
 
       - name: Setup .NET 11
         if: steps.suites.outputs.backend == 'true'
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '11.0.x'
 
@@ -56,6 +59,14 @@ jobs:
       - name: Restore
         if: steps.suites.outputs.backend == 'true'
         run: dotnet restore MAFBot.sln
+
+      - name: Fail on High or Critical NuGet advisories
+        if: steps.suites.outputs.backend == 'true'
+        shell: pwsh
+        run: |
+          dotnet restore src/MAFBot.Desktop/MAFBot.Desktop.csproj
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & ./.github/scripts/Assert-NoVulnerablePackages.ps1 -Projects MAFBot.sln, src/MAFBot.Desktop/MAFBot.Desktop.csproj
 
       - name: Build
         if: steps.suites.outputs.backend == 'true'
@@ -80,9 +91,9 @@ jobs:
           }
           Write-Host "MAFBot.Api line coverage: $($rate * 100)% (minimum 80%)"
 
-  frontend:
-    name: React Lint, Test & Build
-    runs-on: ubuntu-latest
+  desktop:
+    name: Desktop Build
+    runs-on: windows-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -98,15 +109,47 @@ jobs:
           pull-request-base-sha: ${{ github.event.pull_request.base.sha }}
           target-sha: ${{ github.sha }}
 
+      - name: Setup .NET 11
+        if: steps.suites.outputs.desktop == 'true'
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Build Desktop tray host
+        if: steps.suites.outputs.desktop == 'true'
+        run: dotnet build src/MAFBot.Desktop/MAFBot.Desktop.csproj --configuration Release
+
+      - name: Report Desktop build skipped
+        if: steps.suites.outputs.desktop != 'true'
+        run: echo "The Desktop build was not selected; see the suite-selection summary."
+
+  frontend:
+    name: React Lint, Test & Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Select affected suites
+        id: suites
+        uses: ./.github/actions/select-ci-suites
+        with:
+          event-name: ${{ github.event_name }}
+          push-before-sha: ${{ github.event.before }}
+          pull-request-base-sha: ${{ github.event.pull_request.base.sha }}
+          target-sha: ${{ github.sha }}
+
       - name: Setup pnpm
         if: steps.suites.outputs.web == 'true' || steps.suites.outputs.e2e == 'true'
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
         with:
           version: 11
 
       - name: Setup Node.js
         if: steps.suites.outputs.web == 'true' || steps.suites.outputs.e2e == 'true'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: '24'
           cache: 'pnpm'
@@ -114,13 +157,17 @@ jobs:
 
       - name: Setup .NET 11 for browser tests
         if: steps.suites.outputs.e2e == 'true'
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '11.0.x'
 
       - name: Install dependencies
         if: steps.suites.outputs.web == 'true' || steps.suites.outputs.e2e == 'true'
         run: pnpm --dir src/mafbot-web install --frozen-lockfile
+
+      - name: Fail on High or Critical npm advisories
+        if: steps.suites.outputs.web == 'true' || steps.suites.outputs.e2e == 'true'
+        run: pnpm --dir src/mafbot-web audit --audit-level high
 
       - name: Lint
         if: steps.suites.outputs.web == 'true'
@@ -159,7 +206,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -174,13 +221,13 @@ jobs:
 
       - name: Setup pnpm
         if: steps.suites.outputs.ui_audit == 'true'
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
         with:
           version: 11
 
       - name: Setup Node.js
         if: steps.suites.outputs.ui_audit == 'true'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: '24'
           cache: 'pnpm'
@@ -200,7 +247,7 @@ jobs:
 
       - name: Upload browser failure evidence
         if: failure() && steps.suites.outputs.ui_audit == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ui-audit-results
           path: src/mafbot-web/test-results

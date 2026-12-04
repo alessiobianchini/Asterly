@@ -94,6 +94,7 @@ public static class MafBotHost
         builder.Services.AddSingleton<IRuntimeAgentFactory, RuntimeAgentFactory>();
         builder.Services.AddSingleton<InMemoryRunRegistry>();
         builder.Services.AddSingleton<SpeakerSelector>();
+        builder.Services.AddSingleton<ITier3Supervisor, LlmTier3Supervisor>();
         builder.Services.AddSingleton<MafBotMetrics>();
         builder.Services.AddSingleton<RunNotificationFeed>();
         builder.Services.AddScoped<IGroupChatOrchestrator, GroupChatOrchestrator>();

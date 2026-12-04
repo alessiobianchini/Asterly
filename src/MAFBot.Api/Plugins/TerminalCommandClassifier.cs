@@ -38,13 +38,17 @@ public static class TerminalCommandClassifier
         "--no-pager", "-P", "--no-optional-locks"
     };
 
-    // Per-command options that make an otherwise read-only command write files or run other programs.
-    private static readonly Dictionary<string, string[]> WritingOptionPrefixes = new(StringComparer.OrdinalIgnoreCase)
+    // Per-command options that make an otherwise read-only command write files, run other programs or print
+    // secrets. Single-letter options also match inside bundles ("-uo"); long options also match their GNU
+    // abbreviations ("--outp"). See IsDeniedOption.
+    private static readonly Dictionary<string, string[]> DeniedOptions = new(StringComparer.OrdinalIgnoreCase)
     {
         ["find"] = ["-delete", "-exec", "-ok", "-fprint", "-fls"],
-        ["sort"] = ["-o", "--output", "/o"],
+        ["sort"] = ["-o", "--output", "/o", "--compress-program"],
         ["tree"] = ["-o"],
-        ["git"] = ["--output"]
+        ["git"] = ["--output"],
+        ["rg"] = ["--pre"],
+        ["gh"] = ["-t", "--show-token"]
     };
 
     // Characters/constructs that can write, chain unknown commands or evaluate code.
@@ -84,12 +88,23 @@ public static class TerminalCommandClassifier
             return true;
         }
 
+        // The shell removes quotes and escape characters inside a word ("'.''.'", "$'\x2e'", "\.\.", ".`.", ".^."),
+        // so a token whose meaning depends on them cannot be checked lexically: fail closed.
+        var shellName = Path.GetFileNameWithoutExtension(shell);
+        var escape = isCmd ? '^'
+            : shellName.Equals("powershell", StringComparison.OrdinalIgnoreCase) || shellName.Equals("pwsh", StringComparison.OrdinalIgnoreCase) ? '`'
+            : '\\';
         var tokens = Separators.Split(command)
             .SelectMany(segment => segment.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
             .Select(t => t.Trim('"', '\''));
 
         foreach (var token in tokens)
         {
+            if (token.IndexOfAny(['"', '\'', escape]) >= 0)
+            {
+                return true;
+            }
+
             // "-Path:C:\x" / "--file=C:\x" carry the path inside the option token.
             var optionValueIndex = token.StartsWith('-') ? token.IndexOfAny(['=', ':']) : -1;
             var value = optionValueIndex > 0 ? token[(optionValueIndex + 1)..] : token;
@@ -186,6 +201,27 @@ public static class TerminalCommandClassifier
         return false;
     }
 
+    private static bool IsDeniedOption(string token, string denied)
+    {
+        // "-t" also matches bundled short options such as "-at" or "-uo".
+        if (denied.Length == 2 && denied[0] == '-' && char.IsLetter(denied[1]))
+        {
+            return token.Length >= 2 && token[0] == '-' && token[1] != '-' && token.IndexOf(denied[1], 1) >= 0;
+        }
+
+        // "--output" also matches "--output=x" and GNU abbreviations such as "--outp=x".
+        if (denied.StartsWith("--", StringComparison.Ordinal) && token.StartsWith("--", StringComparison.Ordinal))
+        {
+            var equals = token.IndexOf('=');
+            var optionName = equals > 0 ? token[..equals] : token;
+            return optionName.Length > 2 &&
+                   (optionName.StartsWith(denied, StringComparison.OrdinalIgnoreCase) ||
+                    denied.StartsWith(optionName, StringComparison.OrdinalIgnoreCase));
+        }
+
+        return token.StartsWith(denied, StringComparison.OrdinalIgnoreCase);
+    }
+
     public static bool IsReadOnly(string command)
     {
         if (string.IsNullOrWhiteSpace(command))
@@ -208,8 +244,19 @@ public static class TerminalCommandClassifier
                 continue;
             }
 
-            var tokens = segment.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-            var commandToken = tokens[0].Trim('"', '\'');
+            var tokens = segment.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+                .Select(t => t.Trim('"', '\''))
+                .ToArray();
+
+            // Quotes inside a word, or escape characters ahead of/inside an option, let the shell assemble a
+            // denied option or subcommand ("--p're'", "$'-t'", "-e\xec", "-ex^ec") that the checks below cannot see.
+            if (tokens.Any(t => t.IndexOfAny(['"', '\'']) >= 0 ||
+                                (t.Length > 0 && (t[0] is '\\' or '^' || (t[0] == '-' && t.IndexOfAny(['\\', '^']) >= 0)))))
+            {
+                return false;
+            }
+
+            var commandToken = tokens[0];
 
             // A path-qualified program (".\cat.ps1", "C:\tools\git.exe") is not the trusted command it is named after.
             if (commandToken.Contains('/') || commandToken.Contains('\\'))
@@ -223,8 +270,8 @@ public static class TerminalCommandClassifier
                 return false;
             }
 
-            if (WritingOptionPrefixes.TryGetValue(name, out var writingOptions) &&
-                tokens.Skip(1).Any(t => writingOptions.Any(o => t.StartsWith(o, StringComparison.OrdinalIgnoreCase))))
+            if (DeniedOptions.TryGetValue(name, out var deniedOptions) &&
+                tokens.Skip(1).Any(t => deniedOptions.Any(o => IsDeniedOption(t, o))))
             {
                 return false;
             }
