@@ -103,6 +103,7 @@ public sealed class GroupChatOrchestrator(
 
         // RunId is also the user message id, i.e. the AG-UI runId: logs, events and the UI share one id.
         var runId = Guid.NewGuid();
+        var runTaint = RunTaint.BeginRun(); // #109: flows to tool approval checks of every bot in this run
         await using var scope = scopeFactory.CreateAsyncScope();
         var logger = scope.ServiceProvider.GetService<ILogger<GroupChatOrchestrator>>()
             ?? (ILogger)Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
@@ -563,6 +564,7 @@ public sealed class GroupChatOrchestrator(
                             }
                             else if (content is FunctionCallContent fnCall)
                             {
+                                runTaint.Mark(fnCall.Name);
                                 turnToolCalls.Add(new TurnToolCall(fnCall.CallId, fnCall.Name, "pending", null));
                                 toolCallArgs[fnCall.CallId] = fnCall.Arguments;
                                 await writer.WriteAsync(
@@ -639,6 +641,22 @@ public sealed class GroupChatOrchestrator(
 
                         var (title, rationale, impact) = ExtractApprovalDetails(request, nextBot.Name);
                         string? supervisorReason = null;
+                        if (request.ToolCall is FunctionCallContent outboundCall &&
+                            RunTaint.IsOutbound(outboundCall.Name) && runTaint.IsTainted)
+                        {
+                            db.AuditEntries.Add(AuditLog.Create(
+                                "approval.taint",
+                                roomId,
+                                nextBot.Name,
+                                outboundCall.Name,
+                                "escalate",
+                                $"Private data was read earlier in this run (first: {runTaint.Source}).\n{AuditLog.RedactArguments(outboundCall.Arguments)}",
+                                AuditLog.SystemActor,
+                                runId: runId));
+                            await db.SaveChangesAsync(runCt);
+                            rationale = $"This run already read private data (first via {runTaint.Source}); " +
+                                $"approve only if this outbound request cannot leak it.\n\n{rationale}";
+                        }
                         if (room.TurboModeEnabled && turboSupervisor is not null)
                         {
                             var functionCall = request.ToolCall as FunctionCallContent;

@@ -48,6 +48,10 @@ without executing the operation. Stopping a run cancels its pending approval. In
 auto-approve a tool call that it classifies as routine; bot replies under `Always` remain approval-gated. Tool
 exposure and approval policy are computed by the application, not by room instructions or model output.
 
+#### Outbound tools after a private read
+
+`web_fetch` and `web_search` are Tier 0, but for `CriticalOnly` bots outside Turbo Mode they need approval once the run has called any other tool (file, terminal, SQL, MCP and so on; unknown tools count too). This blocks the read-then-exfiltrate pattern: a prompt-injected page cannot make a bot read `.env` and send it in a URL without a human seeing it. A run that only searches or fetches pages is not prompted. The state is per run and is shared by every bot in that run. Each escalation writes an `approval.taint` audit entry. `Always` bots already approve every call; `None` bots and Turbo Mode keep their existing opt-out behaviour.
+
 ### Local terminal
 
 The terminal plugin supports PowerShell, `pwsh`, `cmd`, `bash`, and `sh`. Its read-only classifier is a conservative
