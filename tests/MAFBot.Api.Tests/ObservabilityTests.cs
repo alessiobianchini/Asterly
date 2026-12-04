@@ -138,21 +138,10 @@ public sealed class ObservabilityTests : IDisposable
     public void RunTelemetry_RecordsCompletedTurnsAndErrors()
     {
         using var services = new ServiceCollection().AddMetrics().BuildServiceProvider();
-        using var listener = new MeterListener();
-        var measurements = new List<(string Name, long Value, string? Mode)>();
-        listener.InstrumentPublished = (instrument, meterListener) =>
-        {
-            if (instrument.Meter.Name == MafBotMetrics.MeterName)
-            {
-                meterListener.EnableMeasurementEvents(instrument);
-            }
-        };
-        listener.SetMeasurementEventCallback<long>((instrument, value, tags, _) =>
-            measurements.Add((instrument.Name, value, tags.ToArray()
-                .FirstOrDefault(tag => tag.Key == "mode").Value as string)));
-        listener.Start();
+        var meterFactory = services.GetRequiredService<IMeterFactory>();
+        using var capture = new MetricCapture(meterFactory);
 
-        var metrics = new MafBotMetrics(services.GetRequiredService<IMeterFactory>());
+        var metrics = new MafBotMetrics(meterFactory);
         metrics.ApprovalRequestsPerRun(0, "turbo");
         var writer = new RunTelemetryWriter(
             Channel.CreateUnbounded<OrchestratorEvent>().Writer,
@@ -163,9 +152,9 @@ public sealed class ObservabilityTests : IDisposable
         writer.TryWrite(new BotMessageEndEvent(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "bot", "reply", null, null, DateTimeOffset.UtcNow));
         writer.TryWrite(new RunErrorEvent(Guid.NewGuid(), "failed", DateTimeOffset.UtcNow));
 
-        Assert.Contains(measurements, item => item.Name == "mafbot.turns.completed");
-        Assert.Contains(measurements, item => item.Name == "mafbot.errors");
-        Assert.Contains(("mafbot.run.approval_requests", 0L, "turbo"), measurements);
+        Assert.Equal(1, capture.Count("mafbot.turns.completed"));
+        Assert.Equal(1, capture.Count("mafbot.errors"));
+        Assert.Contains(capture.Measurements, m => m.Name == "mafbot.run.approval_requests" && m.Value == 0 && Equals(m.Tags.GetValueOrDefault("mode"), "turbo"));
     }
 
     [Fact]
