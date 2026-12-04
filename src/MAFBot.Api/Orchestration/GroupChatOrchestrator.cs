@@ -749,7 +749,7 @@ public sealed class GroupChatOrchestrator(
                     }
 
                     await writer.WriteAsync(
-                        new BotMessageEndEvent(roomId, messageId, nextBot.Id, nextBot.Name, string.Empty, ResolveModelName(nextBot), 0, DateTimeOffset.UtcNow),
+                        new BotMessageEndEvent(roomId, messageId, nextBot.Id, nextBot.Name, string.Empty, modelName, 0, DateTimeOffset.UtcNow),
                         runCt);
                     continue;
                 }
