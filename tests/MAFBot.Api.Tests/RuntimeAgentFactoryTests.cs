@@ -55,7 +55,9 @@ public class RuntimeAgentFactoryTests
 
         bot.DefaultSkillsEnabled = false;
         agent = Assert.IsType<ChatClientAgent>(factory.CreateAgent(bot, CreateEndpoint()));
-        Assert.Equal($"Role: {bot.RoleDescription}\n\n{bot.SystemPrompt}", agent.Instructions);
+        // Skills off leaves the role, the prompt and the non-overridable anti-hallucination policy only.
+        Assert.StartsWith($"Role: {bot.RoleDescription}\n\n{bot.SystemPrompt}\n\n[Strict Anti-Hallucination Policy]", agent.Instructions);
+        Assert.DoesNotContain("Evidence before claims", agent.Instructions);
     }
 
     private static LlmEndpoint CreateEndpoint(
@@ -170,6 +172,39 @@ public class RuntimeAgentFactoryTests
         Assert.Equal("https://custom.llm.local/v1", capturingFactory.CapturedEndpoint.BaseUrl);
         Assert.Equal("override-key", capturingFactory.CapturedEndpoint.ApiKey);
         Assert.Equal("override-model", capturingFactory.CapturedEndpoint.ModelId);
+    }
+
+    [Theory]
+    [InlineData("room-bot", "room", "bot", "endpoint", "room-bot")]
+    [InlineData(null, "room", "bot", "endpoint", "room")]
+    [InlineData(" ", "room", "bot", "endpoint", "room")]
+    [InlineData(null, null, "bot", "endpoint", "bot")]
+    [InlineData(null, "", "bot", "endpoint", "bot")]
+    [InlineData(null, null, null, "endpoint", "endpoint")]
+    [InlineData("", " ", "  ", "endpoint", "endpoint")]
+    [InlineData(" room-bot ", null, null, "endpoint", "room-bot")]
+    public void ResolveModelId_AppliesRoomBotThenRoomThenBotThenEndpointPrecedence(
+        string? roomBot, string? room, string? bot, string endpoint, string expected)
+    {
+        Assert.Equal(expected, RuntimeAgentFactory.ResolveModelId(roomBot, room, bot, endpoint));
+    }
+
+    [Fact]
+    public void RuntimeAgentFactory_RoomOverridesWinOverBotAndEndpointModel()
+    {
+        var capturingFactory = new CapturingLlmClientFactory();
+        var agentFactory = new RuntimeAgentFactory(capturingFactory);
+        var endpoint = CreateEndpoint(modelId: "default-model");
+        var bot = CreateBot(modelIdOverride: "bot-model");
+
+        agentFactory.CreateAgent(bot, endpoint, roomModelIdOverride: "room-model");
+        Assert.Equal("room-model", capturingFactory.CapturedEndpoint!.ModelId);
+
+        agentFactory.CreateAgent(bot, endpoint, roomBotModelIdOverride: "room-bot-model", roomModelIdOverride: "room-model");
+        Assert.Equal("room-bot-model", capturingFactory.CapturedEndpoint!.ModelId);
+
+        agentFactory.CreateAgent(bot, endpoint);
+        Assert.Equal("bot-model", capturingFactory.CapturedEndpoint!.ModelId);
     }
 
     [Fact]
@@ -338,6 +373,37 @@ public class RuntimeAgentFactoryTests
         Assert.IsType<ApprovalRequiredAIFunction>(Assert.Single(tools, tool => tool.Name == "file_create"));
         Assert.IsNotType<ApprovalRequiredAIFunction>(Assert.Single(tools, tool => tool.Name == "github_list_issues"));
         Assert.IsType<ApprovalRequiredAIFunction>(Assert.Single(tools, tool => tool.Name == "github_create_issue"));
+    }
+
+    [Theory]
+    [InlineData(ApprovalPolicy.CriticalOnly, false, true)]
+    [InlineData(ApprovalPolicy.CriticalOnly, true, false)]
+    [InlineData(ApprovalPolicy.None, false, false)]
+    [InlineData(ApprovalPolicy.Always, false, false)]
+    public void RuntimeAgentFactory_GatesWebToolsOnRunTaint(ApprovalPolicy policy, bool turboMode, bool expectGate)
+    {
+        var provider = new WebSearchPluginProvider(new NoHttpClientFactory());
+        var factory = new RuntimeAgentFactory(new StubLlmClientFactory(new FakeChatClient()), [provider]);
+        var plugin = new PluginRegistryEntry
+        {
+            Id = Guid.NewGuid(),
+            Name = "web",
+            Kind = provider.Kind,
+            IsEnabled = true,
+            ConfigJson = "{}"
+        };
+
+        var agent = factory.CreateAgent(CreateBot(policy), CreateEndpoint(), [plugin], [plugin.Id.ToString()], turboMode);
+
+        var tools = Assert.IsType<ChatClientAgent>(agent).GetService<ChatClientAgentOptions>()?.ChatOptions?.Tools;
+        Assert.NotNull(tools);
+        Assert.Equal(expectGate, Assert.Single(tools, tool => tool.Name == "web_fetch") is TaintGatedAIFunction);
+        Assert.Equal(expectGate, Assert.Single(tools, tool => tool.Name == "web_search") is TaintGatedAIFunction);
+    }
+
+    private sealed class NoHttpClientFactory : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => throw new NotSupportedException();
     }
 
     [Fact]

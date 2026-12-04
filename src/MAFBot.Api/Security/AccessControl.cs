@@ -195,12 +195,12 @@ public static class AccessControl
 
     internal static void MapAuthEndpoints(this WebApplication app)
     {
-        app.MapGet("/auth/login", (string? code, AccessGate gate, HttpContext context) =>
+        app.MapGet("/auth/login", (string? code, string? returnUrl, AccessGate gate, HttpContext context) =>
         {
             if (gate.TryRedeemLoginCode(code))
             {
                 AppendAccessCookie(context, gate.Token);
-                return Results.Redirect("/");
+                return Results.Redirect(IsLocalPath(returnUrl) ? returnUrl! : "/");
             }
 
             return LoginPage(code is null ? null : "This sign-in link has expired or was already used.", StatusCodes.Status200OK);
@@ -224,6 +224,10 @@ public static class AccessControl
             return Results.NoContent();
         });
     }
+
+    /// <summary>True for a path on this origin ("/x"), never for "//host" or "/\host", which browsers treat as another site.</summary>
+    private static bool IsLocalPath(string? url) =>
+        url is ['/'] || url is ['/', not ('/' or '\\'), ..];
 
     private static void AppendAccessCookie(HttpContext context, string token) =>
         context.Response.Cookies.Append(AccessGate.CookieName, token, new CookieOptions

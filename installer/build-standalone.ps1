@@ -1,7 +1,9 @@
 param(
     [string]$Runtime = "win-x64",
     [string]$Configuration = "Release",
-    [string]$Version = ""
+    [string]$Version = "",
+    # Optional PFX used to Authenticode-sign MAFBot.exe and the setup; its password is read from MAFBOT_SIGNING_CERT_PASSWORD.
+    [string]$SigningCertificatePath = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -21,6 +23,18 @@ $WebDir = Join-Path $RepoRoot "src\mafbot-web"
 $DesktopDir = Join-Path $RepoRoot "src\MAFBot.Desktop"
 $DesktopWwwRoot = Join-Path $DesktopDir "wwwroot"
 $PublishOut = Join-Path $RepoRoot "publish\MAFBot-$Runtime"
+
+function Invoke-CodeSigning([string]$FilePath) {
+    if ([string]::IsNullOrWhiteSpace($SigningCertificatePath)) { return }
+    $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
+        Sort-Object { [version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1
+    if (-not $signtool) { throw "signtool.exe was not found; install the Windows SDK to sign release builds." }
+    Write-Host "==> Signing $FilePath..." -ForegroundColor Cyan
+    & $signtool.FullName sign /fd sha256 /f $SigningCertificatePath /p $env:MAFBOT_SIGNING_CERT_PASSWORD /tr http://timestamp.digicert.com /td sha256 $FilePath
+    if ($LASTEXITCODE -ne 0) { throw "Signing $FilePath failed." }
+    & $signtool.FullName verify /pa $FilePath
+    if ($LASTEXITCODE -ne 0) { throw "Signature verification of $FilePath failed." }
+}
 
 Write-Host "==> 1. Building React frontend (pnpm)..." -ForegroundColor Cyan
 pnpm --dir $WebDir install --frozen-lockfile
@@ -45,6 +59,7 @@ dotnet publish (Join-Path $DesktopDir "MAFBot.Desktop.csproj") `
     -o $PublishOut
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+Invoke-CodeSigning (Join-Path $PublishOut "MAFBot.exe")
 Write-Host "==> Standalone build ready at: $PublishOut\MAFBot.exe" -ForegroundColor Green
 
 $iscc = Get-Command iscc -ErrorAction SilentlyContinue
@@ -66,6 +81,7 @@ if ($iscc) {
     Write-Host "==> 4. Compiling Inno Setup installer (v$Version)..." -ForegroundColor Cyan
     & $iscc.Source "/DMyAppVersion=$Version" (Join-Path $PSScriptRoot "MAFBot.iss")
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    Invoke-CodeSigning (Join-Path $RepoRoot "publish\MAFBot-Setup.exe")
     Write-Host "==> Installer ready in: $(Join-Path $RepoRoot 'publish')" -ForegroundColor Green
 } else {
     Write-Host "==> Inno Setup (ISCC.exe) not found. Install Inno Setup 6 and run: iscc installer\MAFBot.iss" -ForegroundColor Yellow

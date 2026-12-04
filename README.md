@@ -129,10 +129,10 @@ The browser tests start an isolated API, SQLite database, frontend, and determin
 
 ## CI and Releases
 
-- **CI (`.github/workflows/ci.yml`)**: Runs on pushes to `main` / `feat/**` and pull requests targeting `main`. It selects backend, web, end-to-end, and UI accessibility/visual suites from changed paths; shared configuration, lockfiles, workflow changes, packaging changes, and unknown paths run every CI suite. Existing required jobs remain active and report skipped suites as successful, with the selection and skip reasons in the job summary. The path-selection rules have a PowerShell regression test in `.github/scripts/Test-CiSuiteSelection.ps1`.
+- **CI (`.github/workflows/ci.yml`)**: Runs on pushes to `main` / `feat/**` and pull requests targeting `main`. It selects backend, web, end-to-end, and UI accessibility/visual suites from changed paths; shared configuration, lockfiles, workflow changes, packaging changes, and unknown paths run every CI suite. Existing required jobs remain active and report skipped suites as successful, with the selection and skip reasons in the job summary. The path-selection rules have a PowerShell regression test in `.github/scripts/Test-CiSuiteSelection.ps1`. The backend job fails on High or Critical NuGet advisories (`.github/scripts/Assert-NoVulnerablePackages.ps1`, direct and transitive) and the frontend job on High or Critical `pnpm audit` findings; a weekly scheduled run catches new advisories on `main`, and `.github/dependabot.yml` opens weekly grouped updates for NuGet, npm and GitHub Actions.
 - **Desktop Release (`.github/workflows/release-desktop.yml`)**: Runs on `v*.*.*` tag pushes or `workflow_dispatch`. Builds the Windows setup installer and standalone ZIP, uploads both as workflow artifacts, and publishes a GitHub Release with generated notes on tag pushes. Manual dispatch builds artifacts but does not publish a release. Release tags must point to `main`; their version overrides the shared version in `Directory.Build.props`, which is used for manual and local builds.
 
-CI path mapping: API, service-defaults, and AppHost source changes run backend and end-to-end checks; API test changes run backend checks; web source changes run web, end-to-end, and UI audit checks; web unit tests, Playwright flows, and visual baselines run their corresponding suites. Installer and desktop changes run all CI suites and are additionally validated by the full Windows packaging workflow on every manual or tag-triggered release.
+CI path mapping: API, service-defaults, and AppHost source changes run backend, end-to-end, and Desktop build checks; API test changes run backend checks; Desktop test changes run the Desktop build and its updater-verification tests; web source changes run web, end-to-end, and UI audit checks; web unit tests, Playwright flows, and visual baselines run their corresponding suites. Installer and desktop changes run all CI suites (including the `Desktop Build` job, which compiles `src/MAFBot.Desktop`) and are additionally validated by the full Windows packaging workflow on every manual or tag-triggered release.
 
 To build locally, use a Windows machine with the prerequisites above. The script builds the web client, publishes
 the self-contained executable under `publish/MAFBot-win-x64/`, and compiles `publish/MAFBot-Setup.exe` when Inno
@@ -149,6 +149,25 @@ that format; the workflow takes its version from the tag and publishes the ZIP a
 git tag -a v1.0.0 -m "Release v1.0.0"
 git push origin v1.0.0
 ```
+
+### Release signing and update verification
+
+Every release publishes a `SHA256SUMS` asset next to the installer and ZIP. Before running a downloaded
+`MAFBot-Setup.exe`, the in-app updater checks that its SHA-256 is listed there and refuses it otherwise.
+
+To Authenticode-sign `MAFBot.exe` and `MAFBot-Setup.exe`, the maintainer adds two repository secrets
+(Settings > Secrets and variables > Actions):
+
+| Secret | Value |
+|---|---|
+| `WINDOWS_SIGNING_CERT_BASE64` | The code-signing certificate as a password-protected PFX, base64-encoded (`[Convert]::ToBase64String([IO.File]::ReadAllBytes('cert.pfx'))`). |
+| `WINDOWS_SIGNING_CERT_PASSWORD` | The PFX password. |
+
+Without both secrets the release still builds, unsigned, and the workflow logs an "Unsigned release" warning. With
+them, the workflow signs (SHA-256 digest, RFC 3161 timestamp) and pins the certificate subject into `MAFBot.exe`: from
+then on the updater also requires a valid Authenticode signature from that exact subject, so a renewed certificate
+must keep the same subject. When any check fails the updater deletes the download, installs nothing and points the
+user to the release page. Users can check a manual download with `Get-FileHash MAFBot-Setup.exe` against `SHA256SUMS`.
 
 ## License
 

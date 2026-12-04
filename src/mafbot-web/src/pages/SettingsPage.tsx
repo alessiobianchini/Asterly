@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { ArrowLeft, Bot, Download, Hash, Plug, Server, Upload } from 'lucide-react'
+import { ArrowLeft, Bot, Download, Hash, Plug, Server, SlidersHorizontal, Upload } from 'lucide-react'
 import {
   exportSettingsBundle,
   fetchBots,
@@ -13,6 +13,7 @@ import { BotsSettingsTab } from '../components/settings/BotsSettingsTab'
 import { EndpointsSettingsTab } from '../components/settings/EndpointsSettingsTab'
 import { PluginsSettingsTab } from '../components/settings/PluginsSettingsTab'
 import { RoomsSettingsTab } from '../components/settings/RoomsSettingsTab'
+import { SettingsGeneralTab } from '../components/settings/SettingsGeneralTab'
 import { SystemDoctorPanel } from '../components/settings/SystemDoctorPanel'
 import type {
   BotResponse,
@@ -22,14 +23,14 @@ import type {
   SettingsExportBundle,
 } from '../types/api'
 
-type SettingsTab = 'bots' | 'rooms' | 'endpoints' | 'plugins'
+type SettingsTab = 'bots' | 'rooms' | 'endpoints' | 'plugins' | 'general'
 
 export function SettingsPage() {
   const location = useLocation()
   const searchParams = new URLSearchParams(location.search)
   const requestedTab = searchParams.get('tab')
   const [activeTab, setActiveTab] = useState<SettingsTab>(
-    requestedTab === 'rooms' || requestedTab === 'endpoints' || requestedTab === 'plugins'
+    requestedTab === 'rooms' || requestedTab === 'endpoints' || requestedTab === 'plugins' || requestedTab === 'general'
       ? requestedTab
       : 'bots',
   )
@@ -149,6 +150,7 @@ export function SettingsPage() {
     { id: 'rooms', label: 'Rooms', Icon: Hash },
     { id: 'endpoints', label: 'LLM Endpoints', Icon: Server },
     { id: 'plugins', label: 'Plugins & MCP', Icon: Plug },
+    { id: 'general', label: 'General', Icon: SlidersHorizontal },
   ]
 
   return (
@@ -318,6 +320,7 @@ export function SettingsPage() {
                 onPluginsChange={setPlugins}
               />
             )}
+            {activeTab === 'general' && <SettingsGeneralTab />}
           </>
         )}
         </div>

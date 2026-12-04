@@ -137,6 +137,8 @@ export interface RoomBotSummary {
   avatarColor: string
   isEnabled: boolean
   displayOrder: number
+  /** Model for this bot in this room only; wins over the room and bot overrides. */
+  modelIdOverride?: string | null
 }
 
 export interface RoomResponse {
@@ -157,6 +159,8 @@ export interface RoomResponse {
   turboModeEnabled: boolean
   isArchived?: boolean
   allowedFoldersJson?: string
+  /** Model for every bot in this room unless a room bot overrides it. */
+  modelIdOverride?: string | null
 }
 
 export interface RoomUpsertRequest {
@@ -172,6 +176,10 @@ export interface RoomUpsertRequest {
   botIds?: string[]
   pluginBindingsJson?: string
   allowedFoldersJson?: string
+  /** Omit to keep the current override; an empty string clears it. */
+  modelIdOverride?: string
+  /** Per-bot model overrides keyed by bot id (create only). */
+  botModelIdOverrides?: Record<string, string>
 }
 
 export interface RoomIndexStatus {
@@ -420,4 +428,8 @@ export interface SystemDoctorReport {
   status: SystemDoctorStatus
   checkedAt: string
   checks: SystemDoctorCheck[]
+}
+
+export interface AppSettings {
+  keepAwakeEnabled: boolean
 }

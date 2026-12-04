@@ -1,9 +1,14 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using MAFBot.Api;
+using MAFBot.Api.Endpoints;
+using MAFBot.Api.Data;
+using MAFBot.Api.Orchestration;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -15,6 +20,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
 {
     private const string StartupRunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string StartupAppName = "MAFBot";
+    private const string SettingsKeyPath = @"Software\MAFBot";
+    private const string NotificationsValueName = "DesktopNotifications";
 
     private readonly string _dataDir;
     private readonly string _logFile;
@@ -25,12 +32,19 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly ToolStripMenuItem _statusItem;
     private readonly ToolStripMenuItem _updateItem;
     private readonly ToolStripMenuItem _startupItem;
+    private readonly ToolStripMenuItem _notificationsItem;
+    private readonly SynchronizationContext _ui;
     private readonly HttpClient _updateHttpClient = new() { Timeout = TimeSpan.FromSeconds(30) };
     private readonly CancellationTokenSource _cts = new();
 
     private WebApplication? _webApp;
     private UpdateCheckResult? _availableUpdate;
     private bool _isUpdatingOrChecking;
+    [DllImport("kernel32.dll")]
+    private static extern uint SetThreadExecutionState(uint esFlags);
+    private const uint EsContinuous = 0x80000000, EsSystemRequired = 0x1, EsDisplayRequired = 0x2;
+    private RunNotificationFeed? _runNotifications;
+    private Guid? _balloonRoomId;
 
     public TrayApplicationContext(string[] args)
     {
@@ -51,23 +65,35 @@ internal sealed class TrayApplicationContext : ApplicationContext
             CheckOnClick = true
         };
         _startupItem.Click += (_, _) => ToggleAutoStart(_startupItem.Checked);
+        _notificationsItem = new ToolStripMenuItem("Notify on Approvals and Finished Runs")
+        {
+            Checked = AreNotificationsEnabled(),
+            CheckOnClick = true
+        };
+        _notificationsItem.Click += (_, _) => SetNotificationsEnabled(_notificationsItem.Checked);
 
         _openItem = new ToolStripMenuItem("Open Asterly", null, (_, _) => Program.OpenBrowser(BuildSignInUrl()))
         {
             Enabled = false,
             Font = new Font(SystemFonts.MenuFont ?? Control.DefaultFont, FontStyle.Bold)
         };
+        var openAsAppItem = new ToolStripMenuItem("Open as App", null, (_, _) => Program.OpenAsApp(BuildSignInUrl())) { Enabled = false };
+        _openItem.EnabledChanged += (_, _) => openAsAppItem.Enabled = _openItem.Enabled;
         var dataFolderItem = new ToolStripMenuItem("Open Data Folder", null, (_, _) => OpenDataFolder());
         _updateItem = new ToolStripMenuItem("Check for Updates...", null, (_, _) => _ = HandleUpdateMenuClickAsync());
         var exitItem = new ToolStripMenuItem("Exit", null, (_, _) => _ = ShutdownAndExitAsync());
 
         var menu = new ContextMenuStrip();
+        // Creating the first control installed the WinForms context: run notifications are posted back to it.
+        _ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
         menu.Items.Add(_openItem);
+        menu.Items.Add(openAsAppItem);
         menu.Items.Add(_statusItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(dataFolderItem);
         menu.Items.Add(_updateItem);
         menu.Items.Add(_startupItem);
+        menu.Items.Add(_notificationsItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(exitItem);
 
@@ -80,7 +106,11 @@ internal sealed class TrayApplicationContext : ApplicationContext
         };
         _notifyIcon.BalloonTipClicked += (_, _) =>
         {
-            if (_availableUpdate is not null)
+            if (_balloonRoomId is { } roomId)
+            {
+                Program.OpenBrowser(BuildSignInUrl($"/?room={roomId}"));
+            }
+            else if (_availableUpdate is not null)
             {
                 _ = PromptAndInstallUpdateAsync(_availableUpdate);
             }
@@ -128,6 +158,11 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 _cts.Token);
 
             await _webApp.StartAsync(_cts.Token);
+            _runNotifications = _webApp.Services.GetService<RunNotificationFeed>();
+            if (_runNotifications is not null)
+            {
+                _runNotifications.Published += OnRunNotification;
+            }
 
             try
             {
@@ -153,6 +188,16 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 "Asterly Ready",
                 $"Running at {_url}. Double-click the tray icon to open.",
                 ToolTipIcon.Info);
+
+            try
+            {
+                _webApp.Services.GetRequiredService<AppSettingsNotifier>().Changed += s => ApplyKeepAwake(s.KeepAwakeEnabled);
+                ApplyKeepAwake((await AppSettingsApi.ReadAsync(_webApp.Services, _cts.Token)).KeepAwakeEnabled);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                LogError("Failed to apply keep-awake setting", ex);
+            }
         }
         catch (OperationCanceledException) when (_cts.IsCancellationRequested)
         {
@@ -173,6 +218,11 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private async Task ShutdownAndExitAsync()
     {
         UpdateStatus("Status: Stopping...");
+        if (_runNotifications is not null)
+        {
+            _runNotifications.Published -= OnRunNotification;
+        }
+
         try
         {
             await _cts.CancelAsync();
@@ -199,6 +249,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 // Ignore cleanup failure.
             }
 
+            SetThreadExecutionState(EsContinuous); // release keep-awake; runs on the UI thread
             _notifyIcon.Visible = false;
             _notifyIcon.Dispose();
             _trayIcon.Dispose();
@@ -206,6 +257,13 @@ internal sealed class TrayApplicationContext : ApplicationContext
             _cts.Dispose();
             ExitThread();
         }
+    }
+
+    /// <summary>Execution state is per thread, so it is always set on the long-lived UI thread.</summary>
+    private void ApplyKeepAwake(bool enabled)
+    {
+        var flags = enabled ? EsContinuous | EsSystemRequired | EsDisplayRequired : EsContinuous;
+        _ui.Post(_ => SetThreadExecutionState(flags), null);
     }
 
     private void UpdateStatus(string text)
@@ -245,6 +303,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             {
                 _availableUpdate = result;
                 SetUpdateMenuItemText($"Update Available ({result.LatestTag})...");
+                _balloonRoomId = null;
                 _notifyIcon.ShowBalloonTip(
                     5000,
                     $"Asterly {result.LatestTag} Available",
@@ -342,6 +401,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             var setupPath = await GitHubUpdateService.DownloadSetupAsync(
                 _updateHttpClient,
                 update.SetupDownloadUrl,
+                update.ChecksumsDownloadUrl,
                 update.LatestTag,
                 _cts.Token);
             GitHubUpdateService.LaunchSilentInstaller(setupPath);
@@ -352,7 +412,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             SetUpdateMenuItemText($"Update Available ({update.LatestTag})...");
             LogError("Update download failed", ex);
             MessageBox.Show(
-                $"Failed to download update: {ex.Message}",
+                $"The update was not installed: {ex.Message}\n\nYou can download it manually from {update.ReleaseUrl}",
                 "Asterly Update Error",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
@@ -382,6 +442,81 @@ internal sealed class TrayApplicationContext : ApplicationContext
         catch (Exception ex)
         {
             LogError("Failed to open data folder", ex);
+        }
+    }
+
+    /// <summary>Raised on the orchestrator's thread: look the room up there, show the balloon on the UI thread.</summary>
+    private void OnRunNotification(OrchestratorEvent item)
+    {
+        if (!_notificationsItem.Checked || item is RunFinishedEvent { Reason: "Cancelled" })
+        {
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var roomName = await GetRoomNameAsync(item.RoomId) ?? "Asterly";
+                var (title, text) = item switch
+                {
+                    ApprovalRequiredEvent approval => ($"Approval needed: {roomName}", $"{approval.BotName}: {approval.Title}"),
+                    RunFinishedEvent finished => ($"Run finished: {roomName}", finished.Reason),
+                    _ => (string.Empty, string.Empty)
+                };
+                if (title.Length == 0)
+                {
+                    return;
+                }
+
+                _ui.Post(_ =>
+                {
+                    _balloonRoomId = item.RoomId;
+                    _notifyIcon.ShowBalloonTip(
+                        5000,
+                        Clip(title, 63),
+                        Clip(string.IsNullOrWhiteSpace(text) ? "Click to open the room." : text, 255),
+                        item is ApprovalRequiredEvent ? ToolTipIcon.Warning : ToolTipIcon.Info);
+                }, null);
+            }
+            catch (Exception ex)
+            {
+                LogError("Run notification failed", ex);
+            }
+        });
+    }
+
+    private async Task<string?> GetRoomNameAsync(Guid roomId)
+    {
+        if (_webApp is null)
+        {
+            return null;
+        }
+
+        await using var scope = _webApp.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<MafBotDbContext>();
+        return await db.ChatRooms.Where(r => r.Id == roomId).Select(r => r.Name).FirstOrDefaultAsync(_cts.Token);
+    }
+
+    // Windows truncates balloon titles at 63 and text at 255 characters; clip with an ellipsis instead.
+    private static string Clip(string value, int max) => value.Length <= max ? value : value[..(max - 1)] + "…";
+
+    private static bool AreNotificationsEnabled()
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath, writable: false);
+        return key?.GetValue(NotificationsValueName) is not int value || value != 0;
+    }
+
+    private void SetNotificationsEnabled(bool enable)
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
+            key.SetValue(NotificationsValueName, enable ? 1 : 0, RegistryValueKind.DWord);
+        }
+        catch (Exception ex)
+        {
+            LogError("Failed to save the notification setting", ex);
         }
     }
 
@@ -444,10 +579,12 @@ internal sealed class TrayApplicationContext : ApplicationContext
     /// Opens the UI through a single-use login code, so the browser gets the access cookie
     /// without the access token ever appearing in the URL or browser history.
     /// </summary>
-    private string BuildSignInUrl()
+    private string BuildSignInUrl(string returnUrl = "/")
     {
         var gate = _webApp?.Services.GetService<MAFBot.Api.Security.AccessGate>();
-        return gate is null ? _url : $"{_url}/auth/login?code={Uri.EscapeDataString(gate.IssueLoginCode())}";
+        return gate is null
+            ? _url + returnUrl
+            : $"{_url}/auth/login?code={Uri.EscapeDataString(gate.IssueLoginCode())}&returnUrl={Uri.EscapeDataString(returnUrl)}";
     }
 
     private static string ResolveAvailableUrl(int preferredPort)

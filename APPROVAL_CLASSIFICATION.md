@@ -29,6 +29,10 @@ The registry classifies runtime tool calls using explicit tool names and, when a
 
 The app currently exposes no recursive agent-spawn tool and has no agent-depth model. Consequently, the recursive-spawn threshold from Issue #26 cannot be detected or tested in this runtime; it is not claimed as implemented.
 
+## Outbound tools after a private read
+
+`web_fetch` and `web_search` are Tier 0, but for `CriticalOnly` bots outside Turbo Mode they need approval once the run has called any other tool (file, terminal, SQL, MCP and so on; unknown tools count too). This blocks the read-then-exfiltrate pattern: a prompt-injected page cannot make a bot read `.env` and send it in a URL without a human seeing it. A run that only searches or fetches pages is not prompted. The state is per run and is shared by every bot in that run. Each escalation writes an `approval.taint` audit entry. `Always` bots already approve every call; `None` bots and Turbo Mode keep their existing opt-out behaviour.
+
 ## Overrides
 
 `Approvals:ApprovalOverrides` accepts a JSON object mapping tool names to `Tier0`, `Tier1`, `Tier2`, or `Tier3`, for example:

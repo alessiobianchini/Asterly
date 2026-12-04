@@ -99,6 +99,9 @@ public class ChatRoom
 
     /// <summary>Project-specific context and conventions shared only with bots in this room.</summary>
     public string ProjectContext { get; set; } = string.Empty;
+
+    /// <summary>Model used by every bot in this room unless the room bot overrides it; null = bot/endpoint model.</summary>
+    public string? ModelIdOverride { get; set; }
     public Guid? DirectBotId { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 
@@ -116,6 +119,22 @@ public class ChatRoom
 }
 
 /// <summary>
+/// A searchable slice of room history, written when messages are folded into <see cref="ChatRoom.MemorySummary"/>.
+/// Full-text indexed (SQLite FTS5) by <c>RoomMemoryIndex</c>.
+/// </summary>
+public class RoomMemoryChunk
+{
+    public Guid Id { get; set; }
+    public Guid ChatRoomId { get; set; }
+    public ChatRoom ChatRoom { get; set; } = null!;
+    public string Content { get; set; } = string.Empty;
+
+    /// <summary>Space-separated tags (sender names) also searched by the index.</summary>
+    public string Tags { get; set; } = string.Empty;
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+/// <summary>
 /// Join entity assigning a <see cref="BotDefinition"/> to a <see cref="ChatRoom"/>.
 /// </summary>
 public class RoomBot
@@ -127,6 +146,9 @@ public class RoomBot
     public BotDefinition BotDefinition { get; set; } = null!;
 
     public int DisplayOrder { get; set; }
+
+    /// <summary>Model for this bot in this room only; wins over the room and bot overrides.</summary>
+    public string? ModelIdOverride { get; set; }
 }
 
 /// <summary>
@@ -182,6 +204,17 @@ public class PluginRegistryEntry
     public bool IsEnabled { get; set; } = true;
     public string ConfigJson { get; set; } = "{}";
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+/// <summary>
+/// Global application settings stored as key-value pairs.
+/// Persisted across restarts; default values are applied on first run.
+/// </summary>
+public class AppSetting
+{
+    public string Key { get; set; } = string.Empty;
+    public string Value { get; set; } = string.Empty;
+    public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
 /// <summary>

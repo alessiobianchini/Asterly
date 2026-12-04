@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { RoomsSettingsTab } from './RoomsSettingsTab'
-import { archiveRoom, createRoom } from '../../api/client'
-import type { RoomResponse } from '../../types/api'
+import { archiveRoom, createRoom, updateRoom, updateRoomBots } from '../../api/client'
+import type { BotResponse, RoomResponse } from '../../types/api'
 
 vi.mock('../../api/client', () => ({
   createRoom: vi.fn(),
@@ -154,5 +154,25 @@ describe('RoomsSettingsTab room management', () => {
 
     await waitFor(() => expect(archiveRoom).toHaveBeenCalledWith('existing', true))
     expect(onRoomsChange).toHaveBeenCalledWith([archived])
+  })
+
+  it('sets and clears room and per-bot model overrides', async () => {
+    const bot = { id: 'bot-1', name: 'Developer', avatarIcon: 'Bot', avatarColor: '#000', isEnabled: true } as BotResponse
+    const room: RoomResponse = {
+      id: 'existing', name: 'release', maxConsecutiveTurns: 8, createdAt: '2026-11-30T10:00:00Z', turboModeEnabled: false,
+      modelIdOverride: 'room-model',
+      bots: [{ id: 'bot-1', name: 'Developer', roleDescription: '', avatarIcon: 'Bot', avatarColor: '#000', isEnabled: true, displayOrder: 0, modelIdOverride: 'old-model' }],
+    }
+    vi.mocked(updateRoom).mockResolvedValue(room)
+    vi.mocked(updateRoomBots).mockResolvedValue(room)
+    render(<RoomsSettingsTab rooms={[room]} bots={[bot]} plugins={[]} onRoomsChange={vi.fn()} initialEditRoomId="existing" />)
+
+    expect(screen.getByLabelText(/room model override/i)).toHaveValue('room-model')
+    fireEvent.change(screen.getByLabelText(/room model override/i), { target: { value: '  ' } })
+    fireEvent.change(screen.getByLabelText('Model override for Developer'), { target: { value: ' new-model ' } })
+    fireEvent.click(screen.getByRole('button', { name: /save room/i }))
+
+    await waitFor(() => expect(updateRoomBots).toHaveBeenCalledWith('existing', ['bot-1'], { 'bot-1': 'new-model' }))
+    expect(updateRoom).toHaveBeenCalledWith('existing', expect.objectContaining({ modelIdOverride: '' }))
   })
 })

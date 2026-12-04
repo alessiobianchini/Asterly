@@ -75,7 +75,11 @@ public sealed record TurboSupervisorOptions
     }
 }
 
-public sealed record TurboSupervisorDecision(bool AutoApprove, string Reason);
+/// <param name="AgentReviewable">
+/// True only for escalations caused by the tool's risk classification. Hard rules (limits, destructive commands,
+/// protected paths, secrets) always go to a human and are never offered to the Tier 3 supervisor agent.
+/// </param>
+public sealed record TurboSupervisorDecision(bool AutoApprove, string Reason, bool AgentReviewable = false);
 
 /// <summary>Deterministic, per-run gate for tool calls that would otherwise pause for approval.</summary>
 public sealed class TurboSupervisor(TurboSupervisorOptions options)
@@ -178,7 +182,7 @@ public sealed class TurboSupervisor(TurboSupervisorOptions options)
                 options.ApprovalOverrides,
                 allowedFolders))
         {
-            return Escalate($"{classification} tool calls require human approval in Turbo Mode.");
+            return new TurboSupervisorDecision(false, $"{classification} tool calls require human approval in Turbo Mode.", AgentReviewable: true);
         }
 
         return Allow($"{classification} tool call auto-approved in Turbo Mode.");

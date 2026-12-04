@@ -18,22 +18,22 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
       - name: Setup .NET 11
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '11.0.x'
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
         with:
           version: 11
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: '24'
           cache: 'pnpm'
@@ -49,8 +49,28 @@ jobs:
             choco install innosetup -y --no-progress
           }
 
+      - name: Prepare code signing
+        shell: pwsh
+        env:
+          SIGNING_CERT_BASE64: ${{ secrets.WINDOWS_SIGNING_CERT_BASE64 }}
+          SIGNING_CERT_PASSWORD: ${{ secrets.WINDOWS_SIGNING_CERT_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:SIGNING_CERT_BASE64) -or [string]::IsNullOrWhiteSpace($env:SIGNING_CERT_PASSWORD)) {
+            Write-Host "::warning title=Unsigned release::WINDOWS_SIGNING_CERT_BASE64 and WINDOWS_SIGNING_CERT_PASSWORD are not set. MAFBot.exe and MAFBot-Setup.exe are NOT Authenticode-signed and the updater will only check SHA256SUMS. See README 'Release signing'."
+            exit 0
+          }
+          $pfx = Join-Path $env:RUNNER_TEMP 'release-signing.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGNING_CERT_BASE64))
+          $cert = [System.Security.Cryptography.X509Certificates.X509CertificateLoader]::LoadPkcs12FromFile($pfx, $env:SIGNING_CERT_PASSWORD)
+          Write-Host "Signing with '$($cert.Subject)' (expires $($cert.NotAfter.ToString('yyyy-MM-dd')))."
+          "SIGNING_CERT_PATH=$pfx" >> $env:GITHUB_ENV
+          # Pinned into MAFBot.exe: the updater only runs installers signed by this subject.
+          "MAFBOT_UPDATE_SIGNER_SUBJECT=$($cert.Subject)" >> $env:GITHUB_ENV
+
       - name: Build standalone Windows binary and single-file setup
         shell: pwsh
+        env:
+          MAFBOT_SIGNING_CERT_PASSWORD: ${{ secrets.WINDOWS_SIGNING_CERT_PASSWORD }}
         run: |
           $tag = "${{ github.ref_name }}"
           if ($tag.StartsWith("v")) {
@@ -60,30 +80,47 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Release tags must point to a commit on main." }
           }
           if ($tag -match '^v(\d+\.\d+\.\d+)$') {
-            .\installer\build-standalone.ps1 -Version $Matches[1]
+            .\installer\build-standalone.ps1 -Version $Matches[1] -SigningCertificatePath "$env:SIGNING_CERT_PATH"
           } elseif ($tag.StartsWith("v")) {
             throw "Release tags must use the format vX.Y.Z."
           } else {
-            .\installer\build-standalone.ps1
+            .\installer\build-standalone.ps1 -SigningCertificatePath "$env:SIGNING_CERT_PATH"
           }
 
       - name: Archive standalone package
         shell: pwsh
         run: Compress-Archive -Path publish\MAFBot-win-x64\* -DestinationPath publish\MAFBot-win-x64.zip -Force
 
+      - name: Remove signing certificate
+        if: always()
+        shell: pwsh
+        run: Remove-Item (Join-Path $env:RUNNER_TEMP 'release-signing.pfx') -Force -ErrorAction SilentlyContinue
+
+      - name: Write SHA256SUMS
+        shell: pwsh
+        run: |
+          # sha256sum format; the updater refuses an installer whose hash is not listed here.
+          $lines = foreach ($name in 'MAFBot-Setup.exe', 'MAFBot-win-x64.zip') {
+            "$((Get-FileHash (Join-Path publish $name) -Algorithm SHA256).Hash.ToLowerInvariant())  $name"
+          }
+          [IO.File]::WriteAllText((Join-Path $PWD 'publish\SHA256SUMS'), ($lines -join "`n") + "`n")
+          Get-Content publish\SHA256SUMS
+
       - name: Upload workflow artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: MAFBot-win-x64-setup
           path: |
             publish\MAFBot-Setup.exe
             publish\MAFBot-win-x64.zip
+            publish\SHA256SUMS
 
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: |
             publish\MAFBot-Setup.exe
             publish\MAFBot-win-x64.zip
+            publish\SHA256SUMS
           generate_release_notes: true
