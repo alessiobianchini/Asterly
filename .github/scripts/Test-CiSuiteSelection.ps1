@@ -29,6 +29,7 @@ Assert-SuiteSelection 'Visual baseline change' @('src/mafbot-web/e2e/snapshots/C
 Assert-SuiteSelection 'Frontend unit test change' @('src/mafbot-web/src/api/client.test.ts') @('web')
 Assert-SuiteSelection 'Service defaults change' @('src/MAFBot.ServiceDefaults/Extensions.cs') @('backend', 'e2e', 'desktop')
 Assert-SuiteSelection 'Desktop change' @('src/MAFBot.Desktop/TrayApplicationContext.cs') @('backend', 'web', 'e2e', 'uiAudit', 'desktop') -ExpectedFull $true
+Assert-SuiteSelection 'Desktop test change' @('tests/MAFBot.Desktop.Tests/UpdateVerifierTests.cs') @('desktop')
 Assert-SuiteSelection 'Backend test change' @('tests/MAFBot.Api.Tests/RoomsTests.cs') @('backend')
 Assert-SuiteSelection 'Installer change' @('installer/build-standalone.ps1') @('backend', 'web', 'e2e', 'uiAudit', 'desktop') -ExpectedFull $true
 Assert-SuiteSelection 'Shared workflow change' @('.github/workflows/ci.yml') @('backend', 'web', 'e2e', 'uiAudit', 'desktop') -ExpectedFull $true

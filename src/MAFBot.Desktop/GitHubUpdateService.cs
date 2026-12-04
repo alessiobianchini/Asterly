@@ -9,7 +9,8 @@ internal sealed record UpdateCheckResult(
     bool UpdateAvailable,
     string LatestTag,
     string ReleaseUrl,
-    string? SetupDownloadUrl);
+    string? SetupDownloadUrl,
+    string? ChecksumsDownloadUrl);
 
 internal static class GitHubUpdateService
 {
@@ -93,6 +94,7 @@ internal static class GitHubUpdateService
         }
 
         string? setupUrl = null;
+        string? checksumsUrl = null;
         if (root.TryGetProperty("assets", out var assetsEl) && assetsEl.ValueKind == JsonValueKind.Array)
         {
             foreach (var asset in assetsEl.EnumerateArray())
@@ -100,18 +102,11 @@ internal static class GitHubUpdateService
                 var name = asset.TryGetProperty("name", out var nameEl) ? nameEl.GetString() : null;
                 if (string.Equals(name, SetupAssetName, StringComparison.OrdinalIgnoreCase))
                 {
-                    // For private repos with a token, the API asset URL + Accept: application/octet-stream works reliably.
-                    if (!string.IsNullOrWhiteSpace(token) &&
-                        asset.TryGetProperty("url", out var apiUrlEl) &&
-                        !string.IsNullOrWhiteSpace(apiUrlEl.GetString()))
-                    {
-                        setupUrl = apiUrlEl.GetString();
-                    }
-                    else if (asset.TryGetProperty("browser_download_url", out var dlEl))
-                    {
-                        setupUrl = dlEl.GetString();
-                    }
-                    break;
+                    setupUrl ??= GetAssetDownloadUrl(asset, token);
+                }
+                else if (string.Equals(name, UpdateVerifier.ChecksumsAssetName, StringComparison.OrdinalIgnoreCase))
+                {
+                    checksumsUrl ??= GetAssetDownloadUrl(asset, token);
                 }
             }
         }
@@ -121,21 +116,49 @@ internal static class GitHubUpdateService
             UpdateAvailable: latestVersion > normalizedCurrent,
             LatestTag: tag,
             ReleaseUrl: htmlUrl,
-            SetupDownloadUrl: setupUrl);
+            SetupDownloadUrl: setupUrl,
+            ChecksumsDownloadUrl: checksumsUrl);
     }
 
+    private static string? GetAssetDownloadUrl(JsonElement asset, string? token)
+    {
+        // For private repos with a token, the API asset URL + Accept: application/octet-stream works reliably.
+        if (!string.IsNullOrWhiteSpace(token) &&
+            asset.TryGetProperty("url", out var apiUrlEl) &&
+            !string.IsNullOrWhiteSpace(apiUrlEl.GetString()))
+        {
+            return apiUrlEl.GetString();
+        }
+
+        return asset.TryGetProperty("browser_download_url", out var dlEl) ? dlEl.GetString() : null;
+    }
+
+    /// <summary>
+    /// Downloads the installer and verifies it (published SHA-256, plus the pinned Authenticode signer on signed builds).
+    /// Returns the path only when every check passed; otherwise the file is deleted and the method throws.
+    /// </summary>
     public static async Task<string> DownloadSetupAsync(
         HttpClient httpClient,
         string downloadUrl,
+        string? checksumsUrl,
         string tag,
         CancellationToken ct)
     {
-        if (!Uri.TryCreate(downloadUrl, UriKind.Absolute, out var downloadUri) ||
-            !string.Equals(downloadUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
-            !IsAllowedGitHubDownloadHost(downloadUri.Host))
+        if (string.IsNullOrWhiteSpace(checksumsUrl))
         {
-            throw new InvalidOperationException("Refusing to download update from an untrusted host.");
+            throw new InvalidOperationException($"The release does not publish {UpdateVerifier.ChecksumsAssetName}, so the installer cannot be verified.");
         }
+
+        string checksums;
+        using (var checksumsResponse = await SendAssetRequestAsync(httpClient, checksumsUrl, ct))
+        {
+            if (checksumsResponse.Content.Headers.ContentLength > 64 * 1024)
+            {
+                throw new InvalidOperationException($"{UpdateVerifier.ChecksumsAssetName} is unexpectedly large.");
+            }
+            checksums = await checksumsResponse.Content.ReadAsStringAsync(ct);
+        }
+        var expectedSha256 = UpdateVerifier.FindChecksum(checksums, SetupAssetName);
 
         var safeTag = new string(tag.Where(c => char.IsLetterOrDigit(c) || c == '.' || c == '-').ToArray());
         var updatesDir = Path.Combine(
@@ -146,20 +169,7 @@ internal static class GitHubUpdateService
         var targetPath = Path.Combine(updatesDir, $"MAFBot-Setup-{safeTag}.exe");
         var partPath = targetPath + ".part";
 
-        using var request = new HttpRequestMessage(HttpMethod.Get, downloadUrl);
-        request.Headers.UserAgent.Add(new ProductInfoHeaderValue("MAFBot-Desktop", "1.0"));
-        if (string.Equals(downloadUri.Host, "api.github.com", StringComparison.OrdinalIgnoreCase))
-        {
-            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/octet-stream"));
-            var token = await ResolveGitHubTokenAsync(ct);
-            if (!string.IsNullOrWhiteSpace(token))
-            {
-                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-            }
-        }
-
-        using var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
-        response.EnsureSuccessStatusCode();
+        using var response = await SendAssetRequestAsync(httpClient, downloadUrl, ct);
 
         await using (var fs = new FileStream(partPath, FileMode.Create, FileAccess.Write, FileShare.None))
         await using (var stream = await response.Content.ReadAsStreamAsync(ct))
@@ -173,8 +183,52 @@ internal static class GitHubUpdateService
             throw new InvalidOperationException("Downloaded installer file is empty.");
         }
 
+        try
+        {
+            UpdateVerifier.Verify(partPath, expectedSha256, UpdateVerifier.PinnedSignerSubject);
+        }
+        catch
+        {
+            File.Delete(partPath);
+            throw;
+        }
+
         File.Move(partPath, targetPath, overwrite: true);
         return targetPath;
+    }
+
+    private static async Task<HttpResponseMessage> SendAssetRequestAsync(HttpClient httpClient, string url, CancellationToken ct)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+            !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+            !IsAllowedGitHubDownloadHost(uri.Host))
+        {
+            throw new InvalidOperationException("Refusing to download update from an untrusted host.");
+        }
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+        request.Headers.UserAgent.Add(new ProductInfoHeaderValue("MAFBot-Desktop", "1.0"));
+        if (string.Equals(uri.Host, "api.github.com", StringComparison.OrdinalIgnoreCase))
+        {
+            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/octet-stream"));
+            var token = await ResolveGitHubTokenAsync(ct);
+            if (!string.IsNullOrWhiteSpace(token))
+            {
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            }
+        }
+
+        var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        try
+        {
+            response.EnsureSuccessStatusCode();
+            return response;
+        }
+        catch
+        {
+            response.Dispose();
+            throw;
+        }
     }
 
     public static void LaunchSilentInstaller(string setupPath)

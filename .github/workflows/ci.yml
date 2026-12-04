@@ -119,6 +119,10 @@ jobs:
         if: steps.suites.outputs.desktop == 'true'
         run: dotnet build src/MAFBot.Desktop/MAFBot.Desktop.csproj --configuration Release
 
+      - name: Test Desktop updater verification
+        if: steps.suites.outputs.desktop == 'true'
+        run: dotnet test tests/MAFBot.Desktop.Tests/MAFBot.Desktop.Tests.csproj --configuration Release
+
       - name: Report Desktop build skipped
         if: steps.suites.outputs.desktop != 'true'
         run: echo "The Desktop build was not selected; see the suite-selection summary."
