@@ -57,12 +57,15 @@ internal sealed class TrayApplicationContext : ApplicationContext
             Enabled = false,
             Font = new Font(SystemFonts.MenuFont ?? Control.DefaultFont, FontStyle.Bold)
         };
+        var openAsAppItem = new ToolStripMenuItem("Open as App", null, (_, _) => Program.OpenAsApp(BuildSignInUrl())) { Enabled = false };
+        _openItem.EnabledChanged += (_, _) => openAsAppItem.Enabled = _openItem.Enabled;
         var dataFolderItem = new ToolStripMenuItem("Open Data Folder", null, (_, _) => OpenDataFolder());
         _updateItem = new ToolStripMenuItem("Check for Updates...", null, (_, _) => _ = HandleUpdateMenuClickAsync());
         var exitItem = new ToolStripMenuItem("Exit", null, (_, _) => _ = ShutdownAndExitAsync());
 
         var menu = new ContextMenuStrip();
         menu.Items.Add(_openItem);
+        menu.Items.Add(openAsAppItem);
         menu.Items.Add(_statusItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(dataFolderItem);
