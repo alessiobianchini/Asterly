@@ -16,6 +16,7 @@ public class MafBotDbContext(DbContextOptions<MafBotDbContext> options) : DbCont
     public DbSet<PendingApproval> PendingApprovals => Set<PendingApproval>();
     public DbSet<PluginRegistryEntry> PluginRegistryEntries => Set<PluginRegistryEntry>();
     public DbSet<AuditEntry> AuditEntries => Set<AuditEntry>();
+    public DbSet<RoomMemoryChunk> RoomMemoryChunks => Set<RoomMemoryChunk>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
@@ -75,6 +76,16 @@ public class MafBotDbContext(DbContextOptions<MafBotDbContext> options) : DbCont
                 .WithMany()
                 .HasForeignKey(m => m.BotDefinitionId)
                 .OnDelete(DeleteBehavior.SetNull);
+        });
+
+        modelBuilder.Entity<RoomMemoryChunk>(entity =>
+        {
+            entity.HasKey(c => c.Id);
+            entity.HasIndex(c => new { c.ChatRoomId, c.CreatedAt });
+            entity.HasOne(c => c.ChatRoom)
+                .WithMany()
+                .HasForeignKey(c => c.ChatRoomId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<AuditEntry>(entity =>
