@@ -145,7 +145,9 @@ public sealed class RuntimeAgentFactory(
                 suppressApproval: !shouldRequireApproval);
             tools[index] = shouldRequireApproval
                 ? new ApprovalRequiredAIFunction(annotatedFunction)
-                : annotatedFunction;
+                : !turboMode && bot.ApprovalPolicy == ApprovalPolicy.CriticalOnly && RunTaint.IsOutbound(function.Name)
+                    ? new TaintGatedAIFunction(annotatedFunction) // #109: approval once the run has read private data
+                    : annotatedFunction;
         }
 
         var options = new ChatClientAgentOptions

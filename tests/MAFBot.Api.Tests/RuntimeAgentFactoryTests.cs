@@ -375,6 +375,37 @@ public class RuntimeAgentFactoryTests
         Assert.IsType<ApprovalRequiredAIFunction>(Assert.Single(tools, tool => tool.Name == "github_create_issue"));
     }
 
+    [Theory]
+    [InlineData(ApprovalPolicy.CriticalOnly, false, true)]
+    [InlineData(ApprovalPolicy.CriticalOnly, true, false)]
+    [InlineData(ApprovalPolicy.None, false, false)]
+    [InlineData(ApprovalPolicy.Always, false, false)]
+    public void RuntimeAgentFactory_GatesWebToolsOnRunTaint(ApprovalPolicy policy, bool turboMode, bool expectGate)
+    {
+        var provider = new WebSearchPluginProvider(new NoHttpClientFactory());
+        var factory = new RuntimeAgentFactory(new StubLlmClientFactory(new FakeChatClient()), [provider]);
+        var plugin = new PluginRegistryEntry
+        {
+            Id = Guid.NewGuid(),
+            Name = "web",
+            Kind = provider.Kind,
+            IsEnabled = true,
+            ConfigJson = "{}"
+        };
+
+        var agent = factory.CreateAgent(CreateBot(policy), CreateEndpoint(), [plugin], [plugin.Id.ToString()], turboMode);
+
+        var tools = Assert.IsType<ChatClientAgent>(agent).GetService<ChatClientAgentOptions>()?.ChatOptions?.Tools;
+        Assert.NotNull(tools);
+        Assert.Equal(expectGate, Assert.Single(tools, tool => tool.Name == "web_fetch") is TaintGatedAIFunction);
+        Assert.Equal(expectGate, Assert.Single(tools, tool => tool.Name == "web_search") is TaintGatedAIFunction);
+    }
+
+    private sealed class NoHttpClientFactory : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => throw new NotSupportedException();
+    }
+
     [Fact]
     public void RuntimeAgentFactory_ExposesTierMetadataOnEveryTool()
     {
