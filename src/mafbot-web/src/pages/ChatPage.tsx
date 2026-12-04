@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Activity, ArrowDown, BookOpen, Check, Copy, Download, Eraser, Loader2, Paperclip, RotateCcw, Search, Send, Settings, ShieldAlert, Square, Wrench, Zap } from 'lucide-react'
 import {
   fetchAuditEntries,
@@ -34,6 +34,9 @@ function mentionsAnyBot(text: string, botNames: string[]): boolean {
 
 export function ChatPage() {
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  // Read once on mount: ?room= comes from links opened by the desktop tray notifications.
+  const requestedRoomId = useRef(searchParams.get('room'))
   const [rooms, setRooms] = useState<RoomResponse[]>([])
   const [allBots, setAllBots] = useState<BotResponse[]>([])
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null)
@@ -62,7 +65,8 @@ export function ChatPage() {
         setAllBots(loadedBots)
         if (loadedRooms.length > 0) {
           const defaultRoom = loadedRooms.find((r) => !r.isDirect) ?? loadedRooms[0]
-          setActiveRoomId((prev) => prev ?? defaultRoom.id)
+          const requestedRoom = loadedRooms.find((r) => r.id === requestedRoomId.current)
+          setActiveRoomId((prev) => prev ?? requestedRoom?.id ?? defaultRoom.id)
         }
       })
       .catch((err: unknown) => {

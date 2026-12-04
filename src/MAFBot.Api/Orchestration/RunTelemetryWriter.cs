@@ -7,13 +7,15 @@ namespace MAFBot.Api.Orchestration;
 /// <summary>
 /// Wraps the run's event channel: every event that is written updates the metrics, and the run's end
 /// (finished, limit reached, cancelled or failed) is logged once with its RunId, outcome and duration.
+/// Approval requests and the run's end are also published to the <see cref="RunNotificationFeed"/>.
 /// Observing the writer covers runs whose HTTP client has disconnected, too.
 /// </summary>
 public sealed class RunTelemetryWriter(
     ChannelWriter<OrchestratorEvent> inner,
     MafBotMetrics? metrics,
     ILogger logger,
-    Guid runId) : ChannelWriter<OrchestratorEvent>
+    Guid runId,
+    RunNotificationFeed? notifications = null) : ChannelWriter<OrchestratorEvent>
 {
     private readonly Stopwatch _elapsed = Stopwatch.StartNew();
     private bool _ended;
@@ -26,6 +28,7 @@ public sealed class RunTelemetryWriter(
         }
 
         Observe(item);
+        notifications?.Publish(item);
         return true;
     }
 

@@ -110,6 +110,31 @@ public sealed class ObservabilityTests : IDisposable
     }
 
     [Fact]
+    public void RunTelemetry_PublishesApprovalAndRunFinishedToTheNotificationFeed()
+    {
+        var feed = new RunNotificationFeed();
+        var published = new List<OrchestratorEvent>();
+        feed.Published += published.Add;
+        feed.Published += _ => throw new InvalidOperationException("A faulty subscriber must not break the run.");
+        var writer = new RunTelemetryWriter(
+            Channel.CreateUnbounded<OrchestratorEvent>().Writer,
+            null,
+            NullLogger.Instance,
+            Guid.NewGuid(),
+            feed);
+        var roomId = Guid.NewGuid();
+
+        Assert.True(writer.TryWrite(new BotMessageDeltaEvent(roomId, Guid.NewGuid(), Guid.NewGuid(), "hi", DateTimeOffset.UtcNow)));
+        Assert.True(writer.TryWrite(new ApprovalRequiredEvent(roomId, Guid.NewGuid(), Guid.NewGuid(), "bot", "Deploy", "why", "impact", DateTimeOffset.UtcNow)));
+        Assert.True(writer.TryWrite(new RunFinishedEvent(roomId, "Orchestrator finished", 1, DateTimeOffset.UtcNow)));
+
+        Assert.Collection(
+            published,
+            e => Assert.IsType<ApprovalRequiredEvent>(e),
+            e => Assert.IsType<RunFinishedEvent>(e));
+    }
+
+    [Fact]
     public void RunTelemetry_RecordsCompletedTurnsAndErrors()
     {
         using var services = new ServiceCollection().AddMetrics().BuildServiceProvider();
