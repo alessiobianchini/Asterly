@@ -40,6 +40,8 @@ interface RoomFormState {
   allowedFoldersText: string
   botIds: string[]
   pluginIds: string[]
+  modelIdOverride: string
+  botModelIdOverrides: Record<string, string>
 }
 
 function emptyRoomForm(defaultBots: BotResponse[]): RoomFormState {
@@ -53,6 +55,8 @@ function emptyRoomForm(defaultBots: BotResponse[]): RoomFormState {
     allowedFoldersText: '',
     botIds: defaultBots.filter((b) => b.isEnabled).map((b) => b.id),
     pluginIds: [],
+    modelIdOverride: '',
+    botModelIdOverrides: {},
   }
 }
 
@@ -67,6 +71,10 @@ function roomToForm(room: RoomResponse): RoomFormState {
     allowedFoldersText: parsePluginBindings(room.allowedFoldersJson).join('\n'),
     botIds: room.bots.map((b) => b.id),
     pluginIds: parsePluginBindings(room.pluginBindingsJson),
+    modelIdOverride: room.modelIdOverride ?? '',
+    botModelIdOverrides: Object.fromEntries(
+      room.bots.filter((b) => b.modelIdOverride).map((b) => [b.id, b.modelIdOverride as string]),
+    ),
   }
 }
 
@@ -225,6 +233,13 @@ export function RoomsSettingsTab({
         .map((line) => line.trim())
         .filter(Boolean),
     )
+    const modelIdOverride = form.modelIdOverride.trim()
+    // Only assigned bots with a non-blank model; a missing bot clears its override.
+    const botModelIdOverrides = Object.fromEntries(
+      form.botIds
+        .map((id) => [id, form.botModelIdOverrides[id]?.trim() ?? ''])
+        .filter(([, model]) => model),
+    )
 
     try {
       if (editingId) {
@@ -237,8 +252,9 @@ export function RoomsSettingsTab({
           projectContext: form.projectContext.trim(),
           pluginBindingsJson,
           allowedFoldersJson,
+          modelIdOverride,
         })
-        updated = await updateRoomBots(editingId, form.botIds)
+        updated = await updateRoomBots(editingId, form.botIds, botModelIdOverrides)
         onRoomsChange(rooms.map((r) => (r.id === editingId ? updated : r)))
       } else {
         const created = await createRoom({
@@ -251,6 +267,8 @@ export function RoomsSettingsTab({
           botIds: form.botIds,
           pluginBindingsJson,
           allowedFoldersJson,
+          modelIdOverride,
+          botModelIdOverrides,
         })
         onRoomsChange([...rooms, created])
       }
@@ -448,6 +466,23 @@ export function RoomsSettingsTab({
           </div>
 
           <div>
+            <label htmlFor="room-model-override" className="block text-sm font-medium text-slate-700">
+              Room model override (optional)
+            </label>
+            <input
+              id="room-model-override"
+              type="text"
+              value={form.modelIdOverride}
+              onChange={(e) => setForm((f) => ({ ...f, modelIdOverride: e.target.value }))}
+              placeholder="e.g. gpt-4o"
+              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+            />
+            <p className="mt-1 text-xs text-slate-500">
+              Used by every bot in this room instead of its own model. Leave empty to use each bot&apos;s model or endpoint default.
+            </p>
+          </div>
+
+          <div>
             <div className="flex items-center justify-between gap-2">
               <label htmlFor="room-allowed-folders" className="block text-sm font-medium text-slate-700">
                 Allowed folders (optional, one path per line)
@@ -616,6 +651,33 @@ export function RoomsSettingsTab({
                     <span className="truncate font-medium text-slate-800">{bot.name}</span>
                   </label>
                 ))}
+              </div>
+            )}
+            {bots.some((bot) => form.botIds.includes(bot.id)) && (
+              <div className="mt-3 space-y-2">
+                <span className="block text-xs font-medium text-slate-700">
+                  Per-bot model overrides (optional, win over the room model)
+                </span>
+                {bots
+                  .filter((bot) => form.botIds.includes(bot.id))
+                  .map((bot) => (
+                    <div key={bot.id} className="flex items-center gap-2">
+                      <span className="w-32 shrink-0 truncate text-xs text-slate-600">{bot.name}</span>
+                      <input
+                        type="text"
+                        aria-label={`Model override for ${bot.name}`}
+                        value={form.botModelIdOverrides[bot.id] ?? ''}
+                        onChange={(e) =>
+                          setForm((f) => ({
+                            ...f,
+                            botModelIdOverrides: { ...f.botModelIdOverrides, [bot.id]: e.target.value },
+                          }))
+                        }
+                        placeholder="Inherit"
+                        className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+                      />
+                    </div>
+                  ))}
               </div>
             )}
           </div>

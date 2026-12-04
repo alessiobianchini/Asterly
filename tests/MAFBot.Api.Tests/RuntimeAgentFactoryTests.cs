@@ -55,7 +55,9 @@ public class RuntimeAgentFactoryTests
 
         bot.DefaultSkillsEnabled = false;
         agent = Assert.IsType<ChatClientAgent>(factory.CreateAgent(bot, CreateEndpoint()));
-        Assert.Equal($"Role: {bot.RoleDescription}\n\n{bot.SystemPrompt}", agent.Instructions);
+        // Skills off leaves the role, the prompt and the non-overridable anti-hallucination policy only.
+        Assert.StartsWith($"Role: {bot.RoleDescription}\n\n{bot.SystemPrompt}\n\n[Strict Anti-Hallucination Policy]", agent.Instructions);
+        Assert.DoesNotContain("Evidence before claims", agent.Instructions);
     }
 
     private static LlmEndpoint CreateEndpoint(
@@ -170,6 +172,39 @@ public class RuntimeAgentFactoryTests
         Assert.Equal("https://custom.llm.local/v1", capturingFactory.CapturedEndpoint.BaseUrl);
         Assert.Equal("override-key", capturingFactory.CapturedEndpoint.ApiKey);
         Assert.Equal("override-model", capturingFactory.CapturedEndpoint.ModelId);
+    }
+
+    [Theory]
+    [InlineData("room-bot", "room", "bot", "endpoint", "room-bot")]
+    [InlineData(null, "room", "bot", "endpoint", "room")]
+    [InlineData(" ", "room", "bot", "endpoint", "room")]
+    [InlineData(null, null, "bot", "endpoint", "bot")]
+    [InlineData(null, "", "bot", "endpoint", "bot")]
+    [InlineData(null, null, null, "endpoint", "endpoint")]
+    [InlineData("", " ", "  ", "endpoint", "endpoint")]
+    [InlineData(" room-bot ", null, null, "endpoint", "room-bot")]
+    public void ResolveModelId_AppliesRoomBotThenRoomThenBotThenEndpointPrecedence(
+        string? roomBot, string? room, string? bot, string endpoint, string expected)
+    {
+        Assert.Equal(expected, RuntimeAgentFactory.ResolveModelId(roomBot, room, bot, endpoint));
+    }
+
+    [Fact]
+    public void RuntimeAgentFactory_RoomOverridesWinOverBotAndEndpointModel()
+    {
+        var capturingFactory = new CapturingLlmClientFactory();
+        var agentFactory = new RuntimeAgentFactory(capturingFactory);
+        var endpoint = CreateEndpoint(modelId: "default-model");
+        var bot = CreateBot(modelIdOverride: "bot-model");
+
+        agentFactory.CreateAgent(bot, endpoint, roomModelIdOverride: "room-model");
+        Assert.Equal("room-model", capturingFactory.CapturedEndpoint!.ModelId);
+
+        agentFactory.CreateAgent(bot, endpoint, roomBotModelIdOverride: "room-bot-model", roomModelIdOverride: "room-model");
+        Assert.Equal("room-bot-model", capturingFactory.CapturedEndpoint!.ModelId);
+
+        agentFactory.CreateAgent(bot, endpoint);
+        Assert.Equal("bot-model", capturingFactory.CapturedEndpoint!.ModelId);
     }
 
     [Fact]

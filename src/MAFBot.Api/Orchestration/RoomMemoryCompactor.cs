@@ -95,6 +95,8 @@ internal static class RoomMemoryCompactor
         room.MemorySummary = summary.Length > MaxSummaryChars ? summary[..MaxSummaryChars] : summary;
         room.CompactedThroughCreatedAt = slice[^1].CreatedAt;
         room.MemoryUpdatedAt = DateTimeOffset.UtcNow;
+        // The compacted messages stay searchable via memory_search; saved atomically with the new watermark.
+        db.RoomMemoryChunks.AddRange(RoomMemoryIndex.BuildChunks(room.Id, slice));
         await db.SaveChangesAsync(runCt);
         return true;
     }

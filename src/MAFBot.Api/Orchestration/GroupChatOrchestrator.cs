@@ -108,7 +108,7 @@ public sealed class GroupChatOrchestrator(
             ?? (ILogger)Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
         var metrics = scope.ServiceProvider.GetService<MafBotMetrics>();
         using var logScope = logger.BeginScope(new Dictionary<string, object> { ["RunId"] = runId, ["RoomId"] = roomId });
-        writer = new RunTelemetryWriter(writer, metrics, logger, runId);
+        writer = new RunTelemetryWriter(writer, metrics, logger, runId, scope.ServiceProvider.GetService<RunNotificationFeed>());
 
         try
         {
@@ -119,6 +119,7 @@ public sealed class GroupChatOrchestrator(
             var approvalTimeout = ReadApprovalTimeout(configuration);
             var runLimits = RunLimits.Read(configuration);
             var resilience = ResilienceOptions.Read(configuration);
+            var maxWatchdogResumes = ReadMaxWatchdogResumes(configuration);
 
             runCts = runRegistry.TryRegisterRun(roomId, replaceActiveRun, runId);
             if (runCts is null)
@@ -152,6 +153,10 @@ public sealed class GroupChatOrchestrator(
             approvalMode = room.TurboModeEnabled ? "turbo" : "normal";
             TurboSupervisor? turboSupervisor = room.TurboModeEnabled
                 ? new TurboSupervisor(TurboSupervisorOptions.Read(configuration))
+                : null;
+            var tier3Options = Tier3SupervisorOptions.Read(configuration);
+            var tier3Supervisor = room.TurboModeEnabled && tier3Options.Enabled
+                ? scope.ServiceProvider.GetService<ITier3Supervisor>()
                 : null;
 
             var defaultEndpoint = await db.LlmEndpoints
@@ -257,6 +262,53 @@ public sealed class GroupChatOrchestrator(
             var pingPongStreak = 0;
             var pendingMentionQueue = new List<BotDefinition>();
             var recentTurns = new List<(Guid BotId, string NormalizedContent, int ToolCount)>();
+            // Watchdog: bounded auto-resume of non-fatal stalls (issue #96). Every resume is audited.
+            var watchdogResumes = 0;
+            BotDefinition? watchdogBot = null;
+            string? watchdogNudge = null;
+            string? unfinishedTurnKind = null;
+
+            // Re-runs the same bot on the next turn when budget and the turn limit allow; false means let the run end.
+            async Task<bool> TryWatchdogResumeAsync(BotDefinition bot, string kind, string detail, string? nudge, int turn)
+            {
+                if (watchdogResumes >= maxWatchdogResumes || turn + 1 >= maxTurns || runCt.IsCancellationRequested)
+                {
+                    return false;
+                }
+
+                watchdogResumes++;
+                watchdogBot = bot;
+                watchdogNudge = nudge;
+                db.AuditEntries.Add(AuditLog.Create(
+                    "orchestrator.watchdog.resume",
+                    roomId,
+                    bot.Name,
+                    kind,
+                    $"resume {watchdogResumes}/{maxWatchdogResumes}",
+                    detail,
+                    AuditLog.SystemActor,
+                    runId: runId));
+                await db.SaveChangesAsync(runCt);
+                logger.LogInformation("Watchdog resumed {BotName} in room {RoomId} ({Kind}, {Resume}/{Max})", bot.Name, roomId, kind, watchdogResumes, maxWatchdogResumes);
+                await writer.WriteAsync(
+                    new OrchestratorStatusEvent(roomId, "watchdog_resume", $"Watchdog: resuming {bot.Name} ({detail})", DateTimeOffset.UtcNow),
+                    runCt);
+                return true;
+            }
+
+            // The run is about to end on its own: resume the last speaker if its turn looked unfinished.
+            async Task<bool> TryResumeUnfinishedAsync(int turn)
+            {
+                var lastBot = enabledBots.FirstOrDefault(b => b.Id == lastSpeakerBotId);
+                return unfinishedTurnKind is { } kind && lastBot is not null && await TryWatchdogResumeAsync(
+                    lastBot,
+                    kind,
+                    kind == "tools_without_text" ? "tools executed, no text response" : "work still in progress",
+                    kind == "tools_without_text"
+                        ? "Watchdog: your previous turn executed tools but returned no text. Continue the task and report the results you observed."
+                        : "Watchdog: your previous message said the work is still in progress. Continue with the next step, or state clearly that the task is complete or what blocks it.",
+                    turn);
+            }
 
             for (var turn = 0; turn < maxTurns; turn++)
             {
@@ -266,8 +318,12 @@ public sealed class GroupChatOrchestrator(
                     ? enabledBots.Where(b => b.Id != lastSpeakerBotId.Value).ToList()
                     : enabledBots;
 
-                var mentionedBots = speakerSelector.ExtractMentionedBots(lastMessageText, mentionCandidates);
-                BotDefinition? nextBot = null;
+                // A watchdog resume takes this turn; @mentions in the stalled message stay unread until it ends.
+                var nextBot = watchdogBot;
+                watchdogBot = null;
+                var mentionedBots = nextBot is null
+                    ? speakerSelector.ExtractMentionedBots(lastMessageText, mentionCandidates)
+                    : [];
                 if (mentionedBots.Count > 0)
                 {
                     nextBot = mentionedBots[0];
@@ -279,7 +335,7 @@ public sealed class GroupChatOrchestrator(
                         }
                     }
                 }
-                else
+                else if (nextBot is null)
                 {
                     var queuedIdx = pendingMentionQueue.FindIndex(b => !lastSpeakerBotId.HasValue || b.Id != lastSpeakerBotId.Value);
                     if (queuedIdx >= 0)
@@ -296,6 +352,11 @@ public sealed class GroupChatOrchestrator(
                         if (turnsCompleted == 0)
                         {
                             nextBot = enabledBots[0];
+                        }
+                        else if (await TryResumeUnfinishedAsync(turn))
+                        {
+                            nextBot = watchdogBot!;
+                            watchdogBot = null;
                         }
                         else
                         {
@@ -324,6 +385,12 @@ public sealed class GroupChatOrchestrator(
                             runCt);
 
                         nextBot = await speakerSelector.SelectNextBotAsync(enabledBots, history, defaultEndpoint, runCt, room.MemorySummary, tokenMeter, llmPolicy);
+                        if (nextBot is null && await TryResumeUnfinishedAsync(turn))
+                        {
+                            nextBot = watchdogBot!;
+                            watchdogBot = null;
+                        }
+
                         if (nextBot is null)
                         {
                             await writer.WriteAsync(
@@ -340,6 +407,7 @@ public sealed class GroupChatOrchestrator(
                 IReadOnlyList<string> roomAllowedFolders = string.IsNullOrWhiteSpace(room.AllowedFoldersJson)
                     ? []
                     : JsonSerializer.Deserialize<List<string>>(room.AllowedFoldersJson) ?? [];
+                var roomBotModelIdOverride = room.RoomBots.FirstOrDefault(rb => rb.BotDefinitionId == nextBot.Id)?.ModelIdOverride;
                 var agent = agentFactory.CreateAgent(
                     nextBot,
                     botEndpoint,
@@ -347,7 +415,11 @@ public sealed class GroupChatOrchestrator(
                     roomPluginBindings,
                     turboMode: room.TurboModeEnabled,
                     allowedFolders: roomAllowedFolders,
-                    roomId: roomId);
+                    roomId: roomId,
+                    roomBotModelIdOverride: roomBotModelIdOverride,
+                    roomModelIdOverride: room.ModelIdOverride);
+                var modelName = ResolveModelName(RuntimeAgentFactory.ResolveModelId(
+                    roomBotModelIdOverride, room.ModelIdOverride, nextBot.ModelIdOverride, botEndpoint.ModelId));
                 var messageId = Guid.NewGuid();
 
                 await writer.WriteAsync(
@@ -372,6 +444,13 @@ public sealed class GroupChatOrchestrator(
                     roomProjectContext: room.ProjectContext,
                     roomAllowedFolders: roomAllowedFolders,
                     turboMode: room.TurboModeEnabled);
+                if (watchdogNudge is not null)
+                {
+                    turnMessages.Add(new MeaiChatMessage(ChatRole.User, watchdogNudge));
+                    watchdogNudge = null;
+                }
+
+                unfinishedTurnKind = null;
                 var contentBuilder = new StringBuilder();
                 var turnToolCalls = new List<TurnToolCall>();
                 var approvalRejected = false;
@@ -385,6 +464,8 @@ public sealed class GroupChatOrchestrator(
                 var firstRound = true;
                 var tokenLimitHitMidStream = false;
 
+                try
+                {
                 while (true)
                 {
                     var approvalRequests = new List<ToolApprovalRequestContent>();
@@ -584,6 +665,36 @@ public sealed class GroupChatOrchestrator(
                             }
 
                             supervisorReason = decision.Reason;
+                            if (decision.AgentReviewable && tier3Supervisor is not null)
+                            {
+                                var verdict = await ReviewTier3Async(
+                                    tier3Supervisor,
+                                    new Tier3Review(nextBot.Name, toolName, AuditLog.RedactArguments(functionCall?.Arguments), decision.Reason, room.Rules),
+                                    defaultEndpoint,
+                                    tokenMeter,
+                                    tier3Options.Timeout,
+                                    runCt);
+                                db.AuditEntries.Add(AuditLog.Create(
+                                    "turbo.supervisor.agent",
+                                    roomId,
+                                    nextBot.Name,
+                                    toolName,
+                                    verdict.Outcome,
+                                    $"{verdict.Reason}\n{AuditLog.RedactArguments(functionCall?.Arguments)}",
+                                    AuditLog.SystemActor,
+                                    runId: runId));
+                                await db.SaveChangesAsync(runCt);
+
+                                if (verdict.Outcome == "allow")
+                                {
+                                    responseContents.Add(request.CreateResponse(true, $"Tier 3 supervisor: {verdict.Reason}"));
+                                    continue;
+                                }
+
+                                supervisorReason = $"{decision.Reason} Tier 3 supervisor: {verdict.Reason}";
+                                rationale = $"Tier 3 Supervisor ({verdict.Outcome}): {verdict.Reason}\n\n{rationale}";
+                            }
+
                             rationale = $"Turbo Mode Supervisor: {decision.Reason}\n\n{rationale}";
                         }
 
@@ -626,6 +737,22 @@ public sealed class GroupChatOrchestrator(
 
                     turnMessages = [new MeaiChatMessage(ChatRole.User, responseContents)];
                 }
+                }
+                catch (LlmCallException ex) when (
+                    contentBuilder.Length == 0 && turnToolCalls.Count == 0 && IsTransientLlmFailure(ex) &&
+                    watchdogResumes < maxWatchdogResumes && turn + 1 < maxTurns)
+                {
+                    // Nothing was shown or executed yet: close the empty bubble and run the same bot again.
+                    if (!await TryWatchdogResumeAsync(nextBot, "transient_error", ex.Message, nudge: null, turn))
+                    {
+                        throw;
+                    }
+
+                    await writer.WriteAsync(
+                        new BotMessageEndEvent(roomId, messageId, nextBot.Id, nextBot.Name, string.Empty, modelName, 0, DateTimeOffset.UtcNow),
+                        runCt);
+                    continue;
+                }
 
                 if (approvalRejected)
                 {
@@ -636,7 +763,7 @@ public sealed class GroupChatOrchestrator(
                             nextBot.Id,
                             nextBot.Name,
                             contentBuilder.ToString(),
-                            ResolveModelName(nextBot),
+                            modelName,
                             0,
                             DateTimeOffset.UtcNow),
                         runCt);
@@ -672,7 +799,7 @@ public sealed class GroupChatOrchestrator(
                                 nextBot.Id,
                                 nextBot.Name,
                                 draftContent,
-                                ResolveModelName(nextBot),
+                                modelName,
                                 0,
                                 DateTimeOffset.UtcNow),
                             runCt);
@@ -692,7 +819,7 @@ public sealed class GroupChatOrchestrator(
                 if (string.IsNullOrWhiteSpace(finalContent) && turnToolCalls.Count > 0)
                 {
                     // Never persist whitespace-only messages: give tool-only turns a visible placeholder.
-                    finalContent = "(tools executed, no text response)";
+                    finalContent = ToolsOnlyPlaceholder;
                 }
 
                 if (string.IsNullOrWhiteSpace(finalContent) && turnToolCalls.Count == 0)
@@ -704,7 +831,7 @@ public sealed class GroupChatOrchestrator(
                             nextBot.Id,
                             nextBot.Name,
                             string.Empty,
-                            ResolveModelName(nextBot),
+                            modelName,
                             0,
                             DateTimeOffset.UtcNow),
                         runCt);
@@ -718,6 +845,16 @@ public sealed class GroupChatOrchestrator(
                             tokenMeter.Total,
                             maxTokens);
                         return;
+                    }
+
+                    if (!approvalExpired && await TryWatchdogResumeAsync(
+                            nextBot,
+                            "empty_response",
+                            "bot produced an empty response",
+                            "Watchdog: your previous reply was empty. Continue the task and report what you did or what blocks you.",
+                            turn))
+                    {
+                        continue;
                     }
 
                     await writer.WriteAsync(
@@ -754,6 +891,7 @@ public sealed class GroupChatOrchestrator(
                 await db.SaveChangesAsync(runCt);
                 history.Add(botMsg);
                 lastMessageText = finalContent;
+                unfinishedTurnKind = UnfinishedTurnKind(finalContent, turnToolCalls.Count);
 
                 // Length of the current tool-free A <-> B alternation ending with this turn.
                 if (turnToolCalls.Count > 0)
@@ -780,7 +918,7 @@ public sealed class GroupChatOrchestrator(
                         nextBot.Id,
                         nextBot.Name,
                         finalContent,
-                        ResolveModelName(nextBot),
+                        modelName,
                         tokenCount,
                         DateTimeOffset.UtcNow),
                     runCt);
@@ -795,11 +933,10 @@ public sealed class GroupChatOrchestrator(
                     return;
                 }
 
-                // Provider usage when reported, otherwise ~4 chars per token over prompt + reply.
-                var turnTokens = tokenMeter.Add(turnUsageTokens, turnInputChars + contentBuilder.Length);
+                // Provider usage when reported, otherwise ~4 chars per token over prompt + reply (counted once, above).
                 logger.LogInformation(
                     "Turn by {BotName} in room {RoomId} used {TurnTokens} tokens ({TokenSource}); run total {RunTokens}/{MaxTokens} ({RunTokenSource})",
-                    nextBot.Name, roomId, turnTokens, turnUsageTokens is null ? "estimated" : "provider",
+                    nextBot.Name, roomId, tokenCount, turnUsageTokens is null ? "estimated" : "provider",
                     tokenMeter.Total, maxTokens, tokenMeter.Estimated ? "estimated" : "provider");
 
                 if (!isTokenUnlimited && tokenMeter.Total >= maxTokens)
@@ -1042,12 +1179,73 @@ public sealed class GroupChatOrchestrator(
     }
 
     /// <summary>
+    /// Asks the Tier 3 supervisor agent about an escalated Turbo Mode call. Outcome is "allow" or "escalate" from the
+    /// agent, or "timeout" / "error" (both escalate): only an explicit, in-time allow skips human approval.
+    /// </summary>
+    private static async Task<(string Outcome, string Reason)> ReviewTier3Async(
+        ITier3Supervisor supervisor,
+        Tier3Review review,
+        LlmEndpoint endpoint,
+        RunTokenMeter tokenMeter,
+        TimeSpan timeout,
+        CancellationToken runCt)
+    {
+        using var reviewCts = CancellationTokenSource.CreateLinkedTokenSource(runCt);
+        reviewCts.CancelAfter(timeout);
+        try
+        {
+            // WaitAsync also bounds an implementation that ignores its token.
+            var verdict = await supervisor.ReviewAsync(review, endpoint, tokenMeter, reviewCts.Token).WaitAsync(timeout, runCt);
+            return (verdict.Allow ? "allow" : "escalate", verdict.Reason);
+        }
+        catch (Exception ex) when (ex is TimeoutException || (ex is OperationCanceledException && !runCt.IsCancellationRequested))
+        {
+            return ("timeout", $"No answer within {timeout.TotalSeconds:0.###} s; escalating to human approval.");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return ("error", $"{SecretRedactor.Redact(ex.Message)}; escalating to human approval.");
+        }
+    }
+
+    /// <summary>
     /// Reads "Approvals:TimeoutMinutes" (fractions allowed); missing or non-positive values fall back to 30 minutes.
     /// </summary>
     internal static TimeSpan ReadApprovalTimeout(IConfiguration? configuration) =>
         configuration?.GetValue<double?>("Approvals:TimeoutMinutes") is double minutes and > 0
             ? TimeSpan.FromMinutes(minutes)
             : TimeSpan.FromMinutes(30);
+
+    /// <summary>
+    /// Reads "Watchdog:MaxResumes": how many stalls one run may auto-resume (default 2; 0 disables the watchdog).
+    /// </summary>
+    internal static int ReadMaxWatchdogResumes(IConfiguration? configuration) =>
+        configuration?.GetValue<int?>("Watchdog:MaxResumes") is int resumes and >= 0 ? resumes : 2;
+
+    // Same classification the retry policy uses; a timeout surfaces as a cancellation of the attempt.
+    private static bool IsTransientLlmFailure(LlmCallException ex) =>
+        ex.InnerException is OperationCanceledException ||
+        (ex.InnerException is { } inner && LlmResilience.Classify(inner) is not null);
+
+    // ponytail: keyword heuristic on the end of the message; the bot's own @mentions and questions are left alone.
+    private static readonly Regex InProgressRegex = new(
+        @"\b(proceeding\s+with|let\s+me\s+(now\s+)?(read|check|run|look|start|continue)|next,?\s+I(\s+will|'ll)|I(\s+will|'ll)\s+now|now\s+I(\s+will|'ll)|procedo\s+con|ora\s+procedo|adesso\s+(procedo|passo))\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Why a persisted bot turn looks unfinished, or null: "tools_without_text" for a tool-only turn, "work_in_progress"
+    /// when its last lines announce more work without @mentioning anyone or asking the user anything.
+    /// </summary>
+    internal static string? UnfinishedTurnKind(string content, int toolCount)
+    {
+        if (toolCount > 0 && content == ToolsOnlyPlaceholder)
+        {
+            return "tools_without_text";
+        }
+
+        var tail = content.Length > 300 ? content[^300..] : content;
+        return !content.Contains('@') && !tail.Contains('?') && InProgressRegex.IsMatch(tail) ? "work_in_progress" : null;
+    }
 
     public async Task<bool> ResolveApprovalAsync(
         Guid approvalId,
@@ -1084,6 +1282,8 @@ public sealed class GroupChatOrchestrator(
     public bool CancelRoomRun(Guid roomId) => runRegistry.CancelRun(roomId);
 
     private const int MaxContextMessages = 30;
+
+    private const string ToolsOnlyPlaceholder = "(tools executed, no text response)";
 
     internal static List<MeaiChatMessage> BuildMeaiMessages(
         IReadOnlyList<DataChatMessage> history,
@@ -1374,7 +1574,11 @@ public sealed class GroupChatOrchestrator(
             ? rationale[..MaxRationaleChars] + $"...[truncated at {MaxRationaleChars} characters]"
             : rationale;
 
-    private sealed record ToolClaimRule(string Claim, System.Text.RegularExpressions.Regex Pattern, string[] VerifyingTools);
+    // AfterLastEdit: only a run that completed after the turn's last file edit counts (evidence must be fresh).
+    private sealed record ToolClaimRule(
+        string Claim, System.Text.RegularExpressions.Regex Pattern, string[] VerifyingTools, bool AfterLastEdit = false);
+
+    private static readonly string[] FileEditTools = ["room_write_file", "room_edit_file"];
 
     private static System.Text.RegularExpressions.Regex ClaimRegex(string pattern) =>
         new(pattern, System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
@@ -1398,7 +1602,20 @@ public sealed class GroupChatOrchestrator(
                 @"\bI\s+(?:have\s+)?(?:ran|run|executed)\s+(?:`|the\s+(?:command|script)\b)|\b(?:command|script)\s+(?:output|returned|printed)\b" +
                 @"|\bexit\s+code\s+\d+|\bho\s+eseguito\s+(il\s+)?comando"),
             ["terminal_exec", "terminal_exec_critical", "cli_run_agent"]),
+        // ponytail: keyword heuristic, conditional wording ("once tests pass") excluded by a lookbehind; the prompt policy covers the rest.
+        new("passing tests or build, a push or a merge",
+            ClaimRegex(
+                @"(?<!\b(?:once|when|until|unless|if|after|before|so\s+that|make\s+sure|quando|finch[eé]|se)\s+(?:the\s+|all\s+|(?:tutti\s+)?i\s+)?)" +
+                @"\b(?:tests?\s+(?:are\s+|now\s+)?(?:pass(?:es|ed|ing)?|green)\b|test\s+passano\b)" +
+                @"|\bbuild\s+(?:succeeded|passe[sd]|is\s+green|ok\b|riuscit[ao])" +
+                @"|\b(?:merged|pushed)\s+(?:the\s+|my\s+|this\s+)?(?:PR|pull\s+request|branch|changes|commits?)\b" +
+                @"|\b(?:PR|pull\s+request)\s+#?\d*\s*(?:was|has\s+been)\s+merged\b"),
+            ["terminal_exec", "terminal_exec_critical", "cli_run_agent"],
+            AfterLastEdit: true),
     ];
+
+    /// <summary>Closing sentence of every <see cref="UnverifiedToolClaimNotice"/>; the speaker selector keys on it.</summary>
+    public const string UnverifiedClaimMarker = "The result is not verified.";
 
     /// <summary>
     /// Returns a visible warning when a bot states a tool result (an issue created, a notification sent, a
@@ -1411,15 +1628,25 @@ public sealed class GroupChatOrchestrator(
             return null;
         }
 
+        var lastEdit = -1;
+        for (var i = 0; i < toolCalls.Count; i++)
+        {
+            if (toolCalls[i].Status == "done" && FileEditTools.Contains(toolCalls[i].Name))
+            {
+                lastEdit = i;
+            }
+        }
+
         var unverified = ToolClaimRules
             .Where(rule => rule.Pattern.IsMatch(content) &&
-                           !toolCalls.Any(c => c.Status == "done" && rule.VerifyingTools.Contains(c.Name)))
-            .Select(rule => $"{rule.Claim} (expected a completed {string.Join(", ", rule.VerifyingTools)} call)")
+                           !toolCalls.Where((_, i) => !rule.AfterLastEdit || i > lastEdit)
+                               .Any(c => c.Status == "done" && rule.VerifyingTools.Contains(c.Name)))
+            .Select(rule => $"{rule.Claim} (expected a completed {string.Join(", ", rule.VerifyingTools)} call{(rule.AfterLastEdit ? " after the last file edit" : string.Empty)})")
             .ToList();
 
         return unverified.Count == 0
             ? null
-            : $"⚠️ System note: this message refers to {string.Join("; and to ", unverified)}, but no such tool call completed successfully in this turn. The result is not verified.";
+            : $"⚠️ System note: this message refers to {string.Join("; and to ", unverified)}, but no such tool call completed successfully in this turn. {UnverifiedClaimMarker}";
     }
 
     private static string? GetStringArg(IDictionary<string, object?>? args, string key)
@@ -1432,9 +1659,8 @@ public sealed class GroupChatOrchestrator(
         return value.ToString();
     }
 
-    private static string? ResolveModelName(BotDefinition bot)
+    private static string? ResolveModelName(string? modelId)
     {
-        var modelId = bot.ModelIdOverride ?? bot.LlmEndpoint?.ModelId;
         return !string.IsNullOrWhiteSpace(modelId)
             ? TryParseModelName(modelId) ?? modelId
             : null;
