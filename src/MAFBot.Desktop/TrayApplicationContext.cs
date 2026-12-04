@@ -132,18 +132,20 @@ internal sealed class TrayApplicationContext : ApplicationContext
             var dbPath = Path.Combine(_dataDir, "mafbot.db");
             var webRoot = Path.Combine(AppContext.BaseDirectory, "wwwroot");
 
+            // The web root must be supplied before the builder is created: calling UseWebRoot afterwards
+            // throws NotSupportedException on recent .NET 11 runtimes and the server never starts.
+            var hostArgs = Directory.Exists(webRoot)
+                ? args.Append($"--webroot={webRoot}").ToArray()
+                : args;
+
             _webApp = await MafBotHost.BuildWebApplicationAsync(
-                args,
+                hostArgs,
                 builder =>
                 {
                     builder.Logging.AddProvider(new RollingFileLoggerProvider(
                         Path.Combine(_dataDir, "logs", "api.log"),
                         Microsoft.Extensions.Logging.LogLevel.Warning));
                     builder.WebHost.UseUrls(_url);
-                    if (Directory.Exists(webRoot))
-                    {
-                        builder.WebHost.UseWebRoot(webRoot);
-                    }
                     var configuredWikiRoot = builder.Configuration["Wiki:RootPath"];
                     builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
                     {
