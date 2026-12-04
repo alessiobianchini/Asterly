@@ -406,8 +406,6 @@ export interface WikiRenameResult {
   rewrittenBacklinks: WikiPageSummary[]
 }
 
-export interface AppSetting {
-  key: string
-  value: string
-  updatedAt: string
+export interface AppSettings {
+  keepAwakeEnabled: boolean
 }

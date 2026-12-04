@@ -55,6 +55,7 @@ public static class MafBotHost
         builder.Services.AddProblemDetails();
         builder.Services.Configure<WikiOptions>(builder.Configuration.GetSection("Wiki"));
         builder.Services.AddSingleton(TimeProvider.System);
+        builder.Services.AddSingleton<MAFBot.Api.Endpoints.AppSettingsNotifier>();
         builder.Services.AddSingleton<IWikiService, WikiService>();
         builder.Services.AddDbContext<MafBotDbContext>(options =>
             options.UseSqlite(connectionString)
@@ -268,7 +269,7 @@ public static class MafBotHost
                     "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;",
                     cancellationToken);
             }
-            // AppSettings table for runtime flags (keep-away, etc.)
+            // AppSettings table for global runtime flags (keep-awake).
             await db.Database.ExecuteSqlRawAsync(
                 """
                 CREATE TABLE IF NOT EXISTS "AppSettings" (

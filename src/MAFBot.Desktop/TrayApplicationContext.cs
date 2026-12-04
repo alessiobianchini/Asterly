@@ -1,8 +1,9 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using MAFBot.Api;
-using MAFBot.Desktop.Services;
+using MAFBot.Api.Endpoints;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
@@ -32,7 +33,11 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private WebApplication? _webApp;
     private UpdateCheckResult? _availableUpdate;
     private bool _isUpdatingOrChecking;
-    private readonly KeepAwayService _keepAwayService = new();
+    private SynchronizationContext? _uiContext;
+
+    [DllImport("kernel32.dll")]
+    private static extern uint SetThreadExecutionState(uint esFlags);
+    private const uint EsContinuous = 0x80000000, EsSystemRequired = 0x1, EsDisplayRequired = 0x2;
 
     public TrayApplicationContext(string[] args)
     {
@@ -64,6 +69,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         var exitItem = new ToolStripMenuItem("Exit", null, (_, _) => _ = ShutdownAndExitAsync());
 
         var menu = new ContextMenuStrip();
+        _uiContext = SynchronizationContext.Current; // WinForms context, installed by the first control
         menu.Items.Add(_openItem);
         menu.Items.Add(_statusItem);
         menu.Items.Add(new ToolStripSeparator());
@@ -155,15 +161,15 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 "Asterly Ready",
                 $"Running at {_url}. Double-click the tray icon to open.",
                 ToolTipIcon.Info);
-            
-            // Start sleep prevention if enabled
+
             try
             {
-                await _keepAwayService.StartAsync(_cts.Token);
+                _webApp.Services.GetRequiredService<AppSettingsNotifier>().Changed += s => ApplyKeepAwake(s.KeepAwakeEnabled);
+                ApplyKeepAwake((await AppSettingsApi.ReadAsync(_webApp.Services, _cts.Token)).KeepAwakeEnabled);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                LogError("Failed to start Keep-Away service", ex);
+                LogError("Failed to apply keep-awake setting", ex);
             }
         }
         catch (OperationCanceledException) when (_cts.IsCancellationRequested)
@@ -211,20 +217,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 // Ignore cleanup failure.
             }
 
-            // Stop sleep prevention
-            try
-            {
-                await _keepAwayService.StopAsync(_cts.Token);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                LogError("Failed to stop Keep-Away service", ex);
-            }
-            finally
-            {
-                _keepAwayService.Dispose();
-            }
-            
+            SetThreadExecutionState(EsContinuous); // release keep-awake; runs on the UI thread
             _notifyIcon.Visible = false;
             _notifyIcon.Dispose();
             _trayIcon.Dispose();
@@ -232,6 +225,14 @@ internal sealed class TrayApplicationContext : ApplicationContext
             _cts.Dispose();
             ExitThread();
         }
+    }
+
+    /// <summary>Execution state is per thread, so it is always set on the long-lived UI thread.</summary>
+    private void ApplyKeepAwake(bool enabled)
+    {
+        var flags = enabled ? EsContinuous | EsSystemRequired | EsDisplayRequired : EsContinuous;
+        if (_uiContext is null) SetThreadExecutionState(flags);
+        else _uiContext.Post(_ => SetThreadExecutionState(flags), null);
     }
 
     private void UpdateStatus(string text)

@@ -701,6 +701,27 @@ public class SettingsApiTests
             () => client.PostAsync($"/api/endpoints/{endpoint.Id}/discover-models", null, callerCts.Token));
     }
 
+    [Fact]
+    public async Task AppSettings_KeepAwakeDefaultsOffPersistsAndNotifies()
+    {
+        await using var fixture = CreateFixture();
+        using var client = fixture.CreateClient();
+        var notifier = fixture.Services.GetRequiredService<MAFBot.Api.Endpoints.AppSettingsNotifier>();
+        bool? notified = null;
+        notifier.Changed += s => notified = s.KeepAwakeEnabled;
+
+        var initial = await client.GetFromJsonAsync<JsonElement>("/api/app-settings");
+        Assert.False(initial.GetProperty("keepAwakeEnabled").GetBoolean());
+
+        var put = await client.PutAsJsonAsync("/api/app-settings", new { keepAwakeEnabled = true });
+        Assert.Equal(HttpStatusCode.OK, put.StatusCode);
+        Assert.True(notified);
+
+        var after = await client.GetFromJsonAsync<JsonElement>("/api/app-settings");
+        Assert.True(after.GetProperty("keepAwakeEnabled").GetBoolean());
+        Assert.True((await MAFBot.Api.Endpoints.AppSettingsApi.ReadAsync(fixture.Services, CancellationToken.None)).KeepAwakeEnabled);
+    }
+
     private sealed class TestApiFixture : IAsyncDisposable
     {
         private readonly string _dbPath;
