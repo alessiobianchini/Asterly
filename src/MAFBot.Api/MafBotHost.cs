@@ -313,6 +313,7 @@ public static class MafBotHost
 
         app.MapGet("/api/health", () => Results.Ok(new { status = "ok" }));
         app.MapReadinessEndpoint();
+        app.MapSystemDoctorEndpoints();
         app.MapBotsEndpoints();
         app.MapLlmEndpoints();
         app.MapRoomsEndpoints();

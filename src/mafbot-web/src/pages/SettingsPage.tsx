@@ -13,6 +13,7 @@ import { BotsSettingsTab } from '../components/settings/BotsSettingsTab'
 import { EndpointsSettingsTab } from '../components/settings/EndpointsSettingsTab'
 import { PluginsSettingsTab } from '../components/settings/PluginsSettingsTab'
 import { RoomsSettingsTab } from '../components/settings/RoomsSettingsTab'
+import { SystemDoctorPanel } from '../components/settings/SystemDoctorPanel'
 import type {
   BotResponse,
   LlmEndpointResponse,
@@ -263,6 +264,7 @@ export function SettingsPage() {
       </header>
 
       <main className="mx-auto max-w-5xl px-4 py-6 sm:px-6">
+        <SystemDoctorPanel />
         <div id="settings-content" role="tabpanel" aria-labelledby={`settings-tab-${activeTab}`} tabIndex={0}>
         {transferNotice && (
           <div

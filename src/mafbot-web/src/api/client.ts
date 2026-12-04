@@ -19,6 +19,7 @@ import type {
   RoomResponse,
   SettingsExportBundle,
   SettingsImportResult,
+  SystemDoctorReport,
   WikiPage,
   WikiPageSummary,
   WikiRenameResult,
@@ -291,6 +292,11 @@ export function discoverEndpointModels(endpointId: string): Promise<DiscoverMode
   return requestJson<DiscoverModelsResponse>(`/api/endpoints/${endpointId}/discover-models`, {
     method: 'POST',
   })
+}
+
+/** Runs the server-side diagnostics; slow (probes endpoints and plugins), so callers trigger it on demand. */
+export function fetchSystemDoctor(): Promise<SystemDoctorReport> {
+  return requestJson<SystemDoctorReport>('/api/system/doctor', { signal: AbortSignal.timeout(60_000) })
 }
 
 export function fetchPlugins(): Promise<PluginResponse[]> {

@@ -405,3 +405,19 @@ export interface WikiRenameResult {
   page: WikiPage
   rewrittenBacklinks: WikiPageSummary[]
 }
+
+export type SystemDoctorStatus = 'ok' | 'warn' | 'error'
+
+export interface SystemDoctorCheck {
+  id: string
+  category: string
+  name: string
+  status: SystemDoctorStatus
+  message: string
+}
+
+export interface SystemDoctorReport {
+  status: SystemDoctorStatus
+  checkedAt: string
+  checks: SystemDoctorCheck[]
+}
