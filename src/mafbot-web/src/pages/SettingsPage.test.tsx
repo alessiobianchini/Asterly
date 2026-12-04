@@ -3,23 +3,52 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { SettingsPage } from './SettingsPage'
 
-it('navigates settings tabs using arrows, Home and End with a linked tabpanel', async () => {
+it('navigates the vertical settings rail using arrows, Home and End with a linked tabpanel', async () => {
   const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('[]'))
   const view = render(<MemoryRouter initialEntries={['/settings?tab=bots']}><SettingsPage /></MemoryRouter>)
   await screen.findByRole('heading', { name: 'Bots' })
+  expect(screen.getByRole('tablist', { name: 'Settings sections' })).toHaveAttribute('aria-orientation', 'vertical')
   const bots = screen.getByRole('tab', { name: 'Bots' })
   bots.focus()
-  fireEvent.keyDown(bots, { key: 'ArrowRight' })
+  fireEvent.keyDown(bots, { key: 'ArrowDown' })
   const rooms = screen.getByRole('tab', { name: 'Rooms' })
   expect(rooms).toHaveFocus()
   expect(rooms).toHaveAttribute('aria-selected', 'true')
   expect(screen.getByRole('tabpanel', { name: 'Rooms' })).toBeInTheDocument()
   fireEvent.keyDown(rooms, { key: 'End' })
-  expect(screen.getByRole('tab', { name: 'General' })).toHaveFocus()
-  fireEvent.keyDown(screen.getByRole('tab', { name: 'General' }), { key: 'Home' })
+  expect(screen.getByRole('tab', { name: 'Import & Export' })).toHaveFocus()
+  fireEvent.keyDown(screen.getByRole('tab', { name: 'Import & Export' }), { key: 'Home' })
   expect(bots).toHaveFocus()
-  fireEvent.keyDown(bots, { key: 'ArrowLeft' })
-  expect(screen.getByRole('tab', { name: 'General' })).toHaveFocus()
+  fireEvent.keyDown(bots, { key: 'ArrowUp' })
+  expect(screen.getByRole('tab', { name: 'Import & Export' })).toHaveFocus()
+  view.unmount()
+  fetchMock.mockRestore()
+})
+
+it('filters settings sections by name, keyword and item, and opens the first match on Enter', async () => {
+  const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) =>
+    new Response(String(input).endsWith('/api/bots') ? JSON.stringify([{ id: 'b1', name: 'Researcher' }]) : '[]'))
+  const view = render(<MemoryRouter initialEntries={['/settings']}><SettingsPage /></MemoryRouter>)
+  await screen.findByRole('heading', { name: 'Bots' })
+  fireEvent.keyDown(document.body, { key: '/' })
+  const search = screen.getByRole('searchbox', { name: 'Search settings' })
+  expect(search).toHaveFocus()
+
+  fireEvent.change(search, { target: { value: 'backup' } })
+  expect(screen.getAllByRole('tab').map((tab) => tab.id)).toEqual(['settings-tab-transfer'])
+  fireEvent.keyDown(search, { key: 'Enter' })
+  expect(screen.getByRole('tab', { name: 'Import & Export' })).toHaveFocus()
+  expect(screen.getByRole('heading', { name: 'Import & Export' })).toBeInTheDocument()
+
+  fireEvent.change(search, { target: { value: 'research' } })
+  expect(screen.getByRole('tab', { name: 'Bots' })).toHaveAccessibleDescription('1 match')
+  expect(screen.queryByRole('tab', { name: 'Rooms' })).not.toBeInTheDocument()
+
+  fireEvent.change(search, { target: { value: 'zzz' } })
+  expect(screen.queryAllByRole('tab')).toHaveLength(0)
+  expect(screen.getByRole('status')).toHaveTextContent('No settings match')
+  fireEvent.keyDown(search, { key: 'Escape' })
+  expect(screen.getAllByRole('tab')).toHaveLength(6)
   view.unmount()
   fetchMock.mockRestore()
 })
@@ -548,7 +577,7 @@ describe('SettingsPage', () => {
     expect(payload.pluginBindingsJson).toBe(JSON.stringify([PLUGIN_1_ID]))
   })
 
-  it('exports and imports full settings bundles from the Settings header', async () => {
+  it('exports and imports full settings bundles from the Import & Export section', async () => {
     const fetchSpy = setupFetchMock()
     const origImpl = fetchSpy.getMockImplementation()!
     let importedMode: string | undefined
@@ -594,6 +623,7 @@ describe('SettingsPage', () => {
       expect(screen.getByText('Researcher')).toBeInTheDocument()
     })
 
+    fireEvent.click(screen.getByRole('tab', { name: 'Import & Export' }))
     fireEvent.click(screen.getByRole('button', { name: /export settings/i }))
     expect(await screen.findByText(/exported settings bundle/i)).toBeInTheDocument()
     expect(createObjectUrlSpy).toHaveBeenCalled()

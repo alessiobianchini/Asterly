@@ -193,7 +193,7 @@ test('Stop cancels the real active run', async ({ page }) => {
 })
 
 test('export downloads the real settings bundle without secrets', async ({ page }) => {
-  await page.goto(`${webUrl}/settings`)
+  await page.goto(`${webUrl}/settings?tab=transfer`)
   const button = page.getByRole('button', { name: 'Export Settings' })
   await expect(button).toBeEnabled()
   const downloadPromise = page.waitForEvent('download')
