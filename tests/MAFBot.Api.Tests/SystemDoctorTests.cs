@@ -249,6 +249,44 @@ public class SystemDoctorTests
     }
 
     [Fact]
+    public async Task Doctor_LlmEndpoint_ModelsNotImplemented_404_ReportsOk()
+    {
+        // Providers without /models (HTTP 404) are still up: the server answered, so the endpoint is reachable.
+        await using var fixture = new DoctorFixture(new Dictionary<string, HttpStatusCode>
+        {
+            ["*"] = HttpStatusCode.OK,
+            ["/v1/models"] = HttpStatusCode.NotFound
+        });
+        await fixture.SeedAsync(db =>
+        {
+            db.LlmEndpoints.Add(Endpoint("primary", "https://api.example.com/v1", isDefault: true, "sk-test-key"));
+        });
+
+        var report = await fixture.GetDoctorAsync();
+        var llm = Assert.Single(Checks(report), c => c.Category == "llm");
+        Assert.Equal("ok", llm.Status);
+    }
+
+    [Fact]
+    public async Task Doctor_LlmEndpoint_ModelsNotImplemented_405_ReportsOk()
+    {
+        // Providers that reject the /models route (HTTP 405) are still up: the server answered, so the endpoint is reachable.
+        await using var fixture = new DoctorFixture(new Dictionary<string, HttpStatusCode>
+        {
+            ["*"] = HttpStatusCode.OK,
+            ["/v1/models"] = HttpStatusCode.MethodNotAllowed
+        });
+        await fixture.SeedAsync(db =>
+        {
+            db.LlmEndpoints.Add(Endpoint("primary", "https://api.example.com/v1", isDefault: true, "sk-test-key"));
+        });
+
+        var report = await fixture.GetDoctorAsync();
+        var llm = Assert.Single(Checks(report), c => c.Category == "llm");
+        Assert.Equal("ok", llm.Status);
+    }
+
+    [Fact]
     public async Task Doctor_LlmEndpoint_NetworkFailure_ReturnsError()
     {
         // Both HEAD and GET /models fail with network error
