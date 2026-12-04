@@ -28,6 +28,9 @@ outputs:
   ui_audit:
     description: Whether to run accessibility and visual regression tests.
     value: ${{ steps.select.outputs.uiAudit }}
+  desktop:
+    description: Whether to build the Windows Desktop tray host.
+    value: ${{ steps.select.outputs.desktop }}
 runs:
   using: composite
   steps:
@@ -71,13 +74,14 @@ runs:
         "web=$($selection.Web.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
         "e2e=$($selection.E2E.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
         "uiAudit=$($selection.UiAudit.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+        "desktop=$($selection.Desktop.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
 
         $reasons = $selection.Reasons -join ' '
         $backendStatus = if ($selection.Backend) { 'Run' } else { 'Skipped: no changed paths affect backend tests.' }
         $webStatus = if ($selection.Web) { 'Run' } else { 'Skipped: no changed paths affect web checks.' }
         $e2eStatus = if ($selection.E2E) { 'Run' } else { 'Skipped: no changed paths affect end-to-end checks.' }
         $uiStatus = if ($selection.UiAudit) { 'Run' } else { 'Skipped: no changed paths affect UI audit checks.' }
-        $packageStatus = if ($selection.Packaging) { 'Affected; release packaging remains a full gate.' } else { 'Release packaging remains a full gate.' }
+        $desktopStatus = if ($selection.Desktop) { 'Run' } else { 'Skipped: no changed paths affect the Desktop build.' }
         @"
         ## CI suite selection
 
@@ -89,7 +93,7 @@ runs:
         | Web lint, token audit, unit tests, build | $webStatus |
         | End-to-end | $e2eStatus |
         | UI accessibility and visual regression | $uiStatus |
-        | Windows packaging | $packageStatus |
+        | Desktop build | $desktopStatus |
 
         Selection reason: $reasons
 

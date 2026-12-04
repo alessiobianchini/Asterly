@@ -91,6 +91,38 @@ jobs:
           }
           Write-Host "MAFBot.Api line coverage: $($rate * 100)% (minimum 80%)"
 
+  desktop:
+    name: Desktop Build
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Select affected suites
+        id: suites
+        uses: ./.github/actions/select-ci-suites
+        with:
+          event-name: ${{ github.event_name }}
+          push-before-sha: ${{ github.event.before }}
+          pull-request-base-sha: ${{ github.event.pull_request.base.sha }}
+          target-sha: ${{ github.sha }}
+
+      - name: Setup .NET 11
+        if: steps.suites.outputs.desktop == 'true'
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Build Desktop tray host
+        if: steps.suites.outputs.desktop == 'true'
+        run: dotnet build src/MAFBot.Desktop/MAFBot.Desktop.csproj --configuration Release
+
+      - name: Report Desktop build skipped
+        if: steps.suites.outputs.desktop != 'true'
+        run: echo "The Desktop build was not selected; see the suite-selection summary."
+
   frontend:
     name: React Lint, Test & Build
     runs-on: ubuntu-latest
