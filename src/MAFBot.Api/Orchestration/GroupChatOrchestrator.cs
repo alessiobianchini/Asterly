@@ -108,7 +108,7 @@ public sealed class GroupChatOrchestrator(
             ?? (ILogger)Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
         var metrics = scope.ServiceProvider.GetService<MafBotMetrics>();
         using var logScope = logger.BeginScope(new Dictionary<string, object> { ["RunId"] = runId, ["RoomId"] = roomId });
-        writer = new RunTelemetryWriter(writer, metrics, logger, runId);
+        writer = new RunTelemetryWriter(writer, metrics, logger, runId, scope.ServiceProvider.GetService<RunNotificationFeed>());
 
         try
         {
