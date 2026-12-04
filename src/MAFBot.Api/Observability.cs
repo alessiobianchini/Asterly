@@ -130,7 +130,7 @@ internal static partial class Observability
     /// <summary>
     /// Authenticated probe of an LLM endpoint: GET /models with Bearer token (if apiKey provided).
     /// For keyless local endpoints (Ollama, LM Studio), sends request without Authorization header.
-    /// Returns: "reachable" (200), "credentials_rejected" (401/403), "unreachable" (network error or non-2xx), or "not_configured".
+    /// Returns: "reachable" (200, or 404/405 when the endpoint does not implement /models), "credentials_rejected" (401/403), "unreachable" (network error or other non-2xx), or "not_configured".
     /// Never logs or exposes the API key.
     /// </summary>
     internal static async Task<string> ProbeLlmEndpointAuthAsync(
@@ -172,6 +172,8 @@ internal static partial class Observability
             return response.StatusCode switch
             {
                 System.Net.HttpStatusCode.OK => "reachable",
+                // 404/405: endpoint is up, it just does not implement /models (common for local servers).
+                System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.MethodNotAllowed => "reachable",
                 System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden => "credentials_rejected",
                 _ => "unreachable"
             };
