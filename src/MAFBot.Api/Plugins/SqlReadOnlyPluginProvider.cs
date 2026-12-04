@@ -12,6 +12,7 @@ namespace MAFBot.Api.Plugins;
 public sealed partial class SqlReadOnlyPluginProvider : IBotPluginProvider
 {
     public const string PluginKind = "builtin:sql-readonly";
+    private const int MaxResultChars = 32_000;
 
     [GeneratedRegex(@"\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE|TRUNCATE|PRAGMA|ATTACH|DETACH|VACUUM|REINDEX|EXEC|EXECUTE)\b", RegexOptions.IgnoreCase)]
     private static partial Regex MutatingKeywordRegex();
@@ -27,6 +28,9 @@ public sealed partial class SqlReadOnlyPluginProvider : IBotPluginProvider
         var maxRows = int.TryParse(config.GetValueOrDefault("maxRows", "50"), out var parsed) && parsed > 0
             ? Math.Min(parsed, 500)
             : 50;
+        var timeoutSeconds = int.TryParse(config.GetValueOrDefault("timeoutSeconds", "10"), out var parsedTimeout) && parsedTimeout > 0
+            ? Math.Min(parsedTimeout, 120)
+            : 10;
 
         var queryTool = AIFunctionFactory.Create(
             async (string sql, CancellationToken ct) =>
@@ -49,23 +53,49 @@ public sealed partial class SqlReadOnlyPluginProvider : IBotPluginProvider
                 await using var conn = new SqliteConnection(EnsureReadOnlyConnectionString(connString));
                 await conn.OpenAsync(ct);
 
+                // CommandTimeout only bounds lock retries and the token does not stop a running
+                // statement, so a hard deadline (or the run's cancellation) interrupts the connection.
+                using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
+                using var interrupt = timeoutCts.Token.Register(() => SQLitePCL.raw.sqlite3_interrupt(conn.Handle));
+
                 await using var cmd = conn.CreateCommand();
                 cmd.CommandText = sql;
-                cmd.CommandTimeout = 10;
+                cmd.CommandTimeout = timeoutSeconds;
 
                 var rows = new List<Dictionary<string, object?>>();
-                await using var reader = await cmd.ExecuteReaderAsync(ct);
-                while (rows.Count < maxRows && await reader.ReadAsync(ct))
+                var truncated = false;
+                try
                 {
-                    var row = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
-                    for (var i = 0; i < reader.FieldCount; i++)
+                    var size = 0L;
+                    await using var reader = await cmd.ExecuteReaderAsync(timeoutCts.Token);
+                    while (rows.Count < maxRows && await reader.ReadAsync(timeoutCts.Token))
                     {
-                        row[reader.GetName(i)] = await reader.IsDBNullAsync(i, ct) ? null : reader.GetValue(i);
+                        var row = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+                        for (var i = 0; i < reader.FieldCount; i++)
+                        {
+                            var value = await reader.IsDBNullAsync(i, timeoutCts.Token) ? null : reader.GetValue(i);
+                            size += value switch { string s => s.Length, byte[] b => b.Length * 4L / 3, _ => 16 };
+                            row[reader.GetName(i)] = value;
+                        }
+                        rows.Add(row);
+                        if (size > MaxResultChars)
+                        {
+                            truncated = true;
+                            break;
+                        }
                     }
-                    rows.Add(row);
+                }
+                catch (Exception ex) when (ex is SqliteException or OperationCanceledException && timeoutCts.IsCancellationRequested)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    return $"Error: query exceeded the {timeoutSeconds} s timeout and was cancelled.";
                 }
 
-                return JsonSerializer.Serialize(new { rowCount = rows.Count, rows });
+                var json = JsonSerializer.Serialize(new { rowCount = rows.Count, rows });
+                return truncated || json.Length > MaxResultChars
+                    ? json[..Math.Min(json.Length, MaxResultChars)] + $"... [truncated: result exceeded {MaxResultChars} characters]"
+                    : json;
             },
             name: "sql_query_readonly",
             description: "Executes a read-only SELECT query against the configured SQLite database.");

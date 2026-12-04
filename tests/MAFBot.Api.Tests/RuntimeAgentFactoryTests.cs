@@ -55,7 +55,9 @@ public class RuntimeAgentFactoryTests
 
         bot.DefaultSkillsEnabled = false;
         agent = Assert.IsType<ChatClientAgent>(factory.CreateAgent(bot, CreateEndpoint()));
-        Assert.Equal($"Role: {bot.RoleDescription}\n\n{bot.SystemPrompt}", agent.Instructions);
+        // Skills off leaves the role, the prompt and the non-overridable anti-hallucination policy only.
+        Assert.StartsWith($"Role: {bot.RoleDescription}\n\n{bot.SystemPrompt}\n\n[Strict Anti-Hallucination Policy]", agent.Instructions);
+        Assert.DoesNotContain("Evidence before claims", agent.Instructions);
     }
 
     private static LlmEndpoint CreateEndpoint(
