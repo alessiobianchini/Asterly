@@ -73,19 +73,24 @@ public sealed partial class WebSearchPluginProvider(IHttpClientFactory httpClien
                     return "URL must be a valid http or https address.";
                 }
 
-                if (IsPrivateOrLoopbackHost(uri))
+                using var client = SafeWebFetch.CreateClient();
+                (bool Ok, string Text) fetched;
+                try
                 {
-                    return "Fetching private or loopback addresses is blocked for security.";
+                    fetched = await SafeWebFetch.FetchAsync(client, uri, ct);
+                }
+                catch (HttpRequestException ex) when (ex.Message == SafeWebFetch.BlockedMessage ||
+                                                       ex.InnerException?.Message == SafeWebFetch.BlockedMessage)
+                {
+                    return SafeWebFetch.BlockedMessage;
                 }
 
-                using var client = httpClientFactory.CreateClient();
-                client.DefaultRequestHeaders.UserAgent.ParseAdd("MAFBot/1.0");
-                using var resp = await client.GetAsync(uri, ct);
-                var raw = await resp.Content.ReadAsStringAsync(ct);
-                if (!resp.IsSuccessStatusCode)
+                if (!fetched.Ok)
                 {
-                    return $"HTTP {(int)resp.StatusCode} fetching {url}.";
+                    return fetched.Text;
                 }
+
+                var raw = fetched.Text;
 
                 var stripped = HtmlTagRegex().Replace(raw, " ");
                 var normalized = Regex.Replace(stripped, @"\s+", " ").Trim();
@@ -148,11 +153,21 @@ public sealed partial class WebSearchPluginProvider(IHttpClientFactory httpClien
         }
     }
 
-    private static bool IsPrivateOrReservedAddress(IPAddress ip)
+    internal static bool IsPrivateOrReservedAddress(IPAddress ip)
     {
         if (ip.IsIPv4MappedToIPv6)
         {
             ip = ip.MapToIPv4();
+        }
+
+        // NAT64 (64:ff9b::/96) embeds an IPv4 address in the last 4 bytes: vet the embedded address.
+        if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6)
+        {
+            var v6 = ip.GetAddressBytes();
+            if (v6[0] == 0x00 && v6[1] == 0x64 && v6[2] == 0xff && v6[3] == 0x9b && v6[4..12].All(b => b == 0))
+            {
+                return IsPrivateOrReservedAddress(new IPAddress(v6[12..16]));
+            }
         }
 
         if (IPAddress.IsLoopback(ip) || ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.IPv6Any))
@@ -169,7 +184,8 @@ public sealed partial class WebSearchPluginProvider(IHttpClientFactory httpClien
                    (bytes[0] == 100 && bytes[1] >= 64 && bytes[1] <= 127) ||
                    (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) ||
                    (bytes[0] == 192 && bytes[1] == 168) ||
-                   (bytes[0] == 169 && bytes[1] == 254);
+                   (bytes[0] == 169 && bytes[1] == 254) ||
+                   bytes[0] >= 224; // multicast, reserved and broadcast
         }
 
         if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6)
