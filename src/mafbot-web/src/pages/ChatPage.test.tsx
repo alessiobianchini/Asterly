@@ -299,9 +299,9 @@ describe('ChatPage', () => {
     const fetchMock = setupDefaultFetchMock({ approvals: [] })
     renderChatPage()
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Turbo Mode off' }))
+    fireEvent.click(await screen.findByRole('button', { name: /Turbo Mode (off|disabled)/i }))
 
-    expect(await screen.findByRole('button', { name: 'Turbo Mode on' })).toHaveAttribute('aria-pressed', 'true')
+    expect(await screen.findByRole('button', { name: /Turbo Mode (on|enabled)/i })).toHaveAttribute('aria-pressed', 'true')
     expect(fetchMock).toHaveBeenCalledWith(
       `/api/rooms/${ROOM_ID}/turbo-mode`,
       expect.objectContaining({
@@ -309,6 +309,23 @@ describe('ChatPage', () => {
         body: JSON.stringify({ enabled: true }),
       }),
     )
+  })
+
+  it('renders Turbo Mode toggle with a single label and clear visible on/off state text', async () => {
+    setupDefaultFetchMock({ approvals: [] })
+    renderChatPage()
+
+    const toggleOff = await screen.findByRole('button', { name: /Turbo Mode (off|disabled)/i })
+    expect(toggleOff).toHaveAttribute('aria-pressed', 'false')
+    expect(toggleOff.textContent).toMatch(/\b(OFF|Off)\b/)
+    expect(toggleOff.textContent).not.toMatch(/Turbo.*Turbo/i)
+
+    fireEvent.click(toggleOff)
+
+    const toggleOn = await screen.findByRole('button', { name: /Turbo Mode (on|enabled)/i })
+    expect(toggleOn).toHaveAttribute('aria-pressed', 'true')
+    expect(toggleOn.textContent).toMatch(/\b(ON|On)\b/)
+    expect(toggleOn.textContent).not.toMatch(/Turbo.*Turbo/i)
   })
 
   it('toggles Turbo Mode with Ctrl+Shift+T', async () => {
