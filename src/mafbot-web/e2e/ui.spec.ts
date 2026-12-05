@@ -270,42 +270,70 @@ for (const colorScheme of ['light', 'dark'] as const) {
   })
 }
 
+type TabStop = { name: string; outline: string; visible: boolean }
+
+// Presses Tab through the page (focus wraps through the browser chrome, reported as body) and returns every stop.
+async function tabThrough(page: Page, presses = 90): Promise<TabStop[]> {
+  const stops: TabStop[] = []
+  for (let i = 0; i < presses; i++) {
+    await page.keyboard.press('Tab')
+    const stop = await page.evaluate(() => {
+      const el = document.activeElement as HTMLElement | null
+      if (!el || el === document.body) return null
+      const labelledBy = el.getAttribute('aria-labelledby')
+      const name = (
+        el.getAttribute('aria-label') ||
+        (labelledBy && document.getElementById(labelledBy)?.textContent) ||
+        (el as HTMLInputElement).labels?.[0]?.textContent ||
+        el.textContent ||
+        el.getAttribute('title') ||
+        el.getAttribute('placeholder') ||
+        ''
+      ).trim()
+      const rect = el.getBoundingClientRect()
+      return {
+        name: name || `UNNAMED ${el.outerHTML.slice(0, 80)}`,
+        outline: getComputedStyle(el).outlineStyle,
+        visible: rect.width > 0 && rect.height > 0,
+      }
+    })
+    if (stop) stops.push(stop)
+  }
+  return stops
+}
+
+function expectAccessibleTabStops(stops: TabStop[]) {
+  expect(stops.length).toBeGreaterThan(3)
+  expect(stops.filter((s) => s.name.startsWith('UNNAMED'))).toEqual([])
+  expect(stops.filter((s) => s.outline === 'none')).toEqual([])
+  expect(stops.filter((s) => !s.visible)).toEqual([])
+}
+
 for (const route of ['/', '/settings'] as const) {
   test(`keyboard tour of ${route}: every tab stop is named and shows a focus ring`, async ({ page }) => {
     await seed(page)
     await page.goto(route)
     await expect(page.getByRole('heading', { name: route === '/' ? '#release' : 'Settings' }).first()).toBeVisible()
-    const stops: { name: string; outline: string; visible: boolean }[] = []
-    // Focus can leave the page at the last control (reported as body); the next Tab wraps to the first one.
-    for (let i = 0; i < 90; i++) {
-      await page.keyboard.press('Tab')
-      const stop = await page.evaluate(() => {
-        const el = document.activeElement as HTMLElement | null
-        if (!el || el === document.body) return null
-        const labelledBy = el.getAttribute('aria-labelledby')
-        const name = (
-          el.getAttribute('aria-label') ||
-          (labelledBy && document.getElementById(labelledBy)?.textContent) ||
-          (el as HTMLInputElement).labels?.[0]?.textContent ||
-          el.textContent ||
-          el.getAttribute('title') ||
-          el.getAttribute('placeholder') ||
-          ''
-        ).trim()
-        const rect = el.getBoundingClientRect()
-        const style = getComputedStyle(el)
-        const html = el.outerHTML.slice(0, 80)
-        return {
-          name: name || `UNNAMED ${html}`,
-          outline: style.outlineStyle,
-          visible: rect.width > 0 && rect.height > 0,
-        }
-      })
-      if (stop) stops.push(stop)
-    }
-    expect(stops.length).toBeGreaterThan(3)
-    expect(stops.filter((s) => s.name.startsWith('UNNAMED'))).toEqual([])
-    expect(stops.filter((s) => s.outline === 'none')).toEqual([])
-    expect(stops.filter((s) => !s.visible)).toEqual([])
+    expectAccessibleTabStops(await tabThrough(page))
   })
 }
+
+test('keyboard tour of the chat while a run is active reaches the Stop control', async ({ page }) => {
+  await seed(page)
+  await page.route('**/api/rooms/*/status', (route) => route.fulfill({ json: { isRunning: true, activeTurn: null } }))
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: '#release' })).toBeVisible()
+  const stops = await tabThrough(page)
+  expectAccessibleTabStops(stops)
+  expect(stops.map((x) => x.name)).toContain('Stop')
+})
+
+test('keyboard tour of the bot editor: every field and action is named and focusable', async ({ page }) => {
+  await seed(page)
+  await page.goto('/settings')
+  await page.getByRole('button', { name: 'New Bot' }).click()
+  await expect(page.getByRole('textbox', { name: /name/i }).first()).toBeVisible()
+  const stops = await tabThrough(page, 120)
+  expectAccessibleTabStops(stops)
+  expect(stops.length).toBeGreaterThan(15)
+})
