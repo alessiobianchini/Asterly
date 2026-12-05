@@ -173,7 +173,7 @@ public static class TerminalCommandClassifier
     /// True when an existing component of <paramref name="fullPath"/> below its allowed root is a symlink or
     /// junction whose final target lies outside the allowed roots.
     /// </summary>
-    private static bool ThroughLinkOutside(string fullPath, IReadOnlyList<string> allowedRoots)
+    internal static bool ThroughLinkOutside(string fullPath, IReadOnlyList<string> allowedRoots)
     {
         var roots = allowedRoots.Select(r => Path.GetFullPath(r).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)).ToList();
         for (var current = fullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
