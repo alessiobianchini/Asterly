@@ -344,8 +344,24 @@ export function stopRoomRun(roomId: string): Promise<{ cancelled: boolean }> {
   })
 }
 
-export function fetchRoomRunStatus(roomId: string): Promise<{ isRunning: boolean }> {
-  return requestJson<{ isRunning: boolean }>(`/api/rooms/${roomId}/status`)
+export interface ActiveTurn {
+  messageId: string
+  botId: string
+  botName: string
+  avatarIcon?: string
+  avatarColor?: string
+  content: string
+  toolCalls: { id: string; name: string; status: string }[]
+  startedAt: string
+}
+
+export interface RoomRunStatus {
+  isRunning: boolean
+  activeTurn?: ActiveTurn | null
+}
+
+export function fetchRoomRunStatus(roomId: string): Promise<RoomRunStatus> {
+  return requestJson<RoomRunStatus>(`/api/rooms/${roomId}/status`)
 }
 
 export function resolveApproval(

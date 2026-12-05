@@ -95,6 +95,7 @@ public static class MafBotHost
         builder.Services.AddSingleton(approvalOptions);
         builder.Services.AddSingleton<IRuntimeAgentFactory, RuntimeAgentFactory>();
         builder.Services.AddSingleton<InMemoryRunRegistry>();
+        builder.Services.AddSingleton<LiveTurnTracker>();
         builder.Services.AddSingleton<SpeakerSelector>();
         builder.Services.AddSingleton<ITier3Supervisor, LlmTier3Supervisor>();
         builder.Services.AddSingleton<MafBotMetrics>();

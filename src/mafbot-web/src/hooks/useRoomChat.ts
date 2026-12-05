@@ -10,6 +10,7 @@ import {
   resolveApproval,
   stopRoomRun,
 } from '../api/client'
+import type { ActiveTurn, RoomRunStatus } from '../api/client'
 import type {
   AguiEvent,
   ChatMessageResponse,
@@ -93,6 +94,51 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
   const historyAbortRef = useRef<AbortController | null>(null)
   const streamAbortRef = useRef<AbortController | null>(null)
 
+  // Shows the turn that is streaming on the server (agent chip + partial output). Used when this client did not
+  // start the stream itself: after a reload or when opening a room whose run is still going.
+  const showActiveTurn = useCallback((targetRoomId: string, turn: ActiveTurn | null | undefined) => {
+    if (!turn) {
+      setAgentActivities([])
+      return
+    }
+    const runningTool = turn.toolCalls.find((t) => t.status === 'running')
+    const state: AgentActivity['state'] = runningTool ? 'tool_running' : turn.content ? 'responding' : 'thinking'
+    setAgentActivities([
+      {
+        botId: turn.botId,
+        botName: turn.botName,
+        avatarIcon: turn.avatarIcon,
+        avatarColor: turn.avatarColor,
+        state,
+        currentToolName: runningTool?.name,
+        messageId: turn.messageId,
+      },
+    ])
+    setOrchestratorStatus(
+      runningTool ? `${turn.botName} is running ${runningTool.name}...` : `${turn.botName} is ${state === 'responding' ? 'responding' : 'thinking'}...`,
+    )
+    setMessages((prev) => [
+      ...prev.filter((m) => m.id !== turn.messageId),
+      {
+        id: turn.messageId,
+        chatRoomId: targetRoomId,
+        role: 'assistant',
+        botDefinitionId: turn.botId,
+        senderName: turn.botName,
+        content: turn.content,
+        createdAt: turn.startedAt,
+        avatarIcon: turn.avatarIcon,
+        avatarColor: turn.avatarColor,
+        isStreaming: true,
+        toolCalls: turn.toolCalls.map((t) => ({
+          id: t.id,
+          name: t.name,
+          status: t.status === 'running' ? 'running' : t.status === 'failed' ? 'failed' : 'done',
+        })),
+      },
+    ])
+  }, [])
+
   useEffect(() => {
     activeRoomIdRef.current = roomId
     if (!roomId) {
@@ -137,7 +183,7 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
         return Promise.all([
           fetchRoomMessages(targetRoomId, controller.signal),
           fetchRoomApprovals(targetRoomId, undefined, controller.signal),
-          fetchRoomRunStatus(targetRoomId).catch(() => ({ isRunning: false })),
+          fetchRoomRunStatus(targetRoomId).catch((): RoomRunStatus => ({ isRunning: false })),
         ])
       })
       .then((result) => {
@@ -153,6 +199,7 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
         if (runStatus.isRunning) {
           setRecovery('following')
           setOrchestratorStatus('A run is still in progress on the server; refreshing...')
+          showActiveTurn(targetRoomId, runStatus.activeTurn)
         }
       })
       .catch((err: unknown) => {
@@ -177,7 +224,7 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
       streamAbortRef.current?.abort()
       streamAbortRef.current = null
     }
-  }, [roomId])
+  }, [roomId, showActiveTurn])
 
   const approvalsRef = useRef(approvals)
   useEffect(() => {
@@ -221,9 +268,11 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
           if (status.isRunning) {
             setRecovery('following')
             setOrchestratorStatus('A run is still in progress on the server; refreshing...')
+            showActiveTurn(targetRoomId, status.activeTurn)
           } else {
             setRecovery(null)
             setOrchestratorStatus(null)
+            setAgentActivities([])
           }
         })
         .catch(() => {
@@ -233,7 +282,7 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
         })
     }, RECOVERY_POLL_MS)
     return () => clearInterval(timer)
-  }, [recovery, roomId])
+  }, [recovery, roomId, showActiveTurn])
 
   const handleAguiEvent = useCallback((event: AguiEvent, targetRoomId: string) => {
     if (activeRoomIdRef.current !== targetRoomId) {

@@ -15,7 +15,8 @@ public sealed class RunTelemetryWriter(
     MafBotMetrics? metrics,
     ILogger logger,
     Guid runId,
-    RunNotificationFeed? notifications = null) : ChannelWriter<OrchestratorEvent>
+    RunNotificationFeed? notifications = null,
+    LiveTurnTracker? liveTurns = null) : ChannelWriter<OrchestratorEvent>
 {
     private readonly Stopwatch _elapsed = Stopwatch.StartNew();
     private bool _ended;
@@ -28,6 +29,7 @@ public sealed class RunTelemetryWriter(
         }
 
         Observe(item);
+        liveTurns?.Observe(item);
         notifications?.Publish(item);
         return true;
     }
