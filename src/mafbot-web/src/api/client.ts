@@ -19,6 +19,7 @@ import type {
   RoomUpsertRequest,
   RoomResponse,
   SettingsExportBundle,
+  SettingsImportPreview,
   SettingsImportResult,
   SystemDoctorReport,
   WikiPage,
@@ -255,6 +256,16 @@ export function exportSettingsBundle(includeSecrets = false): Promise<SettingsEx
   return requestJson<SettingsExportBundle>(
     `/api/settings/export?includeSecrets=${includeSecrets ? 'true' : 'false'}`,
   )
+}
+
+export function previewSettingsImport(
+  bundle: SettingsExportBundle,
+  mode: 'merge' | 'replace' = 'merge',
+): Promise<SettingsImportPreview> {
+  return requestJson<SettingsImportPreview>('/api/settings/import/preview', {
+    method: 'POST',
+    body: JSON.stringify({ bundle, mode }),
+  })
 }
 
 export function importSettingsBundle(

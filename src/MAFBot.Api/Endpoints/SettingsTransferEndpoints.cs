@@ -118,6 +118,31 @@ public static partial class SettingsTransferEndpoints
             return Results.Ok(bundle);
         });
 
+        // Dry run of /import: says what the bundle would create, update and (in replace mode) remove, writing nothing.
+        group.MapPost("/import/preview", async (
+            SettingsImportRequest request,
+            MafBotDbContext db,
+            CancellationToken ct) =>
+        {
+            var validationError = ValidateImportRequest(request);
+            if (validationError is not null)
+            {
+                return validationError;
+            }
+
+            var bundle = request.Bundle!;
+            var isReplace = string.Equals(request.Mode?.Trim(), "replace", StringComparison.OrdinalIgnoreCase);
+
+            // Replace mode deletes every room, direct chats included; merge only matches group rooms by name.
+            var rooms = await db.ChatRooms.AsNoTracking().Where(r => isReplace || !r.IsDirect).Select(r => r.Name).ToListAsync(ct);
+            return Results.Ok(new SettingsImportPreview(
+                isReplace ? "replace" : "merge",
+                Diff(bundle.Endpoints?.Select(e => e.Name), await db.LlmEndpoints.AsNoTracking().Select(e => e.Name).ToListAsync(ct), isReplace),
+                Diff(bundle.Plugins?.Select(p => p.Name), await db.PluginRegistryEntries.AsNoTracking().Select(p => p.Name).ToListAsync(ct), isReplace),
+                Diff(bundle.Bots?.Select(b => b.Name), await db.Bots.AsNoTracking().Select(b => b.Name).ToListAsync(ct), isReplace),
+                Diff(bundle.Rooms?.Select(r => r.Name), rooms, isReplace)));
+        });
+
         group.MapPost("/import", async (
             SettingsImportRequest request,
             MafBotDbContext db,
@@ -353,6 +378,19 @@ public static partial class SettingsTransferEndpoints
         return routes;
     }
 
+    private static ImportChange Diff(IEnumerable<string>? incoming, IReadOnlyCollection<string> existing, bool replace)
+    {
+        var existingNames = existing.Select(n => n.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var names = (incoming ?? []).Select(n => n.Trim()).Where(n => n.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (replace)
+        {
+            return new ImportChange(names.Count, 0, existingNames.Count);
+        }
+
+        var updates = names.Count(existingNames.Contains);
+        return new ImportChange(names.Count - updates, updates, 0);
+    }
+
     private static IResult? ValidateImportRequest(SettingsImportRequest? request)
     {
         if (request?.Bundle is null)
@@ -555,6 +593,15 @@ public static partial class SettingsTransferEndpoints
     public sealed record SettingsImportRequest(
         SettingsExportBundle? Bundle,
         string? Mode = "merge");
+
+    public sealed record ImportChange(int Create, int Update, int Remove);
+
+    public sealed record SettingsImportPreview(
+        string Mode,
+        ImportChange Endpoints,
+        ImportChange Plugins,
+        ImportChange Bots,
+        ImportChange Rooms);
 
     public sealed record SettingsImportResult(
         int EndpointsImported,

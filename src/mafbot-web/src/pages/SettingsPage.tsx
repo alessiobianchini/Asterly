@@ -8,6 +8,7 @@ import {
   fetchPlugins,
   fetchRooms,
   importSettingsBundle,
+  previewSettingsImport,
 } from '../api/client'
 import { BotsSettingsTab } from '../components/settings/BotsSettingsTab'
 import { EndpointsSettingsTab } from '../components/settings/EndpointsSettingsTab'
@@ -22,6 +23,7 @@ import type {
   PluginResponse,
   RoomResponse,
   SettingsExportBundle,
+  SettingsImportPreview,
 } from '../types/api'
 
 type SettingsTab = 'bots' | 'rooms' | 'endpoints' | 'plugins' | 'general' | 'audit' | 'transfer'
@@ -47,6 +49,7 @@ export function SettingsPage() {
   const [includeSecrets, setIncludeSecrets] = useState(false)
   const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge')
   const [isTransferring, setIsTransferring] = useState(false)
+  const [pendingImport, setPendingImport] = useState<{ bundle: SettingsExportBundle; mode: 'merge' | 'replace'; fileName: string; preview: SettingsImportPreview } | null>(null)
   const [query, setQuery] = useState('')
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const searchRef = useRef<HTMLInputElement | null>(null)
@@ -117,28 +120,41 @@ export function SettingsPage() {
     }
   }
 
+  // Step 1: read the file and ask the server what it would change. Nothing is written until the user confirms.
   async function handleImportFileChange(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
     e.target.value = ''
     if (!file) return
 
-    if (
-      importMode === 'replace' &&
-      !window.confirm('Replace mode will overwrite all existing bots, rooms, endpoints, and plugins. Continue?')
-    ) {
-      return
+    setLoadError(null)
+    setTransferNotice(null)
+    setPendingImport(null)
+    setIsTransferring(true)
+    try {
+      const raw = await file.text()
+      const bundle = JSON.parse(raw) as SettingsExportBundle
+      const preview = await previewSettingsImport(bundle, importMode)
+      setPendingImport({ bundle, mode: importMode, fileName: file.name, preview })
+    } catch (err) {
+      setLoadError(err instanceof SyntaxError ? 'The selected file is not valid JSON.' : err instanceof Error ? err.message : 'Failed to read the settings file.')
+    } finally {
+      setIsTransferring(false)
     }
+  }
 
+  // Step 2: apply the previewed bundle.
+  async function handleConfirmImport() {
+    if (!pendingImport) return
+    const { bundle, mode } = pendingImport
     setLoadError(null)
     setTransferNotice(null)
     setIsTransferring(true)
     try {
-      const raw = await file.text()
-      const parsed = JSON.parse(raw) as SettingsExportBundle
-      const result = await importSettingsBundle(parsed, importMode)
+      const result = await importSettingsBundle(bundle, mode)
+      setPendingImport(null)
       await loadAll()
       setTransferNotice(
-        `Imported ${result.endpointsImported} endpoints, ${result.pluginsImported} plugins, ${result.botsImported} bots, ${result.roomsImported} rooms (${importMode}).`,
+        `Imported ${result.endpointsImported} endpoints, ${result.pluginsImported} plugins, ${result.botsImported} bots, ${result.roomsImported} rooms (${mode}).`,
       )
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Failed to import settings.')
@@ -408,6 +424,61 @@ export function SettingsPage() {
                           onChange={(e) => void handleImportFileChange(e)}
                         />
                       </div>
+                      {pendingImport && (
+                        <section aria-label="Import preview" className="border-t border-slate-200 bg-slate-50 p-4">
+                          <h3 className="text-sm font-semibold text-slate-900">
+                            Review before importing {pendingImport.fileName} ({pendingImport.mode})
+                          </h3>
+                          <table className="mt-2 w-full max-w-md text-left text-sm text-slate-700">
+                            <thead>
+                              <tr className="text-xs uppercase text-slate-500">
+                                <th scope="col" className="py-1 pr-4 font-medium">Section</th>
+                                <th scope="col" className="py-1 pr-4 font-medium">Create</th>
+                                <th scope="col" className="py-1 pr-4 font-medium">Update</th>
+                                <th scope="col" className="py-1 font-medium">Remove</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {([
+                                ['Endpoints', pendingImport.preview.endpoints],
+                                ['Plugins', pendingImport.preview.plugins],
+                                ['Bots', pendingImport.preview.bots],
+                                ['Rooms', pendingImport.preview.rooms],
+                              ] as const).map(([label, change]) => (
+                                <tr key={label}>
+                                  <th scope="row" className="py-1 pr-4 font-medium">{label}</th>
+                                  <td className="py-1 pr-4">{change.create}</td>
+                                  <td className="py-1 pr-4">{change.update}</td>
+                                  <td className="py-1">{change.remove}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                          {pendingImport.mode === 'replace' && (
+                            <p role="alert" className="mt-2 text-sm text-red-700">
+                              Replace mode deletes all existing bots, rooms, endpoints and plugins first, including their message history.
+                            </p>
+                          )}
+                          <div className="mt-3 flex gap-2">
+                            <button
+                              type="button"
+                              disabled={isTransferring}
+                              onClick={() => void handleConfirmImport()}
+                              className="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+                            >
+                              Apply import
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isTransferring}
+                              onClick={() => setPendingImport(null)}
+                              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </section>
+                      )}
                     </div>
                   </section>
                 )}

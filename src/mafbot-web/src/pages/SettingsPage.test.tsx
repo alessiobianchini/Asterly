@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { SettingsPage } from './SettingsPage'
 
@@ -600,6 +600,16 @@ describe('SettingsPage', () => {
           rooms: [],
         })
       }
+      if (url.endsWith('/api/settings/import/preview') && method === 'POST') {
+        const body = JSON.parse(String(init?.body)) as { mode: string }
+        return jsonResponse({
+          mode: body.mode,
+          endpoints: { create: 1, update: 0, remove: 0 },
+          plugins: { create: 0, update: 1, remove: 0 },
+          bots: { create: 2, update: 0, remove: 0 },
+          rooms: { create: 1, update: 0, remove: 0 },
+        })
+      }
       if (url.endsWith('/api/settings/import') && method === 'POST') {
         const body = JSON.parse(String(init?.body)) as { mode: string }
         importedMode = body.mode
@@ -663,10 +673,73 @@ describe('SettingsPage', () => {
 
     fireEvent.change(fileInput, { target: { files: [file] } })
 
+    // Step 1: a preview is shown and nothing is applied yet.
+    const preview = await screen.findByRole('region', { name: 'Import preview' })
+    expect(within(preview).getByRole('row', { name: /bots 2 0 0/i })).toBeInTheDocument()
+    expect(importedMode).toBeUndefined()
+
+    // Step 2: the user confirms.
+    fireEvent.click(within(preview).getByRole('button', { name: 'Apply import' }))
     expect(
       await screen.findByText(/imported 1 endpoints, 1 plugins, 2 bots, 1 rooms/i),
     ).toBeInTheDocument()
     expect(importedMode).toBe('merge')
+    expect(screen.queryByRole('region', { name: 'Import preview' })).not.toBeInTheDocument()
+  })
+
+  it('cancels an import from the preview without applying it, and surfaces a rejected file', async () => {
+    const fetchSpy = setupFetchMock()
+    const origImpl = fetchSpy.getMockImplementation()!
+    let applied = false
+    let rejectPreview = false
+    fetchSpy.mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (url.endsWith('/api/settings/import/preview') && method === 'POST') {
+        if (rejectPreview) return jsonResponse({ error: "Unsupported settings schemaVersion '2'. Expected 1." }, 400)
+        return jsonResponse({
+          mode: 'replace',
+          endpoints: { create: 0, update: 0, remove: 1 },
+          plugins: { create: 0, update: 0, remove: 0 },
+          bots: { create: 0, update: 0, remove: 3 },
+          rooms: { create: 0, update: 0, remove: 2 },
+        })
+      }
+      if (url.endsWith('/api/settings/import') && method === 'POST') {
+        applied = true
+        return jsonResponse({ endpointsImported: 0, pluginsImported: 0, botsImported: 0, roomsImported: 0 })
+      }
+      return origImpl(input, init)
+    })
+    render(
+      <MemoryRouter initialEntries={['/settings?tab=bots']}>
+        <SettingsPage />
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(screen.getByText('Researcher')).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('tab', { name: 'Import & Export' }))
+    fireEvent.change(screen.getByLabelText('Import mode'), { target: { value: 'replace' } })
+    const pick = (content: string) => {
+      const file = new File([content], 'bundle.json', { type: 'application/json' })
+      Object.defineProperty(file, 'text', { value: () => Promise.resolve(content) })
+      fireEvent.change(screen.getByLabelText(/import settings file/i), { target: { files: [file] } })
+    }
+
+    pick('{"schemaVersion":1}')
+    const preview = await screen.findByRole('region', { name: 'Import preview' })
+    expect(within(preview).getByRole('alert')).toHaveTextContent(/deletes all existing/i)
+    fireEvent.click(within(preview).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('region', { name: 'Import preview' })).not.toBeInTheDocument()
+    expect(applied).toBe(false)
+
+    rejectPreview = true
+    pick('{"schemaVersion":2}')
+    expect(await screen.findByText(/Unsupported settings schemaVersion/)).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Import preview' })).not.toBeInTheDocument()
+
+    pick('not json')
+    expect(await screen.findByText('The selected file is not valid JSON.')).toBeInTheDocument()
+    expect(applied).toBe(false)
   })
 
   it('auto-populates built-in provider defaults when selected in Add Plugin form', async () => {

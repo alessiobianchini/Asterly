@@ -377,6 +377,20 @@ export interface SettingsExportBundle {
   rooms: unknown[]
 }
 
+export interface ImportChange {
+  create: number
+  update: number
+  remove: number
+}
+
+export interface SettingsImportPreview {
+  mode: 'merge' | 'replace'
+  endpoints: ImportChange
+  plugins: ImportChange
+  bots: ImportChange
+  rooms: ImportChange
+}
+
 export interface SettingsImportResult {
   endpointsImported: number
   pluginsImported: number
