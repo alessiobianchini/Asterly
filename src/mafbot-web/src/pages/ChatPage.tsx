@@ -477,14 +477,16 @@ export function ChatPage() {
                   }`}
                 >
                   <Zap className="h-3.5 w-3.5" />
-                  Turbo
-                  {activeRoom.turboModeEnabled && (
-                    <span aria-live="polite" className="animate-pulse rounded bg-amber-200 px-1.5 py-0.5 text-micro font-bold tracking-wide">
-                      TURBO
-                    </span>
-                  )}
-                  <span className="sr-only" aria-live="polite">
-                    Turbo Mode {activeRoom.turboModeEnabled ? 'enabled' : 'disabled'}
+                  Turbo{' '}
+                  <span
+                    aria-hidden="true"
+                    className={`rounded px-1.5 py-0.5 text-micro font-bold tracking-wide ${
+                      activeRoom.turboModeEnabled
+                        ? 'bg-amber-200 text-amber-900'
+                        : 'bg-slate-100 text-slate-600'
+                    }`}
+                  >
+                    {activeRoom.turboModeEnabled ? 'ON' : 'OFF'}
                   </span>
                 </button>
                 <button
