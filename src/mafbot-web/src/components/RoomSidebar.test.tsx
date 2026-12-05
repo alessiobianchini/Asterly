@@ -180,6 +180,31 @@ describe('RoomSidebar room actions', () => {
     expect(trigger).toHaveFocus()
   })
 
+  it('closes the room actions when focus tabs out of the menu or the user clicks elsewhere', () => {
+    renderSidebar()
+    const open = () => fireEvent.click(screen.getByRole('button', { name: 'Room actions for release' }))
+    const menu = () => screen.queryByRole('group', { name: 'Room actions for release' })
+
+    // Focus moving inside the menu keeps it open.
+    open()
+    const edit = screen.getByRole('button', { name: 'Edit room' })
+    edit.focus()
+    fireEvent.blur(edit, { relatedTarget: screen.getByRole('button', { name: 'Archive room' }) })
+    expect(menu()).toBeInTheDocument()
+
+    // Focus leaving the room item closes it.
+    const del = screen.getByRole('button', { name: 'Delete room' })
+    del.focus()
+    fireEvent.blur(del, { relatedTarget: screen.getByRole('button', { name: 'Room actions for ops' }) })
+    expect(menu()).not.toBeInTheDocument()
+
+    // A pointer press outside closes it as well.
+    open()
+    expect(menu()).toBeInTheDocument()
+    fireEvent.pointerDown(document.body)
+    expect(menu()).not.toBeInTheDocument()
+  })
+
   it('does not delete a room when confirmation is declined', () => {
     const onDeleteRoom = vi.fn()
     vi.spyOn(window, 'confirm').mockReturnValue(false)
