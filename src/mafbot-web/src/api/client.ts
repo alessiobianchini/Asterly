@@ -360,6 +360,27 @@ export interface RoomRunStatus {
   activeTurn?: ActiveTurn | null
 }
 
+export interface AuditExportFilters {
+  format: 'csv' | 'json'
+  /** yyyy-mm-dd (start of day, UTC) */
+  from?: string
+  /** yyyy-mm-dd (end of day, UTC) */
+  to?: string
+  actor?: string
+}
+
+export async function exportAuditLog(filters: AuditExportFilters): Promise<Blob> {
+  const params = new URLSearchParams({ format: filters.format })
+  if (filters.from) params.set('from', `${filters.from}T00:00:00Z`)
+  if (filters.to) params.set('to', `${filters.to}T23:59:59Z`)
+  if (filters.actor?.trim()) params.set('actor', filters.actor.trim())
+  const response = await fetchOrUnreachable(`${API_BASE}/api/audit/export?${params}`, { credentials: 'include' })
+  if (!response.ok) {
+    throw await toApiError(response)
+  }
+  return response.blob()
+}
+
 export function fetchRoomRunStatus(roomId: string): Promise<RoomRunStatus> {
   return requestJson<RoomRunStatus>(`/api/rooms/${roomId}/status`)
 }
