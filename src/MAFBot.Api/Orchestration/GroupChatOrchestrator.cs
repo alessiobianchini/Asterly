@@ -23,7 +23,8 @@ namespace MAFBot.Api.Orchestration;
 public sealed class GroupChatOrchestrator(
     IServiceScopeFactory scopeFactory,
     SpeakerSelector speakerSelector,
-    InMemoryRunRegistry runRegistry) : IGroupChatOrchestrator
+    InMemoryRunRegistry runRegistry,
+    LlmOutageRegistry? outageRegistry = null) : IGroupChatOrchestrator
     {
     public async IAsyncEnumerable<OrchestratorEvent> RunRoomTurnAsync(
         Guid roomId,
@@ -1010,8 +1011,16 @@ public sealed class GroupChatOrchestrator(
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            var message = SecretRedactor.Redact(ex.Message);
+            if (outageRegistry is { Enabled: true } && ex is LlmCallException llmFailure && IsTransientLlmFailure(llmFailure))
+            {
+                // The endpoint stayed down after every retry: the recovery service resumes this room when it answers again.
+                outageRegistry.RecordFailure(roomId);
+                message += " Asterly will resume this room automatically when the endpoint is back.";
+            }
+
             await writer.WriteAsync(
-                new RunErrorEvent(roomId, SecretRedactor.Redact(ex.Message), DateTimeOffset.UtcNow),
+                new RunErrorEvent(roomId, message, DateTimeOffset.UtcNow),
                 CancellationToken.None);
         }
         finally

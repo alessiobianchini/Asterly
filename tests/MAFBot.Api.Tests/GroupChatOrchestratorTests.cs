@@ -93,7 +93,8 @@ public partial class GroupChatOrchestratorTests
         InMemoryRunRegistry? registry = null,
         IEnumerable<MAFBot.Api.Plugins.IBotPluginProvider>? pluginProviders = null,
         Microsoft.Extensions.Configuration.IConfiguration? configuration = null,
-        Action<IServiceCollection>? configureServices = null)
+        Action<IServiceCollection>? configureServices = null,
+        LlmOutageRegistry? outageRegistry = null)
     {
         var clientFactory = new StubLlmClientFactory(chatClient);
         var agentFactory = new RuntimeAgentFactory(clientFactory, pluginProviders);
@@ -121,7 +122,8 @@ public partial class GroupChatOrchestratorTests
         return new GroupChatOrchestrator(
             provider.GetRequiredService<IServiceScopeFactory>(),
             selector,
-            registry ?? new InMemoryRunRegistry());
+            registry ?? new InMemoryRunRegistry(),
+            outageRegistry);
     }
 
     [Fact]

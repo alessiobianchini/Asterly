@@ -46,7 +46,8 @@ public partial class GroupChatOrchestratorTests
         IEnumerable<MAFBot.Api.Plugins.IBotPluginProvider>? pluginProviders = null,
         Action<MafBotDbContext, ChatRoom>? setup = null,
         Action<IServiceCollection>? configureServices = null,
-        int maxTurns = 1)
+        int maxTurns = 1,
+        LlmOutageRegistry? outageRegistry = null)
     {
         var (db, conn) = await CreateSqliteDbAsync();
         await using var _ = conn;
@@ -57,7 +58,7 @@ public partial class GroupChatOrchestratorTests
         setup?.Invoke(db, room);
         await db.SaveChangesAsync();
 
-        var orchestrator = CreateOrchestrator(db, client, pluginProviders: pluginProviders, configuration: config, configureServices: configureServices);
+        var orchestrator = CreateOrchestrator(db, client, pluginProviders: pluginProviders, configuration: config, configureServices: configureServices, outageRegistry: outageRegistry);
         var events = new List<OrchestratorEvent>();
         await foreach (var ev in orchestrator.RunRoomTurnAsync(room.Id, "@BotA go"))
         {

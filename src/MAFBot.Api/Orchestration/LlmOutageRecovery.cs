@@ -1,0 +1,175 @@
+using System.Collections.Concurrent;
+using MAFBot.Api.Agents;
+using MAFBot.Api.Data;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.AI;
+
+namespace MAFBot.Api.Orchestration;
+
+/// <summary>Settings for the LLM outage recovery ("Resilience:OutageRecovery:*").</summary>
+public sealed record LlmOutageRecoveryOptions(bool Enabled, TimeSpan ProbeInterval, TimeSpan MaxWait, int MaxResumes)
+{
+    public static LlmOutageRecoveryOptions Read(IConfiguration? configuration)
+    {
+        var section = configuration?.GetSection("Resilience:OutageRecovery");
+        var seconds = section?.GetValue<int?>("ProbeIntervalSeconds") is int s and > 0 ? s : 60;
+        var minutes = section?.GetValue<int?>("MaxWaitMinutes") is int m and > 0 ? m : 360;
+        var resumes = section?.GetValue<int?>("MaxResumes") is int r and >= 0 ? r : 3;
+        return new LlmOutageRecoveryOptions(
+            section?.GetValue<bool?>("Enabled") ?? true,
+            TimeSpan.FromSeconds(seconds),
+            TimeSpan.FromMinutes(minutes),
+            resumes);
+    }
+}
+
+/// <summary>
+/// Rooms whose run stopped because the LLM endpoint stayed down after every retry. The recovery service probes the
+/// endpoint and starts the room again once it answers.
+/// </summary>
+public sealed class LlmOutageRegistry(TimeProvider? timeProvider = null, bool enabled = true)
+{
+    public bool Enabled { get; } = enabled;
+
+    public sealed record Pending(Guid RoomId, DateTimeOffset FirstFailureAt, int Failures, int Resumes);
+
+    private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
+    private readonly ConcurrentDictionary<Guid, Pending> _pending = new();
+
+    /// <summary>Records a failed run. A room that is already waiting keeps its first-failure time and resume count.</summary>
+    public void RecordFailure(Guid roomId) =>
+        _pending.AddOrUpdate(
+            roomId,
+            _ => new Pending(roomId, _time.GetUtcNow(), 1, 0),
+            (_, current) => current with { Failures = current.Failures + 1 });
+
+    public IReadOnlyList<Pending> Snapshot() => _pending.Values.ToList();
+
+    public bool Remove(Guid roomId) => _pending.TryRemove(roomId, out _);
+
+    internal void MarkResumed(Guid roomId) =>
+        _pending.AddOrUpdate(roomId, _ => new Pending(roomId, _time.GetUtcNow(), 0, 1), (_, c) => c with { Resumes = c.Resumes + 1 });
+
+    internal bool TryGet(Guid roomId, out Pending pending) => _pending.TryGetValue(roomId, out pending!);
+}
+
+/// <summary>The probe-and-resume loop; <see cref="TickAsync"/> holds the logic so it can be tested without timers.</summary>
+public static class LlmOutageRecovery
+{
+    public const string ResumeMessage =
+        "The LLM endpoint is available again after an outage. Continue the work that was interrupted, from where you stopped.";
+
+    public static async Task TickAsync(
+        LlmOutageRegistry registry,
+        LlmOutageRecoveryOptions options,
+        TimeProvider time,
+        Func<Guid, CancellationToken, Task<bool>> probe,
+        Func<Guid, CancellationToken, Task> resume,
+        ILogger logger,
+        CancellationToken ct)
+    {
+        foreach (var pending in registry.Snapshot())
+        {
+            if (time.GetUtcNow() - pending.FirstFailureAt > options.MaxWait || pending.Resumes >= options.MaxResumes)
+            {
+                registry.Remove(pending.RoomId);
+                logger.LogWarning("Giving up automatic recovery for room {RoomId} (resumes {Resumes}).", pending.RoomId, pending.Resumes);
+                continue;
+            }
+
+            if (!await probe(pending.RoomId, ct))
+            {
+                continue;
+            }
+
+            registry.MarkResumed(pending.RoomId);
+            var failuresBefore = registry.TryGet(pending.RoomId, out var marked) ? marked.Failures : 0;
+            logger.LogInformation("LLM endpoint is back; resuming room {RoomId}.", pending.RoomId);
+            try
+            {
+                await resume(pending.RoomId, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogWarning(ex, "Resuming room {RoomId} failed.", pending.RoomId);
+            }
+
+            // The run records a new failure if the endpoint went down again; otherwise the room is healthy.
+            if (registry.TryGet(pending.RoomId, out var after) && after.Failures == failuresBefore)
+            {
+                registry.Remove(pending.RoomId);
+            }
+        }
+    }
+}
+
+public sealed class LlmOutageRecoveryService(
+    IServiceScopeFactory scopeFactory,
+    LlmOutageRegistry registry,
+    IConfiguration configuration,
+    ILogger<LlmOutageRecoveryService> logger,
+    TimeProvider? timeProvider = null) : BackgroundService
+{
+    private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        var options = LlmOutageRecoveryOptions.Read(configuration);
+        if (!options.Enabled)
+        {
+            return;
+        }
+
+        using var timer = new PeriodicTimer(options.ProbeInterval, _time);
+        while (await timer.WaitForNextTickAsync(stoppingToken))
+        {
+            await LlmOutageRecovery.TickAsync(registry, options, _time, ProbeRoomAsync, ResumeRoomAsync, logger, stoppingToken);
+        }
+    }
+
+    private async Task<bool> ProbeRoomAsync(Guid roomId, CancellationToken ct)
+    {
+        await using var scope = scopeFactory.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<MafBotDbContext>();
+        var factory = scope.ServiceProvider.GetRequiredService<ILlmClientFactory>();
+        var endpoints = await db.RoomBots
+            .Where(rb => rb.ChatRoomId == roomId)
+            .Select(rb => rb.BotDefinition.LlmEndpoint!)
+            .Distinct()
+            .ToListAsync(ct);
+        if (endpoints.Count == 0)
+        {
+            return false;
+        }
+
+        foreach (var endpoint in endpoints)
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(30));
+            try
+            {
+                using var client = factory.CreateClient(endpoint);
+                await client.GetResponseAsync(
+                    [new Microsoft.Extensions.AI.ChatMessage(ChatRole.User, "ping")],
+                    new ChatOptions { ModelId = endpoint.ModelId, MaxOutputTokens = 1 },
+                    timeout.Token);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                logger.LogDebug("Endpoint {Endpoint} still unavailable: {Reason}", endpoint.Name, ex.GetType().Name);
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private async Task ResumeRoomAsync(Guid roomId, CancellationToken ct)
+    {
+        await using var scope = scopeFactory.CreateAsyncScope();
+        var orchestrator = scope.ServiceProvider.GetRequiredService<IGroupChatOrchestrator>();
+        await foreach (var _ in orchestrator.RunRoomTurnAsync(roomId, LlmOutageRecovery.ResumeMessage, ct))
+        {
+        }
+    }
+}

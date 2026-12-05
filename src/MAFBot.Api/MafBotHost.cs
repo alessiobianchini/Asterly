@@ -98,6 +98,8 @@ public static class MafBotHost
         builder.Services.AddSingleton<ITier3Supervisor, LlmTier3Supervisor>();
         builder.Services.AddSingleton<MafBotMetrics>();
         builder.Services.AddHostedService<AuditRetentionService>();
+        builder.Services.AddSingleton(_ => new LlmOutageRegistry(enabled: LlmOutageRecoveryOptions.Read(builder.Configuration).Enabled));
+        builder.Services.AddHostedService<LlmOutageRecoveryService>();
         builder.Services.AddSingleton<RunNotificationFeed>();
         builder.Services.AddScoped<IGroupChatOrchestrator, GroupChatOrchestrator>();
         builder.Services.ConfigureHttpJsonOptions(options =>
