@@ -8,32 +8,70 @@ namespace MAFBot.Api.Plugins;
 /// <summary>
 /// Connects to external MCP servers (stdio or HTTP/SSE) and exposes their tools to bots.
 /// </summary>
-public sealed class McpPluginProvider : IBotPluginProvider
+public sealed class McpPluginProvider(McpClientPool? pool = null) : IBotPluginProvider, IAsyncToolPreloader
 {
     public const string PluginKind = "MCP";
 
+    private readonly McpClientPool _pool = pool ?? new McpClientPool();
+
     public string Kind => PluginKind;
 
-    public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, BotDefinition bot)
+    /// <summary>Connects to the server (or reuses the pooled connection) and caches its tool list for <see cref="CreateTools"/>.</summary>
+    public async Task PreloadAsync(PluginRegistryEntry entry, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(entry.EndpointOrCommand))
-        {
-            throw new InvalidOperationException($"MCP server '{entry.Name}' has no endpoint or command. Check its plugin settings.");
-        }
-
+        RequireTarget(entry);
         try
         {
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            return LoadToolsAsync(entry, bot, cts.Token).GetAwaiter().GetResult();
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(10));
+            await _pool.GetToolsAsync(entry, cts.Token);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch (OperationCanceledException ex)
         {
+            await _pool.InvalidateAsync(entry);
             throw new TimeoutException($"MCP server '{entry.Name}' timed out while loading tools. Check its connection and try again.", ex);
         }
         catch (Exception ex)
         {
+            await _pool.InvalidateAsync(entry);
             throw new InvalidOperationException(
                 $"Could not load tools from MCP server '{entry.Name}'. Check its connection and plugin settings: {SecretRedactor.Redact(ex.Message)}", ex);
+        }
+    }
+
+    public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, BotDefinition bot)
+    {
+        RequireTarget(entry);
+        var mcpTools = _pool.TryGetCachedTools(entry)
+            ?? throw new InvalidOperationException($"Tools of MCP server '{entry.Name}' are not loaded yet. Preload them before creating the agent.");
+
+        var result = new List<AITool>(mcpTools.Count);
+        foreach (var mcpTool in mcpTools)
+        {
+            var proxy = new McpProxyAIFunction(
+                mcpTool.Name,
+                mcpTool.Description ?? $"Invokes MCP tool '{mcpTool.Name}' on '{entry.Name}'.",
+                mcpTool.JsonSchema,
+                entry,
+                _pool);
+
+            result.Add(bot.ApprovalPolicy == ApprovalPolicy.Always
+                ? new ApprovalRequiredAIFunction(proxy)
+                : proxy);
+        }
+
+        return result;
+    }
+
+    private static void RequireTarget(PluginRegistryEntry entry)
+    {
+        if (string.IsNullOrWhiteSpace(entry.EndpointOrCommand))
+        {
+            throw new InvalidOperationException($"MCP server '{entry.Name}' has no endpoint or command. Check its plugin settings.");
         }
     }
 
@@ -49,7 +87,7 @@ public sealed class McpPluginProvider : IBotPluginProvider
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeoutCts.CancelAfter(TimeSpan.FromSeconds(10));
 
-            await using var client = await CreateClientAsync(entry, timeoutCts.Token);
+            await using var client = await McpClientPool.ConnectAsync(entry, timeoutCts.Token);
             var tools = await client.ListToolsAsync(cancellationToken: timeoutCts.Token);
             var names = tools.Select(t => t.Name).Take(5);
             return new PluginTestResult(true, $"Connected to MCP server ({tools.Count} tools: {string.Join(", ", names)}).");
@@ -64,36 +102,12 @@ public sealed class McpPluginProvider : IBotPluginProvider
         }
     }
 
-    private static async Task<IReadOnlyList<AITool>> LoadToolsAsync(
-        PluginRegistryEntry entry,
-        BotDefinition bot,
-        CancellationToken ct)
-    {
-        await using var client = await CreateClientAsync(entry, ct);
-        var mcpTools = await client.ListToolsAsync(cancellationToken: ct);
-        var result = new List<AITool>(mcpTools.Count);
-
-        foreach (var mcpTool in mcpTools)
-        {
-            var proxy = new McpProxyAIFunction(
-                mcpTool.Name,
-                mcpTool.Description ?? $"Invokes MCP tool '{mcpTool.Name}' on '{entry.Name}'.",
-                mcpTool.JsonSchema,
-                entry);
-
-            result.Add(bot.ApprovalPolicy == ApprovalPolicy.Always
-                ? new ApprovalRequiredAIFunction(proxy)
-                : proxy);
-        }
-
-        return result;
-    }
-
     private sealed class McpProxyAIFunction(
         string name,
         string description,
         JsonElement jsonSchema,
-        PluginRegistryEntry entry) : AIFunction
+        PluginRegistryEntry entry,
+        McpClientPool pool) : AIFunction
     {
         public override string Name => name;
         public override string Description => description;
@@ -108,7 +122,7 @@ public sealed class McpPluginProvider : IBotPluginProvider
 
             try
             {
-                await using var liveClient = await CreateClientAsync(entry, timeoutCts.Token);
+                var liveClient = await pool.GetClientAsync(entry, timeoutCts.Token);
                 var callResult = await liveClient.CallToolAsync(
                     name,
                     arguments,
@@ -116,7 +130,7 @@ public sealed class McpPluginProvider : IBotPluginProvider
 
                 if (callResult.IsError == true)
                 {
-                    throw new InvalidOperationException(SecretRedactor.Redact(JsonSerializer.Serialize(callResult.Content)));
+                    throw new ToolReportedError(SecretRedactor.Redact(JsonSerializer.Serialize(callResult.Content)));
                 }
 
                 return JsonSerializer.Serialize(callResult.Content);
@@ -127,59 +141,20 @@ public sealed class McpPluginProvider : IBotPluginProvider
             }
             catch (OperationCanceledException ex)
             {
+                await pool.InvalidateAsync(entry); // a hung server must not be reused
                 throw new TimeoutException(
                     $"MCP tool '{name}' timed out. Its outcome is unknown; check the server before retrying.", ex);
             }
             catch (Exception ex)
             {
+                if (ex is not ToolReportedError)
+                {
+                    await pool.InvalidateAsync(entry); // transport failure: reconnect on the next call
+                }
+
                 throw new InvalidOperationException($"MCP tool '{name}' failed: {SecretRedactor.Redact(ex.Message)}", ex);
             }
         }
-    }
-
-    private static async Task<McpClient> CreateClientAsync(PluginRegistryEntry entry, CancellationToken ct)
-    {
-        var target = entry.EndpointOrCommand.Trim();
-        if (Uri.TryCreate(target, UriKind.Absolute, out var uri) &&
-            (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
-        {
-            var transport = new HttpClientTransport(new HttpClientTransportOptions
-            {
-                Endpoint = uri,
-                Name = entry.Name
-            });
-            return await McpClient.CreateAsync(transport, cancellationToken: ct);
-        }
-
-        var parts = SplitCommandLine(target);
-        if (parts.Count == 0)
-        {
-            throw new InvalidOperationException("MCP command cannot be empty.");
-        }
-        var cmd = parts[0];
-        var args = parts.Skip(1).ToList();
-
-        var config = PluginConfigHelper.ReadStringMap(entry.ConfigJson);
-        if (config.TryGetValue("args", out var extraArgs) && !string.IsNullOrWhiteSpace(extraArgs))
-        {
-            try
-            {
-                var parsed = JsonSerializer.Deserialize<string[]>(extraArgs);
-                if (parsed is not null) args.AddRange(parsed);
-            }
-            catch (JsonException)
-            {
-                args.AddRange(SplitCommandLine(extraArgs));
-            }
-        }
-
-        var stdio = new StdioClientTransport(new StdioClientTransportOptions
-        {
-            Name = entry.Name,
-            Command = cmd,
-            Arguments = args
-        });
-        return await McpClient.CreateAsync(stdio, cancellationToken: ct);
     }
 
     public static List<string> SplitCommandLine(string input)
@@ -233,4 +208,6 @@ public sealed class McpPluginProvider : IBotPluginProvider
 
         return result;
     }
+
+    private sealed class ToolReportedError(string message) : Exception(message);
 }

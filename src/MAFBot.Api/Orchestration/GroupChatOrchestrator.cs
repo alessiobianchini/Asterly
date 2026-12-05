@@ -410,6 +410,7 @@ public sealed class GroupChatOrchestrator(
                     ? []
                     : JsonSerializer.Deserialize<List<string>>(room.AllowedFoldersJson) ?? [];
                 var roomBotModelIdOverride = room.RoomBots.FirstOrDefault(rb => rb.BotDefinitionId == nextBot.Id)?.ModelIdOverride;
+                await agentFactory.PrepareAsync(nextBot, enabledPlugins, roomPluginBindings, room.TurboModeEnabled, runCt);
                 var agent = agentFactory.CreateAgent(
                     nextBot,
                     botEndpoint,
