@@ -480,7 +480,7 @@ export function ChatPage() {
                   Turbo{' '}
                   <span
                     aria-hidden="true"
-                    className={`rounded px-1.5 py-0.5 text-[10px] font-bold tracking-wide ${
+                    className={`rounded px-1.5 py-0.5 text-micro font-bold tracking-wide ${
                       activeRoom.turboModeEnabled
                         ? 'bg-amber-200 text-amber-900'
                         : 'bg-slate-100 text-slate-600'
