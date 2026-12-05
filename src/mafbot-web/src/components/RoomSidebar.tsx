@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   Archive,
   ChevronDown,
@@ -106,15 +106,31 @@ function RoomNavigationItem({
 }: RoomNavigationItemProps) {
   const [isMenuOpen, setIsMenuOpen] = useState(false)
   const menuButtonRef = useRef<HTMLButtonElement | null>(null)
+  const containerRef = useRef<HTMLDivElement | null>(null)
   const isArchived = room.isArchived === true
 
   function closeMenu() {
     setIsMenuOpen(false)
   }
 
+  // A menu that stays open after the user moves on (pointer elsewhere, Tab past the last action) is noise.
+  useEffect(() => {
+    if (!isMenuOpen) return
+    const closeOnOutsidePress = (event: PointerEvent) => {
+      if (!containerRef.current?.contains(event.target as Node)) setIsMenuOpen(false)
+    }
+    document.addEventListener('pointerdown', closeOnOutsidePress)
+    return () => document.removeEventListener('pointerdown', closeOnOutsidePress)
+  }, [isMenuOpen])
+
   return (
     <div
+      ref={containerRef}
       className="relative"
+      onBlur={(event) => {
+        const next = event.relatedTarget as Node | null
+        if (isMenuOpen && next && !event.currentTarget.contains(next)) setIsMenuOpen(false)
+      }}
       onContextMenu={(event) => {
         event.preventDefault()
         setIsMenuOpen(true)

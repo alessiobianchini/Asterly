@@ -269,3 +269,43 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await expect(page).toHaveScreenshot(`settings-error-${colorScheme}-375.png`, { fullPage: true })
   })
 }
+
+for (const route of ['/', '/settings'] as const) {
+  test(`keyboard tour of ${route}: every tab stop is named and shows a focus ring`, async ({ page }) => {
+    await seed(page)
+    await page.goto(route)
+    await expect(page.getByRole('heading', { name: route === '/' ? '#release' : 'Settings' }).first()).toBeVisible()
+    const stops: { name: string; outline: string; visible: boolean }[] = []
+    // Focus can leave the page at the last control (reported as body); the next Tab wraps to the first one.
+    for (let i = 0; i < 90; i++) {
+      await page.keyboard.press('Tab')
+      const stop = await page.evaluate(() => {
+        const el = document.activeElement as HTMLElement | null
+        if (!el || el === document.body) return null
+        const labelledBy = el.getAttribute('aria-labelledby')
+        const name = (
+          el.getAttribute('aria-label') ||
+          (labelledBy && document.getElementById(labelledBy)?.textContent) ||
+          (el as HTMLInputElement).labels?.[0]?.textContent ||
+          el.textContent ||
+          el.getAttribute('title') ||
+          el.getAttribute('placeholder') ||
+          ''
+        ).trim()
+        const rect = el.getBoundingClientRect()
+        const style = getComputedStyle(el)
+        const html = el.outerHTML.slice(0, 80)
+        return {
+          name: name || `UNNAMED ${html}`,
+          outline: style.outlineStyle,
+          visible: rect.width > 0 && rect.height > 0,
+        }
+      })
+      if (stop) stops.push(stop)
+    }
+    expect(stops.length).toBeGreaterThan(3)
+    expect(stops.filter((s) => s.name.startsWith('UNNAMED'))).toEqual([])
+    expect(stops.filter((s) => s.outline === 'none')).toEqual([])
+    expect(stops.filter((s) => !s.visible)).toEqual([])
+  })
+}
