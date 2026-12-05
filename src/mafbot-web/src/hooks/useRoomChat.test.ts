@@ -344,6 +344,49 @@ describe('useRoomChat resilience', () => {
     expect(vi.mocked(fetchRoomApprovals).mock.calls.length).toBeGreaterThan(approvalCalls)
   })
 
+  it('reattaches to a run in progress after a reload: shows the active agent and its partial output', async () => {
+    vi.useFakeTimers()
+    const activeTurn = {
+      messageId: 'live-1',
+      botId: 'bot-1',
+      botName: 'Architect',
+      avatarIcon: 'bot',
+      avatarColor: '#0af',
+      content: 'Plan so far',
+      toolCalls: [{ id: 'c1', name: 'terminal_exec', status: 'running' }],
+      startedAt: '2026-12-05T10:00:00Z',
+    }
+    vi.mocked(fetchRoomMessages).mockResolvedValue([serverMessage])
+    vi.mocked(fetchRoomRunStatus).mockResolvedValue({ isRunning: true, activeTurn })
+
+    const { result } = renderHook(() => useRoomChat('room-1'))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+
+    const live = result.current.messages.find((m) => m.id === 'live-1')
+    expect(live).toMatchObject({ senderName: 'Architect', content: 'Plan so far', isStreaming: true })
+    expect(live?.toolCalls).toEqual([{ id: 'c1', name: 'terminal_exec', status: 'running' }])
+    expect(result.current.agentActivities).toEqual([
+      expect.objectContaining({ botName: 'Architect', state: 'tool_running', currentToolName: 'terminal_exec', messageId: 'live-1' }),
+    ])
+    expect(result.current.orchestratorStatus).toContain('Architect')
+
+    // The next poll refreshes the partial output; once the run ends the live message is replaced by the saved one.
+    vi.mocked(fetchRoomRunStatus).mockResolvedValue({ isRunning: true, activeTurn: { ...activeTurn, content: 'Plan so far, and more', toolCalls: [] } })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000)
+    })
+    expect(result.current.messages.find((m) => m.id === 'live-1')?.content).toBe('Plan so far, and more')
+
+    vi.mocked(fetchRoomRunStatus).mockResolvedValue({ isRunning: false })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000)
+    })
+    expect(result.current.messages.some((m) => m.id === 'live-1')).toBe(false)
+    expect(result.current.agentActivities).toEqual([])
+  })
+
   it('retries loading the room while the backend is down at startup', async () => {
     vi.useFakeTimers()
     const { BackendUnreachableError } = await vi.importActual<typeof import('../api/client')>('../api/client')

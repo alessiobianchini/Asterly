@@ -31,9 +31,11 @@ public static class ChatAguiEndpoints
 
         routes.MapGet("/api/rooms/{roomId:guid}/status", (
             Guid roomId,
-            InMemoryRunRegistry runRegistry) =>
+            InMemoryRunRegistry runRegistry,
+            LiveTurnTracker liveTurns) =>
         {
-            return Results.Ok(new RoomRunStatusResponse(runRegistry.IsRunActive(roomId)));
+            var running = runRegistry.IsRunActive(roomId);
+            return Results.Ok(new RoomRunStatusResponse(running, running ? liveTurns.Get(roomId) : null));
         });
 
         routes.MapPost("/api/approvals/{approvalId:guid}/resolve", async (
@@ -253,7 +255,8 @@ public static class ChatAguiEndpoints
     /// <param name="ReplaceActiveRun">True cancels a run already active in the room; otherwise such a request gets 409.</param>
     public sealed record ChatTurnRequest(string Message, bool ReplaceActiveRun = false);
     public sealed record StopRunResponse(bool Cancelled);
-    public sealed record RoomRunStatusResponse(bool IsRunning);
+    /// <param name="ActiveTurn">The turn streaming right now (agent and partial output), so a reloaded client can reattach.</param>
+    public sealed record RoomRunStatusResponse(bool IsRunning, LiveTurn? ActiveTurn = null);
     public sealed record ResolveApprovalRequest(bool Approved, string? Comment);
     public sealed record ResolveApprovalResponse(Guid ApprovalId, bool Approved, bool Resolved);
 }
