@@ -34,19 +34,19 @@ public class McpResilienceTests
         var entry = new PluginRegistryEntry { Name = "slow server", EndpointOrCommand = Address(server) };
 
         var error = await Assert.ThrowsAsync<TimeoutException>(() =>
-            Task.Run(() => provider.CreateTools(entry, new BotDefinition())).WaitAsync(TimeSpan.FromSeconds(15)));
+            provider.PreloadAsync(entry, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(15)));
 
         Assert.Contains("slow server", error.Message);
         Assert.Contains("timed out", error.Message);
     }
 
     [Fact]
-    public void ToolDiscovery_EmptyEndpoint_IsReported()
+    public async Task ToolDiscovery_EmptyEndpoint_IsReported()
     {
         var provider = new McpPluginProvider();
         var entry = new PluginRegistryEntry { Name = "unconfigured", EndpointOrCommand = "" };
 
-        var error = Assert.Throws<InvalidOperationException>(() => provider.CreateTools(entry, new BotDefinition()));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => provider.PreloadAsync(entry, CancellationToken.None));
 
         Assert.Contains("unconfigured", error.Message);
         Assert.Contains("endpoint or command", error.Message);
@@ -59,6 +59,7 @@ public class McpResilienceTests
         await using var server = await StartServerAsync(onToolCall: () => Interlocked.Increment(ref calls));
         var provider = new McpPluginProvider();
         var entry = new PluginRegistryEntry { Name = "test", EndpointOrCommand = Address(server) };
+        await provider.PreloadAsync(entry, CancellationToken.None);
         var function = Assert.IsAssignableFrom<AIFunction>(Assert.Single(provider.CreateTools(entry, new BotDefinition())));
 
         var error = await Assert.ThrowsAsync<TimeoutException>(() =>
@@ -86,6 +87,7 @@ public class McpResilienceTests
         await using var server = await StartServerAsync(toolError: true);
         var provider = new McpPluginProvider();
         var entry = new PluginRegistryEntry { Name = "test", EndpointOrCommand = Address(server) };
+        await provider.PreloadAsync(entry, CancellationToken.None);
         var function = Assert.IsAssignableFrom<AIFunction>(Assert.Single(provider.CreateTools(entry, new BotDefinition())));
 
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>

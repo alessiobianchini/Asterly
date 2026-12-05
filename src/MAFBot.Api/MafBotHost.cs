@@ -84,6 +84,7 @@ public static class MafBotHost
         builder.Services.AddSingleton<IBotPluginProvider, AzureDevOpsPluginProvider>();
         builder.Services.AddSingleton<IBotPluginProvider, CliAgentPluginProvider>();
         builder.Services.AddSingleton<IBotPluginProvider, LocalTerminalPluginProvider>();
+        builder.Services.AddSingleton<McpClientPool>();
         builder.Services.AddSingleton<IBotPluginProvider, McpPluginProvider>();
         builder.Services.AddSingleton<RoomCodeIndexService>();
         builder.Services.AddSingleton<IBotPluginProvider, WebSearchPluginProvider>();

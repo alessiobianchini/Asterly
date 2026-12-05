@@ -20,6 +20,62 @@ public sealed class RuntimeAgentFactory(
     private readonly ApprovalClassificationOptions approvalOptions =
         approvalOptions ?? new ApprovalClassificationOptions(new Dictionary<string, ApprovalTier>(StringComparer.OrdinalIgnoreCase));
 
+    public async Task PrepareAsync(
+        BotDefinition bot,
+        IReadOnlyList<PluginRegistryEntry>? enabledPlugins = null,
+        IReadOnlyList<string>? additionalPluginBindings = null,
+        bool turboMode = false,
+        CancellationToken ct = default)
+    {
+        foreach (var (plugin, provider) in SelectBoundPlugins(bot, enabledPlugins, additionalPluginBindings))
+        {
+            if (provider is IAsyncToolPreloader preloader && !(turboMode && provider is ITurboModePluginProvider))
+            {
+                await preloader.PreloadAsync(plugin, ct);
+            }
+        }
+    }
+
+    private IEnumerable<(PluginRegistryEntry Plugin, IBotPluginProvider Provider)> SelectBoundPlugins(
+        BotDefinition bot,
+        IReadOnlyList<PluginRegistryEntry>? enabledPlugins,
+        IReadOnlyList<string>? additionalPluginBindings)
+    {
+        if (enabledPlugins is not { Count: > 0 } || pluginProviders is null)
+        {
+            yield break;
+        }
+
+        var boundKeys = ParsePluginBindings(bot.PluginBindingsJson);
+        boundKeys.UnionWith(ParsePluginBindings(bot.McpServerIdsJson));
+        if (additionalPluginBindings is { Count: > 0 })
+        {
+            boundKeys.UnionWith(additionalPluginBindings);
+        }
+
+        if (boundKeys.Count == 0)
+        {
+            yield break;
+        }
+
+        var providerList = pluginProviders.ToList();
+        foreach (var plugin in enabledPlugins)
+        {
+            if (!plugin.IsEnabled ||
+                !(boundKeys.Contains(plugin.Id.ToString()) || boundKeys.Contains(plugin.Name)))
+            {
+                continue;
+            }
+
+            var provider = providerList.FirstOrDefault(p =>
+                string.Equals(p.Kind, plugin.Kind, StringComparison.OrdinalIgnoreCase));
+            if (provider is not null)
+            {
+                yield return (plugin, provider);
+            }
+        }
+    }
+
     public AIAgent CreateAgent(
         BotDefinition bot,
         LlmEndpoint endpoint,
@@ -67,56 +123,28 @@ public sealed class RuntimeAgentFactory(
             tools.Add(RoomMemoryIndex.CreateSearchTool(scopeFactory, memoryRoomId));
         }
 
-        if (enabledPlugins is { Count: > 0 } && pluginProviders is not null)
+        foreach (var (plugin, provider) in SelectBoundPlugins(bot, enabledPlugins, additionalPluginBindings))
         {
-            var boundKeys = ParsePluginBindings(bot.PluginBindingsJson);
-            boundKeys.UnionWith(ParsePluginBindings(bot.McpServerIdsJson));
-            if (additionalPluginBindings is { Count: > 0 })
+            var pluginTools = turboMode && provider is ITurboModePluginProvider turboProvider
+                ? turboProvider.CreateTurboModeTools(plugin, bot)
+                : provider.CreateTools(plugin, bot);
+            foreach (var tool in pluginTools)
             {
-                boundKeys.UnionWith(additionalPluginBindings);
-            }
-            if (boundKeys.Count > 0)
-            {
-                var providerList = pluginProviders.ToList();
-                foreach (var plugin in enabledPlugins)
+                var trusted = IsTrustedToolProvider(provider, tool.Name);
+                if (!trusted && ApprovalClassificationRegistry.IsKnownLowRiskTool(tool.Name) &&
+                    !approvalOptions.Overrides.ContainsKey(tool.Name))
                 {
-                    if (!plugin.IsEnabled)
-                    {
-                        continue;
-                    }
-
-                    if (!boundKeys.Contains(plugin.Id.ToString()) && !boundKeys.Contains(plugin.Name))
-                    {
-                        continue;
-                    }
-
-                    var provider = providerList.FirstOrDefault(p =>
-                        string.Equals(p.Kind, plugin.Kind, StringComparison.OrdinalIgnoreCase));
-                    if (provider is not null)
-                    {
-                        var pluginTools = turboMode && provider is ITurboModePluginProvider turboProvider
-                            ? turboProvider.CreateTurboModeTools(plugin, bot)
-                            : provider.CreateTools(plugin, bot);
-                        foreach (var tool in pluginTools)
-                        {
-                            var trusted = IsTrustedToolProvider(provider, tool.Name);
-                            if (!trusted && ApprovalClassificationRegistry.IsKnownLowRiskTool(tool.Name) &&
-                                !approvalOptions.Overrides.ContainsKey(tool.Name))
-                            {
-                                throw new InvalidOperationException(
-                                    $"Plugin '{plugin.Name}' exposes tool '{tool.Name}', which matches a classified tool from another provider. " +
-                                    "Rename the tool or configure an explicit approval override.");
-                            }
-
-                            if (trusted && provider is LocalTerminalPluginProvider)
-                            {
-                                trustedTerminalTools.Add(tool);
-                            }
-
-                            tools.Add(tool);
-                        }
-                    }
+                    throw new InvalidOperationException(
+                        $"Plugin '{plugin.Name}' exposes tool '{tool.Name}', which matches a classified tool from another provider. " +
+                        "Rename the tool or configure an explicit approval override.");
                 }
+
+                if (trusted && provider is LocalTerminalPluginProvider)
+                {
+                    trustedTerminalTools.Add(tool);
+                }
+
+                tools.Add(tool);
             }
         }
 

@@ -54,7 +54,7 @@ public static class PluginsEndpoints
             return Results.Created($"/api/plugins/{plugin.Id}", ToResponse(plugin));
         });
 
-        group.MapPut("/{id:guid}", async (Guid id, PluginUpsertRequest request, MafBotDbContext db, CancellationToken ct) =>
+        group.MapPut("/{id:guid}", async (Guid id, PluginUpsertRequest request, MafBotDbContext db, McpClientPool mcpPool, CancellationToken ct) =>
         {
             var plugin = await db.PluginRegistryEntries.FirstOrDefaultAsync(p => p.Id == id, ct);
             if (plugin is null)
@@ -89,6 +89,7 @@ public static class PluginsEndpoints
             }
 
             await db.SaveChangesAsync(ct);
+            await mcpPool.InvalidateAsync(id);
             return Results.Ok(ToResponse(plugin));
         });
 
@@ -123,7 +124,7 @@ public static class PluginsEndpoints
             }
         });
 
-        group.MapDelete("/{id:guid}", async (Guid id, MafBotDbContext db, CancellationToken ct) =>
+        group.MapDelete("/{id:guid}", async (Guid id, MafBotDbContext db, McpClientPool mcpPool, CancellationToken ct) =>
         {
             var plugin = await db.PluginRegistryEntries.FirstOrDefaultAsync(p => p.Id == id, ct);
             if (plugin is null)
@@ -133,6 +134,7 @@ public static class PluginsEndpoints
 
             db.PluginRegistryEntries.Remove(plugin);
             await db.SaveChangesAsync(ct);
+            await mcpPool.InvalidateAsync(id);
             return Results.NoContent();
         });
 

@@ -8,6 +8,14 @@ namespace MAFBot.Api.Agents;
 /// </summary>
 public interface IRuntimeAgentFactory
 {
+    /// <summary>Loads asynchronously whatever <see cref="CreateAgent"/> needs from plugins bound to the bot (e.g. MCP tool lists).</summary>
+    Task PrepareAsync(
+        BotDefinition bot,
+        IReadOnlyList<PluginRegistryEntry>? enabledPlugins = null,
+        IReadOnlyList<string>? additionalPluginBindings = null,
+        bool turboMode = false,
+        CancellationToken ct = default) => Task.CompletedTask;
+
     AIAgent CreateAgent(
         BotDefinition bot,
         LlmEndpoint endpoint,

@@ -17,6 +17,12 @@ public interface IBotPluginProvider
     Task<PluginTestResult> TestConnectionAsync(PluginRegistryEntry entry, CancellationToken ct);
 }
 
+/// <summary>A provider that must do asynchronous I/O (connect, list tools) before <see cref="IBotPluginProvider.CreateTools"/>.</summary>
+public interface IAsyncToolPreloader
+{
+    Task PreloadAsync(PluginRegistryEntry entry, CancellationToken ct);
+}
+
 public interface ITurboModePluginProvider
 {
     IReadOnlyList<AITool> CreateTurboModeTools(PluginRegistryEntry entry, BotDefinition bot);
