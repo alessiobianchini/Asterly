@@ -191,6 +191,12 @@ public static class RoomFilesystemTools
             if (string.Equals(fullPath, root, comparison) ||
                 fullPath.StartsWith(rootWithSep, comparison))
             {
+                // #106: a symlink or junction below the root must not lead outside the allowed folders.
+                if (TerminalCommandClassifier.ThroughLinkOutside(fullPath, roots))
+                {
+                    break;
+                }
+
                 return true;
             }
         }
@@ -376,6 +382,11 @@ public static class RoomFilesystemTools
         {
             foreach (var file in Directory.EnumerateFiles(currentDir))
             {
+                if (TerminalCommandClassifier.ThroughLinkOutside(file, [root]))
+                {
+                    continue;
+                }
+
                 var candidate = matchRelativePath
                     ? Path.GetRelativePath(root, file).Replace('\\', '/')
                     : Path.GetFileName(file);
@@ -391,7 +402,8 @@ public static class RoomFilesystemTools
 
             foreach (var dir in Directory.EnumerateDirectories(currentDir))
             {
-                if (ExcludedSearchDirs.Contains(Path.GetFileName(dir)))
+                if (ExcludedSearchDirs.Contains(Path.GetFileName(dir)) ||
+                    TerminalCommandClassifier.ThroughLinkOutside(dir, [root]))
                 {
                     continue;
                 }
