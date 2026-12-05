@@ -1,0 +1,170 @@
+using MAFBot.Api.Orchestration;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace MAFBot.Api.Tests;
+
+public partial class GroupChatOrchestratorTests
+{
+    [Fact]
+    public async Task RunRoomTurnAsync_PersistentTransientError_RecordsOutageAndPromisesResume()
+    {
+        var registry = new LlmOutageRegistry();
+        var client = new FlakyChatClient(Enumerable.Repeat(FlakyChatClient.Fail(TransientError("503")), 5).ToArray());
+
+        var (events, room) = await RunFlakyAsync(client, ResilienceConfig(maxAttempts: 3), outageRegistry: registry);
+
+        Assert.Equal(room.Id, Assert.Single(registry.Snapshot()).RoomId);
+        Assert.Contains("resume this room automatically", Assert.Single(events.OfType<RunErrorEvent>()).Error);
+    }
+
+    [Fact]
+    public async Task RunRoomTurnAsync_NonTransientError_IsNotRecordedAsOutage()
+    {
+        var registry = new LlmOutageRegistry();
+        var client = new FlakyChatClient(FlakyChatClient.Fail(TransientError("401")), FlakyChatClient.Text("never"));
+
+        var (events, _) = await RunFlakyAsync(client, ResilienceConfig(), outageRegistry: registry);
+
+        Assert.Empty(registry.Snapshot());
+        Assert.DoesNotContain("automatically", Assert.Single(events.OfType<RunErrorEvent>()).Error);
+    }
+
+    [Fact]
+    public async Task RunRoomTurnAsync_OutageRecoveryDisabled_DoesNotRecord()
+    {
+        var registry = new LlmOutageRegistry(enabled: false);
+        var client = new FlakyChatClient(Enumerable.Repeat(FlakyChatClient.Fail(TransientError("503")), 5).ToArray());
+
+        await RunFlakyAsync(client, ResilienceConfig(maxAttempts: 3), outageRegistry: registry);
+
+        Assert.Empty(registry.Snapshot());
+    }
+}
+
+internal sealed class ManualTimeProvider : TimeProvider
+{
+    private DateTimeOffset _now = new(2026, 12, 5, 12, 0, 0, TimeSpan.Zero);
+    public override DateTimeOffset GetUtcNow() => _now;
+    public void Advance(TimeSpan by) => _now += by;
+}
+
+public class LlmOutageRecoveryTests
+{
+    private static readonly LlmOutageRecoveryOptions Options = new(true, TimeSpan.FromSeconds(60), TimeSpan.FromHours(6), 3);
+
+    private static Task Tick(
+        LlmOutageRegistry registry,
+        ManualTimeProvider time,
+        Func<Guid, CancellationToken, Task<bool>> probe,
+        Func<Guid, CancellationToken, Task> resume) =>
+        LlmOutageRecovery.TickAsync(registry, Options, time, probe, resume, NullLogger.Instance, CancellationToken.None);
+
+    [Fact]
+    public async Task Tick_EndpointStillDown_KeepsWaitingWithoutResuming()
+    {
+        var time = new ManualTimeProvider();
+        var registry = new LlmOutageRegistry(time);
+        var room = Guid.NewGuid();
+        registry.RecordFailure(room);
+        var resumed = new List<Guid>();
+
+        await Tick(registry, time, (_, _) => Task.FromResult(false), (id, _) => { resumed.Add(id); return Task.CompletedTask; });
+
+        Assert.Empty(resumed);
+        Assert.Single(registry.Snapshot());
+    }
+
+    [Fact]
+    public async Task Tick_EndpointBack_ResumesOnceAndClearsTheRoom()
+    {
+        var time = new ManualTimeProvider();
+        var registry = new LlmOutageRegistry(time);
+        var room = Guid.NewGuid();
+        registry.RecordFailure(room);
+        var resumed = new List<Guid>();
+
+        await Tick(registry, time, (_, _) => Task.FromResult(true), (id, _) => { resumed.Add(id); return Task.CompletedTask; });
+
+        Assert.Equal([room], resumed);
+        Assert.Empty(registry.Snapshot());
+    }
+
+    [Fact]
+    public async Task Tick_ResumedRunFailsAgain_StaysPendingAndCountsTheResume()
+    {
+        var time = new ManualTimeProvider();
+        var registry = new LlmOutageRegistry(time);
+        var room = Guid.NewGuid();
+        registry.RecordFailure(room);
+
+        await Tick(registry, time, (_, _) => Task.FromResult(true), (id, _) => { registry.RecordFailure(id); return Task.CompletedTask; });
+
+        var pending = Assert.Single(registry.Snapshot());
+        Assert.Equal(1, pending.Resumes);
+    }
+
+    [Fact]
+    public async Task Tick_TooManyResumes_GivesUp()
+    {
+        var time = new ManualTimeProvider();
+        var registry = new LlmOutageRegistry(time);
+        var room = Guid.NewGuid();
+        registry.RecordFailure(room);
+        for (var i = 0; i < 3; i++)
+        {
+            await Tick(registry, time, (_, _) => Task.FromResult(true), (id, _) => { registry.RecordFailure(id); return Task.CompletedTask; });
+        }
+
+        var resumed = 0;
+        await Tick(registry, time, (_, _) => Task.FromResult(true), (_, _) => { resumed++; return Task.CompletedTask; });
+
+        Assert.Equal(0, resumed);
+        Assert.Empty(registry.Snapshot());
+    }
+
+    [Fact]
+    public async Task Tick_OutageLongerThanMaxWait_GivesUpWithoutProbing()
+    {
+        var time = new ManualTimeProvider();
+        var registry = new LlmOutageRegistry(time);
+        registry.RecordFailure(Guid.NewGuid());
+        time.Advance(TimeSpan.FromHours(7));
+        var probes = 0;
+
+        await Tick(registry, time, (_, _) => { probes++; return Task.FromResult(true); }, (_, _) => Task.CompletedTask);
+
+        Assert.Equal(0, probes);
+        Assert.Empty(registry.Snapshot());
+    }
+
+    [Fact]
+    public async Task Tick_ResumeThrows_DoesNotCrashTheLoop()
+    {
+        var time = new ManualTimeProvider();
+        var registry = new LlmOutageRegistry(time);
+        registry.RecordFailure(Guid.NewGuid());
+
+        await Tick(registry, time, (_, _) => Task.FromResult(true), (_, _) => throw new InvalidOperationException("boom"));
+
+        Assert.True(true);
+    }
+
+    [Fact]
+    public void Options_DefaultsAndOverrides()
+    {
+        var defaults = LlmOutageRecoveryOptions.Read(null);
+        Assert.True(defaults.Enabled);
+        Assert.Equal(TimeSpan.FromSeconds(60), defaults.ProbeInterval);
+        Assert.Equal(3, defaults.MaxResumes);
+
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Resilience:OutageRecovery:Enabled"] = "false",
+            ["Resilience:OutageRecovery:ProbeIntervalSeconds"] = "15"
+        }).Build();
+        var custom = LlmOutageRecoveryOptions.Read(config);
+        Assert.False(custom.Enabled);
+        Assert.Equal(TimeSpan.FromSeconds(15), custom.ProbeInterval);
+    }
+}
