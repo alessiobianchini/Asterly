@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { BotsSettingsTab } from './BotsSettingsTab'
 import { createBot, fetchBotSkills } from '../../api/client'
 
@@ -132,5 +132,24 @@ describe('Bot list row chips', () => {
     expect(screen.getByText('plugin-3')).toBeInTheDocument()
     expect(screen.queryByText('plugin-4')).not.toBeInTheDocument()
     expect(screen.getByText('+2 more')).toHaveAttribute('title', 'plugin-4, plugin-5')
+  })
+})
+
+describe('Bot editor sections', () => {
+  it('groups the fields under Identity, Instructions, Model, Tools and Approvals', () => {
+    render(<BotsSettingsTab bots={[]} endpoints={[]} plugins={[]} onBotsChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: /new bot/i }))
+
+    for (const [heading, field] of [
+      ['Identity', 'Bot Name'],
+      ['Instructions', 'System Prompt'],
+      ['Model', 'LLM Endpoint'],
+      ['Approvals', 'Approval Policy'],
+    ] as const) {
+      const section = screen.getByRole('heading', { name: heading }).closest('section')!
+      expect(within(section).getByLabelText(field)).toBeInTheDocument()
+    }
+    const tools = screen.getByRole('heading', { name: 'Tools' }).closest('section')!
+    expect(within(tools).getByText(/no plugins or mcp servers/i)).toBeInTheDocument()
   })
 })
