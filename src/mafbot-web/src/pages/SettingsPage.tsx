@@ -355,6 +355,7 @@ export function SettingsPage() {
                 {activeTab === 'plugins' && (
                   <PluginsSettingsTab
                     plugins={plugins}
+                    bots={bots}
                     onPluginsChange={setPlugins}
                   />
                 )}

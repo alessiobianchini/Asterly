@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { Pencil, PlugZap, Plus, Trash2 } from 'lucide-react'
 import { createPlugin, deletePlugin, testPlugin, updatePlugin } from '../../api/client'
-import type { PluginResponse, PluginUpsertRequest } from '../../types/api'
+import type { BotResponse, PluginResponse, PluginUpsertRequest } from '../../types/api'
 import { SecretUnreadableBadge } from './SecretUnreadableBadge'
 import { findDuplicateName, getDuplicateNameIds } from './settingsValidation'
 
@@ -128,9 +128,34 @@ function pluginToForm(plugin: PluginResponse): PluginFormState {
 export interface PluginsSettingsTabProps {
   plugins: PluginResponse[]
   onPluginsChange: (plugins: PluginResponse[]) => void
+  /** Used to warn when enabled bots depend on a plugin that is disabled or failing its test. */
+  bots?: BotResponse[]
 }
 
-export function PluginsSettingsTab({ plugins, onPluginsChange }: PluginsSettingsTabProps) {
+function boundKeysOf(bot: BotResponse): Set<string> {
+  const keys = new Set<string>()
+  for (const json of [bot.pluginBindingsJson, bot.mcpServerIdsJson]) {
+    try {
+      const parsed: unknown = JSON.parse(json)
+      if (Array.isArray(parsed)) parsed.forEach((k) => typeof k === 'string' && keys.add(k))
+    } catch {
+      // Malformed binding JSON binds nothing.
+    }
+  }
+  return keys
+}
+
+function PluginStatusDot({ plugin, result }: { plugin: PluginResponse; result?: { ok: boolean } }) {
+  const state = !plugin.isEnabled ? { label: 'Disabled', color: 'bg-slate-400' }
+    : result?.ok === false ? { label: 'Last test failed', color: 'bg-red-500' }
+      : result?.ok ? { label: 'Last test passed', color: 'bg-emerald-500' }
+        : { label: 'Not tested', color: 'bg-amber-400' }
+  return (
+    <span role="img" aria-label={state.label} title={state.label} className={`inline-block h-2.5 w-2.5 shrink-0 rounded-full ${state.color}`} />
+  )
+}
+
+export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: PluginsSettingsTabProps) {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [isFormOpen, setIsFormOpen] = useState(false)
   const [form, setForm] = useState<PluginFormState>(() => emptyPluginForm())
@@ -141,6 +166,8 @@ export function PluginsSettingsTab({ plugins, onPluginsChange }: PluginsSettings
 
   const editingPlugin = editingId ? plugins.find((p) => p.id === editingId) ?? null : null
   const duplicateNameIds = getDuplicateNameIds(plugins)
+  const dependentBots = (plugin: PluginResponse) =>
+    bots.filter((b) => b.isEnabled && (boundKeysOf(b).has(plugin.id) || boundKeysOf(b).has(plugin.name)))
 
   function openCreateForm() {
     setEditingId(null)
@@ -766,6 +793,7 @@ export function PluginsSettingsTab({ plugins, onPluginsChange }: PluginsSettings
             >
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
+                  <PluginStatusDot plugin={plugin} result={testResults[plugin.id]} />
                   <span className="font-semibold text-slate-900">{plugin.name}</span>
                   {duplicateNameIds.has(plugin.id) && (
                     <span
@@ -790,6 +818,15 @@ export function PluginsSettingsTab({ plugins, onPluginsChange }: PluginsSettings
                     {plugin.endpointOrCommand}
                   </p>
                 )}
+                {(() => {
+                  const users = dependentBots(plugin)
+                  const broken = !plugin.isEnabled ? 'is disabled' : testResults[plugin.id]?.ok === false ? 'failed its last test' : null
+                  return users.length > 0 && broken ? (
+                    <p role="status" className="mt-1 text-xs font-medium text-amber-800">
+                      This plugin {broken}, but {users.length} enabled bot{users.length === 1 ? ' uses' : 's use'} it: {users.map((b) => b.name).join(', ')}.
+                    </p>
+                  ) : null
+                })()}
                 {testResults[plugin.id] && (
                   <p
                     className={`mt-1 text-xs font-medium ${
