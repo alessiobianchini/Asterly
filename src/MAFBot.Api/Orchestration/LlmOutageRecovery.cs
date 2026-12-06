@@ -164,7 +164,7 @@ public sealed class LlmOutageRecoveryService(
         return true;
     }
 
-    private async Task ResumeRoomAsync(Guid roomId, CancellationToken ct)
+    internal async Task ResumeRoomAsync(Guid roomId, CancellationToken ct)
     {
         await using var scope = scopeFactory.CreateAsyncScope();
         var orchestrator = scope.ServiceProvider.GetRequiredService<IGroupChatOrchestrator>();
