@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { CircleCheck, CircleX, Loader2, Stethoscope, TriangleAlert, type LucideIcon } from 'lucide-react'
-import { fetchSystemDoctor } from '../../api/client'
+import { CircleCheck, CircleX, Download, Loader2, Stethoscope, TriangleAlert, type LucideIcon } from 'lucide-react'
+import { downloadSupportBundle, fetchSystemDoctor } from '../../api/client'
 import type { SystemDoctorReport, SystemDoctorStatus } from '../../types/api'
 
 const STATUS_STYLE: Record<SystemDoctorStatus, { Icon: LucideIcon; className: string }> = {
@@ -21,6 +21,7 @@ export function SystemDoctorPanel() {
   const [report, setReport] = useState<SystemDoctorReport | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [isRunning, setIsRunning] = useState(false)
+  const [isBundling, setIsBundling] = useState(false)
 
   async function run() {
     setIsRunning(true)
@@ -31,6 +32,23 @@ export function SystemDoctorPanel() {
       setError(err instanceof Error ? err.message : 'Diagnostics failed.')
     } finally {
       setIsRunning(false)
+    }
+  }
+
+  async function saveSupportBundle() {
+    setIsBundling(true)
+    setError(null)
+    try {
+      const url = URL.createObjectURL(await downloadSupportBundle())
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `asterly-support-${new Date().toISOString().slice(0, 10)}.zip`
+      a.click()
+      URL.revokeObjectURL(url)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not create the support bundle.')
+    } finally {
+      setIsBundling(false)
     }
   }
 
@@ -66,6 +84,21 @@ export function SystemDoctorPanel() {
           {isRunning ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : null}
           {isRunning ? 'Running…' : report ? 'Run again' : 'Run diagnostics'}
         </button>
+      </div>
+
+      <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-slate-100 pt-3">
+        <button
+          type="button"
+          onClick={() => void saveSupportBundle()}
+          disabled={isBundling}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+        >
+          <Download className="h-3.5 w-3.5" aria-hidden="true" />
+          {isBundling ? 'Preparing…' : 'Download support bundle'}
+        </button>
+        <span className="text-xs text-slate-500">
+          Version, environment, the diagnostics above and recent logs with secrets removed. No chat messages, database or keys.
+        </span>
       </div>
 
       {report ? (
