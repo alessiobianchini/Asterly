@@ -33,7 +33,19 @@ function Invoke-CodeSigning([string]$FilePath) {
     & $signtool.FullName sign /fd sha256 /f $SigningCertificatePath /p $env:MAFBOT_SIGNING_CERT_PASSWORD /tr http://timestamp.digicert.com /td sha256 $FilePath
     if ($LASTEXITCODE -ne 0) { throw "Signing $FilePath failed." }
     & $signtool.FullName verify /pa $FilePath
-    if ($LASTEXITCODE -ne 0) { throw "Signature verification of $FilePath failed." }
+    if ($LASTEXITCODE -ne 0) {
+        # A self-signed certificate is not chained to a trusted root on the build machine, so /pa fails even for a
+        # correct signature. Accept exactly that case: the file hash is intact, the signer is the certificate we signed
+        # with and the signature is timestamped. Anything else (hash mismatch, not signed) still fails the build.
+        $signature = Get-AuthenticodeSignature -FilePath $FilePath
+        $expectedSubject = ([System.Security.Cryptography.X509Certificates.X509CertificateLoader]::LoadPkcs12FromFile($SigningCertificatePath, $env:MAFBOT_SIGNING_CERT_PASSWORD)).Subject
+        $untrustedRootOnly = $signature.Status -ne 'HashMismatch' -and $signature.Status -ne 'NotSigned' -and
+            $signature.StatusMessage -match 'root'
+        if (-not ($untrustedRootOnly -and $signature.SignerCertificate -and $signature.SignerCertificate.Subject -eq $expectedSubject -and $signature.TimeStamperCertificate)) {
+            throw "Signature verification of $FilePath failed ($($signature.Status): $($signature.StatusMessage))."
+        }
+        Write-Warning "$FilePath is signed by '$expectedSubject', which is not chained to a trusted root (self-signed certificate)."
+    }
 }
 
 Write-Host "==> 1. Building React frontend (pnpm)..." -ForegroundColor Cyan
