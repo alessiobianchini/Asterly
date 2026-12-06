@@ -1,0 +1,91 @@
+using MAFBot.Api.Orchestration;
+using Microsoft.Extensions.Configuration;
+
+namespace MAFBot.Api.Tests;
+
+public class RoomAutomationTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 12, 6, 12, 0, 0, TimeSpan.Zero);
+
+    private static RoomAutomationRoom Room(int heartbeat = 0, int stall = 10, int max = 3, int window = 6) =>
+        new("MAFBot", heartbeat, "check the repo", stall, max, window);
+
+    private static AutomationMessage Msg(string role, string content, int minutesAgo) =>
+        new(role, content, Now.AddMinutes(-minutesAgo));
+
+    [Fact]
+    public void BusyRoomIsLeftAlone() =>
+        Assert.Equal(AutomationAction.None, RoomAutomation.Decide(Room(), Now, runActive: true, [Msg("assistant", "x", 60)]));
+
+    [Fact]
+    public void RecentActivityIsNotAStall() =>
+        Assert.Equal(AutomationAction.None, RoomAutomation.Decide(Room(), Now, false, [Msg("assistant", "working", 3)]));
+
+    [Fact]
+    public void IdleRoomWithUnfinishedWorkIsNudged() =>
+        Assert.Equal(AutomationAction.Nudge, RoomAutomation.Decide(Room(), Now, false, [Msg("assistant", "NEXT: @Developer implement", 30)]));
+
+    [Fact]
+    public void IdleMarkerStopsNudging() =>
+        Assert.Equal(AutomationAction.None, RoomAutomation.Decide(Room(), Now, false, [Msg("assistant", "IDLE: backlog empty", 120)]));
+
+    [Fact]
+    public void NeedsUserIsReportedNotNudged() =>
+        Assert.Equal(AutomationAction.Blocked, RoomAutomation.Decide(Room(heartbeat: 5), Now, false, [Msg("assistant", "NEEDS-USER: paste the token", 120)]));
+
+    [Fact]
+    public void NudgeBudgetEscalatesToTheHuman()
+    {
+        var messages = new[]
+        {
+            Msg("user", "[watchdog] a", 15), Msg("assistant", "ok", 20), Msg("user", "[watchdog] b", 40),
+            Msg("user", "[watchdog] c", 70), Msg("assistant", "step", 80)
+        };
+        // newest first: the last message is 15 minutes old and unanswered; three nudges already sit in the window.
+        Assert.Equal(AutomationAction.NeedsAttention, RoomAutomation.Decide(Room(max: 3), Now, false, messages));
+    }
+
+    [Fact]
+    public void OldNudgesOutsideTheWindowDoNotCount()
+    {
+        var messages = new[] { Msg("assistant", "step", 30), Msg("user", "[watchdog] old", 60 * 8) };
+        Assert.Equal(AutomationAction.Nudge, RoomAutomation.Decide(Room(max: 1, window: 6), Now, false, messages));
+    }
+
+    [Fact]
+    public void HeartbeatIsDueWhenNeverSentOrOldEnough()
+    {
+        Assert.Equal(AutomationAction.Heartbeat, RoomAutomation.Decide(Room(heartbeat: 30), Now, false, [Msg("assistant", "IDLE: nothing", 5)]));
+        Assert.Equal(AutomationAction.Heartbeat, RoomAutomation.Decide(
+            Room(heartbeat: 30), Now, false, [Msg("assistant", "IDLE: nothing", 5), Msg("user", "[heartbeat] check", 45)]));
+    }
+
+    [Fact]
+    public void HeartbeatWaitsForItsInterval() =>
+        Assert.Equal(AutomationAction.None, RoomAutomation.Decide(
+            Room(heartbeat: 30), Now, false, [Msg("assistant", "IDLE: nothing", 5), Msg("user", "[heartbeat] check", 10)]));
+
+    [Fact]
+    public void OptionsReadRoomsAndDefaults()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Automation:Rooms:0:Name"] = "MAFBot",
+            ["Automation:Rooms:0:HeartbeatMinutes"] = "30",
+            ["Automation:Rooms:1:Name"] = " ",
+        }).Build();
+
+        var options = RoomAutomationOptions.Read(config);
+
+        Assert.True(options.Enabled);
+        var room = Assert.Single(options.Rooms);
+        Assert.Equal(30, room.HeartbeatMinutes);
+        Assert.Equal(10, room.StallMinutes);
+        Assert.Equal(6, room.MaxNudgesPerWindow);
+        Assert.Equal(RoomAutomationOptions.DefaultHeartbeatPrompt, room.HeartbeatPrompt);
+    }
+
+    [Fact]
+    public void NoRoomsMeansDisabled() =>
+        Assert.False(RoomAutomationOptions.Read(new ConfigurationBuilder().Build()).Enabled);
+}
