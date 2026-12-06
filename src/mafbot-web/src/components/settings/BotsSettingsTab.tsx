@@ -207,6 +207,9 @@ function botToFormState(bot: BotResponse): BotFormState {
   }
 }
 
+/** Plugin chips shown per bot row before the rest collapse into "+N more". */
+const MAX_PLUGIN_CHIPS = 3
+
 export interface BotsSettingsTabProps {
   bots: BotResponse[]
   endpoints: LlmEndpointResponse[]
@@ -944,7 +947,7 @@ export function BotsSettingsTab({
         rowActions={rowActions}
         showSelectAll={bots.length > 0}
         searchLabel="Search bots"
-        searchPlaceholder="Search bots by name, role, endpoint, or plugin..."
+        searchPlaceholder="Search bots..."
         ariaLabel="Bots list"
         emptyMessage={
           bots.length === 0
@@ -975,9 +978,16 @@ export function BotsSettingsTab({
                   {bot.secretUnreadable && (
                     <SecretUnreadableBadge label="Unreadable key: re-enter API key" />
                   )}
-                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
-                    {bot.approvalPolicy}
-                  </span>
+                  {bot.approvalPolicy !== 'CriticalOnly' && (
+                    <span
+                      title={bot.approvalPolicy === 'None' ? 'Tools run without asking for approval.' : 'Every tool call asks for approval.'}
+                      className={`rounded-full px-2 py-0.5 text-xs font-medium ${
+                        bot.approvalPolicy === 'None' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-700'
+                      }`}
+                    >
+                      {bot.approvalPolicy === 'None' ? 'No approval' : 'Approval: always'}
+                    </span>
+                  )}
                   {endpoint && (
                     <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700">
                       {endpoint.name}
@@ -988,7 +998,7 @@ export function BotsSettingsTab({
                       {bot.modelIdOverride}
                     </span>
                   )}
-                  {boundPlugins.map((p) => (
+                  {boundPlugins.slice(0, MAX_PLUGIN_CHIPS).map((p) => (
                     <span
                       key={p.id}
                       className={`rounded-full px-2 py-0.5 text-xs font-medium ${
@@ -1000,6 +1010,14 @@ export function BotsSettingsTab({
                       {p.name}
                     </span>
                   ))}
+                  {boundPlugins.length > MAX_PLUGIN_CHIPS && (
+                    <span
+                      title={boundPlugins.slice(MAX_PLUGIN_CHIPS).map((p) => p.name).join(', ')}
+                      className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600"
+                    >
+                      +{boundPlugins.length - MAX_PLUGIN_CHIPS} more
+                    </span>
+                  )}
                 </div>
                 {bot.roleDescription && (
                   <p className="mt-0.5 truncate text-sm text-slate-500">{bot.roleDescription}</p>
