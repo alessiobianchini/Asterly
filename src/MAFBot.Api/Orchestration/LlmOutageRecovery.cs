@@ -127,7 +127,7 @@ public sealed class LlmOutageRecoveryService(
         }
     }
 
-    private async Task<bool> ProbeRoomAsync(Guid roomId, CancellationToken ct)
+    internal async Task<bool> ProbeRoomAsync(Guid roomId, CancellationToken ct)
     {
         await using var scope = scopeFactory.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<MafBotDbContext>();
