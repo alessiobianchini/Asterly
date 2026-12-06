@@ -162,6 +162,8 @@ public static class LlmResilience
         return FormatProviderDetail(body);
     }
 
+    internal const int MaxProviderDetailChars = 800;
+
     /// <summary>Single-line, redacted, length-limited form of a provider error body, prefixed with ": ".</summary>
     internal static string FormatProviderDetail(string? body)
     {
@@ -171,7 +173,7 @@ public static class LlmResilience
         }
 
         var text = System.Text.RegularExpressions.Regex.Replace(Plugins.SecretRedactor.Redact(body), @"\s+", " ").Trim();
-        return text.Length > 300 ? $": {text[..300]}…" : $": {text}";
+        return text.Length > MaxProviderDetailChars ? $": {text[..MaxProviderDetailChars]}…" : $": {text}";
     }
 
     /// <summary>User-facing message for a failure that will not be retried (any more).</summary>

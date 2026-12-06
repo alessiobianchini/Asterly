@@ -20,7 +20,7 @@ public class ProviderErrorDetailTests
     {
         var detail = LlmResilience.FormatProviderDetail(new string('x', 1000));
 
-        Assert.Equal(2 + 300 + 1, detail.Length);
+        Assert.Equal(2 + LlmResilience.MaxProviderDetailChars + 1, detail.Length);
         Assert.EndsWith("…", detail);
     }
 
