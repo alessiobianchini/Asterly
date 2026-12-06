@@ -48,7 +48,7 @@ it('filters settings sections by name, keyword and item, and opens the first mat
   expect(screen.queryAllByRole('tab')).toHaveLength(0)
   expect(screen.getByRole('status')).toHaveTextContent('No settings match')
   fireEvent.keyDown(search, { key: 'Escape' })
-  expect(screen.getAllByRole('tab')).toHaveLength(8)
+  expect(screen.getAllByRole('tab')).toHaveLength(9)
   view.unmount()
   fetchMock.mockRestore()
 })

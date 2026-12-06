@@ -40,6 +40,17 @@ async function seed(page: Page, approvalStatus = 'Pending') {
       id: 'plugin-1', name: 'Filesystem', kind: 'Native', endpointOrCommand: 'filesystem',
       isEnabled: true, configJson: '{}', createdAt: bot.createdAt,
     }]
+    if (path === '/api/observability/metrics') data = {
+      startedAt: '2026-01-01T08:00:00Z',
+      metrics: [{ name: 'mafbot.tool.calls', kind: 'counter', total: 89, sum: null, parts: [{ label: 'status=ok', value: 87 }, { label: 'status=failed', value: 2 }] }],
+    }
+    if (path === '/api/observability/traces') data = [
+      { startedAt: '2026-01-01T10:00:00Z', method: 'GET', path: `/api/rooms/${'long-segment'.repeat(8)}`, statusCode: 500, durationMs: 245, traceId: 'trace-1' },
+    ]
+    if (path === '/api/observability/logs') data = {
+      available: true,
+      entries: [{ timestamp: '2026-01-01T10:00:00Z', level: 'Error', category: 'MAFBot.Plugins', message: `Plugin crashed ${'long-message '.repeat(20)}` }],
+    }
     if (path.endsWith('/status')) data = { isRunning: false }
     if (path.endsWith('/approvals')) data = [{ ...approval, status: approvalStatus }]
     if (path.endsWith('/messages')) data = Array.from({ length: 16 }, (_, index) => ({
@@ -130,6 +141,10 @@ for (const colorScheme of ['light', 'dark'] as const) {
         await assertAccessible(page)
         if (width !== 320) await expect(page).toHaveScreenshot(`${tab.replaceAll(/[^a-z]/gi, '')}-editor-${colorScheme}-${width}.png`, { fullPage: true })
       }
+      await page.getByRole('tab', { name: 'Observability', exact: true }).click()
+      await expect(page.getByRole('log', { name: 'Log entries' })).toBeVisible()
+      await assertContained(page)
+      await assertAccessible(page)
     })
   }
 }

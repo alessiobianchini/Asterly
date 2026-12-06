@@ -17,6 +17,9 @@ internal static partial class Observability
     internal static readonly TimeSpan HealthProbeTimeout = TimeSpan.FromSeconds(2);
     private static readonly DateTimeOffset StartedAt = DateTimeOffset.UtcNow;
 
+    /// <summary>When this process started, for dashboards that show counts "since start".</summary>
+    internal static DateTimeOffset ProcessStartedAt => StartedAt;
+
     private static readonly string Version =
         typeof(Observability).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
         ?? typeof(Observability).Assembly.GetName().Version?.ToString()

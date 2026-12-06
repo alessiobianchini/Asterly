@@ -96,6 +96,10 @@ public static class MafBotHost
         builder.Services.AddSingleton<IRuntimeAgentFactory, RuntimeAgentFactory>();
         builder.Services.AddSingleton<InMemoryRunRegistry>();
         builder.Services.AddSingleton<LiveTurnTracker>();
+        builder.Services.AddSingleton<RuntimeMetricsSnapshot>();
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<RuntimeMetricsSnapshot>());
+        builder.Services.AddSingleton<RequestTraceBuffer>();
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<RequestTraceBuffer>());
         builder.Services.AddSingleton<SpeakerSelector>();
         builder.Services.AddSingleton<ITier3Supervisor, LlmTier3Supervisor>();
         builder.Services.AddSingleton<MafBotMetrics>();
@@ -345,6 +349,7 @@ public static class MafBotHost
         app.MapReadinessEndpoint();
         app.MapSystemDoctorEndpoints();
         app.MapSupportBundleEndpoint();
+        app.MapObservabilityEndpoints();
         app.MapBotsEndpoints();
         app.MapLlmEndpoints();
         app.MapRoomsEndpoints();

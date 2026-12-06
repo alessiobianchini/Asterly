@@ -447,3 +447,42 @@ export interface SystemDoctorReport {
 export interface AppSettings {
   keepAwakeEnabled: boolean
 }
+
+export interface MetricPart {
+  label: string
+  value: number
+}
+
+export interface MetricRow {
+  name: string
+  kind: 'counter' | 'histogram'
+  total: number
+  sum: number | null
+  parts: MetricPart[]
+}
+
+export interface MetricsSnapshot {
+  startedAt: string
+  metrics: MetricRow[]
+}
+
+export interface RequestTrace {
+  startedAt: string
+  method: string
+  path: string
+  statusCode: number | null
+  durationMs: number
+  traceId: string
+}
+
+export interface LogEntry {
+  timestamp: string
+  level: string
+  category: string
+  message: string
+}
+
+export interface LogsResponse {
+  available: boolean
+  entries: LogEntry[]
+}
