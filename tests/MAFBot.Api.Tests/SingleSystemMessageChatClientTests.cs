@@ -8,16 +8,19 @@ public class SingleSystemMessageChatClientTests
     private sealed class CapturingClient : IChatClient
     {
         public List<ChatMessage> Seen { get; private set; } = [];
+        public ChatOptions? SeenOptions { get; private set; }
 
         public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
         {
             Seen = messages.ToList();
+            SeenOptions = options;
             return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "ok")));
         }
 
         public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             Seen = messages.ToList();
+            SeenOptions = options;
             await Task.CompletedTask;
             yield return new ChatResponseUpdate(ChatRole.Assistant, "ok");
         }
@@ -74,5 +77,34 @@ public class SingleSystemMessageChatClientTests
         await client.GetResponseAsync(messages);
 
         Assert.Equal(["hi"], inner.Seen.Select(m => m.Text).ToArray());
+    }
+
+    [Fact]
+    public async Task OptionsInstructionsAreFoldedIntoTheSingleSystemMessage()
+    {
+        var inner = new CapturingClient();
+        using var client = new SingleSystemMessageChatClient(inner);
+        var options = new ChatOptions { Instructions = "bot instructions", Temperature = 0.2f };
+
+        await client.GetResponseAsync(Conversation, options);
+
+        Assert.Null(inner.SeenOptions!.Instructions);
+        Assert.Equal(0.2f, inner.SeenOptions.Temperature);
+        Assert.Equal("bot instructions\n\nguidelines\n\nmemory\n\nlate note", inner.Seen[0].Text);
+        Assert.Single(inner.Seen, m => m.Role == ChatRole.System);
+        Assert.Equal("bot instructions", options.Instructions); // caller's options are not mutated
+    }
+
+    [Fact]
+    public async Task InstructionsAreLeftAloneWhenThereIsNoSystemMessage()
+    {
+        var inner = new CapturingClient();
+        using var client = new SingleSystemMessageChatClient(inner);
+        var options = new ChatOptions { Instructions = "only instructions" };
+
+        await client.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")], options);
+
+        Assert.Equal("only instructions", inner.SeenOptions!.Instructions);
+        Assert.Single(inner.Seen);
     }
 }
