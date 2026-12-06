@@ -25,6 +25,7 @@ environment variables using double underscores, for example `Limits__MaxTokensPe
 | `Resilience:BaseDelayMilliseconds` | `1000` | Base delay for exponential retry backoff. |
 | `Resilience:MaxRetryDelaySeconds` | `30` | Maximum retry delay, including a provider's `Retry-After`. |
 | `Resilience:StreamIdleTimeoutSeconds` | `90` | Maximum idle wait between streamed response updates. |
+| `Support:LogsDirectory` | `<database folder>/logs` | Folder whose `*.log` files the support bundle includes. |
 | `Access:AllowRemote` | `false` | Allow non-loopback API access. See the [security model](architecture-security.md#security-model) before enabling. |
 | `RateLimiting:ChatPermitsPerMinute` | `60` | Chat requests per client IP per minute. |
 | `RateLimiting:ApiPermitsPerMinute` | `300` | Protected API requests per client IP per minute. |

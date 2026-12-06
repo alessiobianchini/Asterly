@@ -392,6 +392,17 @@ export async function exportAuditLog(filters: AuditExportFilters): Promise<Blob>
   return response.blob()
 }
 
+export async function downloadSupportBundle(): Promise<Blob> {
+  const response = await fetchOrUnreachable(`${API_BASE}/api/system/support-bundle`, {
+    credentials: 'include',
+    signal: AbortSignal.timeout(90_000),
+  })
+  if (!response.ok) {
+    throw await toApiError(response)
+  }
+  return response.blob()
+}
+
 export function fetchRoomRunStatus(roomId: string): Promise<RoomRunStatus> {
   return requestJson<RoomRunStatus>(`/api/rooms/${roomId}/status`)
 }

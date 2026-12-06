@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { SystemDoctorPanel } from './SystemDoctorPanel'
-import { fetchSystemDoctor } from '../../api/client'
+import { downloadSupportBundle, fetchSystemDoctor } from '../../api/client'
 import type { SystemDoctorReport } from '../../types/api'
 
 vi.mock('../../api/client', () => ({
   fetchSystemDoctor: vi.fn(),
+  downloadSupportBundle: vi.fn(),
 }))
 
 afterEach(() => {
@@ -69,6 +70,28 @@ describe('SystemDoctorPanel', () => {
     render(<SystemDoctorPanel />)
 
     fireEvent.click(screen.getByRole('button', { name: /run diagnostics/i }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('HTTP 500')
+  })
+
+  it('downloads the support bundle without running the checks', async () => {
+    vi.mocked(downloadSupportBundle).mockResolvedValue(new Blob(['zip']))
+    const createUrl = vi.fn(() => 'blob:x')
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: createUrl, revokeObjectURL: vi.fn() }))
+    render(<SystemDoctorPanel />)
+
+    fireEvent.click(screen.getByRole('button', { name: /download support bundle/i }))
+
+    await waitFor(() => expect(createUrl).toHaveBeenCalled())
+    expect(downloadSupportBundle).toHaveBeenCalledTimes(1)
+    expect(fetchSystemDoctor).not.toHaveBeenCalled()
+  })
+
+  it('shows an alert when the support bundle fails', async () => {
+    vi.mocked(downloadSupportBundle).mockRejectedValue(new Error('HTTP 500'))
+    render(<SystemDoctorPanel />)
+
+    fireEvent.click(screen.getByRole('button', { name: /download support bundle/i }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('HTTP 500')
   })
