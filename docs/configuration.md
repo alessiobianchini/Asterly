@@ -53,3 +53,34 @@ Bot-level `skillProfile`, `defaultSkillsEnabled`, and `skillOverridesJson` setti
 **Settings > Bots > Default skills**, persisted in SQLite, and included in settings export/import. They affect
 prompt guidance only, not tool permissions. See [default skills](default-skills.md) for profiles, customization,
 source adoption evidence, and licensing.
+
+## Room automation
+
+Keeps rooms moving without a human: a scheduled prompt (for example a repository check) and a watchdog for rooms that
+went quiet between runs. It is off until `Automation:Rooms` lists a room. Put the settings in
+`appsettings.user.json` next to the database; it is read last and survives upgrades.
+
+```json
+{
+  "Automation": {
+    "Rooms": [
+      { "Name": "MAFBot", "HeartbeatMinutes": 30, "StallMinutes": 10 }
+    ]
+  }
+}
+```
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `Automation:Enabled` | `true` | Master switch (still needs at least one room). |
+| `Automation:TickSeconds` | `60` | How often rooms are checked. |
+| `Automation:Rooms:N:Name` | required | Room name (case-insensitive). Archived and direct rooms are skipped. |
+| `Automation:Rooms:N:HeartbeatMinutes` | `0` (off) | Post the heartbeat prompt this often while the room is idle. |
+| `Automation:Rooms:N:HeartbeatPrompt` | repository check | Text sent as `[heartbeat] <prompt>`. |
+| `Automation:Rooms:N:StallMinutes` | `10` (`0` = off) | Nudge a room idle this long with unfinished work (`[watchdog] ...`). |
+| `Automation:Rooms:N:MaxNudgesPerWindow` | `6` | Nudges allowed inside the window before the room is flagged for the human. |
+| `Automation:Rooms:N:WindowHours` | `6` | Length of that window. |
+
+Bots follow two conventions: a reply starting with `IDLE:` means nothing is left to do (no more nudges until the next
+heartbeat), and one starting with `NEEDS-USER:` means only the human can unblock the work (nothing is sent; a warning
+is logged once). Nothing is added to the database: the state is derived from the room's messages.

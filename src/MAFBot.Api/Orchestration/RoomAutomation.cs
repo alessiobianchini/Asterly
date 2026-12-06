@@ -1,0 +1,267 @@
+using System.Collections.Concurrent;
+using MAFBot.Api.Data;
+using Microsoft.EntityFrameworkCore;
+
+namespace MAFBot.Api.Orchestration;
+
+/// <summary>One room under automation ("Automation:Rooms:N:*").</summary>
+/// <param name="Name">Room name, matched case-insensitively.</param>
+/// <param name="HeartbeatMinutes">Post <see cref="HeartbeatPrompt"/> this often while the room is idle; 0 disables it.</param>
+/// <param name="StallMinutes">Nudge a room that has been idle this long with unfinished work; 0 disables the watchdog.</param>
+/// <param name="MaxNudgesPerWindow">Nudges allowed within <see cref="WindowHours"/> before the room is flagged for the human.</param>
+public sealed record RoomAutomationRoom(
+    string Name,
+    int HeartbeatMinutes,
+    string HeartbeatPrompt,
+    int StallMinutes,
+    int MaxNudgesPerWindow,
+    int WindowHours);
+
+/// <summary>Settings for room automation ("Automation:*"): scheduled prompts and the idle-room stall watchdog.</summary>
+public sealed record RoomAutomationOptions(bool Enabled, TimeSpan TickInterval, IReadOnlyList<RoomAutomationRoom> Rooms)
+{
+    public const string DefaultHeartbeatPrompt =
+        "Check the repository for news: pull requests that are open, red or waiting for a fix, new or updated issues, " +
+        "and merged work that needs a follow-up. Handle what you can per the room rules; if there is nothing to do, " +
+        "reply starting with 'IDLE: ' and one line saying why.";
+
+    public static RoomAutomationOptions Read(IConfiguration? configuration)
+    {
+        var section = configuration?.GetSection("Automation");
+        var tick = section?.GetValue<int?>("TickSeconds") is int s and > 0 ? s : 60;
+        var rooms = new List<RoomAutomationRoom>();
+        foreach (var child in section?.GetSection("Rooms").GetChildren() ?? [])
+        {
+            var name = child["Name"]?.Trim();
+            if (string.IsNullOrEmpty(name))
+            {
+                continue;
+            }
+
+            var prompt = child["HeartbeatPrompt"];
+            rooms.Add(new RoomAutomationRoom(
+                name,
+                child.GetValue<int?>("HeartbeatMinutes") is int h and > 0 ? h : 0,
+                string.IsNullOrWhiteSpace(prompt) ? DefaultHeartbeatPrompt : prompt.Trim(),
+                child.GetValue<int?>("StallMinutes") is int st and >= 0 ? st : 10,
+                child.GetValue<int?>("MaxNudgesPerWindow") is int n and > 0 ? n : 6,
+                child.GetValue<int?>("WindowHours") is int w and > 0 ? w : 6));
+        }
+
+        return new RoomAutomationOptions(
+            (section?.GetValue<bool?>("Enabled") ?? true) && rooms.Count > 0,
+            TimeSpan.FromSeconds(tick),
+            rooms);
+    }
+}
+
+public enum AutomationAction
+{
+    None,
+
+    /// <summary>Post the scheduled repository-check prompt.</summary>
+    Heartbeat,
+
+    /// <summary>The room is idle with unfinished work: ask the team to continue.</summary>
+    Nudge,
+
+    /// <summary>The last bot message needs the human (<c>NEEDS-USER:</c>); nothing is sent.</summary>
+    Blocked,
+
+    /// <summary>The room stalled again and again; the nudge budget is spent, so the human is told once.</summary>
+    NeedsAttention
+}
+
+public sealed record AutomationMessage(string Role, string Content, DateTimeOffset At);
+
+/// <summary>
+/// Keeps rooms moving without the human: a scheduled heartbeat prompt (repository check) and a watchdog for rooms that
+/// went quiet between runs (the in-run watchdog of issue #96 only covers stalls inside a run). State lives in the
+/// message history, so nothing is added to the schema.
+/// Conventions for the bots: a reply starting with <c>IDLE:</c> means "nothing left to do", one starting with
+/// <c>NEEDS-USER:</c> means "only the human can unblock this".
+/// </summary>
+public static class RoomAutomation
+{
+    public const string HeartbeatPrefix = "[heartbeat]";
+    public const string WatchdogPrefix = "[watchdog]";
+    public const string IdleMarker = "IDLE:";
+    public const string NeedsUserMarker = "NEEDS-USER:";
+
+    private static readonly TimeSpan MinIdleBeforeHeartbeat = TimeSpan.FromMinutes(1);
+
+    public static string HeartbeatMessage(RoomAutomationRoom room) => $"{HeartbeatPrefix} {room.HeartbeatPrompt}";
+
+    public static string NudgeMessage(TimeSpan idle) =>
+        $"{WatchdogPrefix} The room has been idle for {(int)idle.TotalMinutes} minutes with work unfinished. " +
+        "The owner of the last step continues it, or the next teammate takes over; do not wait for the human. " +
+        $"If everything is done, reply starting with '{IdleMarker}' and one line saying why. " +
+        $"If only the human can unblock you (credentials, a decision, an approval), reply starting with '{NeedsUserMarker}' and what you need.";
+
+    /// <param name="newestFirst">Recent room messages, newest first.</param>
+    public static AutomationAction Decide(
+        RoomAutomationRoom room,
+        DateTimeOffset now,
+        bool runActive,
+        IReadOnlyList<AutomationMessage> newestFirst)
+    {
+        if (runActive || newestFirst.Count == 0)
+        {
+            return AutomationAction.None;
+        }
+
+        var last = newestFirst[0];
+        var fromBot = IsBot(last);
+        if (fromBot && last.Content.Contains(NeedsUserMarker, StringComparison.OrdinalIgnoreCase))
+        {
+            return AutomationAction.Blocked;
+        }
+
+        var idle = now - last.At;
+
+        if (room.HeartbeatMinutes > 0 && idle >= MinIdleBeforeHeartbeat)
+        {
+            var lastHeartbeat = newestFirst.FirstOrDefault(m => m.Content.StartsWith(HeartbeatPrefix, StringComparison.Ordinal));
+            if (lastHeartbeat is null || now - lastHeartbeat.At >= TimeSpan.FromMinutes(room.HeartbeatMinutes))
+            {
+                return AutomationAction.Heartbeat;
+            }
+        }
+
+        if (room.StallMinutes > 0 &&
+            idle >= TimeSpan.FromMinutes(room.StallMinutes) &&
+            !(fromBot && last.Content.Contains(IdleMarker, StringComparison.OrdinalIgnoreCase)))
+        {
+            var windowStart = now - TimeSpan.FromHours(room.WindowHours);
+            var nudges = newestFirst.Count(m => m.At >= windowStart && m.Content.StartsWith(WatchdogPrefix, StringComparison.Ordinal));
+            return nudges >= room.MaxNudgesPerWindow ? AutomationAction.NeedsAttention : AutomationAction.Nudge;
+        }
+
+        return AutomationAction.None;
+    }
+
+    private static bool IsBot(AutomationMessage message) =>
+        string.Equals(message.Role, "assistant", StringComparison.OrdinalIgnoreCase);
+}
+
+public sealed class RoomAutomationService(
+    IServiceScopeFactory scopeFactory,
+    InMemoryRunRegistry runRegistry,
+    IConfiguration configuration,
+    ILogger<RoomAutomationService> logger,
+    TimeProvider? timeProvider = null) : BackgroundService
+{
+    private const int HistoryWindow = 200;
+
+    private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
+    private readonly ConcurrentDictionary<Guid, byte> _inFlight = new();
+    private readonly ConcurrentDictionary<Guid, (AutomationAction Action, Guid MessageId)> _reported = new();
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        var options = RoomAutomationOptions.Read(configuration);
+        if (!options.Enabled)
+        {
+            return;
+        }
+
+        logger.LogInformation("Room automation is on for {Count} room(s).", options.Rooms.Count);
+        using var timer = new PeriodicTimer(options.TickInterval, _time);
+        while (await timer.WaitForNextTickAsync(stoppingToken))
+        {
+            foreach (var room in options.Rooms)
+            {
+                try
+                {
+                    await TickRoomAsync(room, stoppingToken);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger.LogWarning(ex, "Room automation failed for '{Room}'.", room.Name);
+                }
+            }
+        }
+    }
+
+    internal async Task TickRoomAsync(RoomAutomationRoom config, CancellationToken ct)
+    {
+        Guid roomId;
+        List<(Guid Id, AutomationMessage Message)> recent;
+        await using (var scope = scopeFactory.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<MafBotDbContext>();
+            var room = await db.ChatRooms.AsNoTracking()
+                .Where(r => !r.IsArchived && !r.IsDirect && r.Name.ToLower() == config.Name.ToLower())
+                .Select(r => new { r.Id })
+                .FirstOrDefaultAsync(ct);
+            if (room is null)
+            {
+                return;
+            }
+
+            roomId = room.Id;
+            var rows = await db.ChatMessages.AsNoTracking()
+                .Where(m => m.ChatRoomId == roomId)
+                .OrderByDescending(m => m.CreatedAt)
+                .Take(HistoryWindow)
+                .Select(m => new { m.Id, m.Role, m.Content, m.CreatedAt })
+                .ToListAsync(ct);
+            recent = rows.Select(r => (r.Id, new AutomationMessage(r.Role, r.Content, r.CreatedAt))).ToList();
+        }
+
+        var now = _time.GetUtcNow();
+        var action = RoomAutomation.Decide(
+            config, now, runRegistry.IsRunActive(roomId) || _inFlight.ContainsKey(roomId), recent.Select(r => r.Message).ToList());
+
+        switch (action)
+        {
+            case AutomationAction.None:
+                _reported.TryRemove(roomId, out _);
+                return;
+            case AutomationAction.Blocked or AutomationAction.NeedsAttention:
+                var lastId = recent[0].Id;
+                if (!_reported.TryGetValue(roomId, out var seen) || seen != (action, lastId))
+                {
+                    _reported[roomId] = (action, lastId);
+                    logger.LogWarning(
+                        action == AutomationAction.Blocked
+                            ? "Room '{Room}' is waiting for the human (NEEDS-USER)."
+                            : "Room '{Room}' keeps stalling; the nudge budget is spent. It needs the human.",
+                        config.Name);
+                }
+
+                return;
+        }
+
+        var message = action == AutomationAction.Heartbeat
+            ? RoomAutomation.HeartbeatMessage(config)
+            : RoomAutomation.NudgeMessage(now - recent[0].Message.At);
+        logger.LogInformation("Room automation: {Action} in '{Room}'.", action, config.Name);
+        _ = RunAsync(roomId, message, ct);
+    }
+
+    private async Task RunAsync(Guid roomId, string message, CancellationToken ct)
+    {
+        if (!_inFlight.TryAdd(roomId, 0))
+        {
+            return;
+        }
+
+        try
+        {
+            await using var scope = scopeFactory.CreateAsyncScope();
+            var orchestrator = scope.ServiceProvider.GetRequiredService<IGroupChatOrchestrator>();
+            await foreach (var _ in orchestrator.RunRoomTurnAsync(roomId, message, ct))
+            {
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "Automated run in room {RoomId} failed.", roomId);
+        }
+        finally
+        {
+            _inFlight.TryRemove(roomId, out _);
+        }
+    }
+}

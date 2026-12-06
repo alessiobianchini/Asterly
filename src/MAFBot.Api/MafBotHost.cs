@@ -36,6 +36,7 @@ public static class MafBotHost
             : configuredConnection;
 
         EnsureSqliteDirectoryExists(connectionString);
+        AddUserConfigurationFile(builder.Configuration, connectionString);
 
         // Secrets at rest: Data Protection keyring next to the database, in a folder restricted to the
         // current user and, on Windows, with the keys themselves protected by DPAPI.
@@ -106,6 +107,7 @@ public static class MafBotHost
         builder.Services.AddHostedService<AuditRetentionService>();
         builder.Services.AddSingleton(_ => new LlmOutageRegistry(enabled: LlmOutageRecoveryOptions.Read(builder.Configuration).Enabled));
         builder.Services.AddHostedService<LlmOutageRecoveryService>();
+        builder.Services.AddHostedService<RoomAutomationService>();
         builder.Services.AddSingleton<RunNotificationFeed>();
         builder.Services.AddScoped<IGroupChatOrchestrator, GroupChatOrchestrator>();
         builder.Services.ConfigureHttpJsonOptions(options =>
@@ -436,6 +438,32 @@ public static class MafBotHost
         }
 
         return Path.Combine(AppContext.BaseDirectory, "mafbot.keys");
+    }
+
+    /// <summary>
+    /// Optional "appsettings.user.json" next to the database: settings that survive reinstalls and upgrades, which
+    /// replace the "appsettings.json" in the install folder. It is read last, so it overrides the other sources.
+    /// </summary>
+    private static void AddUserConfigurationFile(ConfigurationManager configuration, string connectionString)
+    {
+        try
+        {
+            var dataSource = new SqliteConnectionStringBuilder(connectionString).DataSource;
+            if (string.IsNullOrWhiteSpace(dataSource) || dataSource.Contains(":memory:", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            var dir = Path.GetDirectoryName(Path.GetFullPath(dataSource));
+            if (!string.IsNullOrWhiteSpace(dir))
+            {
+                configuration.AddJsonFile(Path.Combine(dir, "appsettings.user.json"), optional: true, reloadOnChange: false);
+            }
+        }
+        catch (ArgumentException)
+        {
+            // Invalid connection strings are reported by EF Core at startup.
+        }
     }
 
     private static void EnsureSqliteDirectoryExists(string connectionString)
