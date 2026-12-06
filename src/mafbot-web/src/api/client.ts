@@ -22,6 +22,9 @@ import type {
   SettingsImportPreview,
   SettingsImportResult,
   SystemDoctorReport,
+  LogsResponse,
+  MetricsSnapshot,
+  RequestTrace,
   WikiPage,
   WikiPageSummary,
   WikiRenameResult,
@@ -401,6 +404,26 @@ export async function downloadSupportBundle(): Promise<Blob> {
     throw await toApiError(response)
   }
   return response.blob()
+}
+
+export function fetchObservabilityMetrics(): Promise<MetricsSnapshot> {
+  return requestJson<MetricsSnapshot>('/api/observability/metrics')
+}
+
+export function fetchObservabilityTraces(since: string): Promise<RequestTrace[]> {
+  return requestJson<RequestTrace[]>(`/api/observability/traces?${new URLSearchParams({ since, limit: '100' })}`)
+}
+
+export function fetchObservabilityLogs(filters: {
+  levels: string[]
+  query: string
+  since: string
+  limit: number
+}): Promise<LogsResponse> {
+  const params = new URLSearchParams({ since: filters.since, limit: String(filters.limit) })
+  if (filters.levels.length > 0) params.set('level', filters.levels.join(','))
+  if (filters.query.trim()) params.set('q', filters.query.trim())
+  return requestJson<LogsResponse>(`/api/observability/logs?${params}`)
 }
 
 export function fetchRoomRunStatus(roomId: string): Promise<RoomRunStatus> {

@@ -71,7 +71,7 @@ public static class SupportBundle
         writer.Write(content);
     }
 
-    private static IEnumerable<string> LogFiles(MafBotDbContext db, IConfiguration configuration)
+    internal static IEnumerable<string> LogFiles(MafBotDbContext db, IConfiguration configuration)
     {
         var directory = configuration["Support:LogsDirectory"];
         if (string.IsNullOrWhiteSpace(directory))

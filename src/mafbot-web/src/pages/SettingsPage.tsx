@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { ArrowLeft, ArrowLeftRight, Bot, Download, Hash, Plug, ScrollText, Search, Server, SlidersHorizontal, Stethoscope, Upload } from 'lucide-react'
+import { Activity, ArrowLeft, ArrowLeftRight, Bot, Download, Hash, Plug, ScrollText, Search, Server, SlidersHorizontal, Stethoscope, Upload } from 'lucide-react'
 import {
   exportSettingsBundle,
   fetchBots,
@@ -15,6 +15,7 @@ import { EndpointsSettingsTab } from '../components/settings/EndpointsSettingsTa
 import { PluginsSettingsTab } from '../components/settings/PluginsSettingsTab'
 import { RoomsSettingsTab } from '../components/settings/RoomsSettingsTab'
 import { AuditSettingsTab } from '../components/settings/AuditSettingsTab'
+import { ObservabilitySettingsTab } from '../components/settings/ObservabilitySettingsTab'
 import { SettingsGeneralTab } from '../components/settings/SettingsGeneralTab'
 import { SystemDoctorPanel } from '../components/settings/SystemDoctorPanel'
 import type {
@@ -26,8 +27,8 @@ import type {
   SettingsImportPreview,
 } from '../types/api'
 
-type SettingsTab = 'bots' | 'rooms' | 'endpoints' | 'plugins' | 'general' | 'diagnostics' | 'audit' | 'transfer'
-const SETTINGS_TABS: readonly string[] = ['bots', 'rooms', 'endpoints', 'plugins', 'general', 'diagnostics', 'audit', 'transfer']
+type SettingsTab = 'bots' | 'rooms' | 'endpoints' | 'plugins' | 'general' | 'diagnostics' | 'observability' | 'audit' | 'transfer'
+const SETTINGS_TABS: readonly string[] = ['bots', 'rooms', 'endpoints', 'plugins', 'general', 'diagnostics', 'observability', 'audit', 'transfer']
 
 export function SettingsPage() {
   const location = useLocation()
@@ -170,6 +171,7 @@ export function SettingsPage() {
     { id: 'plugins', label: 'Plugins & MCP', Icon: Plug, keywords: 'mcp servers tools native', items: plugins.map((p) => p.name) },
     { id: 'general', label: 'General', Icon: SlidersHorizontal, keywords: 'keep awake sleep power startup updates version', items: [] },
     { id: 'diagnostics', label: 'Diagnostics', Icon: Stethoscope, keywords: 'doctor health check database keyring endpoints plugins workspaces troubleshoot', items: [] },
+    { id: 'observability', label: 'Observability', Icon: Activity, keywords: 'metrics traces logs requests tokens tool calls errors grafana dashboard monitoring', items: [] },
     { id: 'audit', label: 'Audit', Icon: ScrollText, keywords: 'audit log trail compliance export csv json actor approvals tool calls', items: [] },
     { id: 'transfer', label: 'Import & Export', Icon: ArrowLeftRight, keywords: 'backup restore bundle json secrets transfer', items: [] },
   ]
@@ -361,6 +363,7 @@ export function SettingsPage() {
                 )}
                 {activeTab === 'general' && <SettingsGeneralTab />}
                 {activeTab === 'diagnostics' && <SystemDoctorPanel />}
+                {activeTab === 'observability' && <ObservabilitySettingsTab />}
                 {activeTab === 'audit' && <AuditSettingsTab />}
                 {activeTab === 'transfer' && (
                   <section aria-labelledby="settings-transfer-heading" className="space-y-4">
