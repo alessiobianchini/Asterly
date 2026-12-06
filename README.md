@@ -170,6 +170,15 @@ then on the updater also requires a valid Authenticode signature from that exact
 must keep the same subject. When any check fails the updater deletes the download, installs nothing and points the
 user to the release page. Users can check a manual download with `Get-FileHash MAFBot-Setup.exe` against `SHA256SUMS`.
 
+Until a publicly trusted certificate is available, releases are signed with a self-signed certificate
+(`CN=Asterly Release (self-signed)`). Windows does not trust it by default, so SmartScreen still shows an unknown
+publisher and the in-app updater refuses a downloaded installer on a machine where the certificate is not installed as
+trusted (it deletes the download and points to the release page). To use auto-update, export the certificate from the
+signature of `MAFBot-Setup.exe` (Properties > Digital Signatures > Details > View Certificate > Details > Copy to file)
+and add it to *Trusted Publishers* and *Trusted Root Certification Authorities*, for example through Group Policy.
+Otherwise install manually after checking `SHA256SUMS`. Switching to another certificate changes the pinned subject, so
+the first release after that must be installed manually.
+
 ## License
 
 Licensed under the [MIT License](LICENSE).
