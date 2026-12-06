@@ -1,17 +1,30 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { ObservabilitySettingsTab } from './ObservabilitySettingsTab'
-import { fetchObservabilityLogs, fetchObservabilityMetrics, fetchObservabilityTraces } from '../../api/client'
+import { fetchObservabilityLogs, fetchObservabilityMetrics, fetchObservabilitySeries, fetchObservabilityTraces } from '../../api/client'
 
 vi.mock('../../api/client', () => ({
   fetchObservabilityMetrics: vi.fn(),
   fetchObservabilityTraces: vi.fn(),
   fetchObservabilityLogs: vi.fn(),
+  fetchObservabilitySeries: vi.fn(),
 }))
 
 afterEach(() => vi.clearAllMocks())
 
 function mockData() {
+  vi.mocked(fetchObservabilitySeries).mockResolvedValue({
+    from: '2026-12-06T09:45:00Z',
+    to: '2026-12-06T10:00:00Z',
+    bucketMs: 5000,
+    oldest: '2026-12-06T09:45:00Z',
+    partial: false,
+    points: [
+      { bucketStart: '2026-12-06T09:45:00Z', count: 4, p50: 20, p95: 180 },
+      { bucketStart: '2026-12-06T09:45:05Z', count: 0, p50: null, p95: null },
+      { bucketStart: '2026-12-06T09:45:10Z', count: 6, p50: 35, p95: 240 },
+    ],
+  })
   vi.mocked(fetchObservabilityMetrics).mockResolvedValue({
     startedAt: '2026-12-06T08:00:00Z',
     metrics: [
@@ -63,10 +76,20 @@ describe('ObservabilitySettingsTab', () => {
     vi.mocked(fetchObservabilityMetrics).mockResolvedValue({ startedAt: '2026-12-06T08:00:00Z', metrics: [] })
     vi.mocked(fetchObservabilityTraces).mockResolvedValue([])
     vi.mocked(fetchObservabilityLogs).mockResolvedValue({ available: false, entries: [] })
+    vi.mocked(fetchObservabilitySeries).mockResolvedValue({
+      from: '2026-12-06T09:45:00Z',
+      to: '2026-12-06T10:00:00Z',
+      bucketMs: 5000,
+      oldest: '2026-12-06T09:50:00Z',
+      partial: true,
+      points: [{ bucketStart: '2026-12-06T09:45:00Z', count: 0, p50: null, p95: null }],
+    })
     render(<ObservabilitySettingsTab />)
 
     expect(await screen.findByText(/no api requests in the selected range/i)).toBeInTheDocument()
     expect(await screen.findByText(/no log file was found/i)).toBeInTheDocument()
+    expect(await screen.findByText(/no requests were recorded in this window/i)).toBeInTheDocument()
+    expect(await screen.findByText(/partial data/i)).toBeInTheDocument()
   })
 
   it('shows an alert when loading fails and recovers on refresh', async () => {

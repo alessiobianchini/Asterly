@@ -13,6 +13,7 @@ public static class ObservabilityEndpoints
     private const int DefaultTraceLimit = 50;
     private const int MaxTraceLimit = RequestTraceBuffer.Capacity;
     private const int DefaultLogLimit = 100;
+    private static readonly TimeSpan DefaultSeriesWindow = TimeSpan.FromMinutes(15);
     private static readonly string[] ApiLogFileNames = ["api.log.1", "api.log"];
 
     public static void MapObservabilityEndpoints(this WebApplication app)
@@ -54,6 +55,34 @@ public static class ObservabilityEndpoints
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
             var entries = LogTail.Read(files, levels, q, from, limit ?? DefaultLogLimit);
             return Results.Ok(new { available = files.Count > 0, entries });
+        });
+
+        // Latency trend for the Settings chart: buckets over the requests the buffer still holds.
+        group.MapGet("/series", (RequestTraceBuffer traces, string? since, string? until) =>
+        {
+            if (!TryParseSince(since, out var parsedSince) || !TryParseSince(until, out var parsedUntil))
+            {
+                return Results.BadRequest(new { error = "since and until must be ISO 8601 date and times." });
+            }
+
+            var to = parsedUntil ?? DateTimeOffset.UtcNow;
+            var from = parsedSince ?? to - DefaultSeriesWindow;
+            if (to <= from)
+            {
+                return Results.BadRequest(new { error = "until must be after since." });
+            }
+
+            var bucket = LatencySeries.AutoBucket(to - from);
+            var points = LatencySeries.Bucket(traces.Samples(), from, to, bucket);
+            return Results.Ok(new
+            {
+                from,
+                to,
+                bucketMs = bucket.TotalMilliseconds,
+                oldest = traces.OldestSample,
+                partial = traces.IsPartialFor(from),
+                points,
+            });
         });
     }
 

@@ -1,0 +1,102 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { LatencyTrendPanel } from './LatencyTrendPanel'
+import { fetchObservabilitySeries } from '../../api/client'
+import type { LatencySeriesResponse } from '../../types/api'
+
+vi.mock('../../api/client', () => ({ fetchObservabilitySeries: vi.fn() }))
+
+afterEach(() => vi.clearAllMocks())
+
+function series(overrides: Partial<LatencySeriesResponse> = {}): LatencySeriesResponse {
+  return {
+    from: '2026-12-06T09:45:00Z',
+    to: '2026-12-06T10:00:00Z',
+    bucketMs: 5000,
+    oldest: '2026-12-06T09:45:00Z',
+    partial: false,
+    points: [
+      { bucketStart: '2026-12-06T09:45:00Z', count: 4, p50: 20, p95: 180 },
+      { bucketStart: '2026-12-06T09:45:05Z', count: 0, p50: null, p95: null },
+      { bucketStart: '2026-12-06T09:45:10Z', count: 6, p50: 35, p95: 240 },
+    ],
+    ...overrides,
+  }
+}
+
+describe('LatencyTrendPanel', () => {
+  it('plots the trend and describes it to assistive tech', async () => {
+    vi.mocked(fetchObservabilitySeries).mockResolvedValue(series())
+    render(<LatencyTrendPanel rangeMinutes={15} refreshToken={0} />)
+
+    const chart = await screen.findByRole('img', { name: /latency chart/i })
+    expect(chart.getAttribute('aria-label')).toContain('95th percentile between')
+    expect(screen.getByText('p50 (median)')).toBeInTheDocument()
+    expect(screen.getByText('p95')).toBeInTheDocument()
+  })
+
+  it('asks for a window matching the tab time range', async () => {
+    vi.mocked(fetchObservabilitySeries).mockResolvedValue(series())
+    const before = Date.now()
+
+    render(<LatencyTrendPanel rangeMinutes={60} refreshToken={0} />)
+
+    await waitFor(() => expect(fetchObservabilitySeries).toHaveBeenCalled())
+    const since = Date.parse(vi.mocked(fetchObservabilitySeries).mock.calls[0][0])
+    expect(since).toBeGreaterThanOrEqual(before - 3_600_000 - 5_000)
+    expect(since).toBeLessThanOrEqual(before - 3_600_000 + 5_000)
+  })
+
+  it('reloads when the parent tab refreshes', async () => {
+    vi.mocked(fetchObservabilitySeries).mockResolvedValue(series())
+    const { rerender } = render(<LatencyTrendPanel rangeMinutes={15} refreshToken={0} />)
+    await screen.findByRole('img', { name: /latency chart/i })
+
+    rerender(<LatencyTrendPanel rangeMinutes={15} refreshToken={1} />)
+
+    await waitFor(() => expect(fetchObservabilitySeries).toHaveBeenCalledTimes(2))
+  })
+
+  it('falls back to an accessible table', async () => {
+    vi.mocked(fetchObservabilitySeries).mockResolvedValue(series())
+    render(<LatencyTrendPanel rangeMinutes={15} refreshToken={0} />)
+    await screen.findByRole('img', { name: /latency chart/i })
+
+    fireEvent.click(screen.getByRole('button', { name: /show as table/i }))
+
+    const table = await screen.findByRole('region', { name: 'Latency buckets table' })
+    expect(within(table).getAllByRole('row')).toHaveLength(4)
+    expect(within(table).getAllByRole('cell', { name: '—' })).toHaveLength(2)
+    expect(screen.queryByRole('img', { name: /latency chart/i })).not.toBeInTheDocument()
+  })
+
+  it('flags a window the retention only partly covers', async () => {
+    vi.mocked(fetchObservabilitySeries).mockResolvedValue(series({ partial: true, oldest: '2026-12-06T09:50:00Z' }))
+    render(<LatencyTrendPanel rangeMinutes={15} refreshToken={0} />)
+
+    expect(await screen.findByText(/partial data/i)).toBeInTheDocument()
+  })
+
+  it('shows an empty state without an error', async () => {
+    vi.mocked(fetchObservabilitySeries).mockResolvedValue(
+      series({ points: [{ bucketStart: '2026-12-06T09:45:00Z', count: 0, p50: null, p95: null }] }),
+    )
+    render(<LatencyTrendPanel rangeMinutes={15} refreshToken={0} />)
+
+    expect(await screen.findByText(/no requests were recorded in this window/i)).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('keeps its failure local and recovers on the next refresh', async () => {
+    vi.mocked(fetchObservabilitySeries).mockRejectedValueOnce(new Error('HTTP 503'))
+    const { rerender } = render(<LatencyTrendPanel rangeMinutes={15} refreshToken={0} />)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('HTTP 503')
+
+    vi.mocked(fetchObservabilitySeries).mockResolvedValue(series())
+    rerender(<LatencyTrendPanel rangeMinutes={15} refreshToken={1} />)
+
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
+    expect(await screen.findByRole('img', { name: /latency chart/i })).toBeInTheDocument()
+  })
+})
