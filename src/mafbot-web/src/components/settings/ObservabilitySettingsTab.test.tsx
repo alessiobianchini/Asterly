@@ -34,7 +34,7 @@ describe('ObservabilitySettingsTab', () => {
     mockData()
     render(<ObservabilitySettingsTab />)
 
-    expect(await screen.findByText('Runs started')).toBeInTheDocument()
+    expect(await screen.findByText(/^Updated /)).toBeInTheDocument()
     const tools = screen.getByText('Tool calls').closest('li')!
     expect(within(tools).getByText('89')).toBeInTheDocument()
     expect(within(tools).getByText(/ok: 87 · failed: 2/)).toBeInTheDocument()
@@ -46,7 +46,7 @@ describe('ObservabilitySettingsTab', () => {
   it('asks for the selected levels and text, and for the chosen range', async () => {
     mockData()
     render(<ObservabilitySettingsTab />)
-    await screen.findByText('Runs started')
+    await screen.findByText(/^Updated /)
 
     fireEvent.click(screen.getByLabelText('Information'))
     fireEvent.click(screen.getByLabelText('Critical'))
