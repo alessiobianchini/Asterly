@@ -77,6 +77,6 @@ public sealed class MultiProviderLlmClientFactory(IHttpClientFactory? httpClient
         };
 
         var client = new OpenAIClient(new ApiKeyCredential(effectiveKey), options);
-        return client.GetChatClient(modelId).AsIChatClient();
+        return new SingleSystemMessageChatClient(client.GetChatClient(modelId).AsIChatClient());
     }
 }
