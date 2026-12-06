@@ -690,7 +690,7 @@ export function SearchableList<T extends SearchableListItem>({
                   </div>
                 ) : null}
 
-                <div role="gridcell" className="min-w-0 flex-1">
+                <div role="gridcell" className="min-w-48 flex-1">
                   {renderRow ? (
                     renderRow(item, {
                       isSelected,

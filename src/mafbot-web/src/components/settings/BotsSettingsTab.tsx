@@ -607,7 +607,8 @@ export function BotsSettingsTab({
             </button>
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-2">
+          <section aria-labelledby="bot-section-identity" className="space-y-4">
+            <h4 id="bot-section-identity" className="border-b border-slate-100 pb-1 text-sm font-semibold text-slate-900">Identity</h4>
             <div>
               <label htmlFor="bot-name" className="block text-sm font-medium text-slate-700">
                 Bot Name
@@ -623,25 +624,6 @@ export function BotsSettingsTab({
               />
               <p className="mt-1 text-xs text-slate-400">2-32 letters, digits, underscores, or hyphens.</p>
             </div>
-
-            <div>
-              <label htmlFor="bot-approval" className="block text-sm font-medium text-slate-700">
-                Approval Policy
-              </label>
-              <select
-                id="bot-approval"
-                value={form.approvalPolicy}
-                onChange={(e) =>
-                  setForm((f) => ({ ...f, approvalPolicy: e.target.value as ApprovalPolicy }))
-                }
-                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
-              >
-                <option value="None">None (auto-execute)</option>
-                <option value="CriticalOnly">CriticalOnly (ask for critical actions)</option>
-                <option value="Always">Always (require human approval)</option>
-              </select>
-            </div>
-          </div>
 
           <div>
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -679,25 +661,6 @@ export function BotsSettingsTab({
               onChange={(e) => setForm((f) => ({ ...f, roleDescription: e.target.value }))}
               placeholder="Short summary of what this bot specializes in"
               className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
-            />
-          </div>
-
-          <div>
-            <BotSkillsEditor botName={form.name} value={form}
-              onChange={(preferences) => setForm((f) => ({ ...f, ...preferences }))} />
-          </div>
-
-          <div>
-            <label htmlFor="bot-prompt" className="block text-sm font-medium text-slate-700">
-              System Prompt
-            </label>
-            <textarea
-              id="bot-prompt"
-              rows={6}
-              value={form.systemPrompt}
-              onChange={(e) => setForm((f) => ({ ...f, systemPrompt: e.target.value }))}
-              placeholder="Instructions and persona for this bot..."
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm leading-relaxed text-slate-900 focus:border-indigo-500 focus:outline-none"
             />
           </div>
 
@@ -766,11 +729,35 @@ export function BotsSettingsTab({
             </div>
           </div>
 
+          </section>
+
+          <section aria-labelledby="bot-section-instructions" className="space-y-4">
+            <h4 id="bot-section-instructions" className="border-b border-slate-100 pb-1 text-sm font-semibold text-slate-900">Instructions</h4>
+          <div>
+            <BotSkillsEditor botName={form.name} value={form}
+              onChange={(preferences) => setForm((f) => ({ ...f, ...preferences }))} />
+          </div>
+
+          <div>
+            <label htmlFor="bot-prompt" className="block text-sm font-medium text-slate-700">
+              System Prompt
+            </label>
+            <textarea
+              id="bot-prompt"
+              rows={6}
+              value={form.systemPrompt}
+              onChange={(e) => setForm((f) => ({ ...f, systemPrompt: e.target.value }))}
+              placeholder="Instructions and persona for this bot..."
+              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm leading-relaxed text-slate-900 focus:border-indigo-500 focus:outline-none"
+            />
+          </div>
+
+          </section>
+
+          <section aria-labelledby="bot-section-model" className="space-y-4">
+            <h4 id="bot-section-model" className="border-b border-slate-100 pb-1 text-sm font-semibold text-slate-900">Model</h4>
           {/* LLM Endpoint & Optional Per-Bot Overrides */}
           <div className="space-y-3 rounded-lg border border-slate-100 bg-slate-50 p-4">
-            <span className="block text-xs font-semibold uppercase tracking-wider text-slate-500">
-              LLM Endpoint & Overrides
-            </span>
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <label htmlFor="bot-endpoint" className="block text-xs font-medium text-slate-700">
@@ -858,12 +845,16 @@ export function BotsSettingsTab({
             </div>
           </div>
 
+          </section>
+
+          <section aria-labelledby="bot-section-tools" className="space-y-4">
+            <h4 id="bot-section-tools" className="border-b border-slate-100 pb-1 text-sm font-semibold text-slate-900">Tools</h4>
+            {plugins.length === 0 && (
+              <p className="text-sm text-slate-500">No plugins or MCP servers are registered yet. Add them in Plugins &amp; MCP.</p>
+            )}
           {/* Plugins & MCP Bindings */}
           {plugins.length > 0 && (
             <div className="space-y-2 rounded-lg border border-slate-100 bg-slate-50 p-4">
-              <span className="block text-xs font-semibold uppercase tracking-wider text-slate-500">
-                Plugins & MCP Server Bindings
-              </span>
               <div className="grid gap-2 sm:grid-cols-2">
                 {mcpPlugins.map((p) => (
                   <label
@@ -916,6 +907,34 @@ export function BotsSettingsTab({
               </div>
             </div>
           )}
+
+          </section>
+
+          <section aria-labelledby="bot-section-approvals" className="space-y-4">
+            <h4 id="bot-section-approvals" className="border-b border-slate-100 pb-1 text-sm font-semibold text-slate-900">Approvals</h4>
+            <div>
+              <label htmlFor="bot-approval" className="block text-sm font-medium text-slate-700">
+                Approval Policy
+              </label>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Controls when this bot must ask a human before replying or calling a tool.
+              </p>
+              <select
+                id="bot-approval"
+                value={form.approvalPolicy}
+                onChange={(e) =>
+                  setForm((f) => ({ ...f, approvalPolicy: e.target.value as ApprovalPolicy }))
+                }
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+              >
+                <option value="None">None (auto-execute)</option>
+                <option value="CriticalOnly">CriticalOnly (ask for critical actions)</option>
+                <option value="Always">Always (require human approval)</option>
+              </select>
+            </div>
+
+          </section>
+
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
             <label className="inline-flex items-center gap-2 text-sm text-slate-700">
