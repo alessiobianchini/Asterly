@@ -54,6 +54,12 @@
   --maf-code-muted: #cbd5e1;
   --maf-code-line: #334155;
   --maf-code-success: #6ee7b7;
+
+  /* Charts: semantic series/axis colors so panels flip with the theme. */
+  --maf-chart-grid: #e2e8f0;
+  --maf-chart-axis: #64748b;
+  --maf-chart-series-a: #0f766e;
+  --maf-chart-series-b: #b45309;
 }
 
 @theme {
@@ -85,6 +91,12 @@
     --maf-line: #334155;
     --maf-focus: #c7d2fe;
     --maf-control-line: #8291a7;
+
+    /* Charts: both series stay >= 7:1 on --maf-surface (#0f172a). */
+    --maf-chart-grid: #334155;
+    --maf-chart-axis: #94a3b8;
+    --maf-chart-series-a: #2dd4bf;
+    --maf-chart-series-b: #fbbf24;
 
     /* Re-map utilities that act as page chrome so the shell flips to dark
        without editing every component. Text/border utilities on the

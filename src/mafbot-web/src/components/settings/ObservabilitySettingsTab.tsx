@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { fetchObservabilityLogs, fetchObservabilityMetrics, fetchObservabilityTraces } from '../../api/client'
 import type { LogsResponse, MetricRow, MetricsSnapshot, RequestTrace } from '../../types/api'
+import { LatencyTrendPanel } from './LatencyTrendPanel'
 
 const RANGES = [
   { label: 'Last 5 minutes', minutes: 5 },
@@ -71,6 +72,8 @@ export function ObservabilitySettingsTab() {
   const [error, setError] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(false)
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null)
+  // Bumped on every reload so child panels (latency trend) follow the same timer without a second one.
+  const [refreshToken, setRefreshToken] = useState(0)
 
   const load = useCallback(async () => {
     setIsLoading(true)
@@ -90,6 +93,7 @@ export function ObservabilitySettingsTab() {
       setError(err instanceof Error ? err.message : 'Failed to load observability data.')
     } finally {
       setIsLoading(false)
+      setRefreshToken((token) => token + 1)
     }
   }, [rangeMinutes, levels, query, lineLimit])
 
@@ -174,6 +178,8 @@ export function ObservabilitySettingsTab() {
           })}
         </ul>
       </section>
+
+      <LatencyTrendPanel rangeMinutes={rangeMinutes} refreshToken={refreshToken} />
 
       <section aria-labelledby="obs-traces-heading" className="space-y-2">
         <h3 id="obs-traces-heading" className="text-sm font-semibold text-slate-900">Recent API requests</h3>

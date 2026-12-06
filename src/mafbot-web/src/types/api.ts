@@ -486,3 +486,21 @@ export interface LogsResponse {
   available: boolean
   entries: LogEntry[]
 }
+
+/** One bucket of the latency trend; the percentiles are null when the bucket held no request. */
+export interface LatencyPoint {
+  bucketStart: string
+  count: number
+  p50: number | null
+  p95: number | null
+}
+
+export interface LatencySeriesResponse {
+  from: string
+  to: string
+  bucketMs: number
+  oldest: string | null
+  /** True when the retained samples start after `from`, so the window is only partly covered. */
+  partial: boolean
+  points: LatencyPoint[]
+}

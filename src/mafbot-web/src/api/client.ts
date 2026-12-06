@@ -25,6 +25,7 @@ import type {
   LogsResponse,
   MetricsSnapshot,
   RequestTrace,
+  LatencySeriesResponse,
   WikiPage,
   WikiPageSummary,
   WikiRenameResult,
@@ -424,6 +425,13 @@ export function fetchObservabilityLogs(filters: {
   if (filters.levels.length > 0) params.set('level', filters.levels.join(','))
   if (filters.query.trim()) params.set('q', filters.query.trim())
   return requestJson<LogsResponse>(`/api/observability/logs?${params}`)
+}
+
+/** Latency percentiles bucketed over the selected window; `until` lets tests pin the clock. */
+export function fetchObservabilitySeries(since: string, until?: string): Promise<LatencySeriesResponse> {
+  const params = new URLSearchParams({ since })
+  if (until) params.set('until', until)
+  return requestJson<LatencySeriesResponse>(`/api/observability/series?${params}`)
 }
 
 export function fetchRoomRunStatus(roomId: string): Promise<RoomRunStatus> {
