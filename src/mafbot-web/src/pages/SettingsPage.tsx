@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { ArrowLeft, ArrowLeftRight, Bot, Download, Hash, Plug, ScrollText, Search, Server, SlidersHorizontal, Upload } from 'lucide-react'
+import { ArrowLeft, ArrowLeftRight, Bot, Download, Hash, Plug, ScrollText, Search, Server, SlidersHorizontal, Stethoscope, Upload } from 'lucide-react'
 import {
   exportSettingsBundle,
   fetchBots,
@@ -26,8 +26,8 @@ import type {
   SettingsImportPreview,
 } from '../types/api'
 
-type SettingsTab = 'bots' | 'rooms' | 'endpoints' | 'plugins' | 'general' | 'audit' | 'transfer'
-const SETTINGS_TABS: readonly string[] = ['bots', 'rooms', 'endpoints', 'plugins', 'general', 'audit', 'transfer']
+type SettingsTab = 'bots' | 'rooms' | 'endpoints' | 'plugins' | 'general' | 'diagnostics' | 'audit' | 'transfer'
+const SETTINGS_TABS: readonly string[] = ['bots', 'rooms', 'endpoints', 'plugins', 'general', 'diagnostics', 'audit', 'transfer']
 
 export function SettingsPage() {
   const location = useLocation()
@@ -169,6 +169,7 @@ export function SettingsPage() {
     { id: 'endpoints', label: 'LLM Endpoints', Icon: Server, keywords: 'models providers api keys openai azure anthropic gemini ollama', items: endpoints.map((e) => e.name) },
     { id: 'plugins', label: 'Plugins & MCP', Icon: Plug, keywords: 'mcp servers tools native', items: plugins.map((p) => p.name) },
     { id: 'general', label: 'General', Icon: SlidersHorizontal, keywords: 'keep awake sleep power startup updates version', items: [] },
+    { id: 'diagnostics', label: 'Diagnostics', Icon: Stethoscope, keywords: 'doctor health check database keyring endpoints plugins workspaces troubleshoot', items: [] },
     { id: 'audit', label: 'Audit', Icon: ScrollText, keywords: 'audit log trail compliance export csv json actor approvals tool calls', items: [] },
     { id: 'transfer', label: 'Import & Export', Icon: ArrowLeftRight, keywords: 'backup restore bundle json secrets transfer', items: [] },
   ]
@@ -304,7 +305,6 @@ export function SettingsPage() {
         </aside>
 
         <main className="min-w-0 flex-1">
-          <SystemDoctorPanel />
           <div id="settings-content" role="tabpanel" aria-labelledby={`settings-tab-${activeTab}`} tabIndex={0}>
             {transferNotice && (
               <div
@@ -359,6 +359,7 @@ export function SettingsPage() {
                   />
                 )}
                 {activeTab === 'general' && <SettingsGeneralTab />}
+                {activeTab === 'diagnostics' && <SystemDoctorPanel />}
                 {activeTab === 'audit' && <AuditSettingsTab />}
                 {activeTab === 'transfer' && (
                   <section aria-labelledby="settings-transfer-heading" className="space-y-4">

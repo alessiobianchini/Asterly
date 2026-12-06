@@ -44,6 +44,17 @@ describe('SystemDoctorPanel', () => {
     expect(screen.getByRole('button', { name: /run again/i })).toBeInTheDocument()
   })
 
+  it('shows when the checks last ran', async () => {
+    vi.mocked(fetchSystemDoctor).mockResolvedValue(report)
+    render(<SystemDoctorPanel />)
+
+    expect(screen.queryByText(/last run/i)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /run diagnostics/i }))
+
+    const stamp = (await screen.findByText(/last run/i)).querySelector('time')
+    expect(stamp).toHaveAttribute('datetime', report.checkedAt)
+  })
+
   it('reports a healthy system', async () => {
     vi.mocked(fetchSystemDoctor).mockResolvedValue({ ...report, status: 'ok', checks: [report.checks[0]] })
     render(<SystemDoctorPanel />)
