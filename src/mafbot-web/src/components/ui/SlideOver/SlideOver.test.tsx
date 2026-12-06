@@ -218,8 +218,33 @@ describe('SlideOver', () => {
 
     const dialog = screen.getByRole('dialog')
     expect(dialog).toHaveAttribute('aria-modal', 'true')
-    expect(dialog).toHaveAttribute('aria-labelledby', 'slideover-title')
-    expect(dialog).toHaveAttribute('aria-describedby', 'slideover-description')
+    // The ids are per-instance (useId), so assert the relationship rather than a
+    // literal: the dialog must be named/described by the elements it contains.
+    const labelledBy = dialog.getAttribute('aria-labelledby')
+    const describedBy = dialog.getAttribute('aria-describedby')
+    expect(labelledBy).toBeTruthy()
+    expect(describedBy).toBeTruthy()
+    expect(dialog.querySelector(`#${CSS.escape(labelledBy!)}`)).toHaveTextContent('Test SlideOver')
+    expect(dialog.querySelector(`#${CSS.escape(describedBy!)}`)).toBeInTheDocument()
+  })
+
+  it('gives stacked dialogs distinct aria-labelledby ids', () => {
+    render(
+      <>
+        <SlideOver isOpen={true} onClose={() => {}} title="First">
+          <p>First panel</p>
+        </SlideOver>
+        <SlideOver isOpen={true} onClose={() => {}} title="Second">
+          <p>Second panel</p>
+        </SlideOver>
+      </>
+    )
+    const [first, second] = screen.getAllByRole('dialog')
+    const firstId = first.getAttribute('aria-labelledby')
+    const secondId = second.getAttribute('aria-labelledby')
+    expect(firstId && secondId && firstId !== secondId).toBe(true)
+    expect(first.querySelector(`#${CSS.escape(firstId!)}`)).toHaveTextContent('First')
+    expect(second.querySelector(`#${CSS.escape(secondId!)}`)).toHaveTextContent('Second')
   })
 
   it('does not set aria-describedby when no description', async () => {

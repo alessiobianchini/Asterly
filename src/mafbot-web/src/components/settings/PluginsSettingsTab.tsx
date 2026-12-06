@@ -3,6 +3,8 @@ import { Pencil, PlugZap, Plus, Trash2 } from 'lucide-react'
 import { createPlugin, deletePlugin, testPlugin, updatePlugin } from '../../api/client'
 import type { BotResponse, PluginResponse, PluginUpsertRequest } from '../../types/api'
 import { SecretUnreadableBadge } from './SecretUnreadableBadge'
+import { SettingsFormDialog } from './SettingsFormDialog'
+import { serializeForm } from './settingsFormDirty'
 import { findDuplicateName, getDuplicateNameIds } from './settingsValidation'
 
 function parseConfigObject(configJson: string): Record<string, unknown> | null {
@@ -333,7 +335,7 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
         </button>
       </div>
 
-      {error && (
+      {!isFormOpen && error && (
         <div
           role="alert"
           className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700"
@@ -343,23 +345,16 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
       )}
 
       {isFormOpen && (
-        <form
-          onSubmit={handleSubmit}
-          className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
+        <SettingsFormDialog
+          open
+          title={editingId ? `Edit ${editingPlugin?.name ?? 'Plugin'}` : 'Register Plugin / MCP'}
+          onClose={closeForm}
+          dirtyValue={serializeForm(form)}
+          formKey={editingId ?? 'new'}
+          error={error}
         >
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
-            <h3 className="text-base font-semibold text-slate-900">
-              {editingId ? `Edit ${editingPlugin?.name ?? 'Plugin'}` : 'Register Plugin / MCP'}
-            </h3>
-            <button
-              type="button"
-              onClick={closeForm}
-              className="text-sm text-slate-500 hover:text-slate-700"
-            >
-              Cancel
-            </button>
-          </div>
-
+          {(api) => (
+            <form onSubmit={handleSubmit} className="space-y-4">
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <label htmlFor="plugin-name" className="block text-sm font-medium text-slate-700">
@@ -770,6 +765,13 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
               Enabled
             </label>
             <button
+              type="button"
+              onClick={api.requestClose}
+              className="text-sm text-slate-500 hover:text-slate-700"
+            >
+              Cancel
+            </button>
+            <button
               type="submit"
               disabled={isSaving}
               className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-60"
@@ -778,6 +780,8 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
             </button>
           </div>
         </form>
+          )}
+        </SettingsFormDialog>
       )}
 
       <div className="space-y-3">
