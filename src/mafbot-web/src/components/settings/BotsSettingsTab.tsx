@@ -19,6 +19,8 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { createBot, deleteBot, updateBot } from '../../api/client'
+import { SettingsFormDialog } from './SettingsFormDialog'
+import { serializeForm } from './settingsFormDirty'
 import type {
   ApprovalPolicy,
   BotResponse,
@@ -567,7 +569,7 @@ export function BotsSettingsTab({
         </button>
       </div>
 
-      {error && (
+      {!isFormOpen && error && (
         <div
           role="alert"
           className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700"
@@ -577,34 +579,26 @@ export function BotsSettingsTab({
       )}
 
       {isFormOpen && (
-        <form
-          onSubmit={handleSubmit}
-          className="space-y-5 rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
+        <SettingsFormDialog
+          open
+          title={editingId ? `Edit ${editingBot?.name ?? 'Bot'}` : 'Create New Bot'}
+          onClose={closeForm}
+          dirtyValue={serializeForm(form)}
+          formKey={editingId ?? 'new'}
+          error={error}
+          size="xl"
         >
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
-            <div className="flex items-center gap-3">
-              <BotAvatar
-                name={form.name || 'Bot'}
-                avatarIcon={form.avatarIcon}
-                avatarColor={form.avatarColor}
-                size="lg"
-              />
-              <div>
-                <h3 className="text-base font-semibold text-slate-900">
-                  {editingId ? `Edit ${editingBot?.name ?? 'Bot'}` : 'Create New Bot'}
-                </h3>
-                <p className="text-xs text-slate-500">
-                  Live avatar preview updates as you customize icon and color.
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={closeForm}
-              className="text-sm text-slate-500 hover:text-slate-700"
-            >
-              Cancel
-            </button>
+          <form onSubmit={handleSubmit} className="space-y-5">
+          <div className="flex items-center gap-3 border-b border-slate-100 pb-3">
+            <BotAvatar
+              name={form.name || 'Bot'}
+              avatarIcon={form.avatarIcon}
+              avatarColor={form.avatarColor}
+              size="lg"
+            />
+            <p className="text-xs text-slate-500">
+              Live avatar preview updates as you customize icon and color.
+            </p>
           </div>
 
           <section aria-labelledby="bot-section-identity" className="space-y-4">
@@ -954,6 +948,7 @@ export function BotsSettingsTab({
             </button>
           </div>
         </form>
+        </SettingsFormDialog>
       )}
 
       {/* Bot List */}

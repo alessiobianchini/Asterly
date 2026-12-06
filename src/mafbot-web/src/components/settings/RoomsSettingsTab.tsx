@@ -18,6 +18,9 @@ import type {
   RoomResponse,
 } from '../../types/api'
 import { BotAvatar } from '../BotAvatar'
+import { SlideOver } from '../ui/SlideOver/SlideOver'
+import { SettingsFormDialog } from './SettingsFormDialog'
+import { serializeForm } from './settingsFormDirty'
 import { findDuplicateName, getDuplicateNameIds } from './settingsValidation'
 
 function parsePluginBindings(raw?: string): string[] {
@@ -335,7 +338,7 @@ export function RoomsSettingsTab({
         </div>
       </div>
 
-      {error && (
+      {!isFormOpen && error && (
         <div
           role="alert"
           className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700"
@@ -345,22 +348,18 @@ export function RoomsSettingsTab({
       )}
 
       {isFormOpen && (
-        <form
-          onSubmit={handleSubmit}
-          className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
+        <SettingsFormDialog
+          open
+          title={editingId ? `Edit ${editingRoom?.name ?? 'Room'}` : 'Add Chat Room'}
+          onClose={closeForm}
+          dirtyValue={serializeForm(form)}
+          formKey={editingId ?? 'new'}
+          suspendClose={folderBrowser !== null}
+          error={error}
+          size="xl"
         >
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
-            <h3 className="text-base font-semibold text-slate-900">
-              {editingId ? `Edit ${editingRoom?.name ?? 'Room'}` : 'Add Chat Room'}
-            </h3>
-            <button
-              type="button"
-              onClick={closeForm}
-              className="text-sm text-slate-500 hover:text-slate-700"
-            >
-              Cancel
-            </button>
-          </div>
+          {(api) => (
+            <form onSubmit={handleSubmit} className="space-y-4">
 
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
@@ -545,86 +544,6 @@ export function RoomsSettingsTab({
             )}
           </div>
 
-          {folderBrowser && (
-            <div
-              role="dialog"
-              aria-modal="true"
-              aria-label="Select folder"
-              className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
-            >
-              <div className="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-4 shadow-xl">
-                <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-2">
-                  <h3 className="text-sm font-semibold text-slate-900">Select Folder</h3>
-                  <button
-                    type="button"
-                    onClick={() => setFolderBrowser(null)}
-                    className="rounded px-2 py-1 text-xs text-slate-500 hover:bg-slate-100"
-                  >
-                    Close
-                  </button>
-                </div>
-
-                <div className="mt-2 flex items-center justify-between gap-2 text-xs text-slate-600">
-                  <span className="truncate font-mono">
-                    {folderBrowser.currentPath || 'Drives'}
-                  </span>
-                  {folderBrowser.currentPath && (
-                    <button
-                      type="button"
-                      disabled={isBrowsingFolders}
-                      onClick={() => void openFolderBrowser(folderBrowser.parentPath ?? undefined)}
-                      className="shrink-0 rounded border border-slate-300 px-2 py-1 hover:bg-slate-50 disabled:opacity-50"
-                    >
-                      Up
-                    </button>
-                  )}
-                </div>
-
-                {browseError && (
-                  <p className="mt-2 text-xs text-red-600">{browseError}</p>
-                )}
-
-                <div className="mt-2 max-h-64 overflow-y-auto rounded-lg border border-slate-200 divide-y divide-slate-100">
-                  {folderBrowser.folders.length === 0 ? (
-                    <p className="p-3 text-xs text-slate-400">No subfolders.</p>
-                  ) : (
-                    folderBrowser.folders.map((entry) => (
-                      <button
-                        key={entry.fullPath}
-                        type="button"
-                        disabled={isBrowsingFolders}
-                        onClick={() => void openFolderBrowser(entry.fullPath)}
-                        className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
-                      >
-                        <Folder className="h-4 w-4 shrink-0 text-amber-500" />
-                        <span className="truncate">{entry.name}</span>
-                      </button>
-                    ))
-                  )}
-                </div>
-
-                <div className="mt-3 flex justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setFolderBrowser(null)}
-                    className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                  >
-                    Cancel
-                  </button>
-                  {folderBrowser.currentPath && (
-                    <button
-                      type="button"
-                      onClick={() => addSelectedFolder(folderBrowser.currentPath)}
-                      className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700"
-                    >
-                      Add This Folder
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-          )}
-
           <div>
             <span className="block text-sm font-medium text-slate-700">Assigned Bots</span>
             {bots.length === 0 ? (
@@ -682,86 +601,6 @@ export function RoomsSettingsTab({
             )}
           </div>
 
-          {folderBrowser && (
-            <div
-              role="dialog"
-              aria-modal="true"
-              aria-label="Select folder"
-              className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
-            >
-              <div className="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-4 shadow-xl">
-                <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-2">
-                  <h3 className="text-sm font-semibold text-slate-900">Select Folder</h3>
-                  <button
-                    type="button"
-                    onClick={() => setFolderBrowser(null)}
-                    className="rounded px-2 py-1 text-xs text-slate-500 hover:bg-slate-100"
-                  >
-                    Close
-                  </button>
-                </div>
-
-                <div className="mt-2 flex items-center justify-between gap-2 text-xs text-slate-600">
-                  <span className="truncate font-mono">
-                    {folderBrowser.currentPath || 'Drives'}
-                  </span>
-                  {folderBrowser.currentPath && (
-                    <button
-                      type="button"
-                      disabled={isBrowsingFolders}
-                      onClick={() => void openFolderBrowser(folderBrowser.parentPath ?? undefined)}
-                      className="shrink-0 rounded border border-slate-300 px-2 py-1 hover:bg-slate-50 disabled:opacity-50"
-                    >
-                      Up
-                    </button>
-                  )}
-                </div>
-
-                {browseError && (
-                  <p className="mt-2 text-xs text-red-600">{browseError}</p>
-                )}
-
-                <div className="mt-2 max-h-64 overflow-y-auto rounded-lg border border-slate-200 divide-y divide-slate-100">
-                  {folderBrowser.folders.length === 0 ? (
-                    <p className="p-3 text-xs text-slate-400">No subfolders.</p>
-                  ) : (
-                    folderBrowser.folders.map((entry) => (
-                      <button
-                        key={entry.fullPath}
-                        type="button"
-                        disabled={isBrowsingFolders}
-                        onClick={() => void openFolderBrowser(entry.fullPath)}
-                        className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
-                      >
-                        <Folder className="h-4 w-4 shrink-0 text-amber-500" />
-                        <span className="truncate">{entry.name}</span>
-                      </button>
-                    ))
-                  )}
-                </div>
-
-                <div className="mt-3 flex justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setFolderBrowser(null)}
-                    className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                  >
-                    Cancel
-                  </button>
-                  {folderBrowser.currentPath && (
-                    <button
-                      type="button"
-                      onClick={() => addSelectedFolder(folderBrowser.currentPath)}
-                      className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700"
-                    >
-                      Add This Folder
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-          )}
-
           <div>
             <span className="block text-sm font-medium text-slate-700">
               Room Plugins (available to all bots in this room)
@@ -793,87 +632,14 @@ export function RoomsSettingsTab({
             )}
           </div>
 
-          {folderBrowser && (
-            <div
-              role="dialog"
-              aria-modal="true"
-              aria-label="Select folder"
-              className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
+          <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={api.requestClose}
+              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50"
             >
-              <div className="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-4 shadow-xl">
-                <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-2">
-                  <h3 className="text-sm font-semibold text-slate-900">Select Folder</h3>
-                  <button
-                    type="button"
-                    onClick={() => setFolderBrowser(null)}
-                    className="rounded px-2 py-1 text-xs text-slate-500 hover:bg-slate-100"
-                  >
-                    Close
-                  </button>
-                </div>
-
-                <div className="mt-2 flex items-center justify-between gap-2 text-xs text-slate-600">
-                  <span className="truncate font-mono">
-                    {folderBrowser.currentPath || 'Drives'}
-                  </span>
-                  {folderBrowser.currentPath && (
-                    <button
-                      type="button"
-                      disabled={isBrowsingFolders}
-                      onClick={() => void openFolderBrowser(folderBrowser.parentPath ?? undefined)}
-                      className="shrink-0 rounded border border-slate-300 px-2 py-1 hover:bg-slate-50 disabled:opacity-50"
-                    >
-                      Up
-                    </button>
-                  )}
-                </div>
-
-                {browseError && (
-                  <p className="mt-2 text-xs text-red-600">{browseError}</p>
-                )}
-
-                <div className="mt-2 max-h-64 overflow-y-auto rounded-lg border border-slate-200 divide-y divide-slate-100">
-                  {folderBrowser.folders.length === 0 ? (
-                    <p className="p-3 text-xs text-slate-400">No subfolders.</p>
-                  ) : (
-                    folderBrowser.folders.map((entry) => (
-                      <button
-                        key={entry.fullPath}
-                        type="button"
-                        disabled={isBrowsingFolders}
-                        onClick={() => void openFolderBrowser(entry.fullPath)}
-                        className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
-                      >
-                        <Folder className="h-4 w-4 shrink-0 text-amber-500" />
-                        <span className="truncate">{entry.name}</span>
-                      </button>
-                    ))
-                  )}
-                </div>
-
-                <div className="mt-3 flex justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setFolderBrowser(null)}
-                    className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                  >
-                    Cancel
-                  </button>
-                  {folderBrowser.currentPath && (
-                    <button
-                      type="button"
-                      onClick={() => addSelectedFolder(folderBrowser.currentPath)}
-                      className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700"
-                    >
-                      Add This Folder
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-          )}
-
-          <div className="flex justify-end pt-2">
+              Cancel
+            </button>
             <button
               type="submit"
               disabled={isSaving}
@@ -882,7 +648,76 @@ export function RoomsSettingsTab({
               {isSaving ? 'Saving...' : editingId ? 'Save Room' : 'Create Room'}
             </button>
           </div>
-        </form>
+            </form>
+          )}
+        </SettingsFormDialog>
+      )}
+
+      {isFormOpen && folderBrowser && (
+        <SlideOver
+          isOpen
+          onClose={() => setFolderBrowser(null)}
+          title="Select folder"
+          size="md"
+        >
+          <div className="flex items-center justify-between gap-2 text-xs text-slate-600">
+            <span className="truncate font-mono">
+              {folderBrowser.currentPath || 'Drives'}
+            </span>
+            {folderBrowser.currentPath && (
+              <button
+                type="button"
+                disabled={isBrowsingFolders}
+                onClick={() => void openFolderBrowser(folderBrowser.parentPath ?? undefined)}
+                className="shrink-0 rounded border border-slate-300 px-2 py-1 hover:bg-slate-50 disabled:opacity-50"
+              >
+                Up
+              </button>
+            )}
+          </div>
+
+          {browseError && (
+            <p role="alert" className="mt-2 text-xs text-red-600">{browseError}</p>
+          )}
+
+          <div className="mt-2 max-h-64 overflow-y-auto rounded-lg border border-slate-200 divide-y divide-slate-100">
+            {folderBrowser.folders.length === 0 ? (
+              <p className="p-3 text-xs text-slate-400">No subfolders.</p>
+            ) : (
+              folderBrowser.folders.map((entry) => (
+                <button
+                  key={entry.fullPath}
+                  type="button"
+                  disabled={isBrowsingFolders}
+                  onClick={() => void openFolderBrowser(entry.fullPath)}
+                  className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
+                >
+                  <Folder className="h-4 w-4 shrink-0 text-amber-500" />
+                  <span className="truncate">{entry.name}</span>
+                </button>
+              ))
+            )}
+          </div>
+
+          <div className="mt-3 flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setFolderBrowser(null)}
+              className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Cancel
+            </button>
+            {folderBrowser.currentPath && (
+              <button
+                type="button"
+                onClick={() => addSelectedFolder(folderBrowser.currentPath)}
+                className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700"
+              >
+                Add This Folder
+              </button>
+            )}
+          </div>
+        </SlideOver>
       )}
 
       <div className="space-y-3">

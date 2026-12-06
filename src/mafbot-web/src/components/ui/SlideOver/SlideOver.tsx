@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef } from "react"
+import { Fragment, useEffect, useId, useRef } from "react"
 import { createPortal } from "react-dom"
 import { X } from "lucide-react"
 
@@ -14,6 +14,27 @@ export interface SlideOverProps {
   className?: string
   headerClassName?: string
   contentClassName?: string
+}
+
+const FOCUSABLE_SELECTOR = [
+  "button:not(:disabled)",
+  "[href]",
+  "input:not(:disabled)",
+  "select:not(:disabled)",
+  "textarea:not(:disabled)",
+  '[tabindex]:not([tabindex="-1"]):not(:disabled)',
+].join(",")
+
+// Only the dialog that owns focus reacts to keyboard events: without this, one
+// Escape would close every dialog stacked on top of each other.
+const panelStack: HTMLElement[] = []
+
+// Nested dialogs share document.body: unstacking must not unlock page scrolling
+// while a dialog underneath is still open.
+let scrollLockCount = 0
+
+function isTopmost(panel: HTMLElement) {
+  return panelStack[panelStack.length - 1] === panel
 }
 
 export function SlideOver({
@@ -33,42 +54,50 @@ export function SlideOver({
   const previousActiveElement = useRef<HTMLElement | null>(null)
   const keydownHandlerRef = useRef<((e: KeyboardEvent) => void) | null>(null)
   const focusableElementsRef = useRef<HTMLElement[]>([])
+  // Stable per-instance ids: two stacked dialogs must not share aria-labelledby.
+  const titleId = useId()
+  const descriptionId = useId()
+  // The caller's handler is usually an inline function; reading it from a ref keeps
+  // the open effect from tearing down and re-focusing on every keystroke.
+  const onCloseRef = useRef(onClose)
+  useEffect(() => {
+    onCloseRef.current = onClose
+  }, [onClose])
 
   useEffect(() => {
     if (!isOpen || !panelRef.current) return
 
+    const panel = panelRef.current
     // Save current focus before opening
     previousActiveElement.current = document.activeElement as HTMLElement
-
-    const focusableSelectors = [
-      "button:not(:disabled)",
-      "[href]",
-      "input:not(:disabled)",
-      "select:not(:disabled)",
-      "textarea:not(:disabled)",
-      '[tabindex]:not([tabindex="-1"]):not(:disabled)',
-    ].join(",")
+    panelStack.push(panel)
 
     const updateFocusableElements = () => {
-      if (!panelRef.current) return
       focusableElementsRef.current = Array.from(
-        panelRef.current.querySelectorAll<HTMLElement>(focusableSelectors)
+        panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
       ).filter((el) => el.offsetParent !== null)
     }
 
     updateFocusableElements()
 
-    const firstFocusable = focusableElementsRef.current[0]
-    if (firstFocusable) {
-      firstFocusable.focus()
-    } else {
-      panelRef.current.focus()
-    }
+    // Prefer the first empty text field so a keyboard user lands where they type;
+    // fall back to the panel itself (tabIndex -1) rather than the Close button.
+    const firstEditable = focusableElementsRef.current.find(
+      (el) =>
+        (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) &&
+        !el.value &&
+        el.type !== 'checkbox' &&
+        el.type !== 'radio' &&
+        el.type !== 'color',
+    )
+    ;(firstEditable ?? panel).focus()
 
     function handleKeyDown(e: KeyboardEvent) {
+      if (!isTopmost(panel)) return
+
       if (e.key === "Escape") {
         e.preventDefault()
-        onClose()
+        onCloseRef.current()
         return
       }
 
@@ -82,12 +111,12 @@ export function SlideOver({
       const last = focusable[focusable.length - 1]
 
       if (e.shiftKey) {
-        if (document.activeElement === first) {
+        if (document.activeElement === first || !panel.contains(document.activeElement)) {
           e.preventDefault()
           last.focus()
         }
       } else {
-        if (document.activeElement === last) {
+        if (document.activeElement === last || !panel.contains(document.activeElement)) {
           e.preventDefault()
           first.focus()
         }
@@ -96,6 +125,7 @@ export function SlideOver({
 
     keydownHandlerRef.current = handleKeyDown
     document.addEventListener("keydown", handleKeyDown)
+    scrollLockCount += 1
     document.body.style.overflow = "hidden"
 
     return () => {
@@ -103,12 +133,18 @@ export function SlideOver({
         document.removeEventListener("keydown", keydownHandlerRef.current)
         keydownHandlerRef.current = null
       }
-      document.body.style.overflow = ""
+      scrollLockCount = Math.max(0, scrollLockCount - 1)
+      if (scrollLockCount === 0) {
+        document.body.style.overflow = ""
+      }
+      const stackedIndex = panelStack.indexOf(panel)
+      if (stackedIndex >= 0) panelStack.splice(stackedIndex, 1)
       if (previousActiveElement.current?.focus) {
         previousActiveElement.current.focus()
       }
     }
-  }, [isOpen, onClose])
+    // onClose is read through a ref so typing in the form never re-runs this effect.
+  }, [isOpen])
 
   if (!isOpen) return null
 
@@ -133,8 +169,8 @@ export function SlideOver({
       ref={panelRef}
       role="dialog"
       aria-modal="true"
-      aria-labelledby={title ? "slideover-title" : undefined}
-      aria-describedby={description ? "slideover-description" : undefined}
+      aria-labelledby={title ? titleId : undefined}
+      aria-describedby={description ? descriptionId : undefined}
       tabIndex={-1}
     >
       <header className={
@@ -144,11 +180,11 @@ export function SlideOver({
       `.trim()
       }
       >
-        <h2 id="slideover-title" className="text-lg font-semibold text-slate-900">
+        <h2 id={titleId} className="text-lg font-semibold text-slate-900">
           {title}
         </h2>
         {description && (
-          <p id="slideover-description" className="text-sm text-slate-500 hidden sm:block">
+          <p id={descriptionId} className="text-sm text-slate-500 hidden sm:block">
             {description}
           </p>
         )}
@@ -183,11 +219,11 @@ export function SlideOver({
 
   const backdrop = (
     <div
-      className="
+      className={`
         fixed inset-0 z-40 bg-black/50 backdrop-blur-sm
         transition-opacity duration-150
-        lg:hidden
-      "
+        ${closeOnBackdropClick ? '' : 'lg:hidden'}
+      `.trim()}
       onClick={closeOnBackdropClick ? onClose : undefined}
       aria-hidden="true"
     />
