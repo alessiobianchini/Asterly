@@ -102,40 +102,59 @@ public static class SecretRedactor
 
         Walk(root, parentKey: null);
         return root.ToJsonString(indented ? ReadableIndentedJson : ReadableJson);
+    }
 
-        // Mutates in place: only string leaves are replaced, containers keep their parent.
-        static void Walk(JsonNode node, string? parentKey)
+    /// <summary>
+    /// Serializes <paramref name="value"/> with every string leaf redacted, so a secret that reaches the output
+    /// through free text (an endpoint name, an error message) is masked before the document leaves the machine.
+    /// Redacting leaf by leaf instead of over the serialized text keeps the result valid JSON: a rule such as
+    /// <c>password: "x"</c> would otherwise consume the quotes and emit <c>"password":***</c>.
+    /// </summary>
+    public static string RedactJson<TValue>(TValue value, JsonSerializerOptions? options = null)
+    {
+        var root = JsonSerializer.SerializeToNode(value, options);
+        if (root is null)
         {
-            if (node is JsonObject obj)
-            {
-                foreach (var key in obj.Select(p => p.Key).ToList())
-                {
-                    if (obj[key] is not { } child) continue;
-                    if (Leaf(child, key) is { } s) obj[key] = s;
-                    else Walk(child, key);
-                }
-            }
-            else if (node is JsonArray arr)
-            {
-                for (var i = 0; i < arr.Count; i++)
-                {
-                    if (arr[i] is not { } item) continue;
-                    if (Leaf(item, parentKey) is { } s) arr[i] = s;
-                    else Walk(item, parentKey);
-                }
-            }
+            return "null";
         }
 
-        static string? Leaf(JsonNode node, string? key)
-        {
-            if (node is not JsonValue value || !value.TryGetValue<string>(out var s))
-            {
-                return null;
-            }
+        Walk(root, parentKey: null);
+        // A scalar root is not a container, so Walk would leave it untouched: redact it directly.
+        return (Leaf(root, key: null) is { } scalar ? JsonValue.Create(scalar) : root).ToJsonString(options);
+    }
 
-            return key is not null && PluginConfigHelper.IsSecretKey(key) && !string.IsNullOrWhiteSpace(s)
-                ? Mask
-                : Redact(s);
+    // Mutates in place: only string leaves are replaced, containers keep their parent.
+    private static void Walk(JsonNode node, string? parentKey)
+    {
+        if (node is JsonObject obj)
+        {
+            foreach (var key in obj.Select(p => p.Key).ToList())
+            {
+                if (obj[key] is not { } child) continue;
+                if (Leaf(child, key) is { } s) obj[key] = s;
+                else Walk(child, key);
+            }
         }
+        else if (node is JsonArray arr)
+        {
+            for (var i = 0; i < arr.Count; i++)
+            {
+                if (arr[i] is not { } item) continue;
+                if (Leaf(item, parentKey) is { } s) arr[i] = s;
+                else Walk(item, parentKey);
+            }
+        }
+    }
+
+    private static string? Leaf(JsonNode node, string? key)
+    {
+        if (node is not JsonValue value || !value.TryGetValue<string>(out var s))
+        {
+            return null;
+        }
+
+        return key is not null && PluginConfigHelper.IsSecretKey(key) && !string.IsNullOrWhiteSpace(s)
+            ? Mask
+            : Redact(s);
     }
 }

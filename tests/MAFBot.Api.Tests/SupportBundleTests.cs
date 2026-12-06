@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
 
@@ -36,6 +37,23 @@ public class SupportBundleTests : IAsyncDisposable
         return reader.ReadToEnd();
     }
 
+    // Uses the real POST /api/endpoints path so the value goes through the same encryption and
+    // registration flow as a user-created endpoint; no production seams needed.
+    private async Task AddEndpointNamedAsync(string name)
+    {
+        using var client = _factory.CreateAuthenticatedClient();
+        var response = await client.PostAsJsonAsync("/api/endpoints", new
+        {
+            name,
+            provider = "OpenAiCompatible",
+            baseUrl = "http://localhost:8000/v1",
+            apiKey = "probe-key-not-a-secret",
+            modelId = "m"
+        });
+
+        Assert.Equal(System.Net.HttpStatusCode.Created, response.StatusCode);
+    }
+
     [Fact]
     public async Task Bundle_ContainsEnvironmentAndDoctorReport()
     {
@@ -46,6 +64,36 @@ public class SupportBundleTests : IAsyncDisposable
         Assert.True(info.RootElement.TryGetProperty("os", out _));
         using var doctor = JsonDocument.Parse(Read(zip, "doctor.json"));
         Assert.True(doctor.RootElement.GetProperty("checks").GetArrayLength() > 0);
+    }
+
+    // An endpoint name is free text that SystemDoctor interpolates verbatim into the report
+    // (SystemDoctorEndpoints.cs:117,126), so it is the realistic path for a secret-shaped value
+    // to reach doctor.json. Logs are redacted (SupportBundleEndpoints.cs:59), the report must be too.
+    [Fact]
+    public async Task Bundle_RedactsSecretShapedValuesInTheDoctorReport()
+    {
+        await AddEndpointNamedAsync("sk-DoctorProbeSecret1234567");
+
+        using var zip = await DownloadAsync();
+
+        var doctor = Read(zip, "doctor.json");
+        Assert.Contains("\"checks\"", doctor);
+        Assert.DoesNotContain("DoctorProbeSecret1234567", doctor);
+    }
+
+    [Fact]
+    public async Task Bundle_DoctorReportStaysValidJsonAfterRedaction()
+    {
+        await AddEndpointNamedAsync("sk-DoctorProbeSecret1234567");
+
+        using var zip = await DownloadAsync();
+
+        using var doctor = JsonDocument.Parse(Read(zip, "doctor.json"));
+        var names = doctor.RootElement.GetProperty("checks").EnumerateArray()
+            .Select(c => c.GetProperty("name").GetString())
+            .ToList();
+
+        Assert.Contains(names, n => n is not null && n.Contains("sk-***"));
     }
 
     [Fact]
