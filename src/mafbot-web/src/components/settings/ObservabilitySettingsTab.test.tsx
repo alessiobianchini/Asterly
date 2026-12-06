@@ -66,7 +66,7 @@ describe('ObservabilitySettingsTab', () => {
     render(<ObservabilitySettingsTab />)
 
     expect(await screen.findByText(/no api requests in the selected range/i)).toBeInTheDocument()
-    expect(screen.getByText(/no log file was found/i)).toBeInTheDocument()
+    expect(await screen.findByText(/no log file was found/i)).toBeInTheDocument()
   })
 
   it('shows an alert when loading fails and recovers on refresh', async () => {

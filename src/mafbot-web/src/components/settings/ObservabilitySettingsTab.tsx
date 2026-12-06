@@ -177,7 +177,9 @@ export function ObservabilitySettingsTab() {
 
       <section aria-labelledby="obs-traces-heading" className="space-y-2">
         <h3 id="obs-traces-heading" className="text-sm font-semibold text-slate-900">Recent API requests</h3>
-        {traces.length === 0 ? (
+        {updatedAt === null ? (
+          <p className="text-sm text-slate-500">Loading…</p>
+        ) : traces.length === 0 ? (
           <p className="rounded-xl border border-dashed border-slate-300 bg-white p-4 text-sm text-slate-500">
             No API requests in the selected range.
           </p>
