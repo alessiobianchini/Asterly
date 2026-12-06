@@ -73,6 +73,16 @@ const PROVIDER_CATALOG: Record<LlmProviderKind, LlmProviderDescriptor> = {
   },
 }
 
+/** Local servers (LM Studio, vLLM, a gateway on this machine) commonly run without an API key. */
+function isLocalUrl(url: string): boolean {
+  try {
+    const host = new URL(url).hostname
+    return host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host.endsWith('.localhost')
+  } catch {
+    return false
+  }
+}
+
 const PROVIDER_OPTIONS = Object.values(PROVIDER_CATALOG)
 
 interface EndpointFormState {
@@ -503,6 +513,12 @@ export function EndpointsSettingsTab({
                         <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">
                           <KeyRound className="h-3 w-3" />
                           API Key Set
+                        </span>
+                      )}
+                      {!ep.hasApiKey && !ep.secretUnreadable && PROVIDER_CATALOG[ep.provider ?? 'OpenAiCompatible']?.requiresApiKey && !isLocalUrl(ep.baseUrl) && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">
+                          <KeyRound className="h-3 w-3" />
+                          API key missing
                         </span>
                       )}
                     </div>
