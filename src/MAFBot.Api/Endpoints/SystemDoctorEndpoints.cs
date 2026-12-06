@@ -7,7 +7,9 @@ using Microsoft.EntityFrameworkCore;
 
 namespace MAFBot.Api.Endpoints;
 
-/// <summary>One doctor finding. <see cref="Status"/> is "ok", "warn" or "error"; messages never carry URLs or secrets.</summary>
+/// <summary>One doctor finding. <see cref="Status"/> is "ok", "warn" or "error". Names and messages embed
+/// user-entered text (endpoint, plugin and room names), so anything leaving the machine must go through
+/// <see cref="SecretRedactor.RedactJson{TValue}"/> rather than rely on this record being secret-free.</summary>
 public sealed record DoctorCheck(string Id, string Category, string Name, string Status, string Message);
 
 public sealed record DoctorReport(string Status, DateTimeOffset CheckedAt, IReadOnlyList<DoctorCheck> Checks);

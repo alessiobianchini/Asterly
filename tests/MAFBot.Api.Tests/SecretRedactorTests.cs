@@ -1,3 +1,4 @@
+using System.Text.Json;
 using MAFBot.Api.Plugins;
 
 namespace MAFBot.Api.Tests;
@@ -40,5 +41,36 @@ public class SecretRedactorTests
     public void Redact_LeavesHarmlessTextUnchanged(string input)
     {
         Assert.Equal(input, SecretRedactor.Redact(input));
+    }
+
+    // The support bundle's doctor.json is serialized JSON, so redaction must not be applied to the
+    // serialized text: rule 7 would swallow the quotes and emit invalid JSON ("name":***).
+    [Fact]
+    public void RedactJson_MasksSecretShapedValuesAndKeepsJsonValid()
+    {
+        var payload = new
+        {
+            checks = new[]
+            {
+                new { id = "llm:1", name = "LLM: sk-DoctorProbeSecret1234567", status = "ok", message = "reachable" },
+            },
+        };
+
+        var json = SecretRedactor.RedactJson(payload);
+
+        using var parsed = JsonDocument.Parse(json);
+        var check = parsed.RootElement.GetProperty("checks")[0];
+        Assert.Equal("LLM: sk-***", check.GetProperty("name").GetString());
+        Assert.Equal("reachable", check.GetProperty("message").GetString());
+    }
+
+    [Fact]
+    public void RedactJson_MasksValuesUnderSecretLookingKeys()
+    {
+        var json = SecretRedactor.RedactJson(new { password = "hunter2", note = "sk-abcdefghijklmnopqrstuv" });
+
+        using var parsed = JsonDocument.Parse(json);
+        Assert.Equal("***", parsed.RootElement.GetProperty("password").GetString());
+        Assert.Equal("sk-***", parsed.RootElement.GetProperty("note").GetString());
     }
 }

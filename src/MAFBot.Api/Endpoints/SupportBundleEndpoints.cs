@@ -11,8 +11,8 @@ namespace MAFBot.Api.Endpoints;
 
 /// <summary>
 /// GET /api/system/support-bundle: one zip an operator can attach to a support request: version and environment,
-/// the doctor report, entity counts and the redacted tail of each log file. It never contains the database, keys,
-/// chat messages or secrets.
+/// the redacted doctor report, entity counts and the redacted tail of each log file. It never contains the
+/// database, keys, chat messages or secrets.
 /// </summary>
 public static class SupportBundle
 {
@@ -53,7 +53,7 @@ public static class SupportBundle
             using (var zip = new ZipArchive(buffer, ZipArchiveMode.Create, leaveOpen: true))
             {
                 AddText(zip, "info.json", JsonSerializer.Serialize(info, Json));
-                AddText(zip, "doctor.json", JsonSerializer.Serialize(doctor, Json));
+                AddText(zip, "doctor.json", SecretRedactor.RedactJson(doctor, Json));
                 foreach (var file in LogFiles(db, configuration))
                 {
                     AddText(zip, $"logs/{Path.GetFileName(file)}", SecretRedactor.Redact(ReadTail(file)));
