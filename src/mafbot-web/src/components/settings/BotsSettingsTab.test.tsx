@@ -91,3 +91,46 @@ describe('Bot default skills', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 })
+
+describe('Bot list row chips', () => {
+  const baseBot = {
+    id: 'b-1', name: 'Coder', roleDescription: 'r', systemPrompt: 'p', isEnabled: true,
+    avatarIcon: 'Bot', avatarColor: '#6366f1', llmEndpointId: null, baseUrlOverride: null,
+    hasApiKeyOverride: false, modelIdOverride: null, approvalPolicy: 'CriticalOnly' as const,
+    pluginBindingsJson: '[]', mcpServerIdsJson: '[]', createdAt: '2026-12-01T10:00:00Z',
+  }
+  const plugin = (n: number) => ({
+    id: `p-${n}`, name: `plugin-${n}`, kind: 'mcp', endpointOrCommand: '', isEnabled: true, configJson: '{}', createdAt: '2026-12-01T10:00:00Z',
+  })
+
+  it('hides the default approval policy and flags the exceptions', () => {
+    render(
+      <BotsSettingsTab
+        bots={[baseBot, { ...baseBot, id: 'b-2', name: 'Free', approvalPolicy: 'None' }, { ...baseBot, id: 'b-3', name: 'Strict', approvalPolicy: 'Always' }]}
+        endpoints={[]}
+        plugins={[]}
+        onBotsChange={vi.fn()}
+      />,
+    )
+
+    expect(screen.queryByText('CriticalOnly')).not.toBeInTheDocument()
+    expect(screen.getByText('No approval')).toBeInTheDocument()
+    expect(screen.getByText('Approval: always')).toBeInTheDocument()
+  })
+
+  it('collapses plugin chips beyond three into a +N chip', () => {
+    const plugins = [1, 2, 3, 4, 5].map(plugin)
+    render(
+      <BotsSettingsTab
+        bots={[{ ...baseBot, pluginBindingsJson: JSON.stringify(plugins.map((p) => p.id)) }]}
+        endpoints={[]}
+        plugins={plugins}
+        onBotsChange={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByText('plugin-3')).toBeInTheDocument()
+    expect(screen.queryByText('plugin-4')).not.toBeInTheDocument()
+    expect(screen.getByText('+2 more')).toHaveAttribute('title', 'plugin-4, plugin-5')
+  })
+})
