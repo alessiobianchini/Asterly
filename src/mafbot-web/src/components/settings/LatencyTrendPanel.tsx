@@ -2,9 +2,13 @@ import { useCallback, useEffect, useState } from 'react'
 import { fetchObservabilitySeries } from '../../api/client'
 import type { LatencyPoint, LatencySeriesResponse } from '../../types/api'
 
+/* Geometry lives in the viewBox; every painted color is a CSS custom property
+   (see index.css) so the chart re-themes with the OS without a rebuild. */
 const CHART = { width: 600, height: 170, top: 12, right: 14, bottom: 24, left: 48 }
-const P50_COLOR = '#0f766e'
-const P95_COLOR = '#b45309'
+const GRID_COLOR = 'var(--maf-chart-grid)'
+const AXIS_COLOR = 'var(--maf-chart-axis)'
+const P50_COLOR = 'var(--maf-chart-series-a)'
+const P95_COLOR = 'var(--maf-chart-series-b)'
 
 function formatMs(value: number): string {
   return value >= 1000 ? `${(value / 1000).toFixed(value >= 10000 ? 0 : 1)} s` : `${Math.round(value * 10) / 10} ms`
@@ -172,7 +176,7 @@ export function LatencyTrendPanel({ rangeMinutes, refreshToken }: LatencyTrendPa
         </p>
       ) : !series ? (
         error ? null : (
-          <div aria-hidden="true" className="h-[170px] animate-pulse rounded-xl border border-slate-200 bg-slate-100" />
+          <div aria-hidden="true" className="h-44 animate-pulse rounded-xl border border-slate-200 bg-slate-100" />
         )
       ) : showTable ? (
         <div
@@ -219,10 +223,10 @@ export function LatencyTrendPanel({ rangeMinutes, refreshToken }: LatencyTrendPa
                     x2={CHART.width - CHART.right}
                     y1={y(value)}
                     y2={y(value)}
-                    stroke="#e2e8f0"
+                    stroke={GRID_COLOR}
                     strokeWidth={1}
                   />
-                  <text x={CHART.left - 6} y={y(value) + 3} textAnchor="end" fontSize={9} fill="#64748b">
+                  <text x={CHART.left - 6} y={y(value) + 3} textAnchor="end" fontSize={9} fill={AXIS_COLOR}>
                     {formatMs(value)}
                   </text>
                 </g>
@@ -237,10 +241,10 @@ export function LatencyTrendPanel({ rangeMinutes, refreshToken }: LatencyTrendPa
               ))}
               {points.length > 0 && (
                 <>
-                  <text x={CHART.left} y={CHART.height - 6} fontSize={9} fill="#64748b">
+                  <text x={CHART.left} y={CHART.height - 6} fontSize={9} fill={AXIS_COLOR}>
                     {new Date(points[0].bucketStart).toLocaleTimeString()}
                   </text>
-                  <text x={CHART.width - CHART.right} y={CHART.height - 6} textAnchor="end" fontSize={9} fill="#64748b">
+                  <text x={CHART.width - CHART.right} y={CHART.height - 6} textAnchor="end" fontSize={9} fill={AXIS_COLOR}>
                     {new Date(points[points.length - 1].bucketStart).toLocaleTimeString()}
                   </text>
                 </>

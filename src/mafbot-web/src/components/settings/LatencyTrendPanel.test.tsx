@@ -99,4 +99,18 @@ describe('LatencyTrendPanel', () => {
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
     expect(await screen.findByRole('img', { name: /latency chart/i })).toBeInTheDocument()
   })
+
+  it('paints from theme tokens so the chart flips with dark mode', async () => {
+    vi.mocked(fetchObservabilitySeries).mockResolvedValue(series())
+    render(<LatencyTrendPanel rangeMinutes={15} refreshToken={0} />)
+    const chart = await screen.findByRole('img', { name: /latency chart/i })
+
+    const strokes = [...chart.querySelectorAll('[stroke]')].map((node) => node.getAttribute('stroke'))
+    const fills = [...chart.querySelectorAll('[fill]')].map((node) => node.getAttribute('fill'))
+    expect(strokes).toContain('var(--maf-chart-series-a)')
+    expect(strokes).toContain('var(--maf-chart-series-b)')
+    expect(strokes).toContain('var(--maf-chart-grid)')
+    // A literal hex here would not re-map in dark mode: it is the bug this guards.
+    expect([...strokes, ...fills].some((value) => /#[0-9a-f]{3,8}/i.test(value ?? ''))).toBe(false)
+  })
 })
