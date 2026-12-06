@@ -136,10 +136,17 @@ for (const colorScheme of ['light', 'dark'] as const) {
         await assertContained(page)
         await assertAccessible(page)
         if (width !== 320) await expect(page).toHaveScreenshot(`${tab.replaceAll(/[^a-z]/gi, '')}-${colorScheme}-${width}.png`, { fullPage: true })
-        await page.getByRole('button', { name: add, exact: true }).click()
+        const trigger = page.getByRole('button', { name: add, exact: true })
+        await trigger.click()
+        const dialog = page.getByRole('dialog')
+        await expect(dialog).toBeVisible()
         await assertContained(page)
         await assertAccessible(page)
         if (width !== 320) await expect(page).toHaveScreenshot(`${tab.replaceAll(/[^a-z]/gi, '')}-editor-${colorScheme}-${width}.png`, { fullPage: true })
+        // The editor is now modal: leaving it open makes the next tab click hit the overlay.
+        await page.keyboard.press('Escape')
+        await expect(dialog).toBeHidden()
+        await expect(trigger).toBeFocused()
       }
       await page.getByRole('tab', { name: 'Observability', exact: true }).click()
       await expect(page.getByRole('log', { name: 'Log entries' })).toBeVisible()
