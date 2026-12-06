@@ -143,6 +143,37 @@ public static class LlmResilience
         _ => "failed"
     };
 
+    /// <summary>The provider's own error text for a rejected request (": reason"), or empty when it sent none.</summary>
+    private static string ProviderDetail(Exception error)
+    {
+        string? body = null;
+        if (error is ClientResultException { Status: > 0 } result)
+        {
+            try
+            {
+                body = result.GetRawResponse()?.Content?.ToString();
+            }
+            catch (InvalidOperationException)
+            {
+                // Content not buffered: no detail.
+            }
+        }
+
+        return FormatProviderDetail(body);
+    }
+
+    /// <summary>Single-line, redacted, length-limited form of a provider error body, prefixed with ": ".</summary>
+    internal static string FormatProviderDetail(string? body)
+    {
+        if (string.IsNullOrWhiteSpace(body))
+        {
+            return string.Empty;
+        }
+
+        var text = System.Text.RegularExpressions.Regex.Replace(Plugins.SecretRedactor.Redact(body), @"\s+", " ").Trim();
+        return text.Length > 300 ? $": {text[..300]}…" : $": {text}";
+    }
+
     /// <summary>User-facing message for a failure that will not be retried (any more).</summary>
     public static string FinalMessage(string endpointName, LlmFailure? failure, Exception error, int attempts, TimeSpan? refusedRetryAfter)
     {
@@ -168,7 +199,7 @@ public static class LlmResilience
         {
             401 or 403 => $"LLM endpoint '{endpointName}' returned HTTP {status}: check its API key.",
             404 => $"LLM endpoint '{endpointName}' returned HTTP 404: check its base URL and model.",
-            { } code => $"LLM endpoint '{endpointName}' returned HTTP {code}.",
+            { } code => $"LLM endpoint '{endpointName}' returned HTTP {code}{ProviderDetail(error)}.",
             _ => Plugins.SecretRedactor.Redact(error.Message)
         };
     }
