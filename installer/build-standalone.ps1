@@ -45,6 +45,8 @@ function Invoke-CodeSigning([string]$FilePath) {
             throw "Signature verification of $FilePath failed ($($signature.Status): $($signature.StatusMessage))."
         }
         Write-Warning "$FilePath is signed by '$expectedSubject', which is not chained to a trusted root (self-signed certificate)."
+        # The accepted signtool failure must not become the script's exit code.
+        $global:LASTEXITCODE = 0
     }
 }
 
