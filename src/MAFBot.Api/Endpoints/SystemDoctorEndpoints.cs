@@ -65,8 +65,22 @@ public static class SystemDoctor
             .ToListAsync(ct);
         var rooms = await db.ChatRooms.AsNoTracking()
             .Where(r => !r.IsArchived).OrderBy(r => r.Name)
-            .Select(r => new { r.Id, r.Name, r.AllowedFoldersJson })
+            .Select(r => new { r.Id, r.Name, r.AllowedFoldersJson, r.MemoryUpdatedAt, r.CompactedThroughCreatedAt })
             .ToListAsync(ct);
+
+        foreach (var room in rooms.Take(MaxWorkspaceFolders))
+        {
+            var waiting = await db.ChatMessages.AsNoTracking()
+                .CountAsync(m => m.ChatRoomId == room.Id &&
+                                 (room.CompactedThroughCreatedAt == null || m.CreatedAt > room.CompactedThroughCreatedAt), ct);
+            if (IsMemoryStale(room.MemoryUpdatedAt, waiting, DateTimeOffset.UtcNow))
+            {
+                var since = room.MemoryUpdatedAt is { } at ? at.ToLocalTime().ToString("yyyy-MM-dd HH:mm") : "ever";
+                checks.Add(new DoctorCheck($"memory:{room.Id}", "memory", $"Memory: {room.Name}", Warn,
+                    $"Room '{room.Name}' memory has not been refreshed since {since} and {waiting} messages are waiting. " +
+                    "Compaction is failing or too slow: check the default LLM endpoint and the Compaction settings."));
+            }
+        }
 
         if (endpoints.Count == 0)
         {
@@ -91,6 +105,13 @@ public static class SystemDoctor
 
         return Report(checks);
     }
+
+    private static readonly TimeSpan MemoryStaleAfter = TimeSpan.FromHours(6);
+
+    /// <summary>A room memory is stale when it is old and enough messages are waiting to be folded into it.</summary>
+    internal static bool IsMemoryStale(DateTimeOffset? updatedAt, int waitingMessages, DateTimeOffset now) =>
+        waitingMessages > MAFBot.Api.Orchestration.RoomMemoryCompactor.MaxUncompactedMessages &&
+        (updatedAt is null || now - updatedAt.Value >= MemoryStaleAfter);
 
     /// <summary>Maps <c>git status --porcelain</c> to a status; null when the folder is not a git work tree.</summary>
     internal static (string Status, int Changes, int Conflicts)? ClassifyGitStatus(int exitCode, string output)

@@ -214,8 +214,15 @@ public sealed class GroupChatOrchestrator(
                     new OrchestratorStatusEvent(roomId, "compacting_memory", "Compacting room memory...", DateTimeOffset.UtcNow),
                     runCt);
 
+                var compaction = CompactionSettings.Read(configuration);
+                var compactionClient = llmClientFactory.CreateClient(defaultEndpoint);
+                if (defaultEndpoint.Provider == LlmProviderKind.OpenAiCompatible && compaction.DisablesThinkingFor(defaultEndpoint.Name))
+                {
+                    compactionClient = new NoThinkingChatClient(compactionClient);
+                }
+
                 if (await RoomMemoryCompactor.TryCompactAsync(
-                        db, room, sliceToCompact, llmClientFactory.CreateClient(defaultEndpoint), logger, runCt, tokenMeter, llmPolicy, defaultEndpoint.Name))
+                        db, room, sliceToCompact, compactionClient, logger, runCt, tokenMeter, llmPolicy, defaultEndpoint.Name, compaction.Timeout))
                 {
                     uncompacted.RemoveRange(0, sliceToCompact.Count);
                 }
