@@ -1318,6 +1318,8 @@ public sealed class GroupChatOrchestrator(
 
     private const int MaxContextMessages = 30;
 
+    private const string ContinueTeamWorkPrompt = "Continue the team's ongoing work from the recent conversation below.";
+
     private const string ToolsOnlyPlaceholder = "(tools executed, no text response)";
 
     internal static List<MeaiChatMessage> BuildMeaiMessages(
@@ -1405,6 +1407,14 @@ public sealed class GroupChatOrchestrator(
         if (!string.IsNullOrWhiteSpace(wikiContext))
         {
             result.Add(new MeaiChatMessage(ChatRole.System, wikiContext));
+        }
+
+        // Qwen-style chat templates (vLLM) reject a conversation with no user turn: HTTP 400 "No user query found in
+        // messages". In a long bot-to-bot run the last MaxContextMessages are all assistant messages, so say once
+        // that the conversation below is the team's ongoing work.
+        if (window.Count > 0 && !window.Any(m => string.Equals(m.Role, "user", StringComparison.OrdinalIgnoreCase)))
+        {
+            result.Add(new MeaiChatMessage(ChatRole.User, ContinueTeamWorkPrompt));
         }
 
         foreach (var msg in window)

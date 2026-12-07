@@ -258,6 +258,47 @@ public partial class GroupChatOrchestratorTests
         Assert.DoesNotContain(withRules, m => m.Text.Contains("Room rules", StringComparison.Ordinal));
     }
 
+    // Qwen-style chat templates on vLLM answer HTTP 400 "No user query found in messages" when the conversation
+    // has no user turn. In a long bot-to-bot run the last 30 messages are all assistant messages.
+    [Fact]
+    public void BuildMeaiMessages_WindowWithoutUserTurn_GetsOneSoTheTemplateAccepts()
+    {
+        var history = Enumerable.Range(0, 40).Select(i => new MAFBot.Api.Data.ChatMessage
+        {
+            Id = Guid.NewGuid(), Role = "assistant", SenderName = i % 2 == 0 ? "BotA" : "BotB",
+            Content = $"step {i}", CreatedAt = DateTimeOffset.UtcNow.AddMinutes(i)
+        }).ToList();
+
+        var messages = GroupChatOrchestrator.BuildMeaiMessages(history, "BotA", []);
+
+        var firstUser = messages.FindIndex(m => m.Role == ChatRole.User);
+        Assert.True(firstUser > 0, "A user message must exist.");
+        Assert.All(messages.Take(firstUser), m => Assert.Equal(ChatRole.System, m.Role));
+        Assert.Equal(1, messages.Count(m => m.Role == ChatRole.User));
+        Assert.Equal("[BotB]: step 39", messages[^1].Text);
+    }
+
+    [Fact]
+    public void BuildMeaiMessages_WindowWithUserTurn_IsLeftUntouched()
+    {
+        var history = new List<MAFBot.Api.Data.ChatMessage>
+        {
+            new() { Id = Guid.NewGuid(), Role = "user", SenderName = "User", Content = "do it", CreatedAt = DateTimeOffset.UtcNow },
+            new() { Id = Guid.NewGuid(), Role = "assistant", SenderName = "BotB", Content = "ok", CreatedAt = DateTimeOffset.UtcNow.AddMinutes(1) }
+        };
+
+        var messages = GroupChatOrchestrator.BuildMeaiMessages(history, "BotA", []);
+
+        Assert.Equal(1, messages.Count(m => m.Role == ChatRole.User));
+        Assert.Equal("do it", messages.Single(m => m.Role == ChatRole.User).Text);
+    }
+
+    [Fact]
+    public void BuildMeaiMessages_EmptyHistory_StillHasNoSyntheticUserTurn()
+    {
+        Assert.DoesNotContain(GroupChatOrchestrator.BuildMeaiMessages([], "BotA", []), m => m.Role == ChatRole.User);
+    }
+
     [Fact]
     public void BuildMeaiMessages_ProjectContext_IsRoomScopedAndRequestsEvidenceBasedCodeReports()
     {
