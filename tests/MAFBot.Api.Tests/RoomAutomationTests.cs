@@ -88,4 +88,53 @@ public class RoomAutomationTests
     [Fact]
     public void NoRoomsMeansDisabled() =>
         Assert.False(RoomAutomationOptions.Read(new ConfigurationBuilder().Build()).Enabled);
+
+    // Issue #205: an unreachable LLM endpoint is an outage, not a stall. While the room's endpoint is down the
+    // automation must not post heartbeats or nudges and must not spend the nudge budget; it resumes by itself
+    // once the endpoint answers again (state reused from LlmOutageRegistry).
+    [Fact]
+    public void OutageDoesNotNudge() =>
+        Assert.Equal(AutomationAction.None, RoomAutomation.Decide(
+            Room(), Now, runActive: false, [Msg("assistant", "NEXT: @Developer implement", 30)], endpointUnavailable: true));
+
+    [Fact]
+    public void OutageDoesNotHeartbeat() =>
+        Assert.Equal(AutomationAction.None, RoomAutomation.Decide(
+            Room(heartbeat: 30), Now, runActive: false, [Msg("assistant", "IDLE: nothing", 5)], endpointUnavailable: true));
+
+    [Fact]
+    public void OutageKeepsTheNudgeBudgetIntact()
+    {
+        var messages = new[]
+        {
+            Msg("user", "[watchdog] a", 15), Msg("assistant", "ok", 20), Msg("user", "[watchdog] b", 40),
+            Msg("user", "[watchdog] c", 70), Msg("assistant", "step", 80)
+        };
+        // Budget already spent but the endpoint is down: the room is not "stalling", so the human is not paged.
+        Assert.Equal(AutomationAction.None, RoomAutomation.Decide(
+            Room(max: 3), Now, runActive: false, messages, endpointUnavailable: true));
+    }
+
+    [Fact]
+    public void NudgeResumesAfterTheOutage()
+    {
+        var messages = new[]
+        {
+            Msg("user", "[watchdog] a", 15), Msg("assistant", "ok", 20), Msg("user", "[watchdog] b", 40),
+            Msg("user", "[watchdog] c", 70), Msg("assistant", "step", 80)
+        };
+        // Same state, healthy endpoint: exhaustion is still reported to the human.
+        Assert.Equal(AutomationAction.NeedsAttention, RoomAutomation.Decide(
+            Room(max: 3), Now, runActive: false, messages, endpointUnavailable: false));
+    }
+
+    [Fact]
+    public void HeartbeatResumesAfterTheOutage() =>
+        Assert.Equal(AutomationAction.Heartbeat, RoomAutomation.Decide(
+            Room(heartbeat: 30), Now, runActive: false, [Msg("assistant", "IDLE: nothing", 5)], endpointUnavailable: false));
+
+    [Fact]
+    public void OutageStillReportsAUserBlockedRoom() =>
+        Assert.Equal(AutomationAction.Blocked, RoomAutomation.Decide(
+            Room(heartbeat: 5), Now, runActive: false, [Msg("assistant", "NEEDS-USER: paste the token", 120)], endpointUnavailable: true));
 }
