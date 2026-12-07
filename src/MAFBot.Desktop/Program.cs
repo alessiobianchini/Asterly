@@ -43,6 +43,35 @@ internal static class Program
             AppendLog($"Unobserved task exception: {e.Exception}");
         AppDomain.CurrentDomain.ProcessExit += (_, _) => AppendLog("Process exit");
 
+        // Issue #209 part 2: keeper entry points. Both must stay ABOVE the single-instance mutex: a watcher that
+        // acquired it would make every launch by the user open a browser window and exit, and the task could then
+        // never tell a healthy tray from a wedged one.
+        if (args.Contains("--watch", StringComparer.OrdinalIgnoreCase))
+        {
+            // Separate from the app's mutex on purpose: the watcher must never hold Local\MAFBot.Desktop.SingleInstance,
+            // but it does need its own guard, because a per-minute task with no overlap check would stack up to 360
+            // live watchers, each able to start the app.
+            using var watchdogMutex = new Mutex(initiallyOwned: true, @"Local\MAFBot.Desktop.Watchdog", out var isOnlyWatchdog);
+            if (!isOnlyWatchdog)
+            {
+                return;
+            }
+
+            using var cancellation = new CancellationTokenSource();
+            AppDomain.CurrentDomain.ProcessExit += (_, _) => cancellation.Cancel();
+            RestartSupervisor.RunWatchAsync(cancellation.Token).GetAwaiter().GetResult();
+            return;
+        }
+
+        if (args.Contains("--unregister-watchdog", StringComparer.OrdinalIgnoreCase))
+        {
+            // The uninstaller runs this: an orphaned task pointing at a deleted exe is both a failure on every minute
+            // and a stale persistence entry, so removal has to be reachable without the tray. Exit code 0 either way -
+            // a machine that never had the task is not an uninstall failure.
+            WatchdogTask.Unregister();
+            return;
+        }
+
         using var singleInstanceMutex = new Mutex(initiallyOwned: true, @"Local\MAFBot.Desktop.SingleInstance", out var isFirstInstance);
         if (!isFirstInstance)
         {

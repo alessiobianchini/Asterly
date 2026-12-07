@@ -44,6 +44,20 @@ public sealed class SessionJournalTests : IDisposable
     }
 
     [Fact]
+    public void DeliberateExitStillWinsOverAFullWindowOfAttempts()
+    {
+        // @Architect named ShouldRestartNow the only supported entry point for the keeper, so the precedence has to
+        // hold here and not only in RestartSupervisor.Decide: Exit must beat any number of earlier crashes.
+        var journal = Journal();
+        foreach (var attempt in new[] { Now.AddMinutes(-1), Now.AddMinutes(-2), Now.AddMinutes(-3) })
+        {
+            journal.RecordRestart(attempt, TimeSpan.FromMinutes(10));
+        }
+
+        Assert.False(journal.ShouldRestartNow(LastExitKind.Deliberate, Options()));
+    }
+
+    [Fact]
     public void CleanShutdownIsNeverRestarted()
     {
         Journal().MarkCleanExit();
@@ -123,6 +137,69 @@ public sealed class SessionJournalTests : IDisposable
         Assert.Null(failure);
         // Losing the balloon must not lose the crash-loop cap, or the supervisor restarts forever.
         Assert.Single(journal.ReadRestartAttempts());
+    }
+
+    // ---- Issue #209 part 2: the keeper's evidence -------------------------------------------------------------
+
+    [Fact]
+    public void TheRunningMarkerCarriesThePidSoTheWatcherCanTellAliveFromGone()
+    {
+        File.WriteAllText(Path.Combine(_dir, "session-state.txt"), $"running {Now:O} 4242");
+
+        Assert.Equal(4242, Journal().ReadRunningPid());
+    }
+
+    [Fact]
+    public void AMarkerFromAnOlderBuildHasNoPidToTrust()
+    {
+        File.WriteAllText(Path.Combine(_dir, "session-state.txt"), $"running {Now:O}");
+
+        Assert.Null(Journal().ReadRunningPid());
+    }
+
+    [Fact]
+    public void ANormalShutdownLeavesNoPidBecauseTheProcessSaidGoodbye()
+    {
+        Journal().MarkCleanExit();
+
+        Assert.Null(Journal().ReadRunningPid());
+    }
+
+    [Fact]
+    public void MarkRunningRecordsThisProcessSoTheNextRunCanCheckItIsGone()
+    {
+        Journal().MarkRunning();
+
+        Assert.Equal(Environment.ProcessId, Journal().ReadRunningPid());
+    }
+
+    [Fact]
+    public void ACorruptNoticeStillRemovesItselfButSaysWhy()
+    {
+        File.WriteAllText(Path.Combine(_dir, "restart-notice.txt"), "not-a-timestamp");
+        var warnings = new List<string>();
+        var journal = new SessionJournal(_dir, new FixedTimeProvider(Now), warnings.Add);
+
+        Assert.Null(journal.TakeRestartNotice());
+        // Issue #209: silently deleting the only evidence that the supervisor restarted the app is what this issue
+        // exists to stop, so a notice that cannot be parsed must still reach desktop.log.
+        Assert.False(File.Exists(journal.NoticeFilePath));
+        Assert.Single(warnings);
+    }
+
+    [Fact]
+    public void TheJournalWritesNothingOutsideTheFolderItWasGiven()
+    {
+        // Every failure path in this class logs instead of throwing; that log must stay inside the data folder,
+        // or a unit run appends lines to the machine's real desktop.log.
+        Directory.CreateDirectory(Path.Combine(_dir, "restart-attempts.txt"));
+        var warnings = new List<string>();
+        var journal = new SessionJournal(_dir, new FixedTimeProvider(Now), warnings.Add);
+
+        var failure = Record.Exception(() => journal.RecordRestart(Now, TimeSpan.FromMinutes(10)));
+
+        Assert.Null(failure);
+        Assert.NotEmpty(warnings);
     }
 
     private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider

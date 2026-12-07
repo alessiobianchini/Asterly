@@ -1,0 +1,302 @@
+using MAFBot.Api.Orchestration;
+
+namespace MAFBot.Desktop.Tests;
+
+/// <summary>
+/// Issue #209 part 2: the keeper that actually starts Asterly again. The decision is a pure function so the whole
+/// matrix - crash, deliberate Exit, crash-loop cap, sliding window, healthy process - is checked without launching a
+/// process or waiting for a timer. A live process must never be relaunched (the single-instance mutex would turn it
+/// into a spurious browser window) and a deliberate Exit must beat any number of earlier crashes.
+/// </summary>
+public sealed class RestartSupervisorTests : IDisposable
+{
+    private static readonly DateTimeOffset Now = new(2026, 12, 8, 12, 0, 0, TimeSpan.Zero);
+    private readonly string _dir = Directory.CreateTempSubdirectory("mafbot-supervisor-tests-").FullName;
+
+    public void Dispose() => Directory.Delete(_dir, recursive: true);
+
+    private SessionJournal Journal() => new(_dir, new FixedTimeProvider(Now));
+
+    private static RestartPolicyOptions Options(bool enabled = true, int maxRestarts = 3) =>
+        new(enabled, maxRestarts, TimeSpan.FromMinutes(10));
+
+    /// <summary>Writes the state file the way a live tray leaves it: kind, timestamp, PID - and nothing after that.</summary>
+    private void WriteRunningState(int pid = 4242) =>
+        File.WriteAllText(Path.Combine(_dir, "session-state.txt"), $"running {Now:O} {pid}");
+
+    private void WriteAttempts(params DateTimeOffset[] attempts) => File.WriteAllLines(
+        Path.Combine(_dir, "restart-attempts.txt"),
+        attempts.Select(a => a.ToString("O", System.Globalization.CultureInfo.InvariantCulture)));
+
+    private DateTimeOffset[] InsideTheWindow() => [Now.AddMinutes(-1), Now.AddMinutes(-2), Now.AddMinutes(-3)];
+
+    private DateTimeOffset[] SlidOutOfTheWindow() => [Now.AddMinutes(-11), Now.AddMinutes(-12), Now.AddMinutes(-13)];
+
+    [Fact]
+    public void UnexpectedExitOfADeadProcessIsRestarted()
+    {
+        Assert.Equal(SupervisorDecision.Restart,
+            RestartSupervisor.Decide(Now, LastExitKind.Running, processAlive: false, [], Options()));
+    }
+
+    [Fact]
+    public void ALiveProcessIsNeverRelaunched()
+    {
+        // The watcher runs beside a healthy app: starting a second instance only opens a browser and exits.
+        Assert.Equal(SupervisorDecision.None,
+            RestartSupervisor.Decide(Now, LastExitKind.Running, processAlive: true, [], Options()));
+    }
+
+    [Fact]
+    public void DeliberateExitStaysDownEvenAfterThreeCrashes()
+    {
+        Assert.Equal(SupervisorDecision.None,
+            RestartSupervisor.Decide(Now, LastExitKind.Deliberate, processAlive: false, InsideTheWindow(), Options()));
+    }
+
+    [Fact]
+    public void CleanShutdownIsNeverRestarted()
+    {
+        Assert.Equal(SupervisorDecision.None,
+            RestartSupervisor.Decide(Now, LastExitKind.Clean, processAlive: false, [], Options()));
+    }
+
+    [Fact]
+    public void MissingEvidenceIsTreatedAsHealthyRatherThanCrashed()
+    {
+        Assert.Equal(SupervisorDecision.None,
+            RestartSupervisor.Decide(Now, LastExitKind.Unknown, processAlive: false, [], Options()));
+    }
+
+    [Fact]
+    public void TheCrashLoopCapStopsTheRestarts()
+    {
+        Assert.Equal(SupervisorDecision.GiveUp,
+            RestartSupervisor.Decide(Now, LastExitKind.Running, processAlive: false, InsideTheWindow(), Options()));
+    }
+
+    [Fact]
+    public void TheCapResumesOnceTheOldAttemptsSlideOutOfTheWindow()
+    {
+        // Sliding, not cumulative: a problem that recurs every hour keeps being retried instead of abandoned.
+        Assert.Equal(SupervisorDecision.Restart,
+            RestartSupervisor.Decide(Now, LastExitKind.Running, processAlive: false, SlidOutOfTheWindow(), Options()));
+    }
+
+    [Fact]
+    public void DisabledPolicyRestartsNothing()
+    {
+        Assert.Equal(SupervisorDecision.None,
+            RestartSupervisor.Decide(Now, LastExitKind.Running, processAlive: false, [], Options(enabled: false)));
+    }
+
+    [Fact]
+    public void ZeroMaxRestartsDisablesRestartingWithoutWarningAboutIt()
+    {
+        Assert.Equal(SupervisorDecision.None,
+            RestartSupervisor.Decide(Now, LastExitKind.Running, processAlive: false, InsideTheWindow(), Options(maxRestarts: 0)));
+    }
+
+    [Fact]
+    public void FutureAttemptStampsCannotLockTheWatcherOut()
+    {
+        // A clock change or another instance writing the same file must not be counted as attempts already made.
+        var future = new[] { Now.AddMinutes(30), Now.AddMinutes(30), Now.AddMinutes(30) };
+
+        Assert.Equal(SupervisorDecision.Restart,
+            RestartSupervisor.Decide(Now, LastExitKind.Running, processAlive: false, future, Options()));
+    }
+
+    // ---- the tick: what the loop does with that evidence ------------------------------------------------------
+
+    [Fact]
+    public void ACrashedRunIsStartedAgainAndRecordedOnce()
+    {
+        WriteRunningState();
+        var journal = Journal();
+        var started = new List<string>();
+        var supervisor = NewSupervisor(journal, started, _ => false);
+
+        supervisor.Tick();
+
+        Assert.Equal([@"C:\app\MAFBot.exe"], started);
+        Assert.Single(journal.ReadRestartAttempts());
+    }
+
+    [Fact]
+    public void ARestartLeavesTheNoticeTheReplacedTrayShowsOnce()
+    {
+        WriteRunningState();
+        var journal = Journal();
+        var supervisor = NewSupervisor(journal, new List<string>(), _ => false);
+
+        supervisor.Tick();
+
+        Assert.Equal(Now, journal.TakeRestartNotice());
+    }
+
+    [Fact]
+    public void AHealthyRunStartsNothingAndRecordsNothing()
+    {
+        WriteRunningState();
+        var journal = Journal();
+        var started = new List<string>();
+        var supervisor = NewSupervisor(journal, started, _ => true);
+
+        supervisor.Tick();
+
+        Assert.Empty(started);
+        Assert.Empty(journal.ReadRestartAttempts());
+    }
+
+    [Fact]
+    public void AStateFileWithoutAPidIsNotEvidenceOfACrash()
+    {
+        // Written by a pre-#209 build: guessing "dead" here would restart over a live tray.
+        File.WriteAllText(Path.Combine(_dir, "session-state.txt"), $"running {Now:O}");
+        var started = new List<string>();
+        var supervisor = NewSupervisor(Journal(), started, _ => false);
+
+        supervisor.Tick();
+
+        Assert.Empty(started);
+    }
+
+    [Fact]
+    public void TheRecordedPidIsWhatTheLivenessCheckAsksAbout()
+    {
+        WriteRunningState(pid: 4242);
+        var seen = new List<int>();
+        var supervisor = new RestartSupervisor(Journal(), Options(), @"C:\app\MAFBot.exe",
+            timeProvider: new FixedTimeProvider(Now), isAlive: pid => { seen.Add(pid); return true; });
+
+        supervisor.Tick();
+
+        Assert.Equal([4242], seen);
+    }
+
+    [Fact]
+    public void TheWatcherNeverRewritesTheStateFileItDependsOn()
+    {
+        // MarkRunning() belongs to the tray; if the keeper wrote it, the crash evidence would erase itself.
+        WriteRunningState();
+        var journal = Journal();
+        var before = File.ReadAllText(journal.StateFilePath);
+        var supervisor = NewSupervisor(journal, new List<string>(), _ => false);
+
+        supervisor.Tick();
+
+        Assert.Equal(before, File.ReadAllText(journal.StateFilePath));
+    }
+
+    [Fact]
+    public void GivingUpIsWarnedAboutOnceRatherThanEveryMinute()
+    {
+        WriteRunningState();
+        var journal = Journal();
+        foreach (var attempt in InsideTheWindow())
+        {
+            journal.RecordRestart(attempt, TimeSpan.FromMinutes(10));
+        }
+
+        var lines = new List<string>();
+        var supervisor = new RestartSupervisor(journal, Options(), @"C:\app\MAFBot.exe",
+            timeProvider: new FixedTimeProvider(Now), isAlive: _ => false, log: lines.Add);
+
+        supervisor.Tick();
+        supervisor.Tick();
+        supervisor.Tick();
+
+        // The scheduled task starts a fresh process every minute, so "once" has to survive process death: without a
+        // file marker this would add a line to desktop.log 1440 times a day, forever.
+        Assert.Single(lines, l => l.Contains(RestartSupervisor.GiveUpPhrase, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void AWarningIsIssuedAgainAfterTheLoopRestartsSomething()
+    {
+        WriteRunningState();
+        var journal = Journal();
+        var lines = new List<string>();
+        var supervisor = new RestartSupervisor(journal, Options(), @"C:\app\MAFBot.exe",
+            timeProvider: new FixedTimeProvider(Now), isAlive: _ => false, log: lines.Add);
+
+        WriteAttempts(InsideTheWindow());
+        supervisor.Tick();                       // cap reached -> warn
+        WriteAttempts(SlidOutOfTheWindow());
+        supervisor.Tick();                       // window slid -> restart, which re-arms the warning
+        WriteAttempts(InsideTheWindow());
+        supervisor.Tick();                       // cap reached again -> warn again
+
+        Assert.Equal(2, lines.Count(l => l.Contains(RestartSupervisor.GiveUpPhrase, StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void EachRestartIsLoggedSoTheGapInBotsIsExplainableAfterwards()
+    {
+        WriteRunningState();
+        var journal = Journal();
+        var lines = new List<string>();
+        // startProcess is injected on purpose: a test that left it out would run Process.Start on a path that does
+        // not exist and log "Could not start Asterly" as a second line, which is what this assertion counts.
+        var supervisor = new RestartSupervisor(journal, Options(), @"C:\app\MAFBot.exe",
+            timeProvider: new FixedTimeProvider(Now), isAlive: _ => false,
+            startProcess: _ => { }, log: lines.Add);
+
+        supervisor.Tick();
+
+        Assert.Single(lines, l => l.Contains("restart", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void TheCapStillHoldsWhenTheAttemptLogFileCannotBeWritten()
+    {
+        // RecordRestart swallows IO errors on purpose (finding 3: one read-only folder must not kill the loop), but
+        // that means the evidence the cap counts is exactly the thing that can go missing. If a failed write is
+        // ignored, every tick sees zero attempts and a wedged install gets a fresh tray every minute forever, which is
+        // the silent spin #209 exists to stop.
+        Directory.CreateDirectory(Path.Combine(_dir, "restart-attempts.txt"));
+        WriteRunningState();
+        var journal = new SessionJournal(_dir, new FixedTimeProvider(Now), _ => { });
+        var started = new List<string>();
+        var supervisor = new RestartSupervisor(journal, Options(), @"C:\app\MAFBot.exe",
+            timeProvider: new FixedTimeProvider(Now), isAlive: _ => false, startProcess: started.Add, log: _ => { });
+
+        for (var tick = 0; tick < 6; tick++)
+        {
+            supervisor.Tick();
+        }
+
+        Assert.True(started.Count <= Options().MaxRestarts,
+            $"started the app {started.Count} times with MaxRestarts={Options().MaxRestarts}: the cap silently stopped counting");
+    }
+
+    [Fact]
+    public void RefusingToRestartBecauseTheLogIsUnwritableSaysWhy()
+    {
+        // Fail closed is only half a fix: a wedged install that stops restarting must explain itself, or the user sees
+        // an app that never comes back and no record of why. The count assertion above cannot catch a silent version.
+        Directory.CreateDirectory(Path.Combine(_dir, "restart-attempts.txt"));
+        WriteRunningState();
+        var journal = new SessionJournal(_dir, new FixedTimeProvider(Now), _ => { });
+        var lines = new List<string>();
+        var supervisor = new RestartSupervisor(journal, Options(), @"C:\app\MAFBot.exe",
+            timeProvider: new FixedTimeProvider(Now), isAlive: _ => false,
+            startProcess: _ => { }, log: lines.Add);
+
+        supervisor.Tick();
+
+        Assert.DoesNotContain(lines, l => l.Contains("starting", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(lines, l => l.Contains("restart-attempts.txt", StringComparison.Ordinal)
+                                   && l.Contains("not writable", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private RestartSupervisor NewSupervisor(SessionJournal journal, List<string> started, Func<int, bool> isAlive) =>
+        new(journal, Options(), @"C:\app\MAFBot.exe",
+            timeProvider: new FixedTimeProvider(Now), isAlive: isAlive, startProcess: started.Add);
+
+    private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+}

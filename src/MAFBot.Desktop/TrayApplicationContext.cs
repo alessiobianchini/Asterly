@@ -223,6 +223,24 @@ internal sealed class TrayApplicationContext : ApplicationContext
                     ToolTipIcon.Info);
             }
 
+            // Issue #209: a repair install, a moved install folder or a build that predates the task leaves a machine
+            // that asked to start at sign-in with no watcher, so nothing restarts it. Repaired off the UI thread
+            // (schtasks /query is allowed 10 s) and only behind that same explicit opt-in: never new persistence.
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    if (IsAutoStartEnabled() && !WatchdogTask.Exists())
+                    {
+                        WatchdogTask.Register(Environment.ProcessPath);
+                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    LogError("Failed to verify the auto-restart watchdog task", ex);
+                }
+            });
+
             try
             {
                 _webApp.Services.GetRequiredService<AppSettingsNotifier>().Changed += s => ApplyKeepAwake(s.KeepAwakeEnabled);
@@ -591,10 +609,16 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 {
                     key.SetValue(StartupAppName, $"\"{exePath}\"");
                 }
+
+                // Issue #209: the keeper is registered here, not silently on first launch, so it stays behind the same
+                // explicit opt-in as the logon entry. A watcher that runs for a user who asked for neither would be an
+                // unannounced persistence mechanism.
+                WatchdogTask.Register(exePath);
             }
             else
             {
                 key.DeleteValue(StartupAppName, throwOnMissingValue: false);
+                WatchdogTask.Unregister();
             }
         }
         catch (Exception ex)
