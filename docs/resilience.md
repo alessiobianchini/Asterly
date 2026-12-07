@@ -66,10 +66,13 @@ An exit the user asked for (`deliberate`) always wins over recent crashes, and a
 restarted: only a run that never wrote its ending (`running` left in the file) counts as unexpected. A run started this
 way says so once, in a tray notification, and writes the same to `logs/desktop.log`.
 
-> Status: this page describes the shipped decision rule and the shutdown logging. The process that polls it and starts
-> the app again — a per-user scheduled task installed with the tray and removed on uninstall — lands in the follow-up
-> pull request of #209, so on this build nothing restarts the app on its own and the keys above are read by that
-> supervisor, not by the tray.
+The supervisor itself is the same executable run as `MAFBot.exe --watch`, from a per-user scheduled task
+(`AsterlyWatchdog`, every minute) that the uninstaller removes. Two rules bound it: the task is created only for someone
+who turned on **Start with Windows**, and repaired at startup only when that registry entry already exists, so Asterly
+never adds sign-in persistence nobody asked for; and liveness is decided from the PID recorded in `session-state.txt`,
+never from `/api/health/ready`, because a paused LLM endpoint is not a dead app. A watcher never takes the app's
+single-instance mutex, and its own mutex stops a per-minute task from stacking up. When the cap is hit the supervisor
+gives up and logs `Restart cap reached` once, leaving Asterly stopped until it is started by hand.
 
 ## Room interruptions
 
