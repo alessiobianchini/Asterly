@@ -7,6 +7,16 @@ internal static class Program
 {
     internal const string DefaultUrl = "http://127.0.0.1:5288";
 
+    /// <summary>Held by the tray process only. A keeper run must never take it (see <see cref="TryRunKeeperEntry"/>).</summary>
+    internal const string SingleInstanceMutexName = @"Local\MAFBot.Desktop.SingleInstance";
+
+    /// <summary>Held by <c>--watch</c>. Separate from the app's mutex on purpose, but it does need its own guard.</summary>
+    internal const string WatchdogMutexName = @"Local\MAFBot.Desktop.Watchdog";
+
+    internal const string WatchArgument = "--watch";
+
+    internal const string UnregisterArgument = "--unregister-watchdog";
+
     internal static string DataDir => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "MAFBot");
@@ -32,6 +42,20 @@ internal static class Program
         }
     }
 
+    /// <summary>
+    /// Acquires a named process lock. Returns false when somebody else owns it; the guard must be disposed when this
+    /// process is done with the protected section. Injectable so the startup ordering in <see cref="RunDesktop"/> can
+    /// be tested without touching a machine-global mutex that a real tray may be holding.
+    /// </summary>
+    internal delegate bool TryAcquireLock(string name, out IDisposable? guard);
+
+    internal static bool AcquireProcessLock(string name, out IDisposable? guard)
+    {
+        var mutex = new Mutex(initiallyOwned: true, name, out var acquired);
+        guard = mutex;
+        return acquired;
+    }
+
     [STAThread]
     private static void Main(string[] args)
     {
@@ -43,59 +67,68 @@ internal static class Program
             AppendLog($"Unobserved task exception: {e.Exception}");
         AppDomain.CurrentDomain.ProcessExit += (_, _) => AppendLog("Process exit");
 
-        // Issue #209 part 2: keeper entry points. Both must stay ABOVE the single-instance mutex: a watcher that
-        // acquired it would make every launch by the user open a browser window and exit, and the task could then
-        // never tell a healthy tray from a wedged one.
-        if (args.Contains("--watch", StringComparer.OrdinalIgnoreCase))
+        RunDesktop(args, runTray: () =>
         {
-            // Separate from the app's mutex on purpose: the watcher must never hold Local\MAFBot.Desktop.SingleInstance,
-            // but it does need its own guard, because a per-minute task with no overlap check would stack up to 360
-            // live watchers, each able to start the app.
-            using var watchdogMutex = new Mutex(initiallyOwned: true, @"Local\MAFBot.Desktop.Watchdog", out var isOnlyWatchdog);
-            if (!isOnlyWatchdog)
-            {
-                return;
-            }
+            ApplicationConfiguration.Initialize();
+            Application.Run(new TrayApplicationContext(args));
+        });
+    }
 
-            using var cancellation = new CancellationTokenSource();
-            AppDomain.CurrentDomain.ProcessExit += (_, _) => cancellation.Cancel();
-            RestartSupervisor.RunWatchAsync(cancellation.Token).GetAwaiter().GetResult();
+    /// <summary>
+    /// The whole startup decision, in one order that <see cref="KeeperLaunchTests"/> can assert: keeper arguments first
+    /// and exclusively, the single-instance lock second. A watcher that reached the app mutex would make every launch
+    /// by the user open a browser window and exit, and the scheduled task could then never tell a healthy tray from a
+    /// wedged one - which is bug #209 wearing the shape of a feature.
+    /// </summary>
+    internal static void RunDesktop(
+        string[] args,
+        Action runTray,
+        TryAcquireLock? acquire = null,
+        Action? showExistingWindow = null,
+        Action<CancellationToken>? watch = null,
+        Action? unregister = null)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+        ArgumentNullException.ThrowIfNull(runTray);
+        acquire ??= AcquireProcessLock;
+
+        if (TryRunKeeperEntry(args, acquire, watch, unregister) != KeeperLaunch.None)
+        {
             return;
         }
 
-        if (args.Contains("--unregister-watchdog", StringComparer.OrdinalIgnoreCase))
+        if (!acquire(SingleInstanceMutexName, out var appLock))
         {
-            // The uninstaller runs this: an orphaned task pointing at a deleted exe is both a failure on every minute
-            // and a stale persistence entry, so removal has to be reachable without the tray. Exit code 0 either way -
-            // a machine that never had the task is not an uninstall failure.
-            WatchdogTask.Unregister();
+            appLock?.Dispose();
+            (showExistingWindow ?? OpenExistingInstance)();
             return;
         }
 
-        using var singleInstanceMutex = new Mutex(initiallyOwned: true, @"Local\MAFBot.Desktop.SingleInstance", out var isFirstInstance);
-        if (!isFirstInstance)
+        using (appLock)
         {
-            var url = DefaultUrl;
-            try
-            {
-                var path = GetActiveUrlFilePath();
-                if (File.Exists(path))
-                {
-                    var active = File.ReadAllText(path).Trim();
-                    if (!string.IsNullOrWhiteSpace(active)) url = active;
-                }
-            }
-            catch
-            {
-                // Fallback to DefaultUrl.
-            }
+            runTray();
+        }
+    }
 
-            OpenBrowser(url);
-            return;
+    /// <summary>Second instance: bring the run that is already up to the front instead of starting a second tray.</summary>
+    internal static void OpenExistingInstance()
+    {
+        var url = DefaultUrl;
+        try
+        {
+            var path = GetActiveUrlFilePath();
+            if (File.Exists(path))
+            {
+                var active = File.ReadAllText(path).Trim();
+                if (!string.IsNullOrWhiteSpace(active)) url = active;
+            }
+        }
+        catch
+        {
+            // Fallback to DefaultUrl.
         }
 
-        ApplicationConfiguration.Initialize();
-        Application.Run(new TrayApplicationContext(args));
+        OpenBrowser(url);
     }
 
     /// <summary>
@@ -123,6 +156,70 @@ internal static class Program
         }
 
         OpenBrowser(url);
+    }
+
+    /// <summary>Which of the three launches <see cref="TryRunKeeperEntry"/> recognised.</summary>
+    internal enum KeeperLaunch
+    {
+        /// <summary>No keeper argument: this is a normal tray launch, so the caller must take the app mutex.</summary>
+        None,
+
+        /// <summary><c>--watch</c>, and another watcher already owns the guard, so this one did nothing.</summary>
+        DuplicateWatcher,
+
+        /// <summary><c>--watch</c>, evaluated until the token or the bounded run window ended.</summary>
+        Watch,
+
+        /// <summary><c>--unregister-watchdog</c>, as run by the uninstaller.</summary>
+        Unregister,
+    }
+
+    /// <summary>
+    /// The keeper branch of startup, kept out of <see cref="Main"/> so its ordering against the single-instance lock is
+    /// testable. <paramref name="acquire"/> is injectable for exactly that reason: a test asserts which names this run
+    /// asked for, and no test ever contends with a watcher or tray that really exists on the machine running it.
+    /// </summary>
+    internal static KeeperLaunch TryRunKeeperEntry(
+        string[] args,
+        TryAcquireLock? acquire = null,
+        Action<CancellationToken>? watch = null,
+        Action? unregister = null)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+        acquire ??= AcquireProcessLock;
+
+        if (args.Contains(WatchArgument, StringComparer.OrdinalIgnoreCase))
+        {
+            // Separate from the app's mutex on purpose: the watcher must never hold SingleInstanceMutexName, but it
+            // does need its own guard, because a per-minute task with no overlap check would stack up to 360 live
+            // watchers, each able to start the app.
+            if (!acquire(WatchdogMutexName, out var watchdogLock))
+            {
+                // Not ours, so releasing the handle is all this does; Dispose never releases a lock we do not own.
+                watchdogLock?.Dispose();
+                return KeeperLaunch.DuplicateWatcher;
+            }
+
+            using (watchdogLock)
+            {
+                using var cancellation = new CancellationTokenSource();
+                AppDomain.CurrentDomain.ProcessExit += (_, _) => cancellation.Cancel();
+                (watch ?? (token => RestartSupervisor.RunWatchAsync(token).GetAwaiter().GetResult()))(cancellation.Token);
+            }
+
+            return KeeperLaunch.Watch;
+        }
+
+        if (args.Contains(UnregisterArgument, StringComparer.OrdinalIgnoreCase))
+        {
+            // The uninstaller runs this: an orphaned task pointing at a deleted exe is both a failure on every minute
+            // and a stale persistence entry, so removal has to be reachable without the tray. Exit code 0 either way -
+            // a machine that never had the task is not an uninstall failure.
+            (unregister ?? (() => WatchdogTask.Unregister()))();
+            return KeeperLaunch.Unregister;
+        }
+
+        return KeeperLaunch.None;
     }
 
     private static string? FindInstalledApp(string exe)
