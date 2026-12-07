@@ -99,11 +99,13 @@ public static class RoomAutomation
         $"If only the human can unblock you (credentials, a decision, an approval), reply starting with '{NeedsUserMarker}' and what you need.";
 
     /// <param name="newestFirst">Recent room messages, newest first.</param>
+    /// <param name="endpointUnavailable">The room's LLM endpoint is down: silence is an outage, not a stall.</param>
     public static AutomationAction Decide(
         RoomAutomationRoom room,
         DateTimeOffset now,
         bool runActive,
-        IReadOnlyList<AutomationMessage> newestFirst)
+        IReadOnlyList<AutomationMessage> newestFirst,
+        bool endpointUnavailable = false)
     {
         if (runActive || newestFirst.Count == 0)
         {
@@ -115,6 +117,13 @@ public static class RoomAutomation
         if (fromBot && last.Content.Contains(NeedsUserMarker, StringComparison.OrdinalIgnoreCase))
         {
             return AutomationAction.Blocked;
+        }
+
+        // While the endpoint is down every prompt would fail, and the watchdog would spend the nudge budget and page
+        // the human for a failure they cannot fix. LlmOutageRecoveryService resumes the room when the endpoint answers.
+        if (endpointUnavailable)
+        {
+            return AutomationAction.None;
         }
 
         var idle = now - last.At;
@@ -147,6 +156,7 @@ public static class RoomAutomation
 public sealed class RoomAutomationService(
     IServiceScopeFactory scopeFactory,
     InMemoryRunRegistry runRegistry,
+    LlmOutageRegistry outages,
     IConfiguration configuration,
     ILogger<RoomAutomationService> logger,
     TimeProvider? timeProvider = null) : BackgroundService
@@ -210,8 +220,12 @@ public sealed class RoomAutomationService(
         }
 
         var now = _time.GetUtcNow();
+        // A room whose run is waiting on a dead endpoint is not stalled: reusing the recovery registry keeps one
+        // source of truth and stops the watchdog from spending the nudge budget while nothing can answer.
+        var endpointUnavailable = outages.Enabled && outages.TryGet(roomId, out _);
         var action = RoomAutomation.Decide(
-            config, now, runRegistry.IsRunActive(roomId) || _inFlight.ContainsKey(roomId), recent.Select(r => r.Message).ToList());
+            config, now, runRegistry.IsRunActive(roomId) || _inFlight.ContainsKey(roomId), recent.Select(r => r.Message).ToList(),
+            endpointUnavailable);
 
         switch (action)
         {
