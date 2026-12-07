@@ -13,6 +13,8 @@ public sealed record SkillProfile(string Id, string Name, string[] BotNames, str
 public static class DefaultSkillCatalog
 {
     public const string SourceRoot = "https://github.com/obra/superpowers/blob/22f0b463e7a5e579904dd6211a520321035526f7";
+    public const string OwnSourceRoot = "https://github.com/alessiobianchini/Asterly/blob/main/docs/default-skills.md#";
+    public const string OwnLicenseUrl = "https://github.com/alessiobianchini/Asterly/blob/main/LICENSE";
     public const string LicenseNotice = """
         MIT License
 
@@ -81,18 +83,33 @@ public static class DefaultSkillCatalog
             Understand the complete requirement or feedback before proposing changes. Verify each concern against the supplied code, contracts, and constraints.
             Distinguish demonstrated defects from assumptions. Explain impact and a concrete mitigation or verification step; do not fabricate inspected files or vulnerabilities.
             Prioritize correctness and compatibility, challenge unsupported suggestions with technical evidence, and keep fixes within the requested scope.
+            """),
+        CreateOwn("asterly-conventions", "Asterly conventions",
+            "Project commands, commit and PR rules, and off-limits areas.",
+            """
+            Stack: .NET backend in src/MAFBot.Api (tests in tests/MAFBot.Api.Tests, run with dotnet test) and a React frontend in src/mafbot-web (pnpm lint, test, build). Work only in your assigned worktree under asterly-work, never on main.
+            Commits use Conventional Commits (type(scope): description) on a short-lived branch type/slug. Never add Co-Authored-By or other AI trailers. Keep PRs small and focused on one issue.
+            Before asking for a merge, confirm CI is green on the PR's current head SHA. Only the owner merges: never merge, push to main or force-push.
+            Off limits: EF migrations and the schema code (issue #113) unless the task explicitly assigns it. Do not add dependencies without asking.
+            """),
+        CreateOwn("memory-first", "Memory first",
+            "Reuse room memory instead of re-reading files and re-deriving decisions.",
+            """
+            At the start of a task call memory_search for the issue number or topic before reading files or re-deriving decisions made earlier in the room.
+            Read a file once and keep the key lines in your message instead of reading it again. Prefer one targeted search with context over many small reads.
+            Record durable facts (decisions, PR numbers, open questions) in your room messages so the room memory keeps them. Never write notes into repository files and never commit scratch notes such as .story-*.md.
             """)
     ];
 
     public static IReadOnlyList<SkillProfile> Profiles { get; } =
     [
         new("general", "General / research", ["Researcher"], []),
-        new("developer", "Developer", ["Developer"], ["test-driven-development", "systematic-debugging"]),
-        new("reviewer", "Critic / security reviewer", ["Critic", "SecurityEngineer"], ["receiving-code-review"]),
-        new("planner", "Architect / product owner", ["Architect", "ProductOwner"], ["brainstorming", "writing-plans"]),
+        new("developer", "Developer", ["Developer"], ["test-driven-development", "systematic-debugging", "asterly-conventions", "memory-first"]),
+        new("reviewer", "Critic / security reviewer", ["Critic", "SecurityEngineer"], ["receiving-code-review", "asterly-conventions", "memory-first"]),
+        new("planner", "Architect / product owner", ["Architect", "ProductOwner"], ["brainstorming", "writing-plans", "asterly-conventions", "memory-first"]),
         new("designer", "UX/UI designer", ["UxUiDesigner"], ["brainstorming"]),
-        new("tester", "QA / tester", ["QAEngineer", "Tester"], ["test-driven-development", "systematic-debugging", "writing-plans"]),
-        new("devops", "DevOps / SRE", ["DevOpsEngineer"], ["systematic-debugging", "writing-plans"])
+        new("tester", "QA / tester", ["QAEngineer", "Tester"], ["test-driven-development", "systematic-debugging", "writing-plans", "asterly-conventions", "memory-first"]),
+        new("devops", "DevOps / SRE", ["DevOpsEngineer"], ["systematic-debugging", "writing-plans", "asterly-conventions", "memory-first"])
     ];
 
     public static string? Validate(string? profile, string? overridesJson)
@@ -163,6 +180,9 @@ public static class DefaultSkillCatalog
             .Select(s => overrides.TryGetValue(s.Id, out var text) ? s with { Instructions = text! } : s)
             .ToArray();
     }
+
+    private static DefaultSkill CreateOwn(string id, string name, string purpose, string instructions) =>
+        new(id, name, purpose, instructions, $"{OwnSourceRoot}/{id}", "MIT", OwnLicenseUrl);
 
     private static DefaultSkill Create(string id, string name, string purpose, string instructions) =>
         new(id, name, purpose, instructions, $"{SourceRoot}/skills/{id}/SKILL.md");

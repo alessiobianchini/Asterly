@@ -118,13 +118,21 @@ public class SettingsApiTests
         var catalog = await response.Content.ReadFromJsonAsync<JsonElement>();
         Assert.NotEmpty(catalog.GetProperty("profiles").EnumerateArray());
         var skills = catalog.GetProperty("skills").EnumerateArray().ToArray();
-        Assert.Equal(6, skills.Length);
+        Assert.Equal(8, skills.Length);
         Assert.All(skills, skill =>
         {
             Assert.Equal("MIT", skill.GetProperty("license").GetString());
-            Assert.Contains("22f0b463e7a5e579904dd6211a520321035526f7", skill.GetProperty("sourceUrl").GetString());
+            var source = skill.GetProperty("sourceUrl").GetString();
+            // Asterly's own skills point at this repository; the adapted ones stay pinned to superpowers.
+            Assert.True(
+                source!.Contains("22f0b463e7a5e579904dd6211a520321035526f7") ||
+                source.StartsWith("https://github.com/alessiobianchini/Asterly/"),
+                $"Unexpected skill source: {source}");
             Assert.False(string.IsNullOrWhiteSpace(skill.GetProperty("instructions").GetString()));
         });
+        var ids = skills.Select(s => s.GetProperty("id").GetString()).ToArray();
+        Assert.Contains("asterly-conventions", ids);
+        Assert.Contains("memory-first", ids);
     }
 
     [Fact]
