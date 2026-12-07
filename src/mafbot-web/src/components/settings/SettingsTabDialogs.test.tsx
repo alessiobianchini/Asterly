@@ -127,6 +127,8 @@ describe('Settings editors open in a modal dialog above the list', () => {
 
     const dialog = screen.getByRole('dialog')
     expect(dialog).toHaveAccessibleName('Register Plugin / MCP')
+    // The form is type-first: the fields appear only after a type is chosen.
+    fireEvent.click(within(dialog).getByRole('radio', { name: 'GitHub' }))
     expect(within(dialog).getByLabelText('Plugin Name')).toBeInTheDocument()
     expect(screen.getByText('github')).toBeInTheDocument()
   })
@@ -186,6 +188,7 @@ describe('Dialog keyboard and guard behavior', () => {
     render(<PluginsSettingsTab plugins={[]} bots={[]} onPluginsChange={onPluginsChange} />)
 
     fireEvent.click(screen.getByRole('button', { name: /add plugin/i }))
+    fireEvent.click(withinDialog().getByRole('radio', { name: 'MCP' }))
     fireEvent.change(withinDialog().getByLabelText('Plugin Name'), { target: { value: 'new-mcp' } })
     fireEvent.click(withinDialog().getByRole('button', { name: /create plugin/i }))
 
@@ -197,18 +200,22 @@ describe('Dialog keyboard and guard behavior', () => {
 
 describe('Server validation errors stay inline in the dialog', () => {
   it.each([
-    ['bots', createBot, () => render(<BotsSettingsTab bots={[]} endpoints={[]} plugins={[]} onBotsChange={vi.fn()} />), /new bot/i, 'Bot Name', 'Draft'],
-    ['rooms', createRoom, () => render(<RoomsSettingsTab rooms={[]} bots={[]} plugins={[]} onRoomsChange={vi.fn()} />), /new room/i, /room name/i, 'release'],
-    ['endpoints', createEndpoint, () => render(<EndpointsSettingsTab endpoints={[]} onEndpointsChange={vi.fn()} />), /new endpoint/i, 'Endpoint Name', 'gw'],
-    ['plugins', createPlugin, () => render(<PluginsSettingsTab plugins={[]} bots={[]} onPluginsChange={vi.fn()} />), /add plugin/i, 'Plugin Name', 'github'],
+    ['bots', createBot, () => render(<BotsSettingsTab bots={[]} endpoints={[]} plugins={[]} onBotsChange={vi.fn()} />), /new bot/i, 'Bot Name', 'Draft', null],
+    ['rooms', createRoom, () => render(<RoomsSettingsTab rooms={[]} bots={[]} plugins={[]} onRoomsChange={vi.fn()} />), /new room/i, /room name/i, 'release', null],
+    ['endpoints', createEndpoint, () => render(<EndpointsSettingsTab endpoints={[]} onEndpointsChange={vi.fn()} />), /new endpoint/i, 'Endpoint Name', 'gw', null],
+    ['plugins', createPlugin, () => render(<PluginsSettingsTab plugins={[]} bots={[]} onPluginsChange={vi.fn()} />), /add plugin/i, 'Plugin Name', 'github', 'MCP'],
   ] as const)(
     '%s: a 409 keeps the dialog open and shows the message inside it',
-    async (name, create, renderTab, triggerName, label, value) => {
+    async (name, create, renderTab, triggerName, label, value, chooseType) => {
       void name
       vi.mocked(create).mockRejectedValue(new ApiError('name already exists', 409))
       renderTab()
 
       fireEvent.click(screen.getByRole('button', { name: triggerName }))
+      // The plugin form is type-first: its fields only appear once a type is chosen.
+      if (chooseType) {
+        fireEvent.click(withinDialog().getByRole('radio', { name: chooseType }))
+      }
       fireEvent.change(withinDialog().getByLabelText(label), { target: { value } })
       fireEvent.submit(withinDialog().getByRole('button', { name: /create|add|register/i }))
 

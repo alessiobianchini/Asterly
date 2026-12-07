@@ -1,7 +1,8 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Pencil, PlugZap, Plus, Trash2 } from 'lucide-react'
 import { createPlugin, deletePlugin, testPlugin, updatePlugin } from '../../api/client'
 import type { BotResponse, PluginResponse, PluginUpsertRequest } from '../../types/api'
+import { pluginTypeByKind, PLUGIN_TYPES, type PluginTypeOption } from './pluginCatalog'
 import { SecretUnreadableBadge } from './SecretUnreadableBadge'
 import { SettingsFormDialog } from './SettingsFormDialog'
 import { serializeForm } from './settingsFormDirty'
@@ -40,65 +41,6 @@ function updateConfigKey(configJson: string, key: string, value: string): string
   return JSON.stringify(parsed, null, 2)
 }
 
-interface ProviderPreset {
-  defaultName: string
-  defaultEndpointOrCommand: string
-  defaultConfigJson: string
-}
-
-const PROVIDER_PRESETS: Record<string, ProviderPreset> = {
-  'builtin:github': {
-    defaultName: 'GitHub',
-    defaultEndpointOrCommand: 'https://api.github.com',
-    defaultConfigJson: JSON.stringify({ owner: '', repo: '', token: '' }, null, 2),
-  },
-  'builtin:azure-devops': {
-    defaultName: 'AzureDevOps',
-    defaultEndpointOrCommand: 'https://dev.azure.com',
-    defaultConfigJson: JSON.stringify({ organization: '', project: '', pat: '' }, null, 2),
-  },
-  'builtin:cli-agent': {
-    defaultName: 'CliAgent',
-    defaultEndpointOrCommand: 'claude',
-    defaultConfigJson: JSON.stringify({ allowedWorkspaces: '', timeoutSeconds: '120' }, null, 2),
-  },
-  'builtin:terminal': {
-    defaultName: 'LocalTerminal',
-    defaultEndpointOrCommand: 'powershell',
-    defaultConfigJson: JSON.stringify({ allowedWorkspaces: '', timeoutSeconds: '60' }, null, 2),
-  },
-  'builtin:web-search': {
-    defaultName: 'WebSearch',
-    defaultEndpointOrCommand: 'https://api.duckduckgo.com',
-    defaultConfigJson: JSON.stringify({ provider: 'duckduckgo', apiKey: '' }, null, 2),
-  },
-  'builtin:jira': {
-    defaultName: 'Jira',
-    defaultEndpointOrCommand: '',
-    defaultConfigJson: JSON.stringify({ projectKey: '', email: '', token: '' }, null, 2),
-  },
-  'builtin:sql-readonly': {
-    defaultName: 'SqlReadOnly',
-    defaultEndpointOrCommand: 'Data Source=mafbot.db',
-    defaultConfigJson: JSON.stringify({ maxRows: '50' }, null, 2),
-  },
-  'builtin:notifier': {
-    defaultName: 'Notifier',
-    defaultEndpointOrCommand: '',
-    defaultConfigJson: '{}',
-  },
-  MCP: {
-    defaultName: '',
-    defaultEndpointOrCommand: '',
-    defaultConfigJson: '{}',
-  },
-  Plugin: {
-    defaultName: '',
-    defaultEndpointOrCommand: '',
-    defaultConfigJson: '{}',
-  },
-}
-
 interface PluginFormState {
   name: string
   kind: string
@@ -110,7 +52,7 @@ interface PluginFormState {
 function emptyPluginForm(): PluginFormState {
   return {
     name: '',
-    kind: 'MCP',
+    kind: '',
     endpointOrCommand: '',
     isEnabled: true,
     configJson: '{}',
@@ -165,8 +107,20 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
   const [testingId, setTestingId] = useState<string | null>(null)
   const [testResults, setTestResults] = useState<Record<string, { ok: boolean; message: string }>>({})
   const [error, setError] = useState<string | null>(null)
+  const nameInputRef = useRef<HTMLInputElement>(null)
+  const focusNameRef = useRef(false)
+
+  // The type chooser replaces the fields it just revealed, so the focused radio
+  // would vanish with it; move the caret to the next thing the user must fill in.
+  useEffect(() => {
+    if (!focusNameRef.current) return
+    focusNameRef.current = false
+    nameInputRef.current?.focus()
+  })
 
   const editingPlugin = editingId ? plugins.find((p) => p.id === editingId) ?? null : null
+  const isCreating = !editingId
+  const selectedType: PluginTypeOption | undefined = pluginTypeByKind(form.kind)
   const duplicateNameIds = getDuplicateNameIds(plugins)
   const dependentBots = (plugin: PluginResponse) =>
     bots.filter((b) => b.isEnabled && (boundKeysOf(b).has(plugin.id) || boundKeysOf(b).has(plugin.name)))
@@ -192,15 +146,19 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
   }
 
   function handleKindChange(nextKind: string) {
+    if (!editingId && nextKind) {
+      focusNameRef.current = true
+    }
     setForm((prev) => {
       if (editingId) {
         return { ...prev, kind: nextKind }
       }
-      const prevPreset = PROVIDER_PRESETS[prev.kind]
-      const nextPreset = PROVIDER_PRESETS[nextKind]
+      const prevPreset = pluginTypeByKind(prev.kind)
+      const nextPreset = pluginTypeByKind(nextKind)
       if (!nextPreset) {
         return { ...prev, kind: nextKind }
       }
+
       const shouldReplaceName = !prev.name.trim() || prev.name === prevPreset?.defaultName
       const shouldReplaceEndpoint =
         !prev.endpointOrCommand.trim() || prev.endpointOrCommand === prevPreset?.defaultEndpointOrCommand
@@ -225,6 +183,10 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
     setError(null)
 
     const trimmedName = form.name.trim()
+    if (!editingId && !form.kind) {
+      setError('Choose a plugin type before saving.')
+      return
+    }
     const duplicatePlugin = findDuplicateName(plugins, trimmedName, editingId)
     if (duplicatePlugin) {
       setError(`A plugin named "${duplicatePlugin.name}" already exists. Edit that plugin or choose a unique name.`)
@@ -355,6 +317,34 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
         >
           {(api) => (
             <form onSubmit={handleSubmit} className="space-y-4">
+          {isCreating && !selectedType && (
+            <div>
+              <p className="text-sm font-medium text-slate-700">Choose a plugin type first.</p>
+              <div role="radiogroup" aria-label="Plugin type" className="mt-2 grid gap-2 sm:grid-cols-2">
+                {PLUGIN_TYPES.map((option) => (
+                  <div
+                    key={option.kind}
+                    className="rounded-lg border border-slate-200 bg-white px-3 py-2 hover:border-indigo-300"
+                  >
+                    <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-slate-800">
+                      <input
+                        type="radio"
+                        name="plugin-type"
+                        value={option.kind}
+                        checked={form.kind === option.kind}
+                        onChange={() => handleKindChange(option.kind)}
+                      />
+                      {option.label}
+                    </label>
+                    <p className="mt-1 pl-6 text-xs text-slate-500">{option.blurb}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {(!isCreating || selectedType) && (
+            <>
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <label htmlFor="plugin-name" className="block text-sm font-medium text-slate-700">
@@ -362,6 +352,7 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
               </label>
               <input
                 id="plugin-name"
+                ref={nameInputRef}
                 type="text"
                 required
                 value={form.name}
@@ -372,26 +363,22 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
             </div>
 
             <div>
-              <label htmlFor="plugin-kind" className="block text-sm font-medium text-slate-700">
-                Kind
-              </label>
-              <select
-                id="plugin-kind"
-                value={form.kind}
-                onChange={(e) => handleKindChange(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
-              >
-                <option value="builtin:github">GitHub (builtin:github)</option>
-                <option value="builtin:azure-devops">Azure DevOps (builtin:azure-devops)</option>
-                <option value="builtin:cli-agent">Desktop CLI Agent (builtin:cli-agent)</option>
-                <option value="builtin:terminal">Local Terminal (builtin:terminal)</option>
-                <option value="builtin:web-search">Web Search &amp; Fetch (builtin:web-search)</option>
-                <option value="builtin:jira">Jira (builtin:jira)</option>
-                <option value="builtin:sql-readonly">SQL Read-Only (builtin:sql-readonly)</option>
-                <option value="builtin:notifier">Webhook Notifier (builtin:notifier)</option>
-                <option value="MCP">MCP (stdio / HTTP-SSE)</option>
-                <option value="Plugin">Plugin</option>
-              </select>
+              <span className="block text-sm font-medium text-slate-700">Type</span>
+              <p className="mt-1 flex items-center gap-2 text-sm text-slate-600">
+                <span className="font-medium">{selectedType?.label ?? form.kind}</span>
+                <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
+                  {form.kind}
+                </span>
+                {isCreating && (
+                  <button
+                    type="button"
+                    onClick={() => handleKindChange('')}
+                    className="text-xs font-medium text-indigo-600 hover:text-indigo-700"
+                  >
+                    Change type
+                  </button>
+                )}
+              </p>
             </div>
           </div>
 
@@ -754,30 +741,42 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
               className="mt-1 w-full rounded-lg border border-slate-300 font-mono text-xs text-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none"
             />
           </div>
+            </>
+          )}
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-            <label className="inline-flex items-center gap-2 text-sm text-slate-700">
-              <input
-                type="checkbox"
-                checked={form.isEnabled}
-                onChange={(e) => setForm((f) => ({ ...f, isEnabled: e.target.checked }))}
-              />
-              Enabled
-            </label>
-            <button
-              type="button"
-              onClick={api.requestClose}
-              className="text-sm text-slate-500 hover:text-slate-700"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={isSaving}
-              className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-60"
-            >
-              {isSaving ? 'Saving...' : editingId ? 'Save Plugin' : 'Create Plugin'}
-            </button>
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="inline-flex items-center gap-2 text-sm text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={form.isEnabled}
+                  onChange={(e) => setForm((f) => ({ ...f, isEnabled: e.target.checked }))}
+                />
+                Enabled
+              </label>
+              {isCreating && !form.kind && (
+                <span id="plugin-type-hint" className="text-xs text-slate-500">
+                  Choose a plugin type to continue.
+                </span>
+              )}
+            </div>
+            <span className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={api.requestClose}
+                className="text-sm text-slate-500 hover:text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={isSaving || (isCreating && !form.kind)}
+                aria-describedby={isCreating && !form.kind ? 'plugin-type-hint' : undefined}
+                className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-60"
+              >
+                {isSaving ? 'Saving...' : editingId ? 'Save Plugin' : 'Create Plugin'}
+              </button>
+            </span>
           </div>
         </form>
           )}
