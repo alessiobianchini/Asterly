@@ -111,8 +111,174 @@ public sealed class GitHubPluginProvider(IHttpClientFactory httpClientFactory) :
             ? new ApprovalRequiredAIFunction(createIssueCore)
             : createIssueCore;
 
-        return [listIssues, getRepoInfo, createIssueTool];
+        // Pull request tools act only on the configured repository (no repo override) and cannot merge, push or approve.
+        var listPullRequests = AIFunctionFactory.Create(
+            async (string? state = null, CancellationToken ct = default) =>
+            {
+                var (owner, repoName, err) = ResolveRepo(defaultOwner, defaultRepo, null);
+                if (err is not null) return err;
+
+                var effectiveState = state?.Trim().ToLowerInvariant() is "closed" or "all" ? state.Trim().ToLowerInvariant() : "open";
+                using var doc = await GetJsonAsync(token, $"{baseUrl}/repos/{owner}/{repoName}/pulls?state={effectiveState}&per_page=20", ct);
+                var items = doc.RootElement.EnumerateArray().Select(p => new
+                {
+                    number = Int(p, "number"),
+                    title = Str(p, "title"),
+                    state = Str(p, "state"),
+                    draft = Bool(p, "draft"),
+                    headRef = Nested(p, "head", "ref"),
+                    headSha = Nested(p, "head", "sha"),
+                    updatedAt = Str(p, "updated_at"),
+                    url = Str(p, "html_url")
+                });
+                return JsonSerializer.Serialize(items);
+            },
+            name: "github_list_pull_requests",
+            description: "Lists pull requests of the configured GitHub repository (state: open, closed or all) with their head branch and head SHA.");
+
+        var getPullRequest = AIFunctionFactory.Create(
+            async (int number, CancellationToken ct = default) =>
+            {
+                if (number <= 0) return "The pull request number must be a positive integer.";
+                var (owner, repoName, err) = ResolveRepo(defaultOwner, defaultRepo, null);
+                if (err is not null) return err;
+
+                using var doc = await GetJsonAsync(token, $"{baseUrl}/repos/{owner}/{repoName}/pulls/{number}", ct);
+                var p = doc.RootElement;
+                return JsonSerializer.Serialize(new
+                {
+                    number = Int(p, "number"),
+                    title = Str(p, "title"),
+                    state = Str(p, "state"),
+                    draft = Bool(p, "draft"),
+                    merged = Bool(p, "merged"),
+                    mergeable = p.TryGetProperty("mergeable", out var m) && m.ValueKind is JsonValueKind.True or JsonValueKind.False ? (bool?)m.GetBoolean() : null,
+                    mergeableState = Str(p, "mergeable_state"),
+                    headRef = Nested(p, "head", "ref"),
+                    headSha = Nested(p, "head", "sha"),
+                    baseRef = Nested(p, "base", "ref"),
+                    additions = Int(p, "additions"),
+                    deletions = Int(p, "deletions"),
+                    changedFiles = Int(p, "changed_files"),
+                    url = Str(p, "html_url")
+                });
+            },
+            name: "github_get_pull_request",
+            description: "Gets one pull request of the configured repository: state, mergeability, head SHA, size and URL.");
+
+        var getChecks = AIFunctionFactory.Create(
+            async (string sha, CancellationToken ct = default) =>
+            {
+                if (!IsSafeRef(sha)) return "The sha must be a valid commit SHA or branch name (letters, digits, '.', '_', '-', '/').";
+                var (owner, repoName, err) = ResolveRepo(defaultOwner, defaultRepo, null);
+                if (err is not null) return err;
+
+                var checks = new List<(string Name, string Status, string? Conclusion, string? Url)>();
+                using (var runs = await GetJsonAsync(token, $"{baseUrl}/repos/{owner}/{repoName}/commits/{Uri.EscapeDataString(sha)}/check-runs?per_page=100", ct))
+                {
+                    if (runs.RootElement.TryGetProperty("check_runs", out var list))
+                    {
+                        checks.AddRange(list.EnumerateArray().Select(c => (Str(c, "name") ?? string.Empty, Str(c, "status") ?? string.Empty, Str(c, "conclusion"), Str(c, "html_url"))));
+                    }
+                }
+
+                using (var statuses = await GetJsonAsync(token, $"{baseUrl}/repos/{owner}/{repoName}/commits/{Uri.EscapeDataString(sha)}/status", ct))
+                {
+                    if (statuses.RootElement.TryGetProperty("statuses", out var list))
+                    {
+                        checks.AddRange(list.EnumerateArray().Select(s => MapStatus(Str(s, "context") ?? string.Empty, Str(s, "state"), Str(s, "target_url"))));
+                    }
+                }
+
+                return JsonSerializer.Serialize(new
+                {
+                    sha,
+                    state = AggregateChecks(checks.Select(c => (c.Status, c.Conclusion))),
+                    checks = checks.Select(c => new { name = c.Name, status = c.Status, conclusion = c.Conclusion, url = c.Url })
+                });
+            },
+            name: "github_get_checks",
+            description: "Gets the CI checks of a commit (head SHA or branch) of the configured repository. state is success only when every check finished green, failure when any failed, pending while some still run, none when there are no checks.");
+
+        var commentCore = AIFunctionFactory.Create(
+            async (int number, string body, CancellationToken ct = default) =>
+            {
+                if (number <= 0) return "The issue or pull request number must be a positive integer.";
+                if (string.IsNullOrWhiteSpace(body)) return "The comment must not be empty.";
+                var (owner, repoName, err) = ResolveRepo(defaultOwner, defaultRepo, null);
+                if (err is not null) return err;
+
+                using var client = CreateClient(token);
+                using var content = new StringContent(JsonSerializer.Serialize(new { body }), Encoding.UTF8, "application/json");
+                using var resp = await client.PostAsync($"{baseUrl}/repos/{owner}/{repoName}/issues/{number}/comments", content, ct);
+                var respBody = await resp.Content.ReadAsStringAsync(ct);
+                if (!resp.IsSuccessStatusCode)
+                {
+                    throw new HttpRequestException($"GitHub API error ({(int)resp.StatusCode}): {SecretRedactor.Redact(respBody)}", null, resp.StatusCode);
+                }
+
+                return respBody;
+            },
+            name: "github_comment",
+            description: "Posts a comment on an issue or pull request of the configured repository (for example to claim an issue).");
+
+        AITool commentTool = bot.ApprovalPolicy != ApprovalPolicy.None
+            ? new ApprovalRequiredAIFunction(commentCore)
+            : commentCore;
+
+        return [listIssues, getRepoInfo, createIssueTool, listPullRequests, getPullRequest, getChecks, commentTool];
     }
+
+    private async Task<JsonDocument> GetJsonAsync(string token, string url, CancellationToken ct)
+    {
+        using var client = CreateClient(token);
+        using var resp = await client.GetAsync(url, ct);
+        var body = await resp.Content.ReadAsStringAsync(ct);
+        if (!resp.IsSuccessStatusCode)
+        {
+            throw new HttpRequestException($"GitHub API error ({(int)resp.StatusCode}): {SecretRedactor.Redact(body)}", null, resp.StatusCode);
+        }
+
+        return JsonDocument.Parse(body);
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex SafeRef =
+        new(@"^[A-Za-z0-9][A-Za-z0-9._/\-]{0,199}$", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    /// <summary>A commit SHA or branch name that cannot change the request path or query.</summary>
+    internal static bool IsSafeRef(string? value) => !string.IsNullOrEmpty(value) && SafeRef.IsMatch(value) && !value.Contains("..", StringComparison.Ordinal);
+
+    private static readonly HashSet<string> FailedConclusions =
+        ["failure", "timed_out", "cancelled", "action_required", "startup_failure", "stale"];
+
+    /// <summary>success only when every check finished green; failure beats pending; none when there is nothing to judge.</summary>
+    internal static string AggregateChecks(IEnumerable<(string Status, string? Conclusion)> checks)
+    {
+        var list = checks.ToList();
+        if (list.Count == 0) return "none";
+        if (list.Any(c => c.Status == "completed" && c.Conclusion is not null && FailedConclusions.Contains(c.Conclusion))) return "failure";
+        if (list.Any(c => c.Status != "completed")) return "pending";
+        return "success";
+    }
+
+    private static (string Name, string Status, string? Conclusion, string? Url) MapStatus(string context, string? state, string? url) => state switch
+    {
+        "success" => (context, "completed", "success", url),
+        "failure" or "error" => (context, "completed", "failure", url),
+        _ => (context, "pending", null, url)
+    };
+
+    private static string? Str(JsonElement e, string name) =>
+        e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+
+    private static int Int(JsonElement e, string name) =>
+        e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : 0;
+
+    private static bool Bool(JsonElement e, string name) =>
+        e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.True;
+
+    private static string? Nested(JsonElement e, string outer, string inner) =>
+        e.TryGetProperty(outer, out var o) && o.ValueKind == JsonValueKind.Object ? Str(o, inner) : null;
 
     public async Task<PluginTestResult> TestConnectionAsync(PluginRegistryEntry entry, CancellationToken ct)
     {

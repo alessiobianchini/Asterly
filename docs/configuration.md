@@ -101,3 +101,18 @@ Example (`appsettings.user.json`):
 ```json
 { "Compaction": { "TimeoutSeconds": 240, "DisableThinkingForEndpoints": ["vllm-internal"] } }
 ```
+
+## GitHub plugin tools
+
+The GitHub plugin (`owner`, `repo`, `token`) gives bots these tools, all limited to the configured repository:
+
+| Tool | Kind | Purpose |
+| --- | --- | --- |
+| `github_list_issues`, `github_get_repo_info` | read | Issues and repository metadata. |
+| `github_list_pull_requests` | read | Pull requests with head branch and head SHA (state: `open`, `closed`, `all`). |
+| `github_get_pull_request` | read | One pull request: state, mergeability, head SHA, size. |
+| `github_get_checks` | read | CI checks of a commit or branch. `state` is `success` only when every check finished green, `failure` if any failed, `pending` while some run, `none` when there are no checks. |
+| `github_comment` | write | Comment on an issue or pull request (for example to claim an issue). Subject to the bot's approval policy. |
+| `github_create_issue` | write | Create an issue. Always approval-gated. |
+
+There is no tool to merge, push, approve, delete a branch or change repository content: merging stays with the owner. The new tools do not accept a `repo` override, so the token cannot be pointed at another repository through them. Note that a comment can carry any text the bot has seen; like a command run through the terminal, it is not covered by the outbound-data guard that applies to `web_fetch`/`web_search`.
