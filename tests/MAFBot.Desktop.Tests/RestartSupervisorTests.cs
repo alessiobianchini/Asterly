@@ -248,6 +248,49 @@ public sealed class RestartSupervisorTests : IDisposable
         Assert.Single(lines, l => l.Contains("restart", StringComparison.OrdinalIgnoreCase));
     }
 
+    [Fact]
+    public void TheCapStillHoldsWhenTheAttemptLogFileCannotBeWritten()
+    {
+        // RecordRestart swallows IO errors on purpose (finding 3: one read-only folder must not kill the loop), but
+        // that means the evidence the cap counts is exactly the thing that can go missing. If a failed write is
+        // ignored, every tick sees zero attempts and a wedged install gets a fresh tray every minute forever, which is
+        // the silent spin #209 exists to stop.
+        Directory.CreateDirectory(Path.Combine(_dir, "restart-attempts.txt"));
+        WriteRunningState();
+        var journal = new SessionJournal(_dir, new FixedTimeProvider(Now), _ => { });
+        var started = new List<string>();
+        var supervisor = new RestartSupervisor(journal, Options(), @"C:\app\MAFBot.exe",
+            timeProvider: new FixedTimeProvider(Now), isAlive: _ => false, startProcess: started.Add, log: _ => { });
+
+        for (var tick = 0; tick < 6; tick++)
+        {
+            supervisor.Tick();
+        }
+
+        Assert.True(started.Count <= Options().MaxRestarts,
+            $"started the app {started.Count} times with MaxRestarts={Options().MaxRestarts}: the cap silently stopped counting");
+    }
+
+    [Fact]
+    public void RefusingToRestartBecauseTheLogIsUnwritableSaysWhy()
+    {
+        // Fail closed is only half a fix: a wedged install that stops restarting must explain itself, or the user sees
+        // an app that never comes back and no record of why. The count assertion above cannot catch a silent version.
+        Directory.CreateDirectory(Path.Combine(_dir, "restart-attempts.txt"));
+        WriteRunningState();
+        var journal = new SessionJournal(_dir, new FixedTimeProvider(Now), _ => { });
+        var lines = new List<string>();
+        var supervisor = new RestartSupervisor(journal, Options(), @"C:\app\MAFBot.exe",
+            timeProvider: new FixedTimeProvider(Now), isAlive: _ => false,
+            startProcess: _ => { }, log: lines.Add);
+
+        supervisor.Tick();
+
+        Assert.DoesNotContain(lines, l => l.Contains("starting", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(lines, l => l.Contains("restart-attempts.txt", StringComparison.Ordinal)
+                                   && l.Contains("not writable", StringComparison.OrdinalIgnoreCase));
+    }
+
     private RestartSupervisor NewSupervisor(SessionJournal journal, List<string> started, Func<int, bool> isAlive) =>
         new(journal, Options(), @"C:\app\MAFBot.exe",
             timeProvider: new FixedTimeProvider(Now), isAlive: isAlive, startProcess: started.Add);

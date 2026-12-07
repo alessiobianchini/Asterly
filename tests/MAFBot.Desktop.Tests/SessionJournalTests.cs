@@ -44,6 +44,20 @@ public sealed class SessionJournalTests : IDisposable
     }
 
     [Fact]
+    public void DeliberateExitStillWinsOverAFullWindowOfAttempts()
+    {
+        // @Architect named ShouldRestartNow the only supported entry point for the keeper, so the precedence has to
+        // hold here and not only in RestartSupervisor.Decide: Exit must beat any number of earlier crashes.
+        var journal = Journal();
+        foreach (var attempt in new[] { Now.AddMinutes(-1), Now.AddMinutes(-2), Now.AddMinutes(-3) })
+        {
+            journal.RecordRestart(attempt, TimeSpan.FromMinutes(10));
+        }
+
+        Assert.False(journal.ShouldRestartNow(LastExitKind.Deliberate, Options()));
+    }
+
+    [Fact]
     public void CleanShutdownIsNeverRestarted()
     {
         Journal().MarkCleanExit();
