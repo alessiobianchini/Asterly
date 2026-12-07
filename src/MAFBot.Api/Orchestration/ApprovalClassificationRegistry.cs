@@ -229,6 +229,7 @@ public static class ApprovalClassificationRegistry
         {
             "terminal_exec" or "terminal_exec_critical" or "shell" => ApprovalTier.Tier0,
             "github_list_issues" or "github_get_repo_info" or
+            "github_list_pull_requests" or "github_get_pull_request" or "github_get_checks" or
             "jira_search_issues" or "jira_get_issue" or
             "devops_query_work_items" or "devops_get_work_item" or
             "web_search" or "web_fetch" or "sql_query_readonly" or
@@ -236,7 +237,7 @@ public static class ApprovalClassificationRegistry
                 or "room_list_directory" or "room_read_file" or "room_search_files" or "room_search_code" or "memory_search" => ApprovalTier.Tier0,
             "write_file" or "edit_file" or "create_file" or
             "file_write" or "file_edit" or "file_create" or
-            "room_write_file" or "room_edit_file" => ApprovalTier.Tier1,
+            "room_write_file" or "room_edit_file" or "github_comment" => ApprovalTier.Tier1,
             "file_delete" or "file_remove" => ApprovalTier.Tier2,
             "github_create_issue" or "jira_create_issue" or "devops_create_work_item" or
             "propose_critical_decision" or "notify_webhook" => ApprovalTier.Tier3,

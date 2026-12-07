@@ -207,7 +207,7 @@ public sealed class RuntimeAgentFactory(
         toolName.ToLowerInvariant() switch
         {
             "terminal_exec" or "terminal_exec_critical" => provider is LocalTerminalPluginProvider,
-            "github_list_issues" or "github_get_repo_info" => provider is GitHubPluginProvider,
+            "github_list_issues" or "github_get_repo_info" or "github_list_pull_requests" or "github_get_pull_request" or "github_get_checks" or "github_comment" => provider is GitHubPluginProvider,
             "jira_search_issues" or "jira_get_issue" => provider is JiraPluginProvider,
             "devops_query_work_items" or "devops_get_work_item" => provider is AzureDevOpsPluginProvider,
             "web_search" or "web_fetch" => provider is WebSearchPluginProvider,
