@@ -1,6 +1,6 @@
 # Role-based default skills
 
-Asterly bundles six concise, adapted prompt skills for its technical collaboration bots. These are instructions,
+Asterly bundles six concise, adapted prompt skills (plus two of its own, below) for its technical collaboration bots. These are instructions,
 not executable plugins, third-party skill installers, or a general-purpose `SKILL.md` runtime. No network download
 occurs when selecting or running them. Existing bot prompts, plugin bindings, approval policies, and room behavior
 are preserved. This implements [alessiobianchini/Asterly#37](https://github.com/alessiobianchini/Asterly/issues/37);
@@ -49,9 +49,26 @@ skills, require other skills, spawn agents, write documents, commit changes, or 
 License/source links remain visible when users customize the adapted text; those links describe its origin, not
 upstream endorsement of user edits. Updates require a reviewed code change rather than silently fetching a new version.
 
+## Asterly's own skills
+
+Two skills are written for this project and are not adapted from upstream. Their source is this file and they use
+the repository's MIT licence (`LICENSE`).
+
+<a id="asterly-conventions"></a>
+<a id="memory-first"></a>
+
+| Skill | Purpose |
+| --- | --- |
+| Asterly conventions | Stack and test commands, Conventional Commits without AI trailers, small PRs, CI green on the head SHA before asking for a merge, only the owner merges, off-limits areas (#113), work only in the assigned `asterly-work` worktree. |
+| Memory first | Call `memory_search` before re-reading files or re-deriving decisions, read a file once, record durable facts in room messages, never write or commit scratch notes such as `.story-*.md` (also ignored by `.gitignore`). |
+
+They are included in the developer, reviewer, planner, tester and devops profiles, not in `general` or `designer`.
+Like the other skills they are advisory and can be edited or disabled per bot. They cut repeated reads that an audit
+of 997 tool calls found (one file read 37 times in a worktree, `memory_search` called 4 times).
+
 ## Role mapping
 
-Every profile includes **Evidence before claims**. Other guidance is selected as follows:
+Every profile includes **Evidence before claims**. Other guidance is selected as follows (technical profiles also get *Asterly conventions* and *Memory first*, see above):
 
 | Profile ID | Starter bot names recognized in auto mode | Additional skills |
 | --- | --- | --- |

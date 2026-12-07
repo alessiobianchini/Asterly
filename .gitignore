@@ -17,3 +17,6 @@ mafbot.keys/
 *.user
 wwwroot/
 publish/
+
+# Bot scratch notes must never be committed
+.story-*.md

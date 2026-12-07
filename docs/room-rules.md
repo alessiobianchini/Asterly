@@ -89,3 +89,9 @@ and assign a room plugin that can access the project (for example the local term
 configured workspace allowlist and the bot's existing approval policy continue to control access and execution;
 context never enables a tool, grants approval, or changes run limits. The context is delimited with its own random
 per-turn tag and cannot override platform rules or tool/approval enforcement.
+
+## Memory-first working rule
+
+Technical bots receive the *Memory first* skill (see `docs/default-skills.md`): call `memory_search` before
+re-reading files or re-deriving decisions, read each file once, keep durable facts in room messages (they feed the
+room memory) and never commit scratch notes such as `.story-*.md`. Room rules can reinforce or override it per room.

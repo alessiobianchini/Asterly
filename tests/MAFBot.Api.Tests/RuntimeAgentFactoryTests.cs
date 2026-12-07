@@ -34,6 +34,39 @@ public class RuntimeAgentFactoryTests
         Assert.Contains(skill, Assert.IsType<ChatClientAgent>(agent).Instructions);
     }
 
+    [Theory]
+    [InlineData("Developer", true)]
+    [InlineData("QAEngineer", true)]
+    [InlineData("DevOpsEngineer", true)]
+    [InlineData("Architect", true)]
+    [InlineData("Critic", true)]
+    [InlineData("Researcher", false)]
+    [InlineData("UxUiDesigner", false)]
+    public void RuntimeAgentFactory_AddsConventionsAndMemoryFirstToTechnicalRolesOnly(string name, bool expected)
+    {
+        var bot = CreateBot();
+        bot.Name = name;
+        var instructions = Assert.IsType<ChatClientAgent>(
+            new RuntimeAgentFactory(new StubLlmClientFactory(new FakeChatClient())).CreateAgent(bot, CreateEndpoint())).Instructions;
+
+        Assert.Equal(expected, instructions!.Contains("Asterly conventions"));
+        Assert.Equal(expected, instructions.Contains("Memory first"));
+    }
+
+    [Fact]
+    public void DefaultSkillCatalog_ConventionsAndMemoryFirstCoverTheRulesFromTheAudit()
+    {
+        var conventions = DefaultSkillCatalog.Skills.Single(s => s.Id == "asterly-conventions").Instructions;
+        Assert.Contains("Conventional Commits", conventions);
+        Assert.Contains("Co-Authored-By", conventions);
+        Assert.Contains("head SHA", conventions);
+        Assert.Contains("#113", conventions);
+
+        var memory = DefaultSkillCatalog.Skills.Single(s => s.Id == "memory-first").Instructions;
+        Assert.Contains("memory_search", memory);
+        Assert.Contains(".story-", memory);
+    }
+
     [Fact]
     public void RuntimeAgentFactory_CustomProfileOverridesAndDisablePreservePromptAndTools()
     {
