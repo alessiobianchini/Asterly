@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Pencil, PlugZap, Plus, Trash2 } from 'lucide-react'
 import { createPlugin, deletePlugin, testPlugin, updatePlugin } from '../../api/client'
 import type { BotResponse, PluginResponse, PluginUpsertRequest } from '../../types/api'
@@ -107,6 +107,16 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
   const [testingId, setTestingId] = useState<string | null>(null)
   const [testResults, setTestResults] = useState<Record<string, { ok: boolean; message: string }>>({})
   const [error, setError] = useState<string | null>(null)
+  const nameInputRef = useRef<HTMLInputElement>(null)
+  const focusNameRef = useRef(false)
+
+  // The type chooser replaces the fields it just revealed, so the focused radio
+  // would vanish with it; move the caret to the next thing the user must fill in.
+  useEffect(() => {
+    if (!focusNameRef.current) return
+    focusNameRef.current = false
+    nameInputRef.current?.focus()
+  })
 
   const editingPlugin = editingId ? plugins.find((p) => p.id === editingId) ?? null : null
   const isCreating = !editingId
@@ -136,6 +146,9 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
   }
 
   function handleKindChange(nextKind: string) {
+    if (!editingId && nextKind) {
+      focusNameRef.current = true
+    }
     setForm((prev) => {
       if (editingId) {
         return { ...prev, kind: nextKind }
@@ -339,6 +352,7 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
               </label>
               <input
                 id="plugin-name"
+                ref={nameInputRef}
                 type="text"
                 required
                 value={form.name}
@@ -355,6 +369,15 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
                 <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
                   {form.kind}
                 </span>
+                {isCreating && (
+                  <button
+                    type="button"
+                    onClick={() => handleKindChange('')}
+                    className="text-xs font-medium text-indigo-600 hover:text-indigo-700"
+                  >
+                    Change type
+                  </button>
+                )}
               </p>
             </div>
           </div>
@@ -722,28 +745,38 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-            <label className="inline-flex items-center gap-2 text-sm text-slate-700">
-              <input
-                type="checkbox"
-                checked={form.isEnabled}
-                onChange={(e) => setForm((f) => ({ ...f, isEnabled: e.target.checked }))}
-              />
-              Enabled
-            </label>
-            <button
-              type="button"
-              onClick={api.requestClose}
-              className="text-sm text-slate-500 hover:text-slate-700"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={isSaving}
-              className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-60"
-            >
-              {isSaving ? 'Saving...' : editingId ? 'Save Plugin' : 'Create Plugin'}
-            </button>
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="inline-flex items-center gap-2 text-sm text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={form.isEnabled}
+                  onChange={(e) => setForm((f) => ({ ...f, isEnabled: e.target.checked }))}
+                />
+                Enabled
+              </label>
+              {isCreating && !form.kind && (
+                <span id="plugin-type-hint" className="text-xs text-slate-500">
+                  Choose a plugin type to continue.
+                </span>
+              )}
+            </div>
+            <span className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={api.requestClose}
+                className="text-sm text-slate-500 hover:text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={isSaving || (isCreating && !form.kind)}
+                aria-describedby={isCreating && !form.kind ? 'plugin-type-hint' : undefined}
+                className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-60"
+              >
+                {isSaving ? 'Saving...' : editingId ? 'Save Plugin' : 'Create Plugin'}
+              </button>
+            </span>
           </div>
         </form>
           )}

@@ -106,6 +106,35 @@ describe('Type-first New plugin dialog', () => {
     expect(dialog().getByLabelText('GitHub Owner')).toBeInTheDocument()
   })
 
+  it('lets the user go back to the chooser without losing the typed draft', () => {
+    render(<PluginsSettingsTab plugins={[]} bots={[]} onPluginsChange={vi.fn()} />)
+
+    openCreateDialog()
+    chooseType(/^GitHub$/)
+    const name = dialog().getByLabelText('Plugin Name')
+    fireEvent.change(name, { target: { value: 'my-github' } })
+
+    fireEvent.click(dialog().getByRole('button', { name: 'Change type' }))
+
+    expect(screen.getByRole('radiogroup', { name: 'Plugin type' })).toBeInTheDocument()
+    // Going back is a correction, not a reset: what the user typed stays.
+    expect(dialog().queryByLabelText('GitHub Owner')).not.toBeInTheDocument()
+    chooseType(/^GitHub$/)
+    expect(dialog().getByLabelText('Plugin Name')).toHaveValue('my-github')
+  })
+
+  it('keeps create unavailable until a type exists and explains why', () => {
+    render(<PluginsSettingsTab plugins={[]} bots={[]} onPluginsChange={vi.fn()} />)
+
+    openCreateDialog()
+    const create = dialog().getByRole('button', { name: /create plugin/i })
+    expect(create).toBeDisabled()
+    expect(create).toHaveAccessibleDescription('Choose a plugin type to continue.')
+
+    chooseType(/^GitHub$/)
+    expect(dialog().getByRole('button', { name: /create plugin/i })).toBeEnabled()
+  })
+
   it('creates two plugins of the same kind under their own names', async () => {
     vi.mocked(createPlugin)
       .mockResolvedValueOnce(plugin({ id: 'pl-1', name: 'GitHub Asterly' }))
