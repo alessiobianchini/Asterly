@@ -84,3 +84,20 @@ went quiet between runs. It is off until `Automation:Rooms` lists a room. Put th
 Bots follow two conventions: a reply starting with `IDLE:` means nothing is left to do (no more nudges until the next
 heartbeat), and one starting with `NEEDS-USER:` means only the human can unblock the work (nothing is sent; a warning
 is logged once). Nothing is added to the database: the state is derived from the room's messages.
+
+## Room memory compaction
+
+Every run folds old room messages into the room memory summary through the room's default LLM endpoint. Reasoning models can need well over a minute for it, so it is configurable:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `Compaction:TimeoutSeconds` | `180` | Time one compaction may take before it is abandoned. |
+| `Compaction:DisableThinkingForEndpoints` | empty | Names of OpenAI-compatible endpoints (vLLM, llama.cpp) for which compaction asks the server not to reason (`chat_template_kwargs.enable_thinking=false`). List only servers that accept the field: api.openai.com rejects it. On the internal vLLM this cut a summary from 24.5 s to 10.3 s. |
+
+After a failed compaction the room is left alone for 10 minutes, so runs are not delayed by repeated doomed attempts; the previous summary stays in use. The doctor (`/api/system/doctor`) warns when a room memory is older than 6 hours while more than 30 messages are waiting.
+
+Example (`appsettings.user.json`):
+
+```json
+{ "Compaction": { "TimeoutSeconds": 240, "DisableThinkingForEndpoints": ["vllm-internal"] } }
+```

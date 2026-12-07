@@ -7,6 +7,31 @@ using MeaiChatMessage = Microsoft.Extensions.AI.ChatMessage;
 namespace MAFBot.Api.Orchestration;
 
 /// <summary>
+/// Room memory compaction settings ("Compaction:*"): how long one compaction may take, and the endpoints whose
+/// reasoning phase is switched off for it (named explicitly because the request field is only valid on vLLM-style servers).
+/// </summary>
+public sealed record CompactionSettings(TimeSpan Timeout, IReadOnlyCollection<string> DisableThinkingForEndpoints)
+{
+    public static CompactionSettings Read(IConfiguration? configuration)
+    {
+        var seconds = double.TryParse(
+            configuration?["Compaction:TimeoutSeconds"], System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out var s) && s > 0
+            ? s
+            : RoomMemoryCompactor.DefaultTimeout.TotalSeconds;
+        var names = configuration?.GetSection("Compaction:DisableThinkingForEndpoints").GetChildren()
+            .Select(c => c.Value?.Trim())
+            .Where(v => !string.IsNullOrEmpty(v))
+            .Select(v => v!)
+            .ToList() ?? [];
+        return new CompactionSettings(TimeSpan.FromSeconds(seconds), names);
+    }
+
+    public bool DisablesThinkingFor(string endpointName) =>
+        DisableThinkingForEndpoints.Contains(endpointName, StringComparer.OrdinalIgnoreCase);
+}
+
+/// <summary>
 /// Folds the oldest uncompacted room messages into <see cref="ChatRoom.MemorySummary"/> once the
 /// uncompacted backlog exceeds a message-count or character threshold, keeping recent messages verbatim.
 /// </summary>
@@ -19,7 +44,12 @@ internal static class RoomMemoryCompactor
     internal const int MaxSummaryChars = 2_500;
     private const int MaxMessageCharsInPrompt = 2_000;
     internal const string SystemPromptMarker = "You maintain the compact long-term memory";
-    private static readonly TimeSpan CompactionTimeout = TimeSpan.FromSeconds(60);
+    internal static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(180);
+
+    /// <summary>After a failed compaction the room is left alone this long, so each run is not delayed by another doomed attempt.</summary>
+    internal static readonly TimeSpan FailureCooldown = TimeSpan.FromMinutes(10);
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, DateTimeOffset> LastFailure = new();
 
     /// <summary>
     /// Messages newer than the room's compaction watermark, oldest first.
@@ -59,13 +89,21 @@ internal static class RoomMemoryCompactor
         CancellationToken runCt,
         RunTokenMeter? tokenMeter = null,
         LlmCallPolicy? llmPolicy = null,
-        string endpointName = "default")
+        string endpointName = "default",
+        TimeSpan? timeout = null,
+        TimeProvider? timeProvider = null)
     {
+        var clock = timeProvider ?? TimeProvider.System;
+        if (LastFailure.TryGetValue(room.Id, out var failedAt) && clock.GetUtcNow() - failedAt < FailureCooldown)
+        {
+            return false;
+        }
+
         string summary;
         try
         {
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(runCt);
-            timeoutCts.CancelAfter(CompactionTimeout);
+            timeoutCts.CancelAfter(timeout ?? DefaultTimeout);
             var prompt = BuildPrompt(room.MemorySummary, slice);
             // Retried under the run's policy, all within CompactionTimeout so a slow endpoint never blocks the chat.
             var response = await LlmResilience.GetResponseWithRetryAsync(
@@ -82,15 +120,22 @@ internal static class RoomMemoryCompactor
         }
         catch (Exception ex) when (!runCt.IsCancellationRequested)
         {
-            logger.LogWarning(ex, "Room memory compaction failed for room {RoomId}; continuing with recent window.", room.Id);
+            LastFailure[room.Id] = clock.GetUtcNow();
+            logger.LogWarning(
+                ex,
+                "Room memory compaction failed for room {RoomId}; continuing with recent window, next attempt in {Cooldown} minutes.",
+                room.Id, (int)FailureCooldown.TotalMinutes);
             return false;
         }
 
         if (summary.Length == 0)
         {
+            LastFailure[room.Id] = clock.GetUtcNow();
             logger.LogWarning("Room memory compaction returned an empty summary for room {RoomId}.", room.Id);
             return false;
         }
+
+        LastFailure.TryRemove(room.Id, out _);
 
         room.MemorySummary = summary.Length > MaxSummaryChars ? summary[..MaxSummaryChars] : summary;
         room.CompactedThroughCreatedAt = slice[^1].CreatedAt;
