@@ -113,16 +113,19 @@ internal sealed class SessionJournal(string dataDir, TimeProvider? timeProvider 
     /// <summary>
     /// Records a restart the supervisor performed and leaves the notice the restarted app shows once. Restarts older
     /// than the policy window are dropped so the file cannot grow without bound on a machine that crashes for weeks.
-    /// Neither write may throw: the caller is the supervisor loop itself, so a full or read-only profile folder must
-    /// cost at most the balloon, never the crash-loop cap or the loop.
+    /// Neither write may throw, and the two are independent: a folder that only refuses the balloon must not lose the
+    /// crash-loop cap, and vice versa. The return value is the durability of the attempt line, not of the balloon -
+    /// false means the cap cannot be proven on the next tick, which the supervisor must treat as "do not restart".
     /// </summary>
-    public void RecordRestart(DateTimeOffset attemptedAt, TimeSpan keep)
+    public bool RecordRestart(DateTimeOffset attemptedAt, TimeSpan keep)
     {
         var cutoff = attemptedAt - keep;
         var attempts = ReadRestartAttempts().Where(a => a >= cutoff).Append(attemptedAt).ToList();
+        var recorded = false;
         try
         {
             File.WriteAllLines(AttemptsFilePath, attempts.Select(a => a.ToString("O", CultureInfo.InvariantCulture)));
+            recorded = true;
         }
         catch (IOException e)
         {
@@ -145,6 +148,8 @@ internal sealed class SessionJournal(string dataDir, TimeProvider? timeProvider 
         {
             _log($"restart notice unwritable: {e.Message}");
         }
+
+        return recorded;
     }
 
     /// <summary>

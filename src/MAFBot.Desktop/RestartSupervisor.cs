@@ -118,8 +118,17 @@ internal sealed class RestartSupervisor
         switch (Decide(now, lastExit, processAlive: false, _journal.ReadRestartAttempts(), _options))
         {
             case SupervisorDecision.Restart:
+                // Fail closed: an attempt we could not write down is an attempt we cannot count on the next tick, and
+                // an empty attempt log reads as "under the cap". Restarting then would restart every minute forever.
+                if (!_journal.RecordRestart(now, _options.Window))
+                {
+                    _log("Auto-restart skipped: " + _journal.AttemptsFilePath +
+                         " is not writable, so the crash-loop cap cannot be counted. Asterly is left stopped; make " +
+                         "that file writable or start Asterly yourself.");
+                    break;
+                }
+
                 _journal.ClearGiveUpNotice();
-                _journal.RecordRestart(now, _options.Window);
                 _log($"Auto-restart: the previous run (PID {pid.Value}) ended without a reason, starting {_exePath}.");
                 Start();
                 break;

@@ -72,7 +72,10 @@ who turned on **Start with Windows**, and repaired at startup only when that reg
 never adds sign-in persistence nobody asked for; and liveness is decided from the PID recorded in `session-state.txt`,
 never from `/api/health/ready`, because a paused LLM endpoint is not a dead app. A watcher never takes the app's
 single-instance mutex, and its own mutex stops a per-minute task from stacking up. When the cap is hit the supervisor
-gives up and logs `Restart cap reached` once, leaving Asterly stopped until it is started by hand.
+gives up and logs `Restart cap reached` once, leaving Asterly stopped until it is started by hand. Counting that cap needs
+`restart-attempts.txt` to be writable: if writing it fails the supervisor does not start a new instance at all, because an
+attempt it cannot record is an attempt it cannot count, and logs why. Keep the data folder writable, or auto-restart
+degrades to manual starts.
 
 ## Room interruptions
 
