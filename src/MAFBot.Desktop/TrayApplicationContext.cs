@@ -25,6 +25,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
     private readonly string _dataDir;
     private readonly string _logFile;
+    private readonly SessionJournal _session;
+    private readonly DateTimeOffset? _restartedAutomaticallyAt;
     private string _url = Program.DefaultUrl;
     private readonly NotifyIcon _notifyIcon;
     private readonly Icon _trayIcon;
@@ -55,6 +57,23 @@ internal sealed class TrayApplicationContext : ApplicationContext
         Directory.CreateDirectory(_dataDir);
         Directory.CreateDirectory(logsDir);
         _logFile = Path.Combine(logsDir, "desktop.log");
+        _session = new SessionJournal(_dataDir);
+        // Issue #209: a run that died silently is only trustworthy if the next one says it was started by the supervisor.
+        // The notice is consumed - and logged - here rather than at the "Running" balloon, so a start that later fails
+        // cannot swallow the only evidence that the supervisor restarted this app.
+        _restartedAutomaticallyAt = _session.TakeRestartNotice();
+        if (_restartedAutomaticallyAt is { } noticeAt)
+        {
+            Program.AppendLog($"Started by the auto-restart supervisor at {noticeAt:O}.");
+        }
+        try
+        {
+            _session.MarkRunning();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Program.AppendLog($"Could not record the start of this session: {ex.GetType().Name}");
+        }
 
         _trayIcon = LoadBrandIcon();
 
@@ -81,7 +100,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _openItem.EnabledChanged += (_, _) => openAsAppItem.Enabled = _openItem.Enabled;
         var dataFolderItem = new ToolStripMenuItem("Open Data Folder", null, (_, _) => OpenDataFolder());
         _updateItem = new ToolStripMenuItem("Check for Updates...", null, (_, _) => _ = HandleUpdateMenuClickAsync());
-        var exitItem = new ToolStripMenuItem("Exit", null, (_, _) => _ = ShutdownAndExitAsync());
+        var exitItem = new ToolStripMenuItem("Exit", null, (_, _) => _ = ShutdownAndExitAsync(LastExitKind.Deliberate));
 
         var menu = new ContextMenuStrip();
         // Creating the first control installed the WinForms context: run notifications are posted back to it.
@@ -185,11 +204,24 @@ internal sealed class TrayApplicationContext : ApplicationContext
             }
 
             UpdateStatus($"Status: Running ({_url})");
-            _notifyIcon.ShowBalloonTip(
-                2500,
-                "Asterly Ready",
-                $"Running at {_url}. Double-click the tray icon to open.",
-                ToolTipIcon.Info);
+            if (_restartedAutomaticallyAt is { } restartedAt)
+            {
+                // Issue #209: the evidence is already in desktop.log (written at construction); the balloon tells it once more, visibly.
+                _notifyIcon.ShowBalloonTip(
+                    6000,
+                    "Asterly Restarted Automatically",
+                    $"Asterly stopped unexpectedly and was restarted at " +
+                    $"{restartedAt.ToLocalTime():HH:mm}. See desktop.log for the reason.",
+                    ToolTipIcon.Info);
+            }
+            else
+            {
+                _notifyIcon.ShowBalloonTip(
+                    2500,
+                    "Asterly Ready",
+                    $"Running at {_url}. Double-click the tray icon to open.",
+                    ToolTipIcon.Info);
+            }
 
             try
             {
@@ -217,9 +249,26 @@ internal sealed class TrayApplicationContext : ApplicationContext
         }
     }
 
-    private async Task ShutdownAndExitAsync()
+    private async Task ShutdownAndExitAsync(LastExitKind reason = LastExitKind.Clean)
     {
+        // Issue #209: the supervisor uses this marker to tell "the user chose Exit" from "the process vanished".
         UpdateStatus("Status: Stopping...");
+        Program.AppendLog($"Shutdown requested ({reason}).");
+        try
+        {
+            if (reason == LastExitKind.Deliberate)
+            {
+                _session.MarkDeliberateExit();
+            }
+            else
+            {
+                _session.MarkCleanExit();
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            LogError("Failed to record the shutdown reason", ex);
+        }
         if (_runNotifications is not null)
         {
             _runNotifications.Published -= OnRunNotification;

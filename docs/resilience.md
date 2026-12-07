@@ -50,6 +50,27 @@ total timeout would cut the long-lived SSE streams MCP uses. What applies instea
 - The Asterly cancellation budgets apply to both HTTP and stdio transports. Automated transport tests exercise HTTP;
   stdio process shutdown on timeout and SSE resume against a live MCP server have not been independently verified.
 
+## Unexpected exits
+
+A tray session that dies without a reason is hard to tell apart from a user who chose **Exit**, so each run records how it
+ended in `session-state.txt` under `%LocalAppData%\MAFBot`, and `RestartPolicy.ShouldRestart` decides from that plus the
+timestamps in `restart-attempts.txt`. Settings (`Resilience:AutoRestart:*`):
+
+| Key | Default | Meaning |
+|---|---|---|
+| `Enabled` | true | Whether a run that did not end by choice may be started again. |
+| `MaxRestarts` | 3 | Restarts counted inside the window; `0` disables restarting and keeps the logging. |
+| `WindowMinutes` | 10 | Sliding window for those restarts. Attempts stamped in the future are not counted. |
+
+An exit the user asked for (`deliberate`) always wins over recent crashes, and a normal shutdown (`clean`) is never
+restarted: only a run that never wrote its ending (`running` left in the file) counts as unexpected. A run started this
+way says so once, in a tray notification, and writes the same to `logs/desktop.log`.
+
+> Status: this page describes the shipped decision rule and the shutdown logging. The process that polls it and starts
+> the app again — a per-user scheduled task installed with the tray and removed on uninstall — lands in the follow-up
+> pull request of #209, so on this build nothing restarts the app on its own and the keys above are read by that
+> supervisor, not by the tray.
+
 ## Room interruptions
 
 Only one run may be active per room. A second tab receives HTTP 409 and can explicitly replace the run, which

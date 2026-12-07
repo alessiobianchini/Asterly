@@ -7,14 +7,42 @@ internal static class Program
 {
     internal const string DefaultUrl = "http://127.0.0.1:5288";
 
-    internal static string GetActiveUrlFilePath() => Path.Combine(
+    internal static string DataDir => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "MAFBot",
-        "active-url.txt");
+        "MAFBot");
+
+    internal static string GetActiveUrlFilePath() => Path.Combine(DataDir, "active-url.txt");
+
+    internal static string LogFilePath => Path.Combine(DataDir, "logs", "desktop.log");
+
+    /// <summary>
+    /// Appends one line to desktop.log. The logger is the last thing that runs when the process is dying, so failures
+    /// are swallowed rather than thrown, and no secrets are written: only the message handed in.
+    /// </summary>
+    internal static void AppendLog(string message)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(LogFilePath)!);
+            File.AppendAllText(LogFilePath, $"[{DateTimeOffset.UtcNow:O}] {message}{Environment.NewLine}");
+        }
+        catch
+        {
+            // A log line must never take the app down or hide the reason it is going down.
+        }
+    }
 
     [STAThread]
     private static void Main(string[] args)
     {
+        // Issue #209: the process once vanished with nothing in any log. These three handlers are the difference
+        // between "it stopped" and "it stopped because …"; the tray still records a normal-shutdown line itself.
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+            AppendLog($"Unhandled exception ({e.ExceptionObject?.GetType().Name ?? "unknown"}): {e.ExceptionObject}");
+        TaskScheduler.UnobservedTaskException += (_, e) =>
+            AppendLog($"Unobserved task exception: {e.Exception}");
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => AppendLog("Process exit");
+
         using var singleInstanceMutex = new Mutex(initiallyOwned: true, @"Local\MAFBot.Desktop.SingleInstance", out var isFirstInstance);
         if (!isFirstInstance)
         {
