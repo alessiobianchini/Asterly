@@ -394,12 +394,10 @@ describe('SettingsPage', () => {
     })
 
     fireEvent.click(screen.getByRole('button', { name: /add plugin/i }))
+    fireEvent.click(screen.getByRole('radio', { name: 'MCP' }))
 
     fireEvent.change(screen.getByLabelText(/plugin name/i), {
       target: { value: 'github-mcp' },
-    })
-    fireEvent.change(screen.getByLabelText(/kind/i), {
-      target: { value: 'MCP' },
     })
     fireEvent.change(screen.getByLabelText(/endpoint or command/i), {
       target: { value: 'https://mcp.github.example.com' },
@@ -761,9 +759,7 @@ describe('SettingsPage', () => {
     })
 
     fireEvent.click(screen.getByRole('button', { name: /add plugin/i }))
-    fireEvent.change(screen.getByLabelText(/kind/i), {
-      target: { value: 'builtin:github' },
-    })
+    fireEvent.click(screen.getByRole('radio', { name: 'GitHub' }))
 
     expect(screen.getByLabelText(/plugin name/i)).toHaveValue('GitHub')
     expect(screen.getByLabelText(/endpoint or command/i)).toHaveValue('https://api.github.com')
