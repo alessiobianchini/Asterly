@@ -40,3 +40,9 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+
+[UninstallRun]
+; Issue #209: the watchdog task must not outlive the exe it points at, or it fails every minute forever and leaves a
+; stale persistence entry behind. Removal goes through the app's own switch so the task name stays defined in exactly
+; one place (WatchdogTask.TaskName); the switch exits 0 on machines that never had the task.
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--unregister-watchdog"; Flags: runhidden; RunOnceId: "RemoveWatchdog"

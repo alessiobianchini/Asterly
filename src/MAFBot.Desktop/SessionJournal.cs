@@ -22,17 +22,22 @@ internal enum LastExitKind
 /// decides. Missing or unreadable files are treated as "no evidence of a crash" so a first run never restarts itself.
 /// No paths come from user input: everything is below the fixed LocalAppData folder.
 /// </summary>
-internal sealed class SessionJournal(string dataDir, TimeProvider? timeProvider = null)
+internal sealed class SessionJournal(string dataDir, TimeProvider? timeProvider = null, Action<string>? log = null)
 {
     private const string StateFileName = "session-state.txt";
     private const string AttemptsFileName = "restart-attempts.txt";
     private const string NoticeFileName = "restart-notice.txt";
+    private const string GiveUpNoticeFileName = "restart-giveup.txt";
 
     private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
+
+    // Defaults to desktop.log. Tests pass a collector so a failure path here cannot append to the real log.
+    private readonly Action<string> _log = log ?? Program.AppendLog;
 
     public string StateFilePath => Path.Combine(dataDir, StateFileName);
     public string AttemptsFilePath => Path.Combine(dataDir, AttemptsFileName);
     public string NoticeFilePath => Path.Combine(dataDir, NoticeFileName);
+    public string GiveUpNoticeFilePath => Path.Combine(dataDir, GiveUpNoticeFileName);
 
     /// <summary>What the previous run left behind, before this one overwrites the state file.</summary>
     public LastExitKind ReadLastExit()
@@ -65,7 +70,7 @@ internal sealed class SessionJournal(string dataDir, TimeProvider? timeProvider 
     }
 
     /// <summary>Marks this run as live, so a process that dies without writing again is recognised as a crash.</summary>
-    public void MarkRunning() => WriteState("running");
+    public void MarkRunning() => WriteState("running", Environment.ProcessId);
 
     /// <summary>Marks a shutdown the app itself asked for (server failure path, restart for an update).</summary>
     public void MarkCleanExit() => WriteState("clean");
@@ -121,11 +126,11 @@ internal sealed class SessionJournal(string dataDir, TimeProvider? timeProvider 
         }
         catch (IOException e)
         {
-            Program.AppendLog($"restart attempt log unwritable: {e.Message}");
+            _log($"restart attempt log unwritable: {e.Message}");
         }
         catch (UnauthorizedAccessException e)
         {
-            Program.AppendLog($"restart attempt log unwritable: {e.Message}");
+            _log($"restart attempt log unwritable: {e.Message}");
         }
 
         try
@@ -134,15 +139,19 @@ internal sealed class SessionJournal(string dataDir, TimeProvider? timeProvider 
         }
         catch (IOException e)
         {
-            Program.AppendLog($"restart notice unwritable: {e.Message}");
+            _log($"restart notice unwritable: {e.Message}");
         }
         catch (UnauthorizedAccessException e)
         {
-            Program.AppendLog($"restart notice unwritable: {e.Message}");
+            _log($"restart notice unwritable: {e.Message}");
         }
     }
 
-    /// <summary>Reads the pending "restarted automatically at …" notice and clears it, so it is shown exactly once.</summary>
+    /// <summary>
+    /// Reads the pending "restarted automatically at …" notice and clears it, so it is shown exactly once. The value
+    /// is parsed before the file is removed: deleting unparseable evidence silently is the failure mode #209 exists
+    /// to fix, so an unreadable notice is logged and then dropped rather than left to be read forever.
+    /// </summary>
     public DateTimeOffset? TakeRestartNotice()
     {
         if (!File.Exists(NoticeFilePath))
@@ -150,14 +159,22 @@ internal sealed class SessionJournal(string dataDir, TimeProvider? timeProvider 
             return null;
         }
 
+        DateTimeOffset? when = null;
         try
         {
             var text = ReadFirstLine(NoticeFilePath);
+            if (DateTimeOffset.TryParse(text.Trim(), CultureInfo.InvariantCulture,
+                    DateTimeStyles.RoundtripKind, out var parsed))
+            {
+                when = parsed;
+            }
+            else
+            {
+                _log("restart notice was unreadable and has been dropped");
+            }
+
             File.Delete(NoticeFilePath);
-            return DateTimeOffset.TryParse(text.Trim(), CultureInfo.InvariantCulture,
-                DateTimeStyles.RoundtripKind, out var when)
-                ? when
-                : null;
+            return when;
         }
         catch (IOException)
         {
@@ -185,8 +202,83 @@ internal sealed class SessionJournal(string dataDir, TimeProvider? timeProvider 
         return options.ShouldRestart(now, ReadRestartAttempts(), deliberateExit: false);
     }
 
-    private void WriteState(string kind) =>
-        File.WriteAllText(StateFilePath, $"{kind} {_time.GetUtcNow().ToString("O", CultureInfo.InvariantCulture)}");
+    /// <summary>
+    /// The PID the last live run recorded, or null when the state file shows no live run or was written by a build
+    /// that did not record one. The watcher needs it because "the state file says running" is only half the evidence:
+    /// the process may still be alive and healthy, and restarting over a healthy tray just opens a browser window.
+    /// </summary>
+    public int? ReadRunningPid()
+    {
+        if (!File.Exists(StateFilePath))
+        {
+            return null;
+        }
+
+        try
+        {
+            var tokens = ReadFirstLine(StateFilePath).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            // Token 0 is the kind: anything but "running" means the process said goodbye in an orderly way.
+            return tokens.Length >= 3 && tokens[0] == "running"
+                && int.TryParse(tokens[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out var pid)
+                && pid > 0
+                ? pid
+                : null;
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Whether the watcher has already warned that the crash-loop cap is exhausted. The scheduled task starts a new
+    /// process every minute, so an in-memory flag would log that line 1440 times a day; it has to be a file.
+    /// </summary>
+    public bool GiveUpNoticeExists() => File.Exists(GiveUpNoticeFilePath);
+
+    /// <summary>Marks the crash-loop warning as delivered, until the next successful restart or orderly shutdown.</summary>
+    public void WriteGiveUpNotice(DateTimeOffset at)
+    {
+        try
+        {
+            File.WriteAllText(GiveUpNoticeFilePath, at.ToString("O", CultureInfo.InvariantCulture));
+        }
+        catch (Exception ex)
+        {
+            _log($"give-up notice unwritable: {ex.Message}");
+        }
+    }
+
+    /// <summary>Forget the warning so the next crash loop can explain itself again.</summary>
+    public void ClearGiveUpNotice()
+    {
+        try
+        {
+            if (File.Exists(GiveUpNoticeFilePath))
+            {
+                File.Delete(GiveUpNoticeFilePath);
+            }
+        }
+        catch (Exception ex)
+        {
+            _log($"give-up notice not removable: {ex.Message}");
+        }
+    }
+
+    private void WriteState(string kind, int? pid = null)
+    {
+        var line = $"{kind} {_time.GetUtcNow().ToString("O", CultureInfo.InvariantCulture)}";
+        if (pid is { } processId)
+        {
+            line += $" {processId}";
+        }
+
+        File.WriteAllText(StateFilePath, line);
+    }
 
     private static string ReadFirstLine(string path)
     {

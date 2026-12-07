@@ -1,0 +1,242 @@
+using System.Diagnostics;
+using MAFBot.Api.Orchestration;
+using Microsoft.Extensions.Configuration;
+
+namespace MAFBot.Desktop;
+
+/// <summary>What the keeper decided to do on one evaluation of the evidence.</summary>
+internal enum SupervisorDecision
+{
+    /// <summary>Nothing to do: a healthy run, an exit the user asked for, or no evidence of a crash.</summary>
+    None,
+
+    /// <summary>The previous run vanished and the crash-loop cap leaves room to try again.</summary>
+    Restart,
+
+    /// <summary>The previous run vanished but the cap is exhausted; the app stays stopped until started by hand.</summary>
+    GiveUp,
+}
+
+/// <summary>
+/// Issue #209 part 2: the process that starts Asterly again after it stops on its own. It runs as
+/// <c>MAFBot.exe --watch</c> from a per-user scheduled task once a minute and never touches the app's single-instance
+/// mutex (<see cref="Program.Main"/>), so a running watcher cannot turn a user's launch into a browser window.
+/// </summary>
+/// <remarks>
+/// The decision itself is <see cref="Decide"/>, a pure function of the evidence, which is what makes the acceptance
+/// matrix testable without processes or timers. <see cref="SessionJournal.ShouldRestartNow"/> is not the entry point
+/// here because the keeper must also tell a healthy run from a vanished one, and must distinguish "capped" from
+/// "switched off" so a crash loop is reported once instead of retried silently. Every effect is injectable: no test
+/// starts a process, waits, or writes to the real log.
+/// </remarks>
+internal sealed class RestartSupervisor
+{
+    /// <summary>Phrase that marks the "we stopped trying" line in desktop.log; the tests pin it, so keep them in step.</summary>
+    internal const string GiveUpPhrase = "Restart cap reached";
+
+    /// <summary>Minutes between two evaluations when the keeper runs from the task instead of from a test.</summary>
+    internal static readonly TimeSpan TickInterval = TimeSpan.FromMinutes(1);
+
+    /// <summary>Upper bound on one watchdog process; the scheduled task starts a fresh one every minute.</summary>
+    internal static readonly TimeSpan MaxWatchRun = TimeSpan.FromHours(6);
+
+    private readonly SessionJournal _journal;
+    private readonly RestartPolicyOptions _options;
+    private readonly string _exePath;
+    private readonly TimeProvider _time;
+    private readonly Func<int, bool> _isAlive;
+    private readonly Action<string>? _startProcess;
+    private readonly Action<string> _log;
+
+    public RestartSupervisor(
+        SessionJournal journal,
+        RestartPolicyOptions options,
+        string exePath,
+        TimeProvider? timeProvider = null,
+        Func<int, bool>? isAlive = null,
+        Action<string>? startProcess = null,
+        Action<string>? log = null)
+    {
+        _journal = journal;
+        _options = options;
+        _exePath = exePath;
+        _time = timeProvider ?? TimeProvider.System;
+        _isAlive = isAlive ?? ProcessLiveness.IsAlive;
+        _startProcess = startProcess;
+        _log = log ?? Program.AppendLog;
+    }
+
+    /// <summary>
+    /// The contract of #209 in four checks, in an order that must not change: switched off, still running, not a
+    /// crash, and only then the crash-loop cap. A deliberate Exit beats any number of earlier crashes.
+    /// </summary>
+    public static SupervisorDecision Decide(
+        DateTimeOffset now,
+        LastExitKind lastExit,
+        bool processAlive,
+        IReadOnlyList<DateTimeOffset> recentRestarts,
+        RestartPolicyOptions options)
+    {
+        if (!options.Enabled || processAlive || lastExit != LastExitKind.Running)
+        {
+            return SupervisorDecision.None;
+        }
+
+        if (options.ShouldRestart(now, recentRestarts, deliberateExit: false))
+        {
+            return SupervisorDecision.Restart;
+        }
+
+        // Cap exhausted rather than switched off - there is something to explain, once, not every minute.
+        return options.MaxRestarts > 0 ? SupervisorDecision.GiveUp : SupervisorDecision.None;
+    }
+
+    /// <summary>Evaluates the evidence on disk and acts on it. Nothing in here may throw at the loop.</summary>
+    public void Tick()
+    {
+        var now = _time.GetUtcNow();
+        var lastExit = _journal.ReadLastExit();
+        if (lastExit != LastExitKind.Running)
+        {
+            // A run that said goodbye, or no evidence: restarting either would undo a choice the user made.
+            _journal.ClearGiveUpNotice();
+            return;
+        }
+
+        var pid = _journal.ReadRunningPid();
+        if (pid is null)
+        {
+            // A marker from before PIDs were recorded. Guessing "dead" would restart over a live tray.
+            return;
+        }
+
+        if (_isAlive(pid.Value))
+        {
+            return;
+        }
+
+        switch (Decide(now, lastExit, processAlive: false, _journal.ReadRestartAttempts(), _options))
+        {
+            case SupervisorDecision.Restart:
+                _journal.ClearGiveUpNotice();
+                _journal.RecordRestart(now, _options.Window);
+                _log($"Auto-restart: the previous run (PID {pid.Value}) ended without a reason, starting {_exePath}.");
+                Start();
+                break;
+
+            case SupervisorDecision.GiveUp when !_journal.GiveUpNoticeExists():
+                _journal.WriteGiveUpNotice(now);
+                _log($"{GiveUpPhrase}: {_options.MaxRestarts} restarts inside " +
+                     $"{(int)_options.Window.TotalMinutes} minutes, leaving Asterly stopped until it is started again.");
+                break;
+        }
+    }
+
+    /// <summary>
+    /// Entry point for <c>MAFBot.exe --watch</c>. Runs for a bounded time so a tick skipped while the machine slept
+    /// cannot leave an orphan spinning; the task starts a fresh one each minute. The cap comes from the file, not from
+    /// memory, so restarting this process cannot defeat it.
+    /// </summary>
+    internal static async Task RunWatchAsync(CancellationToken cancellationToken = default)
+    {
+        var dataDir = Program.DataDir;
+        Directory.CreateDirectory(dataDir);
+        var journal = new SessionJournal(dataDir);
+        var options = ReadOptions(dataDir);
+        var exePath = Environment.ProcessPath
+            ?? Path.Combine(dataDir, "MAFBot.exe");
+        var supervisor = new RestartSupervisor(journal, options, exePath);
+        var until = DateTimeOffset.UtcNow + MaxWatchRun;
+
+        Program.AppendLog($"Watchdog started (restarts {(options.Enabled ? "enabled" : "disabled")}, " +
+                          $"{options.MaxRestarts} per {(int)options.Window.TotalMinutes} minutes).");
+
+        try
+        {
+            while (!cancellationToken.IsCancellationRequested && DateTimeOffset.UtcNow < until)
+            {
+                supervisor.Tick();
+                await Task.Delay(TickInterval, cancellationToken);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Expected when the session ends.
+        }
+    }
+
+    /// <summary>
+    /// Reads "Resilience:AutoRestart:*" from the same <c>appsettings.user.json</c> the API reads (next to the
+    /// database, see <c>MafBotHost.AddUserConfigurationFile</c>). Defaults apply if it is missing or unreadable: a
+    /// keeper that cannot parse its settings must still restart, because staying down is the bug this issue is about.
+    /// </summary>
+    internal static RestartPolicyOptions ReadOptions(string dataDir)
+    {
+        try
+        {
+            var path = Path.Combine(dataDir, "appsettings.user.json");
+            if (!File.Exists(path))
+            {
+                return RestartPolicyOptions.Read(null);
+            }
+
+            var configuration = new ConfigurationBuilder()
+                .AddJsonFile(path, optional: true, reloadOnChange: false)
+                .Build();
+            return RestartPolicyOptions.Read(configuration);
+        }
+        catch (Exception ex)
+        {
+            Program.AppendLog($"Could not read the restart settings, using defaults: {ex.GetType().Name}");
+            return RestartPolicyOptions.Read(null);
+        }
+    }
+
+    private void Start()
+    {
+        if (_startProcess is { } injected)
+        {
+            injected(_exePath);
+            return;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo(_exePath) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            // Logged, not thrown: the next tick retries, and the cap eventually decides enough is enough.
+            _log($"Could not start Asterly: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// PID reuse means a foreign process can answer here and hold the app down until the attempt file prunes itself.
+    /// Guessing "alive" on an unreadable process is deliberate: the worst case is today's behaviour (no automatic
+    /// restart), while guessing "dead" would launch a second tray that only opens a browser and quits.
+    /// </summary>
+    internal static class ProcessLiveness
+    {
+        public static bool IsAlive(int pid)
+        {
+            try
+            {
+                using var process = Process.GetProcessById(pid);
+                return !process.HasExited;
+            }
+            catch (ArgumentException)
+            {
+                return false; // No such process: the run vanished.
+            }
+            catch (InvalidOperationException)
+            {
+                return false; // The handle refers to a process that has already exited.
+            }
+            catch
+            {
+                return true; // Cannot rule it out, so do not restart over it.
+            }
+        }
+    }
+}
