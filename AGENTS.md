@@ -84,3 +84,32 @@ Each tool call is a slow LLM round trip.
 - Forbidden without explicit human approval: force push, `git reset --hard`, `git clean`, rewriting history, deleting
   files outside the task, adding or upgrading dependencies, changing CI/CD, release tags, repository or account
   settings.
+
+## Environment and known pitfalls
+
+Facts that cost the team time before. Check the source of truth if one looks outdated, and fix this file in the same PR.
+
+- **Read-only terminal channel.** It rejects `git show`, `git grep`, `pwsh` scripts, `&` and combined commands. Use
+  `room_read_file`, `room_list_directory` and `room_search_code` for reading, and one simple command per call.
+- **Stale index and stale checkout.** The search index and the supervisor's checkout `C:\Git\Ale\Asterly` can lag
+  behind `origin/main`. Fetch in your worktree and read there; disk on `origin/main` is the truth.
+- **CI.** A green PR lists five checks: `.NET 11 Build & Test`, `Desktop Build`, `React Lint, Test & Build`,
+  `UI Accessibility & Visual Regression` and GitGuardian, usually twice (push and pull request). A run that shows only
+  GitGuardian means CI never started and proves nothing. Quote the head SHA you checked. A known flaky UI test is
+  tracked in #257; report a new flaky test as an issue instead of retrying it silently.
+- **Tests must not touch real user data.** Desktop tests never write to `%LOCALAPPDATA%\MAFBot` (the real
+  `desktop.log`, journal or wiki): inject the path or the log sink, as `RestartSupervisor` and `Program.AppendToLog` do.
+- **LLM endpoint down.** The internal endpoint is reached over a VPN that drops. On connect timeouts do not loop:
+  the platform pauses nudges and resumes the room when the endpoint is back. Post one `BLOCKED` line if you are mid-task.
+- **Memory.** Room memory is compacted only at the start of a run. Durable facts belong in room messages (decision,
+  issue number, file, result), not in scratch files.
+- **Desktop runtime.** The app logs to `%LOCALAPPDATA%\MAFBot\logs\desktop.log` (1 MiB cap, one archive). The
+  per-user task `AsterlyWatchdog` restarts it after a crash, and the installer relaunches it after a silent update
+  (#224). Do not change these without reading `docs/resilience.md`.
+- **Releases are the supervisor's.** Bots never bump `Directory.Build.props`, tag, publish or install. Ship the fix in a
+  PR; the supervisor cuts the release.
+- **Where things live.** Room rules (`docs/room-rules.md`) are capped at 4000 characters, so detail goes here.
+  Default skills are in `docs/default-skills.md`; settings and defaults in `docs/configuration.md`; resilience and
+  restart behavior in `docs/resilience.md`.
+- **Claims are the main source of defects.** Cite `file:line` or paste the command summary for anything you assert.
+  A review that cannot name evidence is a guess; say so.
