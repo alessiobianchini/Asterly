@@ -231,6 +231,41 @@ internal static class GitHubUpdateService
         }
     }
 
+    /// <summary>
+    /// Issue #224: hands the relaunch to the installer instead of trying to start the next version from here. The order
+    /// is the whole fix - the exit marker reaches disk <em>before</em> the setup process is started, because a silent
+    /// install can end this process through the Restart Manager before any shutdown code runs. A file left saying
+    /// "running" reads as a crash, which would spend a restart attempt and start the old exe while the installer is
+    /// still writing files. <see cref="LastExitKind.Clean"/> is also the kind the policy must never undo
+    /// (<see cref="RestartSupervisor.Decide"/>), so exactly one thing brings the app back: the installer.
+    /// </summary>
+    /// <param name="log">Where this explains itself to desktop.log; required, never defaulted (#234).</param>
+    /// <returns>Whether the installer was started. False means nothing was launched and the app must keep running.</returns>
+    internal static bool RelaunchViaInstaller(
+        SessionJournal journal,
+        string setupPath,
+        string latestTag,
+        Action<string> log,
+        Action<string>? launchInstaller = null)
+    {
+        try
+        {
+            journal.MarkCleanExit();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Fail closed, the way RecordRestart does: an update we cannot prove we chose to stop would be read as a
+            // crash by the keeper, which would restart the *old* exe over the installer's files. Keeping the app up is
+            // the lesser failure - the installer can be run again by hand.
+            log($"Update to {latestTag}: the setup was not started because {ex.Message} - the exit marker could not be written.");
+            return false;
+        }
+
+        log($"Update to {latestTag}: handing the relaunch to the installer; this run exits cleanly so the watchdog stays out of it.");
+        (launchInstaller ?? new Action<string>(LaunchSilentInstaller))(setupPath);
+        return true;
+    }
+
     public static void LaunchSilentInstaller(string setupPath)
     {
         Process.Start(new ProcessStartInfo(setupPath)
