@@ -35,18 +35,12 @@ describe('SlideOver', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
-  // NOTE: Skipped due to jsdom limitation - fireEvent doesn't trigger document event listeners
-  // This functionality works correctly in browser E2E tests
-  it.skip('calls onClose when Escape key is pressed', async () => {
+  it('calls onClose when Escape key is pressed', () => {
     render(<SlideOver {...defaultProps} />)
 
-    await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 100))
-    })
-
-    await act(async () => {
-      fireEvent.keyDown(document, { key: 'Escape', code: 'Escape' })
-    })
+    // No timers: the panel is in the document as soon as render returns, and the
+    // key event reaches the document-level listener by bubbling from it.
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
 
     expect(defaultProps.onClose).toHaveBeenCalledOnce()
   })
@@ -226,6 +220,90 @@ describe('SlideOver', () => {
     expect(describedBy).toBeTruthy()
     expect(dialog.querySelector(`#${CSS.escape(labelledBy!)}`)).toHaveTextContent('Test SlideOver')
     expect(dialog.querySelector(`#${CSS.escape(describedBy!)}`)).toBeInTheDocument()
+  })
+
+  // The ownership stack that decides which dialog reacts to Escape is module-level
+  // state, so a dialog that unmounts while another stays open must leave the stack
+  // consistent. These two cases pin that contract deterministically (no timers),
+  // which is the mechanism behind the flaky "Escape closes only the folder picker".
+  it('still closes the top dialog with Escape after the dialog underneath unmounts', () => {
+    const outerClose = vi.fn()
+    const innerClose = vi.fn()
+    const { rerender } = render(
+      <>
+        <SlideOver isOpen onClose={outerClose} title="Outer">
+          <p>outer body</p>
+        </SlideOver>
+        <SlideOver isOpen onClose={innerClose} title="Inner">
+          <p>inner body</p>
+        </SlideOver>
+      </>,
+    )
+
+    const [inner] = screen.getAllByRole('dialog')
+    fireEvent.keyDown(inner, { key: 'Escape' })
+    expect(innerClose).toHaveBeenCalledTimes(1)
+    expect(outerClose).not.toHaveBeenCalled()
+
+    // Unmount *only* the dialog that sits under the one owning focus: the null
+    // child keeps Inner at the same position, so React reuses that instance.
+    rerender(
+      <>
+        {null}
+        <SlideOver isOpen onClose={innerClose} title="Inner">
+          <p>inner body</p>
+        </SlideOver>
+      </>,
+    )
+    expect(screen.queryByRole('dialog', { name: 'Outer' })).not.toBeInTheDocument()
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    // Read the node after the rerender: React may hand back a fresh element, and an
+    // event on a detached node would fail for harness reasons, not product ones.
+    const liveInner = screen.getByRole('dialog', { name: 'Inner' })
+    expect(document.body.contains(liveInner)).toBe(true)
+
+    fireEvent.keyDown(liveInner, { key: 'Escape' })
+    expect(innerClose).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps page scrolling locked while a dialog stays open under a closed one', () => {
+    const { rerender } = render(
+      <>
+        <SlideOver isOpen onClose={vi.fn()} title="Outer">
+          <p>outer body</p>
+        </SlideOver>
+        <SlideOver isOpen onClose={vi.fn()} title="Inner">
+          <p>inner body</p>
+        </SlideOver>
+      </>,
+    )
+
+    // Close only the lower dialog: the shared counter must still hold the lock.
+    rerender(
+      <>
+        <SlideOver isOpen={false} onClose={vi.fn()} title="Outer">
+          <p>outer body</p>
+        </SlideOver>
+        <SlideOver isOpen onClose={vi.fn()} title="Inner">
+          <p>inner body</p>
+        </SlideOver>
+      </>,
+    )
+    expect(screen.queryByRole('dialog', { name: 'Outer' })).not.toBeInTheDocument()
+    expect(document.body.style.overflow).toBe('hidden')
+
+    // Closing the last dialog releases it.
+    rerender(
+      <>
+        <SlideOver isOpen={false} onClose={vi.fn()} title="Outer">
+          <p>outer body</p>
+        </SlideOver>
+        <SlideOver isOpen={false} onClose={vi.fn()} title="Inner">
+          <p>inner body</p>
+        </SlideOver>
+      </>,
+    )
+    expect(document.body.style.overflow).toBe('')
   })
 
   it('gives stacked dialogs distinct aria-labelledby ids', () => {
