@@ -3,6 +3,7 @@ using System.ClientModel.Primitives;
 using System.Collections.Concurrent;
 using MAFBot.Api.Agents.Providers;
 using MAFBot.Api.Data;
+using MAFBot.Api.Plugins;
 using Microsoft.Extensions.AI;
 using OpenAI;
 
@@ -13,7 +14,13 @@ namespace MAFBot.Api.Agents;
 /// </summary>
 public sealed class MultiProviderLlmClientFactory(IHttpClientFactory? httpClientFactory = null) : ILlmClientFactory
 {
-    private static readonly HttpClient SharedFallbackHttpClient = new()
+    // #261: this fallback runs when no IHttpClientFactory is injected, so it needs the same redirect vetting as the
+    // registered client: redirects off on the inner handler, replayed by EndpointRedirectPolicy after each hop is
+    // checked. The default handler would happily chase a 302 from the configured BaseUrl into an internal address.
+    private static readonly HttpClient SharedFallbackHttpClient = new(new EndpointRedirectPolicy
+    {
+        InnerHandler = new SocketsHttpHandler { AllowAutoRedirect = false }
+    })
     {
         Timeout = TimeSpan.FromMinutes(10)
     };
