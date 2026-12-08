@@ -252,7 +252,7 @@ internal static class GitHubUpdateService
         {
             journal.MarkCleanExit();
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // Fail closed, the way RecordRestart does: an update we cannot prove we chose to stop would be read as a
             // crash by the keeper, which would restart the *old* exe over the installer's files. Keeping the app up is

@@ -69,6 +69,11 @@ way says so once, in a tray notification, and writes the same to `logs/desktop.l
 one generation of history stays readable. Losing the file to size would cost more than a line over the limit, so a roll that
 cannot run (the archive name held open by another process, say) is skipped and the line is written anyway.
 
+A silent self-update is the one stop the supervisor must never undo: the app writes the `clean` marker *before* handing the
+relaunch to the installer, so the setup is the only thing that brings Asterly back. That costs a trade-off worth stating -
+if the installer's own launch fails, the app stays down until the next sign-in, because restarting automatically would
+resurrect the previous version over the files the installer is writing.
+
 The supervisor itself is the same executable run as `MAFBot.exe --watch`, from a per-user scheduled
 task (`AsterlyWatchdog`, every minute) that the uninstaller removes. Three rules bound it: the task is
 created only for someone who turned on **Start with Windows**, and repaired at startup only when that

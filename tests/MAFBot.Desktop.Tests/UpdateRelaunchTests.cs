@@ -24,8 +24,13 @@ public sealed class UpdateRelaunchTests : IDisposable
     private SessionJournal Journal() => new(_dir, NullLog);
 
     /// <summary>The installer script, read from the repository the test was built from (same pattern as the MCP plugin test).</summary>
-    private static string InstallerScript() => Path.GetFullPath(Path.Combine(
-        AppContext.BaseDirectory, "..", "..", "..", "..", "..", "installer", "MAFBot.iss"));
+    private static string InstallerScript()
+    {
+        var path = Path.GetFullPath(Path.Combine(
+            AppContext.BaseDirectory, "..", "..", "..", "..", "..", "installer", "MAFBot.iss"));
+        Assert.True(File.Exists(path), $"installer/MAFBot.iss was expected at '{path}' (bin layout changed)");
+        return path;
+    }
 
     [Fact]
     public void TheExitMarkerIsAlreadyOnDiskWhenTheInstallerTakesOver()
@@ -121,5 +126,8 @@ public sealed class UpdateRelaunchTests : IDisposable
         Assert.DoesNotContain("skipifsilent", entry, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("nowait", entry, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("postinstall", entry, StringComparison.OrdinalIgnoreCase);
+        // PrivilegesRequired=lowest plus a possible elevated setup: without this flag the tray can come back with the
+        // installer's token instead of the user's session.
+        Assert.Contains("runascurrentuser", entry, StringComparison.OrdinalIgnoreCase);
     }
 }
