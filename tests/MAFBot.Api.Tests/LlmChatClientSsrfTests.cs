@@ -10,9 +10,11 @@ using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using AiChatMessage = Microsoft.Extensions.AI.ChatMessage;
 
 namespace MAFBot.Api.Tests;
@@ -331,6 +333,62 @@ public sealed class LlmChatClientSsrfTests : IDisposable
         Assert.Equal(SafeWebFetch.MaxRedirects + 1, hopCount);
         Assert.DoesNotContain("pong", outcome);
     }
+
+    // ---- #265: a refused hop must leave a server-side trace, without naming the target ------------
+
+    /// <summary>
+    /// A veto in EndpointRedirectPolicy reaches the user only as an opaque SDK error, so an operator cannot tell
+    /// "the endpoint 302'd somewhere forbidden" from a network failure. Each refusal must therefore write one Warning
+    /// line with the reason and the hop index - and never the target address, which is internal and must not land in
+    /// the log file (#239 caps size, not sensitivity).
+    /// </summary>
+    [Fact]
+    public async Task RedirectRefusal_LogsOneWarning_WithReasonAndHopIndex_AndWithoutTheTargetUrl()
+    {
+        var logs = new ScopeCapturingLoggerProvider();
+        await using var internalEndpoint = await StartInternalEndpointAsync();
+        var internalAddress = Address(internalEndpoint.App);
+        await using var provider = await StartProviderAsync(_ => $"{internalAddress}/admin");
+
+        await using var host = CreateHostWithLogs(logs);
+        await DriveOneChatTurnAsync(
+            host.Services.GetRequiredService<ILlmClientFactory>().CreateClient(Endpoint(provider.BaseUrl + "/v1")));
+
+        var refusals = logs.Entries
+            .Where(e => e.Category.Contains(nameof(EndpointRedirectPolicy), StringComparison.Ordinal))
+            .ToList();
+
+        var refusal = Assert.Single(refusals);
+        Assert.Equal(LogLevel.Warning, refusal.Level);
+        Assert.Contains("private or loopback", refusal.Message);
+        Assert.Contains("hop 1", refusal.Message);
+        Assert.DoesNotContain("127.0.0.1", refusal.Message);
+        Assert.DoesNotContain(internalAddress, refusal.Message);
+    }
+
+    /// <summary>The hop cap must be traceable too: a self-redirecting endpoint otherwise looks like a timeout.</summary>
+    [Fact]
+    public async Task RedirectHopCap_LogsOneWarning_NamingTheLimit()
+    {
+        var logs = new ScopeCapturingLoggerProvider();
+        var hopCount = 0;
+        await using var provider = await StartProviderAsync(_ =>
+        {
+            hopCount++;
+            return $"/loop/{hopCount}";
+        });
+
+        await using var host = CreateHostWithLogs(logs);
+        await DriveOneChatTurnAsync(
+            host.Services.GetRequiredService<ILlmClientFactory>().CreateClient(Endpoint(provider.BaseUrl + "/v1")));
+
+        var refusal = Assert.Single(logs.Entries, e => e.Category.Contains(nameof(EndpointRedirectPolicy), StringComparison.Ordinal));
+        Assert.Equal(LogLevel.Warning, refusal.Level);
+        Assert.Contains("too many times", refusal.Message);
+    }
+
+    private WebApplicationFactory<Program> CreateHostWithLogs(ScopeCapturingLoggerProvider logs) =>
+        CreateHost().WithWebHostBuilder(builder => builder.ConfigureTestServices(services => services.AddLogging(b => b.AddProvider(logs))));
 
     private sealed record StubLlmProvider(
         WebApplication App,
