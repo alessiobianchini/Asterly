@@ -100,10 +100,12 @@ public static class MafBotHost
             })
             // Added after handlers.Clear() on purpose: the Clear stays authoritative (no handler-level retries),
             // and the vetting handler is the only thing that survives it.
-            .ConfigureAdditionalHttpMessageHandlers((handlers, _) =>
+            .ConfigureAdditionalHttpMessageHandlers((handlers, services) =>
             {
                 handlers.Clear();
-                handlers.Add(new EndpointRedirectPolicy());
+                // #265: the vetting handler is the one thing that survives the Clear, and it gets the app logger so a
+                // refused hop leaves a server-side trace instead of only an opaque SDK error in the chat.
+                handlers.Add(new EndpointRedirectPolicy(services.GetRequiredService<ILoggerFactory>().CreateLogger<EndpointRedirectPolicy>()));
             });
         builder.Services.AddSingleton<IBotPluginProvider, GitHubPluginProvider>();
         builder.Services.AddSingleton<IBotPluginProvider, AzureDevOpsPluginProvider>();

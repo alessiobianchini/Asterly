@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace MAFBot.Api.Plugins;
 
@@ -19,6 +21,13 @@ namespace MAFBot.Api.Plugins;
 /// </summary>
 internal sealed class EndpointRedirectPolicy : DelegatingHandler
 {
+    // #265: a veto has to be visible server-side, because the caller only ever sees the opaque SDK error that the
+    // refused status turns into. The logger is optional by design: the static fallback client in
+    // MultiProviderLlmClientFactory is built without a service provider, and the DI registration passes the real one.
+    private readonly ILogger _logger;
+
+    public EndpointRedirectPolicy(ILogger? logger = null) => _logger = logger ?? NullLogger.Instance;
+
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
         // A redirect replay has to send the body again, and a request stream can only be read once: the prompt JSON
@@ -51,13 +60,13 @@ internal sealed class EndpointRedirectPolicy : DelegatingHandler
                 {
                     if (current.RequestUri is not { } from)
                     {
-                        return Refusal(HttpStatusCode.BadRequest, "The endpoint redirect has no address to resolve against.");
+                        return Refusal(HttpStatusCode.BadRequest, "The endpoint redirect has no address to resolve against.", hop + 1);
                     }
 
                     var next = location.IsAbsoluteUri ? location : new Uri(from, location);
                     if (next.Scheme != Uri.UriSchemeHttp && next.Scheme != Uri.UriSchemeHttps)
                     {
-                        return Refusal(HttpStatusCode.BadRequest, "The endpoint redirected to a non-HTTP address, which is refused.");
+                        return Refusal(HttpStatusCode.BadRequest, "The endpoint redirected to a non-HTTP address, which is refused.", hop + 1);
                     }
 
                     if (IsSameOrigin(from, next) || IsHttpsUpgrade(from, next))
@@ -70,15 +79,15 @@ internal sealed class EndpointRedirectPolicy : DelegatingHandler
 
                     if (WebSearchPluginProvider.IsPrivateOrLoopbackHost(next))
                     {
-                        return Refusal(HttpStatusCode.Forbidden, SafeWebFetch.BlockedMessage);
+                        return Refusal(HttpStatusCode.Forbidden, SafeWebFetch.BlockedMessage, hop + 1);
                     }
 
                     return Refusal(HttpStatusCode.Forbidden,
-                        "The endpoint redirected to a different origin, which is refused because the configured credentials would travel with it.");
+                        "The endpoint redirected to a different origin, which is refused because the configured credentials would travel with it.", hop + 1);
                 }
             }
 
-            return Refusal(HttpStatusCode.GatewayTimeout, "The endpoint redirected too many times.");
+            return Refusal(HttpStatusCode.GatewayTimeout, "The endpoint redirected too many times.", SafeWebFetch.MaxRedirects + 1);
         }
         finally
         {
@@ -145,9 +154,18 @@ internal sealed class EndpointRedirectPolicy : DelegatingHandler
         code is HttpStatusCode.MovedPermanently or HttpStatusCode.Found or HttpStatusCode.SeeOther
             or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect;
 
-    private static HttpResponseMessage Refusal(HttpStatusCode statusCode, string reason) => new(statusCode)
+    /// <summary>
+    /// Builds the refusal the SDK turns into an opaque error, and traces it first (#265). Deliberately absent from
+    /// the log line: the target address. It is an internal host the operator never configured, and the log file is
+    /// size-capped but not access-controlled, so writing it would trade one leak (#261) for another.
+    /// </summary>
+    private HttpResponseMessage Refusal(HttpStatusCode statusCode, string reason, int hop)
     {
-        ReasonPhrase = reason,
-        Content = new StringContent(reason, System.Text.Encoding.UTF8, "text/plain")
-    };
+        _logger.LogWarning("Refused an endpoint redirect at hop {HopIndex}: {Reason}", hop, reason);
+        return new HttpResponseMessage(statusCode)
+        {
+            ReasonPhrase = reason,
+            Content = new StringContent(reason, System.Text.Encoding.UTF8, "text/plain")
+        };
+    }
 }
