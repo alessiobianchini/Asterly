@@ -11,11 +11,21 @@ namespace MAFBot.Desktop.Tests;
 public sealed class RestartSupervisorTests : IDisposable
 {
     private static readonly DateTimeOffset Now = new(2026, 12, 8, 12, 0, 0, TimeSpan.Zero);
+
+    /// <summary>
+    /// Sink for tests that do not assert on the lines. Required because <see cref="SessionJournal"/> and
+    /// <c>RestartSupervisor</c> no longer default to <c>Program.AppendLog</c>: a unit run that omitted a collector
+    /// used to append fake restart lines to the machine's own desktop.log (#234, supervisor report of 19:35/19:38).
+    /// </summary>
+    private static void NullLog(string _)
+    {
+    }
+
     private readonly string _dir = Directory.CreateTempSubdirectory("mafbot-supervisor-tests-").FullName;
 
     public void Dispose() => Directory.Delete(_dir, recursive: true);
 
-    private SessionJournal Journal() => new(_dir, new FixedTimeProvider(Now));
+    private SessionJournal Journal(Action<string>? log = null) => new(_dir, log ?? NullLog, new FixedTimeProvider(Now));
 
     private static RestartPolicyOptions Options(bool enabled = true, int maxRestarts = 3) =>
         new(enabled, maxRestarts, TimeSpan.FromMinutes(10));
@@ -168,7 +178,7 @@ public sealed class RestartSupervisorTests : IDisposable
         WriteRunningState(pid: 4242);
         var seen = new List<int>();
         var supervisor = new RestartSupervisor(Journal(), Options(), @"C:\app\MAFBot.exe",
-            timeProvider: new FixedTimeProvider(Now), isAlive: pid => { seen.Add(pid); return true; });
+            timeProvider: new FixedTimeProvider(Now), isAlive: pid => { seen.Add(pid); return true; }, log: NullLog);
 
         supervisor.Tick();
 
@@ -257,7 +267,7 @@ public sealed class RestartSupervisorTests : IDisposable
         // the silent spin #209 exists to stop.
         Directory.CreateDirectory(Path.Combine(_dir, "restart-attempts.txt"));
         WriteRunningState();
-        var journal = new SessionJournal(_dir, new FixedTimeProvider(Now), _ => { });
+        var journal = new SessionJournal(_dir, NullLog, new FixedTimeProvider(Now));
         var started = new List<string>();
         var supervisor = new RestartSupervisor(journal, Options(), @"C:\app\MAFBot.exe",
             timeProvider: new FixedTimeProvider(Now), isAlive: _ => false, startProcess: started.Add, log: _ => { });
@@ -278,7 +288,7 @@ public sealed class RestartSupervisorTests : IDisposable
         // an app that never comes back and no record of why. The count assertion above cannot catch a silent version.
         Directory.CreateDirectory(Path.Combine(_dir, "restart-attempts.txt"));
         WriteRunningState();
-        var journal = new SessionJournal(_dir, new FixedTimeProvider(Now), _ => { });
+        var journal = new SessionJournal(_dir, NullLog, new FixedTimeProvider(Now));
         var lines = new List<string>();
         var supervisor = new RestartSupervisor(journal, Options(), @"C:\app\MAFBot.exe",
             timeProvider: new FixedTimeProvider(Now), isAlive: _ => false,
@@ -291,8 +301,52 @@ public sealed class RestartSupervisorTests : IDisposable
                                    && l.Contains("not writable", StringComparison.OrdinalIgnoreCase));
     }
 
+    // ---- #234: the settings must reach the persistence, not only the decision ---------------------------------------
+
+    [Fact]
+    public void ADisabledPolicyStartsNothingEvenOnATickThatSeesACrashedRun()
+    {
+        // Decide already returns None when switched off; this pins the same thing one level up, because the acceptance
+        // criterion is "a --watch run must not keep launching", and the loop is what does the launching.
+        WriteRunningState();
+        var started = new List<string>();
+        var supervisor = new RestartSupervisor(Journal(), Options(enabled: false), @"C:\app\MAFBot.exe",
+            timeProvider: new FixedTimeProvider(Now), isAlive: _ => false, startProcess: started.Add, log: _ => { });
+
+        supervisor.Tick();
+
+        Assert.Empty(started);
+    }
+
+    [Theory]
+    [InlineData(@"{""Resilience"":{""AutoRestart"":{""Enabled"":false}}}", false)]
+    [InlineData(@"{""Resilience"":{""AutoRestart"":{""MaxRestarts"":0}}}", false)]
+    [InlineData(@"{""Resilience"":{""AutoRestart"":{""Enabled"":true,""MaxRestarts"":3}}}", true)]
+    public void WhateverTheSettingsSayIsWhatBothHalvesOfTheFeatureObey(string json, bool expected)
+    {
+        // The whole bug in one assertion: the tick and the task registration must read the same flag. A machine where
+        // Decide honours the setting while the startup repair re-registers the task is a user who opted out of a
+        // persistence entry they cannot see.
+        File.WriteAllText(Path.Combine(_dir, "appsettings.user.json"), json);
+
+        Assert.Equal(expected, RestartSupervisor.WillRestartAnything(RestartSupervisor.ReadOptions(_dir, NullLog)));
+    }
+
+    [Fact]
+    public void SettingsThatCannotBeParsedStillRestartRatherThanLeavingTheAppDown()
+    {
+        // Documented fail-open on the *decision* side: staying down is the bug #209 is about. Pinned so the #234 fix
+        // cannot quietly invert it into "unreadable settings means remove the watchdog".
+        File.WriteAllText(Path.Combine(_dir, "appsettings.user.json"), "{ not json");
+        var lines = new List<string>();
+
+        var options = RestartSupervisor.ReadOptions(_dir, lines.Add);
+
+        Assert.True(RestartSupervisor.WillRestartAnything(options));
+    }
+
     private RestartSupervisor NewSupervisor(SessionJournal journal, List<string> started, Func<int, bool> isAlive) =>
-        new(journal, Options(), @"C:\app\MAFBot.exe",
+        new(journal, Options(), @"C:\app\MAFBot.exe", NullLog,
             timeProvider: new FixedTimeProvider(Now), isAlive: isAlive, startProcess: started.Add);
 
     private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider

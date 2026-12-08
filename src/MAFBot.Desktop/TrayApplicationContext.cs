@@ -57,7 +57,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         Directory.CreateDirectory(_dataDir);
         Directory.CreateDirectory(logsDir);
         _logFile = Path.Combine(logsDir, "desktop.log");
-        _session = new SessionJournal(_dataDir);
+        _session = new SessionJournal(_dataDir, Program.AppendLog);
         // Issue #209: a run that died silently is only trustworthy if the next one says it was started by the supervisor.
         // The notice is consumed - and logged - here rather than at the "Running" balloon, so a start that later fails
         // cannot swallow the only evidence that the supervisor restarted this app.
@@ -226,13 +226,19 @@ internal sealed class TrayApplicationContext : ApplicationContext
             // Issue #209: a repair install, a moved install folder or a build that predates the task leaves a machine
             // that asked to start at sign-in with no watcher, so nothing restarts it. Repaired off the UI thread
             // (schtasks /query is allowed 10 s) and only behind that same explicit opt-in: never new persistence.
+            // #234: the same pass has to notice when the settings switched the feature off. Registering here on the
+            // strength of the Run key alone re-created the task every launch for a user who had opted out of restarts,
+            // which is persistence implementing a behaviour that no longer exists.
             _ = Task.Run(() =>
             {
                 try
                 {
-                    if (IsAutoStartEnabled() && !WatchdogTask.Exists())
+                    if (IsAutoStartEnabled())
                     {
-                        WatchdogTask.Register(Environment.ProcessPath);
+                        WatchdogTask.KeepRegistered(
+                            Environment.ProcessPath,
+                            autoRestartEnabled: AutoRestartsEnabled(),
+                            log: Program.AppendLog);
                     }
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
@@ -613,12 +619,15 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 // Issue #209: the keeper is registered here, not silently on first launch, so it stays behind the same
                 // explicit opt-in as the logon entry. A watcher that runs for a user who asked for neither would be an
                 // unannounced persistence mechanism.
-                WatchdogTask.Register(exePath);
+                // #234: through KeepRegistered rather than Register, because ticking the logon box while the settings
+                // switch auto-restart off would otherwise install a per-minute task whose every firing decides to do
+                // nothing. The Run key still decides whether this machine may have persistence at all.
+                WatchdogTask.KeepRegistered(exePath, AutoRestartsEnabled(), Program.AppendLog);
             }
             else
             {
                 key.DeleteValue(StartupAppName, throwOnMissingValue: false);
-                WatchdogTask.Unregister();
+                WatchdogTask.Unregister(Program.AppendLog);
             }
         }
         catch (Exception ex)
@@ -626,6 +635,15 @@ internal sealed class TrayApplicationContext : ApplicationContext
             LogError("Failed to update auto-start registry key", ex);
         }
     }
+
+    /// <summary>
+    /// What <c>Resilience:AutoRestart</c> says about this install, read from the same file the watcher reads so the two
+    /// halves of the feature cannot disagree (#234). Unreadable settings answer "restarts are on", matching
+    /// <see cref="RestartSupervisor.ReadOptions"/>: a file this app cannot parse must not silently delete the
+    /// persistence that keeps it alive.
+    /// </summary>
+    private static bool AutoRestartsEnabled() =>
+        RestartSupervisor.WillRestartAnything(RestartSupervisor.ReadOptions(Program.DataDir, Program.AppendLog));
 
     private void LogError(string message, Exception ex)
     {

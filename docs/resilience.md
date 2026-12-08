@@ -66,11 +66,16 @@ An exit the user asked for (`deliberate`) always wins over recent crashes, and a
 restarted: only a run that never wrote its ending (`running` left in the file) counts as unexpected. A run started this
 way says so once, in a tray notification, and writes the same to `logs/desktop.log`.
 
-The supervisor itself is the same executable run as `MAFBot.exe --watch`, from a per-user scheduled task
-(`AsterlyWatchdog`, every minute) that the uninstaller removes. Two rules bound it: the task is created only for someone
-who turned on **Start with Windows**, and repaired at startup only when that registry entry already exists, so Asterly
-never adds sign-in persistence nobody asked for; and liveness is decided from the PID recorded in `session-state.txt`,
-never from `/api/health/ready`, because a paused LLM endpoint is not a dead app. A watcher never takes the app's
+The supervisor itself is the same executable run as `MAFBot.exe --watch`, from a per-user scheduled
+task (`AsterlyWatchdog`, every minute) that the uninstaller removes. Three rules bound it: the task is
+created only for someone who turned on **Start with Windows**, and repaired at startup only when that
+registry entry already exists, so Asterly never adds sign-in persistence nobody asked for; switching
+`Enabled` off or setting `MaxRestarts` to `0` removes that task on the next launch, and a watcher started
+afterwards exits before its first evaluation instead of spending six hours deciding to do nothing, because
+persistence implementing a behaviour the user turned off is the thing #209 promised it would not be
+(settings this app cannot read count as "restart", so an unreadable file never deletes the task); and
+liveness is decided from the PID recorded in `session-state.txt`, never from `/api/health/ready`, because a
+paused LLM endpoint is not a dead app. A watcher never takes the app's
 single-instance mutex, and its own mutex stops a per-minute task from stacking up. When the cap is hit the supervisor
 gives up and logs `Restart cap reached` once, leaving Asterly stopped until it is started by hand. Counting that cap needs
 `restart-attempts.txt` to be writable: if writing it fails the supervisor does not start a new instance at all, because an

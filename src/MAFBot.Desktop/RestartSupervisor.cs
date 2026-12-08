@@ -48,14 +48,20 @@ internal sealed class RestartSupervisor
     private readonly Action<string>? _startProcess;
     private readonly Action<string> _log;
 
+    /// <param name="log">
+    /// Where this supervisor explains itself. Required on purpose (#234): it used to default to
+    /// <see cref="Program.AppendLog"/>, so a test that forgot to inject a collector appended real lines - including
+    /// "Access to the path … is denied" from a simulated unwritable file - to the machine's own desktop.log.
+    /// Production call sites pass that method explicitly.
+    /// </param>
     public RestartSupervisor(
         SessionJournal journal,
         RestartPolicyOptions options,
         string exePath,
+        Action<string> log,
         TimeProvider? timeProvider = null,
         Func<int, bool>? isAlive = null,
-        Action<string>? startProcess = null,
-        Action<string>? log = null)
+        Action<string>? startProcess = null)
     {
         _journal = journal;
         _options = options;
@@ -63,8 +69,18 @@ internal sealed class RestartSupervisor
         _time = timeProvider ?? TimeProvider.System;
         _isAlive = isAlive ?? ProcessLiveness.IsAlive;
         _startProcess = startProcess;
-        _log = log ?? Program.AppendLog;
+        _log = log;
     }
+
+    /// <summary>
+    /// The one definition of "this settings file asks for automatic restarts", shared by the decision
+    /// (<see cref="Decide"/>) and by the persistence that implements it (<see cref="WatchdogTask"/>). #234 was exactly
+    /// the gap between the two: <c>Enabled=false</c> and <c>MaxRestarts=0</c> both make <see cref="Decide"/> return
+    /// <see cref="SupervisorDecision.None"/>, so a task left registered was a per-minute process deciding to do
+    /// nothing. Unreadable settings answer <c>true</c> here, because <see cref="ReadOptions"/> falls back to the
+    /// defaults and staying down is the bug #209 exists to fix.
+    /// </summary>
+    internal static bool WillRestartAnything(RestartPolicyOptions options) => options.Enabled && options.MaxRestarts > 0;
 
     /// <summary>
     /// The contract of #209 in four checks, in an order that must not change: switched off, still running, not a
@@ -150,15 +166,27 @@ internal sealed class RestartSupervisor
     {
         var dataDir = Program.DataDir;
         Directory.CreateDirectory(dataDir);
-        var journal = new SessionJournal(dataDir);
-        var options = ReadOptions(dataDir);
+        var journal = new SessionJournal(dataDir, Program.AppendLog);
+        var options = ReadOptions(dataDir, Program.AppendLog);
         var exePath = Environment.ProcessPath
             ?? Path.Combine(dataDir, "MAFBot.exe");
-        var supervisor = new RestartSupervisor(journal, options, exePath);
+        var supervisor = new RestartSupervisor(journal, options, exePath, Program.AppendLog);
         var until = DateTimeOffset.UtcNow + MaxWatchRun;
 
-        Program.AppendLog($"Watchdog started (restarts {(options.Enabled ? "enabled" : "disabled")}, " +
-                          $"{options.MaxRestarts} per {(int)options.Window.TotalMinutes} minutes).");
+        // #234: a policy that cannot restart anything has no reason to be awake. The scheduled task is normally removed
+        // when the settings say so (WatchdogTask.KeepRegistered), but a settings change between two firings, or a
+        // machine where that removal failed, must not leave a watcher running for six hours to evaluate a decision that
+        // is already known. Checked once here, not per tick: the task owns the schedule, and a long-lived watcher must
+        // not start second-guessing a file that can change under it.
+        if (!WillRestartAnything(options))
+        {
+            Program.AppendLog("Watchdog stopped before watching: the settings switch off auto-restart.");
+            return;
+        }
+
+        // Past the check above, Enabled is necessarily true and MaxRestarts necessarily positive; the only number worth
+        // printing is the cap.
+        Program.AppendLog($"Watchdog started ({options.MaxRestarts} restarts per {(int)options.Window.TotalMinutes} minutes).");
 
         try
         {
@@ -179,7 +207,12 @@ internal sealed class RestartSupervisor
     /// database, see <c>MafBotHost.AddUserConfigurationFile</c>). Defaults apply if it is missing or unreadable: a
     /// keeper that cannot parse its settings must still restart, because staying down is the bug this issue is about.
     /// </summary>
-    internal static RestartPolicyOptions ReadOptions(string dataDir)
+    /// <remarks>
+    /// The fail-open above is deliberate and pinned by a test, and it is why <see cref="WatchdogTask.KeepRegistered"/>
+    /// must never be reached with settings this method could not read: unreadable settings mean "restart", so the task
+    /// stays. Callers read the settings once and pass the same answer to both halves.
+    /// </remarks>
+    internal static RestartPolicyOptions ReadOptions(string dataDir, Action<string> log)
     {
         try
         {
@@ -196,7 +229,7 @@ internal sealed class RestartSupervisor
         }
         catch (Exception ex)
         {
-            Program.AppendLog($"Could not read the restart settings, using defaults: {ex.GetType().Name}");
+            log($"Could not read the restart settings, using defaults: {ex.GetType().Name}");
             return RestartPolicyOptions.Read(null);
         }
     }

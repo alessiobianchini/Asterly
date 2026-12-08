@@ -9,11 +9,20 @@ namespace MAFBot.Desktop.Tests;
 public sealed class SessionJournalTests : IDisposable
 {
     private static readonly DateTimeOffset Now = new(2026, 12, 8, 12, 0, 0, TimeSpan.Zero);
+
+    /// <summary>
+    /// The sink a journal gets when a test does not care about the lines. Never the production default: writing to
+    /// `%LocalAppData%\MAFBot\logs\desktop.log` from a unit run put fake restart lines onto a real install (#234).
+    /// </summary>
+    private static void NullLog(string _)
+    {
+    }
+
     private readonly string _dir = Directory.CreateTempSubdirectory("mafbot-session-tests-").FullName;
 
     public void Dispose() => Directory.Delete(_dir, recursive: true);
 
-    private SessionJournal Journal() => new(_dir, new FixedTimeProvider(Now));
+    private SessionJournal Journal(Action<string>? log = null) => new(_dir, log ?? NullLog, new FixedTimeProvider(Now));
 
     private static RestartPolicyOptions Options(bool enabled = true, int maxRestarts = 3) =>
         new(enabled, maxRestarts, TimeSpan.FromMinutes(10));
@@ -178,7 +187,7 @@ public sealed class SessionJournalTests : IDisposable
     {
         File.WriteAllText(Path.Combine(_dir, "restart-notice.txt"), "not-a-timestamp");
         var warnings = new List<string>();
-        var journal = new SessionJournal(_dir, new FixedTimeProvider(Now), warnings.Add);
+        var journal = new SessionJournal(_dir, warnings.Add, new FixedTimeProvider(Now));
 
         Assert.Null(journal.TakeRestartNotice());
         // Issue #209: silently deleting the only evidence that the supervisor restarted the app is what this issue
@@ -194,7 +203,7 @@ public sealed class SessionJournalTests : IDisposable
         // or a unit run appends lines to the machine's real desktop.log.
         Directory.CreateDirectory(Path.Combine(_dir, "restart-attempts.txt"));
         var warnings = new List<string>();
-        var journal = new SessionJournal(_dir, new FixedTimeProvider(Now), warnings.Add);
+        var journal = new SessionJournal(_dir, warnings.Add, new FixedTimeProvider(Now));
 
         var failure = Record.Exception(() => journal.RecordRestart(Now, TimeSpan.FromMinutes(10)));
 

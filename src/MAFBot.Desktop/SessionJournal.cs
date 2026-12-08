@@ -22,7 +22,7 @@ internal enum LastExitKind
 /// decides. Missing or unreadable files are treated as "no evidence of a crash" so a first run never restarts itself.
 /// No paths come from user input: everything is below the fixed LocalAppData folder.
 /// </summary>
-internal sealed class SessionJournal(string dataDir, TimeProvider? timeProvider = null, Action<string>? log = null)
+internal sealed class SessionJournal(string dataDir, Action<string> log, TimeProvider? timeProvider = null)
 {
     private const string StateFileName = "session-state.txt";
     private const string AttemptsFileName = "restart-attempts.txt";
@@ -31,8 +31,9 @@ internal sealed class SessionJournal(string dataDir, TimeProvider? timeProvider 
 
     private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
 
-    // Defaults to desktop.log. Tests pass a collector so a failure path here cannot append to the real log.
-    private readonly Action<string> _log = log ?? Program.AppendLog;
+    // Required, not defaulted (#234): a journal whose sink was left out appended to the machine's real desktop.log,
+    // which is how a unit run once wrote "Access to the path ... is denied" lines onto a developer's own install.
+    private readonly Action<string> _log = log;
 
     public string StateFilePath => Path.Combine(dataDir, StateFileName);
     public string AttemptsFilePath => Path.Combine(dataDir, AttemptsFileName);
