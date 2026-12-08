@@ -62,6 +62,11 @@ public static class MafBotHost
             options.UseSqlite(connectionString)
                 .AddInterceptors(new SqliteBusyTimeoutInterceptor(), SecretProtectionInterceptor.Instance));
         builder.Services.AddHttpClient();
+        // Model discovery (#248): the default client follows redirects inside the handler, which lets a
+        // configured BaseUrl point the API process at an internal address. Redirects are off here so the
+        // vetted hop-walk in LlmEndpointsApi is the only thing that follows them.
+        builder.Services.AddHttpClient(LlmEndpointsApi.DiscoveryHttpClientName)
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
         builder.Services.AddHttpClient(Observability.HealthProbeClientName, client =>
             {
                 client.Timeout = Observability.HealthProbeTimeout;
