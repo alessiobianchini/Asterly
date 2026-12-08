@@ -3,11 +3,14 @@ using System.Net;
 using System.Text;
 using MAFBot.Api.Agents;
 using MAFBot.Api.Data;
+using MAFBot.Api.Plugins;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using AiChatMessage = Microsoft.Extensions.AI.ChatMessage;
@@ -26,9 +29,30 @@ namespace MAFBot.Api.Tests;
 /// These tests drive real loopback servers instead of a stub handler on purpose: with a stub, the stub
 /// itself decides whether redirects are followed, so it would stay green before and after the fix.
 /// </summary>
-public sealed class LlmChatClientSsrfTests
+public sealed class LlmChatClientSsrfTests : IDisposable
 {
     private const string ApiKey = "top-secret-endpoint-key";
+
+    // Only the DI test needs a host, and a host needs a database plus a Data Protection keyring (#261 review):
+    // same layout as AccessControlTests.cs:23-40, removed when the class is done.
+    private readonly string _root = Path.Combine(Path.GetTempPath(), $"mafbot-261-{Guid.NewGuid():N}");
+
+    public LlmChatClientSsrfTests() => Directory.CreateDirectory(_root);
+
+    public void Dispose()
+    {
+        SqliteConnection.ClearAllPools();
+        try
+        {
+            Directory.Delete(_root, recursive: true);
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+    }
 
     /// <summary>Minimal OpenAI-compatible completion, used as the "served normally" answer.</summary>
     private const string CompletionJson = """
@@ -96,18 +120,20 @@ public sealed class LlmChatClientSsrfTests
         return context.Response.WriteAsync(json, Encoding.UTF8);
     }
 
+    private static LlmEndpoint Endpoint(string baseUrl) => new()
+    {
+        Id = Guid.NewGuid(),
+        Name = "redirecting-endpoint",
+        Provider = LlmProviderKind.OpenAiCompatible,
+        BaseUrl = baseUrl,
+        ApiKey = ApiKey,
+        ModelId = "m"
+    };
+
     private static IChatClient ChatClientFor(string baseUrl) =>
         // No factory injected => MultiProviderLlmClientFactory falls back to SharedFallbackHttpClient
         // (MultiProviderLlmClientFactory.cs:16-19), the second exposure named in the issue.
-        new MultiProviderLlmClientFactory(httpClientFactory: null).CreateClient(new LlmEndpoint
-        {
-            Id = Guid.NewGuid(),
-            Name = "redirecting-endpoint",
-            Provider = LlmProviderKind.OpenAiCompatible,
-            BaseUrl = baseUrl,
-            ApiKey = ApiKey,
-            ModelId = "m"
-        });
+        new MultiProviderLlmClientFactory(httpClientFactory: null).CreateClient(Endpoint(baseUrl));
 
     /// <summary>
     /// Runs one chat turn and reports the outcome loosely: what matters is what the *other* server saw on
@@ -232,6 +258,78 @@ public sealed class LlmChatClientSsrfTests
         var text = await DriveOneChatTurnAsync(ChatClientFor(provider.BaseUrl + "/v1"));
 
         Assert.Equal("pong", text);
+    }
+
+    // ---- Review findings on #263: the DI path and the hop cap, neither covered above --------------
+
+    /// <summary>
+    /// Finding 1: every test above resolves the factory with httpClientFactory: null, so they all exercise the
+    /// static fallback. Production goes through the client named for MultiProviderLlmClientFactory, registered in
+    /// MafBotHost.cs:88-107 - and a source-level guard can only prove a string is in a file, not that the DI graph
+    /// still hands out a vetting client. Two assertions pin that client down:
+    /// </summary>
+    [Fact]
+    public async Task RegisteredFactoryClient_SameOriginRedirect_ServesTheCompletionFromTheSecondHop()
+    {
+        await using var provider = await StartProviderAsync(path =>
+            path.Contains("/v1/", StringComparison.Ordinal) ? path.Replace("/v1/", "/mirror/", StringComparison.Ordinal) : null);
+
+        await using var host = CreateHost();
+        var outcome = await DriveOneChatTurnAsync(
+            host.Services.GetRequiredService<ILlmClientFactory>().CreateClient(Endpoint(provider.BaseUrl + "/v1")));
+
+        // Proof of wiring rather than of hardening: AllowAutoRedirect is off on the inner handler, so a second hop
+        // can only happen if EndpointRedirectPolicy replayed it. Drop handlers.Add(...) at MafBotHost.cs:106 and
+        // this stops after one hop with no completion, instead of silently passing forever.
+        Assert.Equal("pong", outcome);
+        Assert.Equal(2, provider.Seen.Count);
+    }
+
+    /// <summary>Same registered client, the refusal side of #261: the hop into an internal address is never sent.</summary>
+    [Fact]
+    public async Task RegisteredFactoryClient_RedirectingToLoopback_InternalEndpointIsNeverContacted()
+    {
+        await using var internalEndpoint = await StartInternalEndpointAsync();
+        var internalPort = new Uri(Address(internalEndpoint.App)).Port;
+        await using var provider = await StartProviderAsync(_ => $"http://127.0.0.1:{internalPort}/admin");
+
+        await using var host = CreateHost();
+        var outcome = await DriveOneChatTurnAsync(
+            host.Services.GetRequiredService<ILlmClientFactory>().CreateClient(Endpoint(provider.BaseUrl + "/v1")));
+
+        Assert.True(internalEndpoint.Seen.IsEmpty,
+            $"internal endpoint was contacted through the registered client: {string.Join(", ", internalEndpoint.Seen.Select(h => h.Path))}");
+        Assert.DoesNotContain("super-admin", outcome);
+    }
+
+    private WebApplicationFactory<Program> CreateHost() => new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+    {
+        builder.UseSetting("ConnectionStrings:DefaultConnection", $"Data Source={DbPath}");
+        builder.UseSetting("DataProtection:KeysPath", Path.Combine(_root, "keys"));
+    });
+
+    private string DbPath => Path.Combine(_root, "mafbot.db");
+
+    /// <summary>
+    /// Finding 2: the cap in EndpointRedirectPolicy.cs:42 is the only thing preventing an endless request loop
+    /// when an endpoint redirects to itself on the same origin - the branch at :63-69 replays those hops without
+    /// any vetting, so no other test reaches it. The loop must stop after SafeWebFetch.MaxRedirects + 1 requests
+    /// (same budget web_fetch already asserts in WebFetchSsrfTests.cs:83) and must not answer with the body.
+    /// </summary>
+    [Fact]
+    public async Task SameOriginRedirectLoop_StopsAfterMaxRedirectsAndNeverServesTheBody()
+    {
+        var hopCount = 0;
+        await using var provider = await StartProviderAsync(_ =>
+        {
+            hopCount++;
+            return $"/loop/{hopCount}";
+        });
+
+        var outcome = await DriveOneChatTurnAsync(ChatClientFor(provider.BaseUrl + "/v1"));
+
+        Assert.Equal(SafeWebFetch.MaxRedirects + 1, hopCount);
+        Assert.DoesNotContain("pong", outcome);
     }
 
     private sealed record StubLlmProvider(
