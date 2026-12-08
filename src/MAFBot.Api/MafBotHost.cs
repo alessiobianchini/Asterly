@@ -89,8 +89,22 @@ public static class MafBotHost
         {
             client.Timeout = TimeSpan.FromMinutes(10);
         })
-            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { ConnectTimeout = llmConnectTimeout })
-            .ConfigureAdditionalHttpMessageHandlers((handlers, _) => handlers.Clear());
+            // #261: the inference requests are built by the provider SDKs, so unlike #248/#256 there is no application
+            // call site that could walk their redirects, and SocketsHttpHandler exposes no per-hop callback on this
+            // runtime (measured by reflection: no OnRedirect property). Redirects are off on the inner handler and
+            // replayed by EndpointRedirectPolicy, which vets each hop and keeps the POST body the default replay drops.
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+            {
+                AllowAutoRedirect = false,
+                ConnectTimeout = llmConnectTimeout
+            })
+            // Added after handlers.Clear() on purpose: the Clear stays authoritative (no handler-level retries),
+            // and the vetting handler is the only thing that survives it.
+            .ConfigureAdditionalHttpMessageHandlers((handlers, _) =>
+            {
+                handlers.Clear();
+                handlers.Add(new EndpointRedirectPolicy());
+            });
         builder.Services.AddSingleton<IBotPluginProvider, GitHubPluginProvider>();
         builder.Services.AddSingleton<IBotPluginProvider, AzureDevOpsPluginProvider>();
         builder.Services.AddSingleton<IBotPluginProvider, CliAgentPluginProvider>();
