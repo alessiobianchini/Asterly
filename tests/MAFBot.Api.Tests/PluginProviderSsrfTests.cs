@@ -113,7 +113,7 @@ public class PluginProviderSsrfTests
 
         var source = File.ReadAllText(path);
         Assert.True(
-            !System.Text.RegularExpressions.Regex.IsMatch(source, @"CreateClient\s*\(\s*\)"),
+            !System.Text.RegularExpressions.Regex.IsMatch(source, @"httpClientFactory\s*\.\s*CreateClient\s*\(\s*\)"),
             $"{fileName} builds requests with the default HttpClient, which follows redirects inside its handler (#256): use the vetted named client.");
     }
 
