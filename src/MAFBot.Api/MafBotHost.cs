@@ -67,6 +67,11 @@ public static class MafBotHost
         // vetted hop-walk in LlmEndpointsApi is the only thing that follows them.
         builder.Services.AddHttpClient(LlmEndpointsApi.DiscoveryHttpClientName)
             .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
+        // Built-in plugin providers (#256): same reason as model discovery - a configured endpoint must not be able
+        // to aim the API process at an internal address through a redirect it chases inside its own handler. The
+        // vetted hop-walk in SafeEndpointClient is the only thing that follows them.
+        builder.Services.AddHttpClient(SafeEndpointClient.ClientName)
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
         builder.Services.AddHttpClient(Observability.HealthProbeClientName, client =>
             {
                 client.Timeout = Observability.HealthProbeTimeout;

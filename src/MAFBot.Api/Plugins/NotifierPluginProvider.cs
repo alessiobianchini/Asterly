@@ -34,9 +34,9 @@ public sealed class NotifierPluginProvider(IHttpClientFactory httpClientFactory)
                     content = string.IsNullOrWhiteSpace(title) ? message : $"**{title}**\n{message}"
                 };
 
-                using var client = httpClientFactory.CreateClient();
+                using var client = SafeEndpointClient.Create(httpClientFactory);
                 using var content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
-                using var resp = await client.PostAsync(uri, content, ct);
+                using var resp = await SafeEndpointClient.PostAsync(client, uri, content, ct);
                 return resp.IsSuccessStatusCode
                     ? $"Notification sent (HTTP {(int)resp.StatusCode})."
                     : $"Webhook returned HTTP {(int)resp.StatusCode}.";

@@ -38,7 +38,8 @@ public sealed class AzureDevOpsPluginProvider(IHttpClientFactory httpClientFacto
 
                 using var client = CreateClient(pat);
                 using var content = new StringContent(JsonSerializer.Serialize(wiql), Encoding.UTF8, "application/json");
-                using var resp = await client.PostAsync(
+                using var resp = await SafeEndpointClient.PostAsync(
+                    client,
                     $"{baseUrl}/{Uri.EscapeDataString(org)}/{Uri.EscapeDataString(project)}/_apis/wit/wiql?api-version=7.1&$top=10",
                     content,
                     ct);
@@ -63,7 +64,7 @@ public sealed class AzureDevOpsPluginProvider(IHttpClientFactory httpClientFacto
                 }
 
                 using var client = CreateClient(pat);
-                using var resp = await client.GetAsync(
+                using var resp = await SafeEndpointClient.GetAsync(client,
                     $"{baseUrl}/{Uri.EscapeDataString(org)}/{Uri.EscapeDataString(project)}/_apis/wit/workitems/{id}?api-version=7.1",
                     ct);
 
@@ -91,7 +92,8 @@ public sealed class AzureDevOpsPluginProvider(IHttpClientFactory httpClientFacto
 
                 using var client = CreateClient(pat);
                 using var content = new StringContent(JsonSerializer.Serialize(patch), Encoding.UTF8, "application/json-patch+json");
-                using var resp = await client.PostAsync(
+                using var resp = await SafeEndpointClient.PostAsync(
+                    client,
                     $"{baseUrl}/{Uri.EscapeDataString(org)}/{Uri.EscapeDataString(project)}/_apis/wit/workitems/${Uri.EscapeDataString(effectiveType)}?api-version=7.1",
                     content,
                     ct);
@@ -125,7 +127,7 @@ public sealed class AzureDevOpsPluginProvider(IHttpClientFactory httpClientFacto
         try
         {
             using var client = CreateClient(pat);
-            using var resp = await client.GetAsync(
+            using var resp = await SafeEndpointClient.GetAsync(client,
                 $"{baseUrl}/{Uri.EscapeDataString(org)}/_apis/projects?api-version=7.1",
                 ct);
 
@@ -142,13 +144,15 @@ public sealed class AzureDevOpsPluginProvider(IHttpClientFactory httpClientFacto
         }
         catch (Exception ex) when (ex is HttpRequestException || (ex is TaskCanceledException && !ct.IsCancellationRequested))
         {
-            return new PluginTestResult(false, $"Failed to reach Azure DevOps: {ex.Message}");
+            return new PluginTestResult(false, ex is HttpRequestException
+                ? "Could not reach Azure DevOps."
+                : "Azure DevOps request timed out.");
         }
     }
 
     private HttpClient CreateClient(string pat)
     {
-        var client = httpClientFactory.CreateClient();
+        var client = SafeEndpointClient.Create(httpClientFactory);
         if (!string.IsNullOrWhiteSpace(pat))
         {
             var tokenBytes = Encoding.ASCII.GetBytes($":{pat}");

@@ -36,7 +36,7 @@ public sealed class JiraPluginProvider(IHttpClientFactory httpClientFactory) : I
                     : jql ?? "ORDER BY updated DESC";
 
                 using var client = CreateClient(email, token);
-                using var resp = await client.GetAsync(
+                using var resp = await SafeEndpointClient.GetAsync(client,
                     $"{baseUrl}/rest/api/3/search/jql?jql={Uri.EscapeDataString(effectiveJql)}&maxResults=10",
                     ct);
                 var body = await resp.Content.ReadAsStringAsync(ct);
@@ -55,7 +55,7 @@ public sealed class JiraPluginProvider(IHttpClientFactory httpClientFactory) : I
                 }
 
                 using var client = CreateClient(email, token);
-                using var resp = await client.GetAsync($"{baseUrl}/rest/api/3/issue/{Uri.EscapeDataString(issueKey)}", ct);
+                using var resp = await SafeEndpointClient.GetAsync(client, $"{baseUrl}/rest/api/3/issue/{Uri.EscapeDataString(issueKey)}", ct);
                 var body = await resp.Content.ReadAsStringAsync(ct);
                 return resp.IsSuccessStatusCode ? body : throw new HttpRequestException(
                     $"Jira API error ({(int)resp.StatusCode}): {SecretRedactor.Redact(body)}", null, resp.StatusCode);
@@ -102,7 +102,7 @@ public sealed class JiraPluginProvider(IHttpClientFactory httpClientFactory) : I
 
                 using var client = CreateClient(email, token);
                 using var content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
-                using var resp = await client.PostAsync($"{baseUrl}/rest/api/3/issue", content, ct);
+                using var resp = await SafeEndpointClient.PostAsync(client, $"{baseUrl}/rest/api/3/issue", content, ct);
                 var body = await resp.Content.ReadAsStringAsync(ct);
                 return resp.IsSuccessStatusCode ? body : throw new HttpRequestException(
                     $"Jira API error ({(int)resp.StatusCode}): {SecretRedactor.Redact(body)}", null, resp.StatusCode);
@@ -129,7 +129,7 @@ public sealed class JiraPluginProvider(IHttpClientFactory httpClientFactory) : I
         try
         {
             using var client = CreateClient(config.GetValueOrDefault("email", string.Empty), config.GetValueOrDefault("token", string.Empty));
-            using var resp = await client.GetAsync($"{baseUrl}/rest/api/3/myself", ct);
+            using var resp = await SafeEndpointClient.GetAsync(client, $"{baseUrl}/rest/api/3/myself", ct);
             return resp.IsSuccessStatusCode
                 ? new PluginTestResult(true, $"Connected to Jira ({(int)resp.StatusCode}).")
                 : new PluginTestResult(false, $"Jira returned HTTP {(int)resp.StatusCode}.");
@@ -140,13 +140,15 @@ public sealed class JiraPluginProvider(IHttpClientFactory httpClientFactory) : I
         }
         catch (Exception ex) when (ex is HttpRequestException || (ex is TaskCanceledException && !ct.IsCancellationRequested))
         {
-            return new PluginTestResult(false, $"Failed to reach Jira: {ex.Message}");
+            return new PluginTestResult(false, ex is HttpRequestException
+                ? "Could not reach Jira."
+                : "Jira request timed out.");
         }
     }
 
     private HttpClient CreateClient(string email, string token)
     {
-        var client = httpClientFactory.CreateClient();
+        var client = SafeEndpointClient.Create(httpClientFactory);
         client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         if (!string.IsNullOrWhiteSpace(email) && !string.IsNullOrWhiteSpace(token))
         {
