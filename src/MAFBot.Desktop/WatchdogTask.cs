@@ -38,6 +38,9 @@ internal static class WatchdogTask
     /// <summary>The quoted command the task runs. Literal flag only, never derived from configuration content.</summary>
     internal static string BuildAction(string exePath) => $"\"{exePath}\" --watch";
 
+    /// <summary>Builds the probe arguments. Separated from execution so no test ever calls schtasks.</summary>
+    internal static string[] BuildQueryArguments() => ["/query", "/tn", TaskName, "/fo", "LIST", "/nh"];
+
     /// <summary>
     /// Whether <paramref name="exePath"/> can be embedded in /tr without breaking out of its quotes. A path with a
     /// double quote or any control character (CR/LF included, which is what would split a command) is refused.
@@ -47,14 +50,34 @@ internal static class WatchdogTask
         && !exePath.Contains('"', StringComparison.Ordinal)
         && !exePath.Any(char.IsControl);
 
-    /// <summary>Registers (or re-registers, <c>/f</c>) the task. Returns false when it refused or failed; never throws.</summary>
+    /// <summary><c>schtasks.exe</c> exited 0. The only exit code that proves anything about the task.</summary>
+    internal const int SuccessExit = 0;
+
+    /// <summary>Sentinel for "schtasks never reported": it could not start, or did not exit in time.</summary>
+    internal const int CannotRunExit = -1;
+
+    /// <summary>The rule quoted in the log when a settings opt-out is what deleted the task (#234).</summary>
+    internal const string AutoRestartDisabledReason = "auto-restart is switched off in the settings";
+
+    /// <summary>
+    /// #235: the one rule that decides presence. schtasks answers exit 0 when the task exists and nonzero when it does
+    /// not, and an exit code is the same in every language. The old code read the text instead - "cannot find" - and
+    /// Windows localises that, so on a non-English machine an absent task looked present, <c>/create</c> was skipped and
+    /// nothing logged, which is exactly how 1.17.5 installed with no watchdog.
+    /// </summary>
+    public static bool ExitCodeMeansPresent(int exitCode) => exitCode == SuccessExit;
+
+    /// <summary>
+    /// Registers (or re-registers, <c>/f</c>) the task. Returns false when it refused or failed; never throws.
+    /// </summary>
     /// <remarks>
     /// <paramref name="log"/> is required, unlike the old optional parameter that fell back to
     /// <see cref="Program.AppendLog"/>: the supervisor's own failure paths log, and a unit test that omitted the sink
     /// used to append real lines ("Auto-restart ... C:\app\MAFBot.exe", "Access to the path ... is denied") to the
-    /// desktop.log of whoever ran the suite. A test now has to say where its lines go.
+    /// desktop.log of whoever ran the suite. A test now has to say where its lines go. <paramref name="run"/> exists so
+    /// the outcome handling - including #235's exit-code rule - is testable without ever reaching schtasks.exe.
     /// </remarks>
-    public static bool Register(string? exePath, Action<string> log)
+    public static bool Register(string? exePath, Action<string> log, Func<string[], (int ExitCode, string Output)>? run = null)
     {
         if (!IsSafeExecutablePath(exePath))
         {
@@ -62,40 +85,61 @@ internal static class WatchdogTask
             return false;
         }
 
-        return Run(BuildRegisterArguments(exePath!), "register", log);
-    }
-
-    /// <summary>Removes the task. Missing task is a success: the uninstaller runs this on machines that never had it.</summary>
-    public static bool Unregister(Action<string> log) => Run(BuildUnregisterArguments(), "remove", log);
-
-    /// <summary>
-    /// Whether the task is already installed, so a healthy install does not re-run <c>schtasks /create</c> on every
-    /// launch. Conservative by design: any error that is not a clear "not found" is reported as present, because the
-    /// safe mistake is to leave one task alone, not to create a second competing entry.
-    /// </summary>
-    public static bool Exists()
-    {
-        try
+        var (exitCode, output) = (run ?? RunSchtasks)(BuildRegisterArguments(exePath!));
+        if (exitCode == SuccessExit)
         {
-            using var process = Start(["/query", "/tn", TaskName, "/fo", "LIST", "/nh"]);
-            process.Start();
-            var stdout = process.StandardOutput.ReadToEnd();
-            var stderr = process.StandardError.ReadToEnd();
-            process.WaitForExit(10_000);
-            if (!process.HasExited || process.ExitCode == 0)
-            {
-                return true;
-            }
-
-            var text = $"{stdout}{stderr}";
-            return !text.Contains("cannot find", StringComparison.OrdinalIgnoreCase)
-                && !text.Contains("ERROR: The system cannot find the file specified", StringComparison.OrdinalIgnoreCase);
-        }
-        catch
-        {
-            // Cannot tell: pretend it exists, which keeps the app from spawning schtasks every minute of every boot.
+            log($"Auto-restart watchdog task registered; it evaluates every {IntervalMinutes} minute(s).");
             return true;
         }
+
+        log($"Could not register the auto-restart watchdog task: {Outcome(exitCode, output)}.");
+        return false;
+    }
+
+    /// <summary>
+    /// Removes the task, always asking schtasks to delete it. A task that turns out not to be there is a success
+    /// without a log line: the uninstaller runs this on machines that never had it, and that is the expected case, not
+    /// a reportable one.
+    /// </summary>
+    /// <remarks>
+    /// #235 review: the probe decides nothing on its own. schtasks answers exit 1 both for "the task cannot be found"
+    /// and for a generic failure such as a stopped Task Scheduler service, so a nonzero probe means "absent or
+    /// unreachable" and skipping the delete there left an opted-out user's task scheduled with a true return and no
+    /// line - #234's bug class on the failure path. The delete is therefore always attempted; its own exit code, read
+    /// together with what the probe proved, is the only evidence that counts.
+    /// </remarks>
+    /// <param name="reason">
+    /// Why the removal is happening, when the caller knows and a reader of the log would not guess it
+    /// (<c>KeepRegistered</c> passes the settings rule). Omit it for the uninstaller, which has no rule to quote.
+    /// </param>
+    public static bool Unregister(Action<string> log, string? reason = null, Func<string[], (int ExitCode, string Output)>? run = null)
+    {
+        var probe = (run ?? RunSchtasks)(BuildQueryArguments());
+        if (probe.ExitCode == CannotRunExit)
+        {
+            // Without a probe we cannot tell "already gone" from "still scheduled", so we do not delete anything and we
+            // say so: guessing here is how a machine keeps a persistence entry nobody asked for.
+            log($"Could not remove the auto-restart watchdog task{(reason is null ? "" : ", " + reason)}: could not run schtasks ({probe.Output}).");
+            return false;
+        }
+
+        var (exitCode, output) = (run ?? RunSchtasks)(BuildUnregisterArguments());
+        if (exitCode == SuccessExit)
+        {
+            log($"Auto-restart watchdog task removed{(reason is null ? "." : ": " + reason + ".")}");
+            return true;
+        }
+
+        // A refused delete is a failure only where something was there to fail on - the probe proved that - or where
+        // schtasks stopped answering midway. Otherwise it is the quiet, expected absence: warning about it would put an
+        // alarming line in desktop.log on every launch of a user who legitimately opted out.
+        if (ExitCodeMeansPresent(probe.ExitCode) || exitCode == CannotRunExit)
+        {
+            log($"Could not remove the auto-restart watchdog task{(reason is null ? "" : ", " + reason)}: {Outcome(exitCode, output)}.");
+            return false;
+        }
+
+        return true;
     }
 
     /// <summary>
@@ -111,39 +155,27 @@ internal static class WatchdogTask
         string? exePath,
         bool autoRestartEnabled,
         Action<string> log,
-        Func<bool>? exists = null,
         Func<string?, bool>? register = null,
-        Func<bool>? unregister = null)
+        Func<bool>? unregister = null,
+        Func<string[], (int ExitCode, string Output)>? run = null)
     {
-        exists ??= Exists;
-        register ??= path => Register(path, log);
-        unregister ??= () => Unregister(log);
+        register ??= path => Register(path, log, run);
+        unregister ??= () => Unregister(log, AutoRestartDisabledReason, run);
 
         if (!autoRestartEnabled)
         {
-            // Exists() is conservative and answers "present" when schtasks cannot be read, so a machine that never had
-            // the task can still reach the delete call. That is harmless - deleting a missing task is reported as
-            // success by Run() - whereas skipping the check would leave a stale entry on a machine that did have one.
-            if (!exists())
-            {
-                return true;
-            }
-
-            if (!unregister())
-            {
-                log("Could not remove the auto-restart watchdog task, although auto-restart is switched off in the settings.");
-                return false;
-            }
-
-            log("Auto-restart watchdog task removed: auto-restart is switched off in the settings.");
-            return true;
+            // Unregister() owns the whole decision: it asks for the delete, stays quiet when nothing was there, and
+            // logs when something was there and refused, or when schtasks could not answer at all. Probing again here
+            // would add a second answer that, once "unknown" meant "absent", could skip the removal in silence - the
+            // exact class of silence #235 is about. The cost is two schtasks runs per launch for a machine that opted
+            // out of restarts but kept sign-in start, on this background task, with the 15-second guard inside
+            // RunSchtasks; correctness about a persistence entry outranks one extra process spawn.
+            return unregister();
         }
 
-        if (exists())
-        {
-            return true;
-        }
-
+        // #235: register unconditionally rather than asking schtasks first. /f makes the create idempotent, the answer
+        // of the probe was never reliable across languages, and a task left behind by a repair install that moved the
+        // folder had to be overwritten, not admired. One extra schtasks per successful launch is the whole cost.
         return register(exePath);
     }
 
@@ -168,7 +200,11 @@ internal static class WatchdogTask
         return process;
     }
 
-    private static bool Run(string[] arguments, string what, Action<string> log)
+    /// <summary>
+    /// Runs schtasks and reports the exit code plus its output, never the command line. A process that could not start
+    /// or did not exit in time reports <see cref="CannotRunExit"/>, which no caller may read as "the task is absent".
+    /// </summary>
+    private static (int ExitCode, string Output) RunSchtasks(string[] arguments)
     {
         try
         {
@@ -178,37 +214,37 @@ internal static class WatchdogTask
             var stdout = process.StandardOutput.ReadToEnd();
             var stderr = process.StandardError.ReadToEnd();
             process.WaitForExit(15_000);
-
-            if (process.HasExited && process.ExitCode == 0)
+            if (!process.HasExited)
             {
-                return true;
+                try
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException)
+                {
+                    // Already gone between the wait and the kill: the outcome below is the same.
+                }
+
+                return (CannotRunExit, "schtasks did not exit within 15 seconds");
             }
 
-            // schtasks writes "cannot find the file" to stdout for a missing task; treat that as done, not as failure.
             var text = $"{stdout}{stderr}".Trim();
-            if (text.Contains("cannot find", StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-
-            log($"Could not {what} the auto-restart watchdog task ({ExitText(process, text)}).");
-            return false;
+            return (process.ExitCode, text);
         }
         catch (Exception ex)
         {
             // No task, no restart: the app behaves exactly as it did before #209, which is a visible outcome.
-            log($"Could not {what} the auto-restart watchdog task: {ex.GetType().Name}");
-            return false;
+            return (CannotRunExit, $"{ex.GetType().Name}");
         }
     }
 
-    private static string ExitText(Process process, string output)
+    /// <summary>
+    /// Exit code and schtasks' own message, truncated. Nothing echoes the command line, so an install path cannot leak
+    /// into a log that support bundles collect later.
+    /// </summary>
+    private static string Outcome(int exitCode, string output)
     {
-        var exitCode = process.HasExited
-            ? process.ExitCode.ToString(System.Globalization.CultureInfo.InvariantCulture)
-            : "still running";
-        // Only the exit code and schtasks' own message: the command line is echoed nowhere so a path cannot leak into a
-        // log line that support bundles later collect.
-        return $"exit {exitCode}, output: {(output.Length > 200 ? output[..200] : output)}";
+        var code = exitCode == CannotRunExit ? "could not run" : exitCode.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return $"exit {code}, output: {(output.Length > 200 ? output[..200] : output)}";
     }
 }
