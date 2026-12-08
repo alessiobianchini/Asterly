@@ -60,13 +60,13 @@ internal sealed class EndpointRedirectPolicy : DelegatingHandler
                 {
                     if (current.RequestUri is not { } from)
                     {
-                        return Refusal(HttpStatusCode.BadRequest, "The endpoint redirect has no address to resolve against.", hop + 1);
+                        return Refusal(HttpStatusCode.BadRequest, "The endpoint redirect has no address to resolve against.", hop + 1, null);
                     }
 
                     var next = location.IsAbsoluteUri ? location : new Uri(from, location);
                     if (next.Scheme != Uri.UriSchemeHttp && next.Scheme != Uri.UriSchemeHttps)
                     {
-                        return Refusal(HttpStatusCode.BadRequest, "The endpoint redirected to a non-HTTP address, which is refused.", hop + 1);
+                        return Refusal(HttpStatusCode.BadRequest, "The endpoint redirected to a non-HTTP address, which is refused.", hop + 1, from);
                     }
 
                     if (IsSameOrigin(from, next) || IsHttpsUpgrade(from, next))
@@ -79,15 +79,15 @@ internal sealed class EndpointRedirectPolicy : DelegatingHandler
 
                     if (WebSearchPluginProvider.IsPrivateOrLoopbackHost(next))
                     {
-                        return Refusal(HttpStatusCode.Forbidden, SafeWebFetch.BlockedMessage, hop + 1);
+                        return Refusal(HttpStatusCode.Forbidden, SafeWebFetch.BlockedMessage, hop + 1, from);
                     }
 
                     return Refusal(HttpStatusCode.Forbidden,
-                        "The endpoint redirected to a different origin, which is refused because the configured credentials would travel with it.", hop + 1);
+                        "The endpoint redirected to a different origin, which is refused because the configured credentials would travel with it.", hop + 1, from);
                 }
             }
 
-            return Refusal(HttpStatusCode.GatewayTimeout, "The endpoint redirected too many times.", SafeWebFetch.MaxRedirects + 1);
+            return Refusal(HttpStatusCode.GatewayTimeout, "The endpoint redirected too many times.", SafeWebFetch.MaxRedirects + 1, current.RequestUri);
         }
         finally
         {
@@ -155,13 +155,17 @@ internal sealed class EndpointRedirectPolicy : DelegatingHandler
             or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect;
 
     /// <summary>
-    /// Builds the refusal the SDK turns into an opaque error, and traces it first (#265). Deliberately absent from
-    /// the log line: the target address. It is an internal host the operator never configured, and the log file is
-    /// size-capped but not access-controlled, so writing it would trade one leak (#261) for another.
+    /// Builds the refusal the SDK turns into an opaque error, and traces it first (#265). Two things stay out of the
+    /// log line: the address of the refused hop, which is an internal host the operator never configured and the log
+    /// file is size-capped but not access-controlled (#239), and any credential the configured URL might carry in its
+    /// userinfo - which is why the origin is rebuilt from scheme, host and port rather than printed as a URI. What the
+    /// line does name is that origin: with more than one endpoint configured, "a redirect was refused" cannot be
+    /// diagnosed without knowing which endpoint was refused (#267).
     /// </summary>
-    private HttpResponseMessage Refusal(HttpStatusCode statusCode, string reason, int hop)
+    private HttpResponseMessage Refusal(HttpStatusCode statusCode, string reason, int hop, Uri? origin)
     {
-        _logger.LogWarning("Refused an endpoint redirect at hop {HopIndex}: {Reason}", hop, reason);
+        _logger.LogWarning("Refused a redirect from {EndpointOrigin} at hop {HopIndex}: {Reason}",
+            origin is null ? "(no address)" : $"{origin.Scheme}://{origin.Host}:{origin.Port}", hop, reason);
         return new HttpResponseMessage(statusCode)
         {
             ReasonPhrase = reason,
