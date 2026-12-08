@@ -26,19 +26,56 @@ internal static class Program
     internal static string LogFilePath => Path.Combine(DataDir, "logs", "desktop.log");
 
     /// <summary>
-    /// Appends one line to desktop.log. The logger is the last thing that runs when the process is dying, so failures
-    /// are swallowed rather than thrown, and no secrets are written: only the message handed in.
+    /// The documented bound of #239: no single log file grows past this, and one previous generation is kept beside it
+    /// as <c>desktop.log.1</c>. Worst case on disk is therefore twice this, which is the whole point - the file is how
+    /// support proves whether the scheduled task exists (#235), and an unbounded one eventually stops being readable.
     /// </summary>
-    internal static void AppendLog(string message)
+    internal const long MaxLogBytes = 1024 * 1024;
+
+    /// <summary>Appends one line to the real desktop.log. See <see cref="AppendToLog"/> for the bound.</summary>
+    internal static void AppendLog(string message) => AppendToLog(LogFilePath, message);
+
+    /// <summary>
+    /// Appends one line to <paramref name="path"/>, rolling it aside first when it is over <paramref name="maxBytes"/>.
+    /// The logger is the last thing that runs when a process is dying, so failures are swallowed rather than thrown, and
+    /// no secrets are written: only the message handed in.
+    /// The path is a parameter rather than <see cref="LogFilePath"/> on purpose (#239): the cap has to be testable, and a
+    /// test that exercised it through the production path would write into the profile of whoever ran the suite - the
+    /// exact pollution #234 closed by making every sink an injected <see cref="Action{T}"/>.
+    /// </summary>
+    internal static void AppendToLog(string path, string message, long maxBytes = MaxLogBytes)
     {
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(LogFilePath)!);
-            File.AppendAllText(LogFilePath, $"[{DateTimeOffset.UtcNow:O}] {message}{Environment.NewLine}");
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            if (File.Exists(path) && new FileInfo(path).Length > maxBytes)
+            {
+                Roll(path);
+            }
+
+            File.AppendAllText(path, $"[{DateTimeOffset.UtcNow:O}] {message}{Environment.NewLine}");
         }
         catch
         {
             // A log line must never take the app down or hide the reason it is going down.
+        }
+    }
+
+    /// <summary>
+    /// Moves the over-limit file to <c>desktop.log.1</c>, replacing whatever is already there. Overwriting is what makes
+    /// this work on the third cap crossing and beyond: a rename that failed because the archive existed would leave the
+    /// live file growing forever, which is the bug #239 exists to close. A roll that cannot run at all is swallowed and
+    /// the line is appended anyway - losing the one line that proves registration is worse than a file over its limit.
+    /// </summary>
+    private static void Roll(string path)
+    {
+        try
+        {
+            File.Move(path, path + ".1", overwrite: true);
+        }
+        catch
+        {
+            // Housekeeping only. The line this call was asked to write still gets written.
         }
     }
 

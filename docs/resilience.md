@@ -64,7 +64,10 @@ timestamps in `restart-attempts.txt`. Settings (`Resilience:AutoRestart:*`):
 
 An exit the user asked for (`deliberate`) always wins over recent crashes, and a normal shutdown (`clean`) is never
 restarted: only a run that never wrote its ending (`running` left in the file) counts as unexpected. A run started this
-way says so once, in a tray notification, and writes the same to `logs/desktop.log`.
+way says so once, in a tray notification, and writes the same to `logs/desktop.log`. That file is bounded: when it passes
+1 MiB it is moved aside to `desktop.log.1` before the next line is appended, so the most that ever accumulates is 2 MiB and
+one generation of history stays readable. Losing the file to size would cost more than a line over the limit, so a roll that
+cannot run (the archive name held open by another process, say) is skipped and the line is written anyway.
 
 The supervisor itself is the same executable run as `MAFBot.exe --watch`, from a per-user scheduled
 task (`AsterlyWatchdog`, every minute) that the uninstaller removes. Three rules bound it: the task is
