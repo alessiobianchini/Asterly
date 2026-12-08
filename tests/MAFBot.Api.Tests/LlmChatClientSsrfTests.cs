@@ -348,6 +348,7 @@ public sealed class LlmChatClientSsrfTests : IDisposable
         var logs = new ScopeCapturingLoggerProvider();
         await using var internalEndpoint = await StartInternalEndpointAsync();
         var internalAddress = Address(internalEndpoint.App);
+        var internalPort = new Uri(internalAddress).Port;
         await using var provider = await StartProviderAsync(_ => $"{internalAddress}/admin");
 
         await using var host = CreateHostWithLogs(logs);
@@ -362,8 +363,13 @@ public sealed class LlmChatClientSsrfTests : IDisposable
         Assert.Equal(LogLevel.Warning, refusal.Level);
         Assert.Contains("private or loopback", refusal.Message);
         Assert.Contains("hop 1", refusal.Message);
-        Assert.DoesNotContain("127.0.0.1", refusal.Message);
+        // #267 amended this assertion: it used to demand the literal "127.0.0.1" stay out of the line, which became
+        // unsatisfiable the moment #267 acceptance 4 requires the *configured* origin (also 127.0.0.1 here) to be
+        // named. The invariant that actually matters is that the refused destination is not described: its own port
+        // and address are absent. The configured origin being present is asserted in the test below.
+        Assert.DoesNotContain($":{internalPort}", refusal.Message);
         Assert.DoesNotContain(internalAddress, refusal.Message);
+        Assert.DoesNotContain(ApiKey, refusal.Message);
     }
 
     /// <summary>The hop cap must be traceable too: a self-redirecting endpoint otherwise looks like a timeout.</summary>
@@ -389,6 +395,89 @@ public sealed class LlmChatClientSsrfTests : IDisposable
 
     private WebApplicationFactory<Program> CreateHostWithLogs(ScopeCapturingLoggerProvider logs) =>
         CreateHost().WithWebHostBuilder(builder => builder.ConfigureTestServices(services => services.AddLogging(b => b.AddProvider(logs))));
+
+    // ---- #267: the refusal branches #263/#266 shipped without any test reaching them ----------------
+
+    /// <summary>
+    /// Acceptance 1: the credential-protection refusal (EndpointRedirectPolicy.cs:85-86) is the reason #261 exists,
+    /// and no test executed it - every redirect test so far aims at loopback, which is refused three lines earlier by
+    /// the private-address check at :80. A TEST-NET address (RFC 5737, reserved and unroutable) is public for
+    /// IsPrivateOrLoopbackHost (192.0.2.1 matches none of the private ranges), so the hop falls through to the
+    /// different-origin branch. The veto happens before any connect, so the test needs no network and resolves nothing.
+    /// </summary>
+    [Fact]
+    public async Task RedirectToPublicNonLoopbackHost_Refused_WithoutContactingTheTarget()
+    {
+        var logs = new ScopeCapturingLoggerProvider();
+        await using var provider = await StartProviderAsync(_ => "http://192.0.2.1/admin");
+
+        await using var host = CreateHostWithLogs(logs);
+        var outcome = await DriveOneChatTurnAsync(
+            host.Services.GetRequiredService<ILlmClientFactory>().CreateClient(Endpoint(provider.BaseUrl + "/v1")));
+
+        // Exactly one request on the wire, the configured endpoint: the hop never left the vetting handler.
+        Assert.Single(provider.Seen);
+        Assert.DoesNotContain("pong", outcome);
+
+        var refusal = Assert.Single(logs.Entries, e => e.Category.Contains(nameof(EndpointRedirectPolicy), StringComparison.Ordinal));
+        Assert.Equal(LogLevel.Warning, refusal.Level);
+        Assert.Contains("different origin", refusal.Message);
+        Assert.DoesNotContain("192.0.2.1", refusal.Message);
+        Assert.DoesNotContain(ApiKey, refusal.Message);
+    }
+
+    /// <summary>
+    /// Acceptance 2: a 302 that points outside http/https (EndpointRedirectPolicy.cs:67-69) must be refused, and the
+    /// path where it matters is a local file: an endpoint answering the completion POST with Location: file:///...
+    /// must not be handed to whatever would read it. Again no hop is attempted.
+    /// </summary>
+    [Fact]
+    public async Task RedirectToNonHttpScheme_Refused_WithoutContactingTheTarget()
+    {
+        var logs = new ScopeCapturingLoggerProvider();
+        await using var provider = await StartProviderAsync(_ => "file:///C:/Windows/win.ini");
+
+        await using var host = CreateHostWithLogs(logs);
+        var outcome = await DriveOneChatTurnAsync(
+            host.Services.GetRequiredService<ILlmClientFactory>().CreateClient(Endpoint(provider.BaseUrl + "/v1")));
+
+        Assert.Single(provider.Seen);
+        Assert.DoesNotContain("pong", outcome);
+
+        var refusal = Assert.Single(logs.Entries, e => e.Category.Contains(nameof(EndpointRedirectPolicy), StringComparison.Ordinal));
+        Assert.Equal(LogLevel.Warning, refusal.Level);
+        Assert.Contains("non-HTTP", refusal.Message);
+        Assert.DoesNotContain("win.ini", refusal.Message);
+        Assert.DoesNotContain(ApiKey, refusal.Message);
+    }
+
+    /// <summary>
+    /// Acceptance 4, and the acceptance criteria of #267 collide here: #265 asserts the destination address stays out
+    /// of the log (LlmChatClientSsrfTests.cs:365), while #267 wants the *configured* origin in it, otherwise an
+    /// operator with several endpoints cannot tell which one was refused. Both are 127.0.0.1 in the loopback scenario,
+    /// so the discriminating fact is the port: this test pins "configured host:port present, destination port absent".
+    /// </summary>
+    [Fact]
+    public async Task RedirectRefusal_LogsTheConfiguredEndpoint_AndStillNeverTheDestination()
+    {
+        var logs = new ScopeCapturingLoggerProvider();
+        await using var internalEndpoint = await StartInternalEndpointAsync();
+        var internalAddress = Address(internalEndpoint.App);
+        var internalPort = new Uri(internalAddress).Port;
+        await using var provider = await StartProviderAsync(_ => $"{internalAddress}/admin");
+        var configuredPort = new Uri(provider.BaseUrl).Port;
+
+        await using var host = CreateHostWithLogs(logs);
+        await DriveOneChatTurnAsync(
+            host.Services.GetRequiredService<ILlmClientFactory>().CreateClient(Endpoint(provider.BaseUrl + "/v1")));
+
+        var refusal = Assert.Single(logs.Entries, e => e.Category.Contains(nameof(EndpointRedirectPolicy), StringComparison.Ordinal));
+        Assert.Equal(LogLevel.Warning, refusal.Level);
+        Assert.Contains($"127.0.0.1:{configuredPort}", refusal.Message);
+        Assert.DoesNotContain($":{internalPort}", refusal.Message);
+        Assert.DoesNotContain(internalAddress, refusal.Message);
+        Assert.DoesNotContain(ApiKey, refusal.Message);
+    }
 
     private sealed record StubLlmProvider(
         WebApplication App,
