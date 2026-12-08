@@ -1,7 +1,7 @@
 # Guards the ci.yml push trigger: every branch pattern the team uses must deliver
 # head-SHA checks on its own, without relying on the pull_request event.
 param(
-    [string]$WorkflowPath = (Join-Path $PSScriptRoot '..\workflows\ci.yml')
+    [string]$WorkflowPath = [IO.Path]::Combine($PSScriptRoot, '..', 'workflows', 'ci.yml')
 )
 
 $ErrorActionPreference = 'Stop'
