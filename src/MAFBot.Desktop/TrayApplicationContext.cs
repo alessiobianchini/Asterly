@@ -479,7 +479,21 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 update.ChecksumsDownloadUrl,
                 update.LatestTag,
                 _cts.Token);
-            GitHubUpdateService.LaunchSilentInstaller(setupPath);
+            // #224: RelaunchViaInstaller writes the clean-exit marker *before* starting the setup, so a Restart Manager
+            // kill during the silent install cannot be misread as a crash and restarted from the old files. When the
+            // marker cannot be written it starts nothing and we stay up: an unverifiable handover would let the
+            // watchdog resuscitate the previous version over the installer's files.
+            if (!GitHubUpdateService.RelaunchViaInstaller(_session, setupPath, update.LatestTag, Program.AppendLog))
+            {
+                SetUpdateMenuItemText("Check for Updates...");
+                MessageBox.Show(
+                    $"The update could not be applied because Asterly could not record a clean shutdown. It is still running; install v{update.LatestTag.TrimStart('v')} manually from {update.ReleaseUrl}.",
+                    "Asterly Update Error",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+                return;
+            }
+
             await ShutdownAndExitAsync();
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

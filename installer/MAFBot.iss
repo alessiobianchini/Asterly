@@ -39,7 +39,11 @@ Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+; Issue #224: no skipifsilent here - that flag is what left Asterly stopped until the next sign-in after every silent
+; self-update, because GitHubUpdateService installs with /VERYSILENT. The app hands the relaunch to the installer and
+; exits with a clean marker, so this line is the only thing that brings it back; runascurrentuser keeps the tray in the
+; user's session rather than elevated.
+Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall runascurrentuser
 
 [UninstallRun]
 ; Issue #209: the watchdog task must not outlive the exe it points at, or it fails every minute forever and leaves a
