@@ -31,7 +31,7 @@ public sealed class GitHubPluginProvider(IHttpClientFactory httpClientFactory) :
 
                 var effectiveState = string.IsNullOrWhiteSpace(state) ? "open" : state.Trim();
                 using var client = CreateClient(token);
-                using var resp = await client.GetAsync(
+                using var resp = await SafeEndpointClient.GetAsync(client,
                     $"{baseUrl}/repos/{owner}/{repoName}/issues?state={Uri.EscapeDataString(effectiveState)}&per_page=10",
                     ct);
 
@@ -63,7 +63,7 @@ public sealed class GitHubPluginProvider(IHttpClientFactory httpClientFactory) :
                 if (err is not null) return err;
 
                 using var client = CreateClient(token);
-                using var resp = await client.GetAsync($"{baseUrl}/repos/{owner}/{repoName}", ct);
+                using var resp = await SafeEndpointClient.GetAsync(client, $"{baseUrl}/repos/{owner}/{repoName}", ct);
                 var body = await resp.Content.ReadAsStringAsync(ct);
                 if (!resp.IsSuccessStatusCode)
                 {
@@ -95,7 +95,7 @@ public sealed class GitHubPluginProvider(IHttpClientFactory httpClientFactory) :
                     JsonSerializer.Serialize(new { title, body }),
                     Encoding.UTF8,
                     "application/json");
-                using var resp = await client.PostAsync($"{baseUrl}/repos/{owner}/{repoName}/issues", content, ct);
+                using var resp = await SafeEndpointClient.PostAsync(client, $"{baseUrl}/repos/{owner}/{repoName}/issues", content, ct);
                 var respBody = await resp.Content.ReadAsStringAsync(ct);
                 if (!resp.IsSuccessStatusCode)
                 {
@@ -210,7 +210,7 @@ public sealed class GitHubPluginProvider(IHttpClientFactory httpClientFactory) :
 
                 using var client = CreateClient(token);
                 using var content = new StringContent(JsonSerializer.Serialize(new { body }), Encoding.UTF8, "application/json");
-                using var resp = await client.PostAsync($"{baseUrl}/repos/{owner}/{repoName}/issues/{number}/comments", content, ct);
+                using var resp = await SafeEndpointClient.PostAsync(client, $"{baseUrl}/repos/{owner}/{repoName}/issues/{number}/comments", content, ct);
                 var respBody = await resp.Content.ReadAsStringAsync(ct);
                 if (!resp.IsSuccessStatusCode)
                 {
@@ -232,7 +232,7 @@ public sealed class GitHubPluginProvider(IHttpClientFactory httpClientFactory) :
     private async Task<JsonDocument> GetJsonAsync(string token, string url, CancellationToken ct)
     {
         using var client = CreateClient(token);
-        using var resp = await client.GetAsync(url, ct);
+        using var resp = await SafeEndpointClient.GetAsync(client, url, ct);
         var body = await resp.Content.ReadAsStringAsync(ct);
         if (!resp.IsSuccessStatusCode)
         {
@@ -295,7 +295,7 @@ public sealed class GitHubPluginProvider(IHttpClientFactory httpClientFactory) :
         try
         {
             using var client = CreateClient(token);
-            using var resp = await client.GetAsync(targetUrl, ct);
+            using var resp = await SafeEndpointClient.GetAsync(client, targetUrl, ct);
             if (resp.IsSuccessStatusCode)
             {
                 return new PluginTestResult(true, $"Connected to GitHub ({(int)resp.StatusCode}).");
@@ -309,13 +309,15 @@ public sealed class GitHubPluginProvider(IHttpClientFactory httpClientFactory) :
         }
         catch (Exception ex) when (ex is HttpRequestException || (ex is TaskCanceledException && !ct.IsCancellationRequested))
         {
-            return new PluginTestResult(false, $"Failed to reach GitHub: {ex.Message}");
+            return new PluginTestResult(false, ex is HttpRequestException
+                ? "Could not reach GitHub."
+                : "GitHub request timed out.");
         }
     }
 
     private HttpClient CreateClient(string token)
     {
-        var client = httpClientFactory.CreateClient();
+        var client = SafeEndpointClient.Create(httpClientFactory);
         client.DefaultRequestHeaders.UserAgent.ParseAdd("MAFBot/1.0");
         client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
         if (!string.IsNullOrWhiteSpace(token))

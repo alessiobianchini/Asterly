@@ -35,7 +35,7 @@ public sealed partial class WebSearchPluginProvider(IHttpClientFactory httpClien
                     return "Search query is required.";
                 }
 
-                using var client = httpClientFactory.CreateClient();
+                using var client = SafeEndpointClient.Create(httpClientFactory);
                 client.DefaultRequestHeaders.UserAgent.ParseAdd("MAFBot/1.0");
 
                 if (provider == "tavily" && !string.IsNullOrWhiteSpace(apiKey))
@@ -44,19 +44,21 @@ public sealed partial class WebSearchPluginProvider(IHttpClientFactory httpClien
                         JsonSerializer.Serialize(new { api_key = apiKey, query, max_results = 5 }),
                         Encoding.UTF8,
                         "application/json");
-                    using var resp = await client.PostAsync($"{baseUrl}/search", content, ct);
+                    using var resp = await SafeEndpointClient.PostAsync(client, $"{baseUrl}/search", content, ct);
                     return await resp.Content.ReadAsStringAsync(ct);
                 }
 
                 if (provider == "searxng")
                 {
-                    using var resp = await client.GetAsync(
+                    using var resp = await SafeEndpointClient.GetAsync(
+                        client,
                         $"{baseUrl}/search?q={Uri.EscapeDataString(query)}&format=json",
                         ct);
                     return await resp.Content.ReadAsStringAsync(ct);
                 }
 
-                using var ddgResp = await client.GetAsync(
+                using var ddgResp = await SafeEndpointClient.GetAsync(
+                    client,
                     $"{baseUrl}/?q={Uri.EscapeDataString(query)}&format=json&no_html=1&skip_disambig=1",
                     ct);
                 return await ddgResp.Content.ReadAsStringAsync(ct);
@@ -109,16 +111,20 @@ public sealed partial class WebSearchPluginProvider(IHttpClientFactory httpClien
         var baseUrl = (string.IsNullOrWhiteSpace(entry.EndpointOrCommand) ? "https://api.duckduckgo.com" : entry.EndpointOrCommand.Trim()).TrimEnd('/');
         try
         {
-            using var client = httpClientFactory.CreateClient();
+            using var client = SafeEndpointClient.Create(httpClientFactory);
             client.DefaultRequestHeaders.UserAgent.ParseAdd("MAFBot/1.0");
-            using var resp = await client.GetAsync($"{baseUrl}/?q=test&format=json", ct);
+            using var resp = await SafeEndpointClient.GetAsync(client, $"{baseUrl}/?q=test&format=json", ct);
             return resp.IsSuccessStatusCode
                 ? new PluginTestResult(true, $"WebSearch endpoint reachable ({(int)resp.StatusCode}).")
                 : new PluginTestResult(false, $"WebSearch endpoint returned HTTP {(int)resp.StatusCode}.");
         }
         catch (Exception ex) when (ex is HttpRequestException || (ex is TaskCanceledException && !ct.IsCancellationRequested))
         {
-            return new PluginTestResult(false, $"WebSearch unreachable: {ex.Message}");
+            // The transport message carries the resolved host, port and path of the hop that failed; the
+            // settings UI renders this string, so it reports only the reason that is safe to show (#256).
+            return new PluginTestResult(false, ex is HttpRequestException
+                ? "WebSearch endpoint could not be reached."
+                : "WebSearch request timed out.");
         }
     }
 
