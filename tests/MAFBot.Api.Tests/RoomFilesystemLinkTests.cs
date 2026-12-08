@@ -130,7 +130,10 @@ public sealed class RoomFilesystemLinkTests : IDisposable
         Assert.DoesNotContain("secret.txt", result);
     }
 
-    [Fact]
+    // The only case here that needs the OS to actually traverse the link. Where it cannot, our guard reads the
+    // link target, gets an IOException and fails closed (#270), so the read is denied and this test would be red
+    // for a reason unrelated to #106. Skipping it is loud; silently passing a traversal we never performed is not.
+    [JunctionCapableFact]
     public async Task ReadFile_ThroughLinkInsideRoot_KeepsWorking()
     {
         var realDir = Path.Combine(_root, "real");
