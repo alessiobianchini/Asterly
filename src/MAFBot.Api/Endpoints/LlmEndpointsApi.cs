@@ -4,6 +4,7 @@ using System.Text.Json;
 using MAFBot.Api.Agents;
 using MAFBot.Api.Agents.Providers;
 using MAFBot.Api.Data;
+using MAFBot.Api.Plugins;
 using Microsoft.EntityFrameworkCore;
 
 namespace MAFBot.Api.Endpoints;
@@ -14,6 +15,13 @@ namespace MAFBot.Api.Endpoints;
 public static class LlmEndpointsApi
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+    /// <summary>
+    /// Name of the client model discovery sends with. It exists because the default client follows redirects
+    /// inside the handler, which is how a configured BaseUrl could reach an internal address (#248); this one
+    /// has AllowAutoRedirect turned off so the hops below are the only thing that walks them.
+    /// </summary>
+    public const string DiscoveryHttpClientName = "llm-model-discovery";
 
     public static IEndpointRouteBuilder MapLlmEndpoints(this IEndpointRouteBuilder routes)
     {
@@ -150,28 +158,43 @@ public static class LlmEndpointsApi
             }
 
             using var request = BuildDiscoveryRequest(endpoint);
-            var discoveryUrl = request.RequestUri!.ToString();
+            var configuredHost = baseUri.Host;
 
             HttpResponseMessage response;
             try
             {
-                var client = httpClientFactory.CreateClient();
-                response = await client.SendAsync(request, ct);
+                var client = httpClientFactory.CreateClient(DiscoveryHttpClientName);
+                var (firstResponse, refusal) = await FollowRedirectsSafelyAsync(
+                    client, request, configuredHost, ct);
+                if (refusal is not null)
+                {
+                    return Results.BadRequest(new { error = refusal });
+                }
+
+                response = firstResponse!;
 
                 if (endpoint.Provider == LlmProviderKind.AzureOpenAI &&
                     response.StatusCode == HttpStatusCode.NotFound)
                 {
                     response.Dispose();
                     using var fallbackRequest = BuildAzureModelsFallbackRequest(endpoint);
-                    discoveryUrl = fallbackRequest.RequestUri!.ToString();
-                    response = await client.SendAsync(fallbackRequest, ct);
+                    var (fallbackResponse, fallbackRefusal) = await FollowRedirectsSafelyAsync(
+                        client, fallbackRequest, configuredHost, ct);
+                    if (fallbackRefusal is not null)
+                    {
+                        return Results.BadRequest(new { error = fallbackRefusal });
+                    }
+
+                    response = fallbackResponse!;
                 }
             }
             catch (Exception ex) when (ex is HttpRequestException || (ex is TaskCanceledException && !ct.IsCancellationRequested))
             {
+                // Deliberately no URL and no ex.Message: this body is readable by whoever can reach the
+                // settings API, and a redirect chain can point it at an internal address (#248).
                 return Results.Problem(
                     title: "Model discovery failed",
-                    detail: $"Could not reach '{discoveryUrl}': {ex.Message}",
+                    detail: "Could not reach the configured endpoint.",
                     statusCode: StatusCodes.Status502BadGateway);
             }
 
@@ -190,11 +213,11 @@ public static class LlmEndpointsApi
                     var models = await ParseDiscoveredModelsAsync(endpoint.Provider, response.Content, ct);
                     return Results.Ok(new DiscoverModelsResponse(models));
                 }
-                catch (JsonException ex)
+                catch (JsonException)
                 {
                     return Results.Problem(
                         title: "Invalid model discovery response",
-                        detail: $"Could not parse JSON model list from '{discoveryUrl}': {ex.Message}",
+                        detail: "The configured endpoint did not return a JSON model list.",
                         statusCode: StatusCodes.Status502BadGateway);
                 }
             }
@@ -317,6 +340,81 @@ public static class LlmEndpointsApi
             }
         }
     }
+
+    /// <summary>
+    /// Sends a discovery request and walks any 3xx chain here instead of inside the handler, so a hop the
+    /// operator never configured gets vetted before anything connects to it (#248). The BaseUrl they typed is
+    /// trusted on purpose - a local Ollama or LM Studio is a supported configuration - and the endpoint
+    /// credentials stop travelling as soon as the chain leaves that host.
+    /// </summary>
+    private static async Task<(HttpResponseMessage? Response, string? Refusal)> FollowRedirectsSafelyAsync(
+        HttpClient client,
+        HttpRequestMessage start,
+        string configuredHost,
+        CancellationToken ct)
+    {
+        // The caller owns `start`; every hop request created here is owned by this method and disposed below.
+        HttpRequestMessage? owned = null;
+        try
+        {
+            var current = start;
+            for (var hop = 0; hop <= SafeWebFetch.MaxRedirects; hop++)
+            {
+                var response = await client.SendAsync(current, ct).ConfigureAwait(false);
+                if (!IsRedirect(response.StatusCode) || response.Headers.Location is not { } location)
+                {
+                    return (response, null);
+                }
+
+                using (response)
+                {
+                    var next = location.IsAbsoluteUri ? location : new Uri(current.RequestUri!, location);
+                    if (next.Scheme != Uri.UriSchemeHttp && next.Scheme != Uri.UriSchemeHttps)
+                    {
+                        return (null, "Model discovery was redirected to a non-HTTP address, which is refused.");
+                    }
+
+                    if (WebSearchPluginProvider.IsPrivateOrLoopbackHost(next))
+                    {
+                        return (null, SafeWebFetch.BlockedMessage);
+                    }
+
+                    owned?.Dispose();
+                    current = owned = CloneForRedirect(current, next, sameHost: string.Equals(
+                        next.Host, configuredHost, StringComparison.OrdinalIgnoreCase));
+                }
+            }
+
+            return (null, "Model discovery was redirected too many times.");
+        }
+        finally
+        {
+            owned?.Dispose();
+        }
+    }
+
+    private static HttpRequestMessage CloneForRedirect(
+        HttpRequestMessage from,
+        Uri target,
+        bool sameHost)
+    {
+        var clone = new HttpRequestMessage(from.Method, target);
+        // Credentials stay on the host the operator configured: a redirect to a different host must not
+        // carry the endpoint API key to whoever answers there.
+        if (sameHost)
+        {
+            foreach (var header in from.Headers)
+            {
+                clone.Headers.TryAddWithoutValidation(header.Key, header.Value);
+            }
+        }
+
+        return clone;
+    }
+
+    private static bool IsRedirect(HttpStatusCode code) =>
+        code is HttpStatusCode.MovedPermanently or HttpStatusCode.Found or HttpStatusCode.SeeOther
+            or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect;
 
     private static HttpRequestMessage BuildAzureModelsFallbackRequest(LlmEndpoint endpoint)
     {
