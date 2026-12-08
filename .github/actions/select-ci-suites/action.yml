@@ -44,6 +44,7 @@ runs:
       run: |
         $ErrorActionPreference = 'Stop'
         & .github/scripts/Test-CiSuiteSelection.ps1
+        & .github/scripts/Test-CiWorkflowTriggers.ps1
 
         if ($env:EVENT_NAME -eq 'pull_request') {
           $base = $env:PULL_REQUEST_BASE_SHA
