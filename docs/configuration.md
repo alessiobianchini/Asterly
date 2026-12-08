@@ -25,8 +25,8 @@ environment variables using double underscores, for example `Limits__MaxTokensPe
 | `Resilience:BaseDelayMilliseconds` | `1000` | Base delay for exponential retry backoff. |
 | `Resilience:MaxRetryDelaySeconds` | `30` | Maximum retry delay, including a provider's `Retry-After`. |
 | `Resilience:StreamIdleTimeoutSeconds` | `90` | Maximum idle wait between streamed response updates. |
-| `Resilience:AutoRestart:Enabled` | `true` | Whether a run may start again after an exit the user did not ask for. See [unexpected exits](resilience.md#unexpected-exits). |
-| `Resilience:AutoRestart:MaxRestarts` | `3` | Restarts allowed inside the window before the app stays stopped; `0` turns them off and keeps the exit logging. |
+| `Resilience:AutoRestart:Enabled` | `true` | Whether a run may start again after an exit the user did not ask for. `false` also removes the `AsterlyWatchdog` scheduled task. See [unexpected exits](resilience.md#unexpected-exits). |
+| `Resilience:AutoRestart:MaxRestarts` | `3` | Restarts allowed inside the window before the app stays stopped; `0` turns them off, keeps the exit logging and removes the `AsterlyWatchdog` scheduled task. |
 | `Resilience:AutoRestart:WindowMinutes` | `10` | Sliding window that counts those restarts, so a crash loop stops spinning without blocking a later run. |
 | `Support:LogsDirectory` | `<database folder>/logs` | Folder whose `*.log` files the support bundle includes. |
 | `Access:AllowRemote` | `false` | Allow non-loopback API access. See the [security model](architecture-security.md#security-model) before enabling. |

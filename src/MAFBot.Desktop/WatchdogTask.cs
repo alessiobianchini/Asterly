@@ -48,9 +48,14 @@ internal static class WatchdogTask
         && !exePath.Any(char.IsControl);
 
     /// <summary>Registers (or re-registers, <c>/f</c>) the task. Returns false when it refused or failed; never throws.</summary>
-    public static bool Register(string? exePath, Action<string>? log = null)
+    /// <remarks>
+    /// <paramref name="log"/> is required, unlike the old optional parameter that fell back to
+    /// <see cref="Program.AppendLog"/>: the supervisor's own failure paths log, and a unit test that omitted the sink
+    /// used to append real lines ("Auto-restart ... C:\app\MAFBot.exe", "Access to the path ... is denied") to the
+    /// desktop.log of whoever ran the suite. A test now has to say where its lines go.
+    /// </remarks>
+    public static bool Register(string? exePath, Action<string> log)
     {
-        log ??= Program.AppendLog;
         if (!IsSafeExecutablePath(exePath))
         {
             log("Auto-restart watchdog not registered: the executable path is not a safe task action.");
@@ -61,11 +66,7 @@ internal static class WatchdogTask
     }
 
     /// <summary>Removes the task. Missing task is a success: the uninstaller runs this on machines that never had it.</summary>
-    public static bool Unregister(Action<string>? log = null)
-    {
-        log ??= Program.AppendLog;
-        return Run(BuildUnregisterArguments(), "remove", log);
-    }
+    public static bool Unregister(Action<string> log) => Run(BuildUnregisterArguments(), "remove", log);
 
     /// <summary>
     /// Whether the task is already installed, so a healthy install does not re-run <c>schtasks /create</c> on every
@@ -95,6 +96,55 @@ internal static class WatchdogTask
             // Cannot tell: pretend it exists, which keeps the app from spawning schtasks every minute of every boot.
             return true;
         }
+    }
+
+    /// <summary>
+    /// Makes the scheduled task agree with the settings, which is what #234 was missing: <c>Enabled=false</c> stopped
+    /// the restarts but left <c>AsterlyWatchdog</c> installed, so a user who opted out kept a per-minute persistence
+    /// entry implementing a behaviour they had turned off. Callers keep the decision about <em>whether this machine may
+    /// have persistence at all</em> (the HKCU Run key, see <c>TrayApplicationContext.ToggleAutoStart</c>); this only
+    /// reconciles the task with the restart settings inside that gate, and never registers on a machine that did not
+    /// ask for sign-in start.
+    /// </summary>
+    /// <returns>True when the task now matches the settings; false when the change could not be made.</returns>
+    internal static bool KeepRegistered(
+        string? exePath,
+        bool autoRestartEnabled,
+        Action<string> log,
+        Func<bool>? exists = null,
+        Func<string?, bool>? register = null,
+        Func<bool>? unregister = null)
+    {
+        exists ??= Exists;
+        register ??= path => Register(path, log);
+        unregister ??= () => Unregister(log);
+
+        if (!autoRestartEnabled)
+        {
+            // Exists() is conservative and answers "present" when schtasks cannot be read, so a machine that never had
+            // the task can still reach the delete call. That is harmless - deleting a missing task is reported as
+            // success by Run() - whereas skipping the check would leave a stale entry on a machine that did have one.
+            if (!exists())
+            {
+                return true;
+            }
+
+            if (!unregister())
+            {
+                log("Could not remove the auto-restart watchdog task, although auto-restart is switched off in the settings.");
+                return false;
+            }
+
+            log("Auto-restart watchdog task removed: auto-restart is switched off in the settings.");
+            return true;
+        }
+
+        if (exists())
+        {
+            return true;
+        }
+
+        return register(exePath);
     }
 
     private static Process Start(string[] arguments)

@@ -9,6 +9,15 @@ public sealed class WatchdogTaskTests
 {
     private const string Exe = @"C:\Users\test\AppData\Local\Programs\Asterly\MAFBot.exe";
 
+    /// <summary>
+    /// Sink for the cases that do not assert on the lines. Required rather than defaulted (#234): <c>KeepRegistered</c>
+    /// logs what it decides about the task, and a test that let that reach <c>Program.AppendLog</c> would write into the
+    /// desktop.log of the machine running the suite.
+    /// </summary>
+    private static void NullLog(string _)
+    {
+    }
+
     [Fact]
     public void TheTaskNameIsFixedBecauseTheUninstallerHasToAgreeOnIt()
     {
@@ -100,6 +109,119 @@ public sealed class WatchdogTaskTests
 
         Assert.Null(failure);
         Assert.Single(lines);
+    }
+
+    // ---- #234: the settings have to govern the task, not only the decision -----------------------------------------
+    // KeepRegistered is the only place that turns "auto-restart is switched off" into "there is no task". Every effect
+    // is injected here, because the real Register/Unregister would call schtasks.exe and, on a machine with Asterly
+    // installed, delete a task that belongs to the person sitting at it.
+
+    [Fact]
+    public void DisablingAutoRestartRemovesATaskThatWasAlreadyRegistered()
+    {
+        var registered = 0;
+        var unregistered = 0;
+
+        Assert.True(WatchdogTask.KeepRegistered(
+            Exe,
+            autoRestartEnabled: false,
+            log: NullLog,
+            exists: () => true,
+            register: _ => { registered++; return true; },
+            unregister: () => { unregistered++; return true; }));
+
+        // The documented opt-out has to take the persistence away, not just stop using it.
+        Assert.Equal(1, unregistered);
+        Assert.Equal(0, registered);
+    }
+
+    [Fact]
+    public void DisablingAutoRestartDoesNotSpawnSchtasksWhenThereIsNoTaskToRemove()
+    {
+        var registered = 0;
+        var unregistered = 0;
+
+        Assert.True(WatchdogTask.KeepRegistered(
+            Exe,
+            autoRestartEnabled: false,
+            log: NullLog,
+            exists: () => false,
+            register: _ => { registered++; return true; },
+            unregister: () => { unregistered++; return true; }));
+
+        Assert.Equal(0, unregistered);
+        Assert.Equal(0, registered);
+    }
+
+    [Fact]
+    public void RemovingTheTaskBecauseSettingsAskedForItSaysWhyInTheLog()
+    {
+        var lines = new List<string>();
+
+        Assert.True(WatchdogTask.KeepRegistered(
+            Exe,
+            autoRestartEnabled: false,
+            exists: () => true,
+            register: _ => true,
+            unregister: () => true,
+            log: lines.Add));
+
+        // Silent removal is as unhelpful as silent persistence: support needs to see which rule removed it.
+        Assert.Single(lines);
+        Assert.Contains("auto-restart", lines[0], StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("removed", lines[0], StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void RemovalIsNotReportedAsSuccessWhenSchtasksRefusesIt()
+    {
+        var lines = new List<string>();
+
+        Assert.False(WatchdogTask.KeepRegistered(
+            Exe,
+            autoRestartEnabled: false,
+            exists: () => true,
+            register: _ => true,
+            unregister: () => false,
+            log: lines.Add));
+
+        Assert.NotEmpty(lines);
+    }
+
+    [Fact]
+    public void EnablingAutoRestartRegistersOnlyWhenTheTaskIsAbsent()
+    {
+        var registered = 0;
+        var unregistered = 0;
+
+        Assert.True(WatchdogTask.KeepRegistered(
+            Exe,
+            autoRestartEnabled: true,
+            log: NullLog,
+            exists: () => false,
+            register: path => { registered++; Assert.Equal(Exe, path); return true; },
+            unregister: () => { unregistered++; return true; }));
+
+        Assert.Equal(1, registered);
+        Assert.Equal(0, unregistered);
+    }
+
+    [Fact]
+    public void AnExistingTaskIsLeftAloneSoAHealthyInstallDoesNotRerunSchtasksEveryLaunch()
+    {
+        var registered = 0;
+        var unregistered = 0;
+
+        Assert.True(WatchdogTask.KeepRegistered(
+            Exe,
+            autoRestartEnabled: true,
+            log: NullLog,
+            exists: () => true,
+            register: _ => { registered++; return true; },
+            unregister: () => { unregistered++; return true; }));
+
+        Assert.Equal(0, registered);
+        Assert.Equal(0, unregistered);
     }
 
     /// <summary>The argument that follows a switch, so the test states the pair instead of a position.</summary>

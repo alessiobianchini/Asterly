@@ -215,7 +215,7 @@ internal static class Program
             // The uninstaller runs this: an orphaned task pointing at a deleted exe is both a failure on every minute
             // and a stale persistence entry, so removal has to be reachable without the tray. Exit code 0 either way -
             // a machine that never had the task is not an uninstall failure.
-            (unregister ?? (() => WatchdogTask.Unregister()))();
+            (unregister ?? (() => WatchdogTask.Unregister(Program.AppendLog)))();
             return KeeperLaunch.Unregister;
         }
 
