@@ -112,12 +112,12 @@ public sealed class WatchdogTaskTests
     }
 
     // ---- #234: the settings have to govern the task, not only the decision -----------------------------------------
-    // KeepRegistered is the only place that turns "auto-restart is switched off" into "there is no task". Every effect
-    // is injected here, because the real Register/Unregister would call schtasks.exe and, on a machine with Asterly
+    // KeepRegistered is the only place that turns "auto-restart is switched off" into "there is no task". The effects
+    // are injected here, because the real Register/Unregister would call schtasks.exe and, on a machine with Asterly
     // installed, delete a task that belongs to the person sitting at it.
 
     [Fact]
-    public void DisablingAutoRestartRemovesATaskThatWasAlreadyRegistered()
+    public void DisablingAutoRestartRemovesTheTaskAndNeverRegistersOne()
     {
         var registered = 0;
         var unregistered = 0;
@@ -126,7 +126,6 @@ public sealed class WatchdogTaskTests
             Exe,
             autoRestartEnabled: false,
             log: NullLog,
-            exists: () => true,
             register: _ => { registered++; return true; },
             unregister: () => { unregistered++; return true; }));
 
@@ -136,21 +135,18 @@ public sealed class WatchdogTaskTests
     }
 
     [Fact]
-    public void DisablingAutoRestartDoesNotSpawnSchtasksWhenThereIsNoTaskToRemove()
+    public void EnablingAutoRestartNeverAsksForRemoval()
     {
-        var registered = 0;
         var unregistered = 0;
 
         Assert.True(WatchdogTask.KeepRegistered(
             Exe,
-            autoRestartEnabled: false,
+            autoRestartEnabled: true,
             log: NullLog,
-            exists: () => false,
-            register: _ => { registered++; return true; },
+            register: _ => true,
             unregister: () => { unregistered++; return true; }));
 
         Assert.Equal(0, unregistered);
-        Assert.Equal(0, registered);
     }
 
     [Fact]
@@ -161,15 +157,14 @@ public sealed class WatchdogTaskTests
         Assert.True(WatchdogTask.KeepRegistered(
             Exe,
             autoRestartEnabled: false,
-            exists: () => true,
-            register: _ => true,
-            unregister: () => true,
-            log: lines.Add));
+            log: lines.Add,
+            run: args => args[0] == "/query" ? (0, "SUCCESS") : (0, "The task was deleted.")));
 
         // Silent removal is as unhelpful as silent persistence: support needs to see which rule removed it.
         Assert.Single(lines);
         Assert.Contains("auto-restart", lines[0], StringComparison.OrdinalIgnoreCase);
         Assert.Contains("removed", lines[0], StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("switched off", lines[0], StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -180,48 +175,188 @@ public sealed class WatchdogTaskTests
         Assert.False(WatchdogTask.KeepRegistered(
             Exe,
             autoRestartEnabled: false,
-            exists: () => true,
-            register: _ => true,
-            unregister: () => false,
-            log: lines.Add));
+            log: lines.Add,
+            run: args => args[0] == "/query" ? (0, "SUCCESS") : (1, "ERROR: Access is denied.")));
 
         Assert.NotEmpty(lines);
     }
 
     [Fact]
-    public void EnablingAutoRestartRegistersOnlyWhenTheTaskIsAbsent()
+    public void EnablingAutoRestartRegistersTheTask()
     {
         var registered = 0;
-        var unregistered = 0;
 
         Assert.True(WatchdogTask.KeepRegistered(
             Exe,
             autoRestartEnabled: true,
             log: NullLog,
-            exists: () => false,
-            register: path => { registered++; Assert.Equal(Exe, path); return true; },
-            unregister: () => { unregistered++; return true; }));
+            register: path => { registered++; Assert.Equal(Exe, path); return true; }));
 
         Assert.Equal(1, registered);
-        Assert.Equal(0, unregistered);
+    }
+
+    // ---- #235: the task was missing on a non-English machine and desktop.log said nothing about it -----------------
+    // Both the "already registered" shortcut and the delete-retry decided by matching English words inside schtasks'
+    // output. Windows localises that text, so on an Italian install an absent task answered "present": the register
+    // call never ran and there was no failure to log. These cases pin the exit-code rule and the log lines around it.
+
+    [Fact]
+    public void TheTaskIsReRegisteredEvenWhenTheQuerySaysItAlreadyExists()
+    {
+        // Amends the test that used to pin the opposite. Skipping /create is what hid #235, and it also left a task
+        // pointing at an executable a repair install had moved; /f makes the re-create idempotent, so always asking is
+        // both self-healing and free of the machine-dependent answer. The fake proves the probe is not consulted: it
+        // answers "present" to the query and the create still runs.
+        var commands = new List<string>();
+
+        Assert.True(WatchdogTask.KeepRegistered(
+            Exe,
+            autoRestartEnabled: true,
+            log: NullLog,
+            run: args =>
+            {
+                commands.Add(args[0]);
+                return (0, "SUCCESS");
+            }));
+
+        Assert.Equal(["/create"], commands);
     }
 
     [Fact]
-    public void AnExistingTaskIsLeftAloneSoAHealthyInstallDoesNotRerunSchtasksEveryLaunch()
+    public void ANonzeroExitCodeIsTheOnlyThingThatMeansTheTaskIsAbsent()
     {
-        var registered = 0;
-        var unregistered = 0;
+        Assert.True(WatchdogTask.ExitCodeMeansPresent(0));
+        Assert.False(WatchdogTask.ExitCodeMeansPresent(1));    // schtasks' ordinary failure, in any language
+        Assert.False(WatchdogTask.ExitCodeMeansPresent(-1));   // schtasks could not be started at all
+    }
 
-        Assert.True(WatchdogTask.KeepRegistered(
-            Exe,
-            autoRestartEnabled: true,
-            log: NullLog,
-            exists: () => true,
-            register: _ => { registered++; return true; },
-            unregister: () => { unregistered++; return true; }));
+    [Fact]
+    public void TheQueryCarriesTheTaskNameSoASuccessfulRunIsNotGuessedFromText()
+    {
+        Assert.Contains(WatchdogTask.TaskName, WatchdogTask.BuildQueryArguments());
+        Assert.DoesNotContain("/f", WatchdogTask.BuildQueryArguments());
+    }
 
-        Assert.Equal(0, registered);
-        Assert.Equal(0, unregistered);
+    [Fact]
+    public void RegistrationLogsItsSuccessSoASilentFailureHasNowhereToHide()
+    {
+        var lines = new List<string>();
+
+        Assert.True(WatchdogTask.Register(Exe, lines.Add, run: _ => (0, "SUCCESS: The scheduled task was successfully created.")));
+
+        Assert.Single(lines);
+        Assert.Contains("registered", lines[0], StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void RegistrationFailureLogsTheExitCodeWithoutEchoingTheCommand()
+    {
+        var lines = new List<string>();
+
+        Assert.False(WatchdogTask.Register(Exe, lines.Add, run: _ => (1, "ERROR: Impossibile trovare l'attività.")));
+
+        Assert.Single(lines);
+        Assert.Contains("Could not register", lines[0], StringComparison.Ordinal);
+        Assert.Contains("exit 1", lines[0], StringComparison.Ordinal);
+        Assert.DoesNotContain("--watch", lines[0], StringComparison.Ordinal);
+        Assert.DoesNotContain(Exe, lines[0], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RemovingATaskThatIsNotThereSucceedsQuietlyWhateverLanguageTheErrorIsIn()
+    {
+        // The uninstaller runs this on every machine, including the ones that never had the task.
+        var lines = new List<string>();
+
+        Assert.True(WatchdogTask.Unregister(
+            lines.Add,
+            run: args => args[0] == "/delete" ? (1, "ERROR: Impossibile trovare l'attività \"AsterlyWatchdog\".") : (1, string.Empty)));
+
+        Assert.Empty(lines);
+    }
+
+    [Fact]
+    public void ADeleteThatFailedOnATaskStillPresentIsReportedAsFailure()
+    {
+        var lines = new List<string>();
+
+        Assert.False(WatchdogTask.Unregister(
+            lines.Add,
+            run: args => args[0] == "/delete" ? (1, "ERROR: Access is denied.") : (0, string.Empty)));
+
+        Assert.Single(lines);
+        Assert.Contains("Could not remove", lines[0], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ASchtasksThatCannotEvenStartIsNotQuietlyTreatedAsNoTask()
+    {
+        var lines = new List<string>();
+
+        Assert.False(WatchdogTask.Unregister(lines.Add, run: _ => (-1, "Win32Exception")));
+
+        Assert.Single(lines);
+        Assert.Contains("could not run schtasks", lines[0], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ADeleteIsStillAttemptedWhenTheQueryCouldNotProveTheTaskWasGone()
+    {
+        // #235 review, finding 1: schtasks answers exit 1 both for "the task cannot be found" and for a generic
+        // failure such as the Task Scheduler service being stopped. Reading that as proven absence meant an opted-out
+        // user kept AsterlyWatchdog scheduled forever, with a successful return and no line - #234's bug class on the
+        // failure path. Asking is what turns "we guessed" into "we tried", and it succeeds as soon as the service is
+        // back, without ever reporting a removal that did not happen.
+        var commands = new List<string>();
+
+        Assert.True(WatchdogTask.Unregister(
+            NullLog,
+            run: args =>
+            {
+                commands.Add(args[0]);
+                return args[0] == "/query" ? (1, "ERROR: Il servizio Utilità di pianificazione non è in esecuzione.") : (0, "SUCCESS: The task was deleted.");
+            }));
+
+        Assert.Equal(["/query", "/delete"], commands);
+    }
+
+    [Fact]
+    public void ADeleteThatSucceededAfterAnInconclusiveQuerySaysTheTaskIsGoneAndWhy()
+    {
+        var lines = new List<string>();
+
+        Assert.True(WatchdogTask.Unregister(
+            lines.Add,
+            WatchdogTask.AutoRestartDisabledReason,
+            run: args => args[0] == "/query" ? (1, string.Empty) : (0, "SUCCESS: The task was deleted.")));
+
+        Assert.Single(lines);
+        Assert.Contains("removed", lines[0], StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("switched off", lines[0], StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void AnInconclusiveQueryAndDeleteIsNotReportedAsAnErrorOnEveryLaunch()
+    {
+        // The residual, pinned so it is a documented tradeoff instead of an accident: an absent task and a machine
+        // whose Task Scheduler is stopped both answer nonzero, and no exit code separates them. Reporting the second
+        // as a failure would write an alarming line on every launch of a user who legitimately opted out, so the
+        // silence stays - after the delete above has actually been tried. Separating the two needs schtasks' real
+        // stream/exit behaviour on a machine, which this suite must never invoke.
+        var commands = new List<string>();
+        var lines = new List<string>();
+
+        Assert.True(WatchdogTask.Unregister(
+            lines.Add,
+            WatchdogTask.AutoRestartDisabledReason,
+            run: args =>
+            {
+                commands.Add(args[0]);
+                return (1, "ERROR: Impossibile trovare l'attività.");
+            }));
+
+        Assert.Equal(["/query", "/delete"], commands);
+        Assert.Empty(lines);
     }
 
     /// <summary>The argument that follows a switch, so the test states the pair instead of a position.</summary>

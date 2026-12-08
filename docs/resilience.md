@@ -73,7 +73,11 @@ registry entry already exists, so Asterly never adds sign-in persistence nobody 
 `Enabled` off or setting `MaxRestarts` to `0` removes that task on the next launch, and a watcher started
 afterwards exits before its first evaluation instead of spending six hours deciding to do nothing, because
 persistence implementing a behaviour the user turned off is the thing #209 promised it would not be
-(settings this app cannot read count as "restart", so an unreadable file never deletes the task); and
+(settings this app cannot read count as "restart", so an unreadable file never deletes the task); the startup repair
+re-applies the task on every start (`schtasks /create /f` is idempotent) instead of first asking whether it already
+exists, and records the outcome either way: the answer of that query used to be read from English text, which Windows
+localises, so on a non-English machine an absent task reported "exists", nothing was created and `desktop.log` said
+nothing at all (#235); and
 liveness is decided from the PID recorded in `session-state.txt`, never from `/api/health/ready`, because a
 paused LLM endpoint is not a dead app. A watcher never takes the app's
 single-instance mutex, and its own mutex stops a per-minute task from stacking up. When the cap is hit the supervisor
