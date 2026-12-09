@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Reflection;
 using System.Text;
@@ -31,6 +32,25 @@ internal static class GitHubUpdateService
 
     /// <summary>Wall-clock budget for one update download, independent of the client's own timeout. Issue #302.</summary>
     internal static readonly TimeSpan DefaultDownloadDeadline = TimeSpan.FromMinutes(5);
+
+    /// <summary>Ceiling on hops the updater walks itself, matching the inference path's policy (#261, decision 0003).</summary>
+    internal const int MaxRedirectHops = 5;
+
+    /// <summary>
+    /// The one way the update client is built. Issue #302: the framework's own redirect handling has to be off, because
+    /// <see cref="SendVettedRequestAsync"/> is what checks every hop - and a hop it follows silently is a hop that never
+    /// reaches the host allowlist, which is how a <c>*.github.com</c> response could probe loopback.
+    /// </summary>
+    public static HttpClient CreateUpdateClient() => new(CreateUpdateHandler())
+    {
+        Timeout = TimeSpan.FromSeconds(30),
+    };
+
+    /// <summary>
+    /// Kept as a separate factory, and as a <see cref="SocketsHttpHandler"/> rather than the <c>HttpClientHandler</c>
+    /// that wraps it, so the redirect policy is readable from a test without a live server.
+    /// </summary>
+    internal static SocketsHttpHandler CreateUpdateHandler() => new() { AllowAutoRedirect = false };
 
     public static Version GetCurrentVersion()
     {
@@ -74,15 +94,8 @@ internal static class GitHubUpdateService
         CancellationToken ct)
     {
         var token = await ResolveGitHubTokenAsync(ct);
-        using var request = new HttpRequestMessage(HttpMethod.Get, LatestReleaseApiUrl);
-        request.Headers.UserAgent.Add(new ProductInfoHeaderValue("MAFBot-Desktop", currentVersion.ToString(3)));
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
-        if (!string.IsNullOrWhiteSpace(token))
-        {
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        }
-
-        using var response = await httpClient.SendAsync(request, ct);
+        using var response = await SendVettedRequestAsync(
+            httpClient, LatestReleaseApiUrl, ct, "application/vnd.github+json", token);
         if (!response.IsSuccessStatusCode)
         {
             if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
@@ -298,39 +311,89 @@ internal static class GitHubUpdateService
         }
     }
 
-    private static async Task<HttpResponseMessage> SendAssetRequestAsync(HttpClient httpClient, string url, CancellationToken ct)
-    {
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
-            !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
-            !IsAllowedGitHubDownloadHost(uri.Host))
-        {
-            throw new InvalidOperationException("Refusing to download update from an untrusted host.");
-        }
+    /// <summary>Sends an asset request and walks its redirects under the same vetting as the release check.</summary>
+    private static Task<HttpResponseMessage> SendAssetRequestAsync(HttpClient httpClient, string url, CancellationToken ct) =>
+        SendVettedRequestAsync(httpClient, url, ct, acceptForApiHost: null, token: null);
 
-        using var request = new HttpRequestMessage(HttpMethod.Get, uri);
-        request.Headers.UserAgent.Add(new ProductInfoHeaderValue("MAFBot-Desktop", "1.0"));
-        if (string.Equals(uri.Host, "api.github.com", StringComparison.OrdinalIgnoreCase))
+    /// <summary>
+    /// Sends a GET on an address the updater derived itself, then follows redirects <em>by hand</em>: every hop is
+    /// checked for https and the GitHub host allowlist before it is requested, so a <c>Location</c> pointing at
+    /// loopback never becomes a request. The framework's own redirect handling would have followed it first and
+    /// checked nothing, which is why <see cref="CreateUpdateClient"/> switches it off (#302, policy of decision 0003).
+    /// The credential is re-attached only on <c>api.github.com</c>: a hop to another host must leave it behind rather
+    /// than rely on <see cref="HttpClient"/> dropping it cross-origin (#267 measured that behaviour, it is not a contract).
+    /// </summary>
+    /// <param name="token">
+    /// A token the caller already resolved, or <c>null</c> to resolve one per hop. The release check passes the token it
+    /// resolved for the asset URLs, so one run cannot send two different credentials; the asset path resolves lazily
+    /// because it has no other reason to shell out to <c>gh</c>.
+    /// </param>
+    private static async Task<HttpResponseMessage> SendVettedRequestAsync(
+        HttpClient httpClient,
+        string url,
+        CancellationToken ct,
+        string? acceptForApiHost,
+        string? token)
+    {
+        var currentUrl = url;
+
+        for (var hop = 0; ; hop++)
         {
-            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/octet-stream"));
-            var token = await ResolveGitHubTokenAsync(ct);
-            if (!string.IsNullOrWhiteSpace(token))
+            if (!Uri.TryCreate(currentUrl, UriKind.Absolute, out var uri) ||
+                !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+                !IsAllowedGitHubDownloadHost(uri.Host))
             {
-                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                throw new InvalidOperationException("Refusing to download update from an untrusted host.");
+            }
+
+            using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+            request.Headers.UserAgent.Add(new ProductInfoHeaderValue("MAFBot-Desktop", "1.0"));
+            var isApiHost = string.Equals(uri.Host, "api.github.com", StringComparison.OrdinalIgnoreCase);
+            if (isApiHost)
+            {
+                if (acceptForApiHost is not null)
+                {
+                    request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(acceptForApiHost));
+                }
+
+                var credential = token ?? await ResolveGitHubTokenAsync(ct);
+                if (!string.IsNullOrWhiteSpace(credential))
+                {
+                    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credential.Trim());
+                }
+            }
+
+            var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            if (!IsRedirect(response.StatusCode) || response.Headers.Location is not { } location)
+            {
+                try
+                {
+                    response.EnsureSuccessStatusCode();
+                    return response;
+                }
+                catch
+                {
+                    response.Dispose();
+                    throw;
+                }
+            }
+
+            if (hop >= MaxRedirectHops)
+            {
+                response.Dispose();
+                throw new InvalidOperationException($"The update download redirected more than {MaxRedirectHops} times.");
+            }
+
+            using (response)
+            {
+                currentUrl = location.IsAbsoluteUri ? location.ToString() : new Uri(uri, location).ToString();
             }
         }
-
-        var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
-        try
-        {
-            response.EnsureSuccessStatusCode();
-            return response;
-        }
-        catch
-        {
-            response.Dispose();
-            throw;
-        }
     }
+
+    private static bool IsRedirect(HttpStatusCode code) =>
+        code is HttpStatusCode.MovedPermanently or HttpStatusCode.Found or HttpStatusCode.SeeOther
+            or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect;
 
     /// <summary>
     /// Issue #224: hands the relaunch to the installer instead of trying to start the next version from here. The order

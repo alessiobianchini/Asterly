@@ -107,7 +107,88 @@ public sealed class UpdateDownloadGuardsTests : IDisposable
         Assert.True(handler.RequestTokenCanceled, "the download deadline never reached the request's cancellation token");
     }
 
+    [Fact]
+    public async Task ALegitimateGitHubHopIsFollowedAndCarriesNoCredential()
+    {
+        // GitHub's asset URLs answer 302 and point at objects.githubusercontent.com, so refusing every hop would break
+        // updating entirely. What must not survive the hop is the bearer token (#267 measured that the framework drops
+        // it, which is exactly why the code does not depend on that and only re-attaches it for api.github.com).
+        var handler = new InstallerHandler(
+            checksumsBody: ChecksumsLine(new string('a', 64)),
+            body: new byte[64],
+            redirectTo: "https://objects.githubusercontent.com/installer", redirectForever: false);
+
+        await Assert.ThrowsAnyAsync<Exception>(() => DownloadFromAssetApiAsync(handler));
+
+        var assetHops = handler.RequestUrls
+            .Where(u => !u.AbsolutePath.EndsWith("SHA256SUMS", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        Assert.Equal(2, assetHops.Count);
+        Assert.Equal("objects.githubusercontent.com", assetHops[1].Host);
+        Assert.Equal("api.github.com", handler.CredentialHosts[^2]);
+        Assert.True(handler.CredentialHosts[^1] is null, "the bearer must not travel to a host the updater did not ask for");
+    }
+
+    [Fact]
+    public async Task AHopToAHostOutsideGitHubIsNeverRequested()
+    {
+        // A redirect is attacker-reachable content on a response we did not ask for: a hop to loopback would turn the
+        // update check into an SSRF probe of the user's machine.
+        var handler = new InstallerHandler(
+            checksumsBody: ChecksumsLine(new string('a', 64)),
+            body: new byte[64],
+            redirectTo: "http://127.0.0.1:11434/MAFBot-Setup.exe");
+        using var client = new HttpClient(handler);
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => DownloadAsync(client, maxBytes: 1 << 20));
+
+        Assert.Contains("untrusted host", ex.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(handler.RequestUrls, u => u.Host == "127.0.0.1");
+        Assert.False(File.Exists(PartPath), "a refused download must not leave a file behind");
+    }
+
+    [Fact]
+    public async Task ARedirectLoopStopsAtTheHopCeiling()
+    {
+        var handler = new InstallerHandler(
+            checksumsBody: ChecksumsLine(new string('a', 64)),
+            body: new byte[64],
+            redirectTo: "https://github.com/alessiobianchini/Asterly/loop", redirectForever: true);
+        using var client = new HttpClient(handler);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => DownloadAsync(client, maxBytes: 1 << 20));
+
+        Assert.InRange(handler.RequestUrls.Count, 2, GitHubUpdateService.MaxRedirectHops + 3);
+    }
+
+    [Fact]
+    public void TheUpdateClientLeavesRedirectWalkingToTheService()
+    {
+        // If the client follows hops on its own the vetting in SendVettedRequestAsync never sees them: the policy and
+        // the walk have to be decided in one place, which is why the tray does not build the client inline anymore.
+        using var client = GitHubUpdateService.CreateUpdateClient();
+        Assert.Equal(TimeSpan.FromSeconds(30), client.Timeout);
+
+        using var handler = GitHubUpdateService.CreateUpdateHandler();
+        Assert.False(handler.AllowAutoRedirect);
+    }
+
     private static string ChecksumsLine(string sha) => $"{sha}  MAFBot-Setup.exe\n";
+
+    /// <summary>
+    /// The asset URL the real code builds when a token is available (<see cref="GetAssetDownloadUrl"/>): the API host,
+    /// which is also the only hop that carries the bearer. A download URL on github.com would prove nothing about the
+    /// credential surviving a hop, because it never travels in the first place.
+    /// </summary>
+    private static Task<string> DownloadFromAssetApiAsync(InstallerHandler handler, long maxBytes = 1 << 20) =>
+        GitHubUpdateService.DownloadSetupAsync(
+            new HttpClient(handler),
+            "https://api.github.com/repos/alessiobianchini/Asterly/releases/assets/12345",
+            "https://github.com/alessiobianchini/Asterly/releases/download/v9.9.9/SHA256SUMS",
+            "v9.9.9",
+            CancellationToken.None,
+            maxBytes,
+            TimeSpan.FromMinutes(5));
 
     private string PartPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -220,19 +301,47 @@ public sealed class UpdateDownloadGuardsTests : IDisposable
         private readonly string _checksumsBody;
         private readonly byte[]? _body;
         private readonly long? _declaredLength;
+        private readonly string? _redirectTo;
+        private readonly bool _redirectForever;
+        private bool _visitedAsset;
 
         public long BytesWrittenByTheClient { get; private set; }
 
-        public InstallerHandler(string? checksumsBody, byte[]? body, long? declaredLength = null)
+        /// <summary>Every address the client actually asked for, in order - so a refused hop is provably absent.</summary>
+        public List<Uri> RequestUrls { get; } = [];
+
+        /// <summary>Host of the requests that carried a credential; null where the header was absent.</summary>
+        public List<string?> CredentialHosts { get; } = [];
+
+        public InstallerHandler(
+            string? checksumsBody,
+            byte[]? body,
+            long? declaredLength = null,
+            string? redirectTo = null,
+            bool redirectForever = false)
         {
             _checksumsBody = checksumsBody ?? string.Empty;
             _body = body;
             _declaredLength = declaredLength;
+            _redirectTo = redirectTo;
+            _redirectForever = redirectForever;
         }
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            var isChecksums = request.RequestUri!.AbsolutePath.EndsWith("SHA256SUMS", StringComparison.OrdinalIgnoreCase);
+            var uri = request.RequestUri!;
+            RequestUrls.Add(uri);
+            CredentialHosts.Add(request.Headers.Authorization is null ? null : uri.Host);
+            var isChecksums = uri.AbsolutePath.EndsWith("SHA256SUMS", StringComparison.OrdinalIgnoreCase);
+            if (!isChecksums && _redirectTo is not null && (_redirectForever || !_visitedAsset))
+            {
+                _visitedAsset = true;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Found)
+                {
+                    Headers = { Location = new Uri(_redirectTo) }
+                });
+            }
+
             HttpContent content = isChecksums
                 ? new StringContent(_checksumsBody, Encoding.UTF8)
                 : new ThrottledContent(_body, _declaredLength ?? _body?.LongLength ?? 0);
