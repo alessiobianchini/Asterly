@@ -399,6 +399,40 @@ public static partial class SettingsTransferEndpoints
         return new ImportChange(names.Count - updates, updates, 0);
     }
 
+    /// <summary>Path of the first null item in the bundle's collections (for example "rooms[0].botNames[1]"), or null (#292).</summary>
+    private static string? FindNullEntry(SettingsExportBundle bundle)
+    {
+        static string? First<T>(string name, IReadOnlyList<T?>? items) where T : class
+        {
+            for (var i = 0; i < (items?.Count ?? 0); i++)
+            {
+                if (items![i] is null)
+                {
+                    return $"{name}[{i}]";
+                }
+            }
+
+            return null;
+        }
+
+        var found = First("endpoints", bundle.Endpoints) ?? First("plugins", bundle.Plugins) ?? First("bots", bundle.Bots) ?? First("rooms", bundle.Rooms);
+        if (found is not null)
+        {
+            return found;
+        }
+
+        for (var r = 0; r < (bundle.Rooms?.Count ?? 0); r++)
+        {
+            var inner = First($"rooms[{r}].botNames", bundle.Rooms![r].BotNames);
+            if (inner is not null)
+            {
+                return inner;
+            }
+        }
+
+        return null;
+    }
+
     private static IResult? ValidateImportRequest(SettingsImportRequest? request)
     {
         if (request?.Bundle is null)
@@ -412,6 +446,12 @@ public static partial class SettingsTransferEndpoints
             {
                 error = $"Unsupported settings schemaVersion '{request.Bundle.SchemaVersion}'. Expected {CurrentSchemaVersion}."
             });
+        }
+
+        var nullEntry = FindNullEntry(request.Bundle);
+        if (nullEntry is not null)
+        {
+            return Results.BadRequest(new { error = $"{nullEntry} is empty." });
         }
 
         var mode = request.Mode?.Trim();
