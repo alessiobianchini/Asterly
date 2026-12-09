@@ -1,3 +1,4 @@
+using MAFBot.Api.Orchestration;
 using System.Net;
 using System.Net.Http.Json;
 using System.Runtime.CompilerServices;
@@ -500,6 +501,43 @@ public class ChatAguiEndpointsTests
         var entry = await verifyDb.AuditEntries.AsNoTracking().SingleAsync(a => a.Action == "room.history.cleared");
         Assert.Equal("cancelled_active_run", entry.Outcome);
         Assert.NotNull(entry.RunId);
+    }
+
+    [Fact]
+    public async Task ReplaceImport_DuringActiveRun_CancelsTheRunBeforeDeletingTheRooms()
+    {
+        var streamingStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var fixture = new AguiTestFixture(new SlowStreamingChatClient(streamingStarted));
+        using var client = fixture.CreateClient();
+        var roomId = Assert.Single((await client.GetFromJsonAsync<List<RoomDto>>("/api/rooms", JsonOptions))!).Id;
+
+        using var chatRequest = new HttpRequestMessage(HttpMethod.Post, $"/api/rooms/{roomId}/chat")
+        {
+            Content = JsonContent.Create(new { message = "@Researcher take your time" })
+        };
+        using var chat = await client.SendAsync(chatRequest, HttpCompletionOption.ResponseHeadersRead);
+        Assert.Equal(HttpStatusCode.OK, chat.StatusCode);
+        await streamingStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var registry = fixture.Services.GetRequiredService<InMemoryRunRegistry>();
+        Assert.True(registry.IsRunActive(roomId));
+
+        using var import = await client.PostAsJsonAsync("/api/settings/import", new
+        {
+            mode = "replace",
+            bundle = new
+            {
+                schemaVersion = 1,
+                exportedAt = DateTimeOffset.UtcNow,
+                includesSecrets = false,
+                endpoints = Array.Empty<object>(),
+                plugins = Array.Empty<object>(),
+                bots = Array.Empty<object>(),
+                rooms = Array.Empty<object>()
+            }
+        });
+
+        Assert.Equal(HttpStatusCode.OK, import.StatusCode);
+        Assert.False(registry.IsRunActive(roomId));
     }
 
     [Fact]

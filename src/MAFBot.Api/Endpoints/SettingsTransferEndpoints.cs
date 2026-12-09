@@ -147,6 +147,7 @@ public static partial class SettingsTransferEndpoints
             SettingsImportRequest request,
             MafBotDbContext db,
             IConfiguration configuration,
+            InMemoryRunRegistry runRegistry,
             HttpContext httpContext,
             CancellationToken ct) =>
         {
@@ -163,6 +164,13 @@ public static partial class SettingsTransferEndpoints
 
             if (isReplace)
             {
+                // Replace deletes every room: end their active runs first, as deleting a room does, so an
+                // orphaned run cannot keep calling the model and tools or write to rows that are gone (#289).
+                foreach (var roomId in await db.ChatRooms.AsNoTracking().Select(r => r.Id).ToListAsync(ct))
+                {
+                    await RoomsEndpoints.CancelActiveRunAndWaitAsync(runRegistry, roomId, ct);
+                }
+
                 db.ChatRooms.RemoveRange(await db.ChatRooms.ToListAsync(ct));
                 db.Bots.RemoveRange(await db.Bots.ToListAsync(ct));
                 db.PluginRegistryEntries.RemoveRange(await db.PluginRegistryEntries.ToListAsync(ct));
