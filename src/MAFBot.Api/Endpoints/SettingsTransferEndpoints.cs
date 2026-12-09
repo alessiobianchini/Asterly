@@ -234,7 +234,7 @@ public static partial class SettingsTransferEndpoints
                     pluginsByName[name] = entity;
                 }
 
-                entity.Kind = string.IsNullOrWhiteSpace(item.Kind) ? "MCP" : item.Kind.Trim();
+                entity.Kind = string.IsNullOrWhiteSpace(item.Kind) ? "MCP" : PluginConfigHelper.NormalizeKind(item.Kind);
                 entity.EndpointOrCommand = PluginConfigHelper.MergeEndpoint(entity.Kind, entity.EndpointOrCommand, item.EndpointOrCommand);
                 entity.IsEnabled = item.IsEnabled;
                 entity.ConfigJson = PluginConfigHelper.MergeConfigJson(
@@ -437,6 +437,10 @@ public static partial class SettingsTransferEndpoints
             if (!JsonBindingHelpers.IsValidJsonObject(plugin.ConfigJson))
             {
                 return Results.BadRequest(new { error = $"Plugin '{plugin.Name}' has invalid ConfigJson." });
+            }
+            if (!PluginConfigHelper.IsValidEndpointForKind(plugin.Kind, plugin.EndpointOrCommand))
+            {
+                return Results.BadRequest(new { error = $"Plugin '{plugin.Name}' needs an http or https EndpointOrCommand for its kind." });
             }
         }
 
