@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { PluginsSettingsTab } from './PluginsSettingsTab'
-import { testPlugin } from '../../api/client'
+import { testPlugin, updatePlugin } from '../../api/client'
 import type { BotResponse, PluginResponse } from '../../types/api'
 
 vi.mock('../../api/client', () => ({
@@ -84,5 +84,64 @@ describe('PluginsSettingsTab status', () => {
     render(<PluginsSettingsTab plugins={[plugin()]} bots={[bot()]} onPluginsChange={vi.fn()} />)
 
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+})
+
+describe('PluginsSettingsTab secrets in the Config JSON view', () => {
+  const secret = 'ghp_typedSecret0123456789abcdef'
+
+  const openGitHubEditor = () => {
+    const github = plugin({ configJson: '{"owner":"acme","repo":"app","token":"***"}' })
+    vi.mocked(updatePlugin).mockResolvedValue(github)
+    render(<PluginsSettingsTab plugins={[github]} onPluginsChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit github' }))
+    return screen.getByLabelText('Config JSON') as HTMLTextAreaElement
+  }
+
+  const typeToken = (value: string) =>
+    fireEvent.change(document.getElementById('gh-token') as HTMLInputElement, { target: { value } })
+
+  it('does not echo a typed token into the Config JSON textarea', () => {
+    const textarea = openGitHubEditor()
+
+    typeToken(secret)
+
+    expect(textarea.value).not.toContain(secret)
+    expect(textarea.value).toContain('"token": "***"')
+    expect((document.getElementById('gh-token') as HTMLInputElement).value).toBe(secret)
+  })
+
+  it('saves the typed token even though the textarea shows it masked', async () => {
+    openGitHubEditor()
+    typeToken(secret)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save Plugin' }))
+
+    await vi.waitFor(() => expect(updatePlugin).toHaveBeenCalledTimes(1))
+    const payload = vi.mocked(updatePlugin).mock.calls[0][1]
+    expect(JSON.parse(payload.configJson ?? '{}').token).toBe(secret)
+  })
+
+  it('keeps the stored token when the token field is not touched', async () => {
+    openGitHubEditor()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save Plugin' }))
+
+    await vi.waitFor(() => expect(updatePlugin).toHaveBeenCalledTimes(1))
+    expect(JSON.parse(vi.mocked(updatePlugin).mock.calls[0][1].configJson ?? '{}').token).toBe('***')
+  })
+
+  it('keeps a typed token when other JSON in the textarea is edited by hand', async () => {
+    const textarea = openGitHubEditor()
+    typeToken(secret)
+
+    fireEvent.change(textarea, { target: { value: textarea.value.replace('"acme"', '"other"') } })
+    expect(textarea.value).not.toContain(secret)
+    fireEvent.click(screen.getByRole('button', { name: 'Save Plugin' }))
+
+    await vi.waitFor(() => expect(updatePlugin).toHaveBeenCalledTimes(1))
+    const saved = JSON.parse(vi.mocked(updatePlugin).mock.calls[0][1].configJson ?? '{}')
+    expect(saved.owner).toBe('other')
+    expect(saved.token).toBe(secret)
   })
 })
