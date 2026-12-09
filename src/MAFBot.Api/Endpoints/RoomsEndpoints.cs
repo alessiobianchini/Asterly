@@ -261,6 +261,11 @@ public static class RoomsEndpoints
                 return Results.NotFound();
             }
 
+            if (room.IsDirect)
+            {
+                return Results.BadRequest(new { error = "Direct chats cannot be edited." });
+            }
+
             var validationError = ValidateRoomRequest(request, RunLimits.Read(configuration));
             if (validationError is not null)
             {
@@ -426,6 +431,11 @@ public static class RoomsEndpoints
             if (room is null)
             {
                 return Results.NotFound();
+            }
+
+            if (room.IsDirect)
+            {
+                return Results.BadRequest(new { error = "Direct chats cannot be edited." });
             }
 
             if (request.BotIds is null)

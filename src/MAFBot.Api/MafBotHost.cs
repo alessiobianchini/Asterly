@@ -137,7 +137,7 @@ public static class MafBotHost
         builder.Services.AddSingleton<RunNotificationFeed>();
         builder.Services.AddScoped<IGroupChatOrchestrator, GroupChatOrchestrator>();
         builder.Services.ConfigureHttpJsonOptions(options =>
-            options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+            options.SerializerOptions.Converters.Add(new JsonStringEnumConverter(allowIntegerValues: false)));
 
         var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()
             ?? ["http://localhost:5173"];

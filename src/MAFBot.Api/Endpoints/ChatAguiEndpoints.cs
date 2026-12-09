@@ -1,8 +1,10 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using MAFBot.Api.Data;
 using MAFBot.Api.Orchestration;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.EntityFrameworkCore;
 
 namespace MAFBot.Api.Endpoints;
 
@@ -67,6 +69,7 @@ public static class ChatAguiEndpoints
         Guid roomId,
         ChatTurnRequest request,
         IGroupChatOrchestrator orchestrator,
+        MafBotDbContext db,
         HttpContext httpContext,
         CancellationToken ct)
     {
@@ -88,6 +91,14 @@ public static class ChatAguiEndpoints
                 new { error = $"Message is too long: the maximum is {MaxMessageLength} characters." },
                 SseJsonOptions,
                 ct);
+            return;
+        }
+
+        // An unknown room is a 404 before any stream starts, not a 200 stream carrying RUN_ERROR (#293).
+        if (!await db.ChatRooms.AnyAsync(r => r.Id == roomId, ct))
+        {
+            httpContext.Response.StatusCode = StatusCodes.Status404NotFound;
+            await httpContext.Response.WriteAsJsonAsync(new { error = "Room was not found." }, SseJsonOptions, ct);
             return;
         }
 
