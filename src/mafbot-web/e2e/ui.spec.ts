@@ -360,20 +360,32 @@ test('keyboard tour of the bot editor: every field and action is named and focus
   expect(stops.length).toBeGreaterThan(15)
 })
 
-test('wiki at 375px keeps a readable content column, reaches the page list through a toggle and passes axe', async ({ page }) => {
-  await seed(page)
-  await page.route('**/api/wiki', (route) => route.fulfill({ json: { pages: [], recent: [] } }))
-  await page.setViewportSize({ width: 375, height: 812 })
-  await page.goto('/wiki')
-  const main = page.getByRole('heading', { name: 'Workspace wiki', exact: true })
-  await expect(main).toBeVisible()
-  const box = await page.locator('main').boundingBox()
-  expect(box?.width ?? 0).toBeGreaterThanOrEqual(300)
-  const toggle = page.getByRole('button', { name: 'Toggle wiki pages' })
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
-  await toggle.click()
-  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
-  await expect(page.getByPlaceholder('Search wiki...')).toBeVisible()
-  const result = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()
-  expect(result.violations.map((v) => `${v.id}: ${v.nodes.length}`)).toEqual([])
-})
+// #310: the /wiki route only reached the audit at one width and one theme, so a regression in the
+// desktop layout or in the dark palette stayed green.
+for (const colorScheme of ['light', 'dark'] as const) {
+  for (const width of [375, 1440]) {
+    test(`${colorScheme} ${width}px wiki keeps a readable content column, reaches the page list and passes axe`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme })
+      await seed(page)
+      await page.route('**/api/wiki', (route) => route.fulfill({ json: { pages: [], recent: [] } }))
+      await page.setViewportSize({ width, height: 900 })
+      await page.goto('/wiki')
+      await expect(page.getByRole('heading', { name: 'Workspace wiki', exact: true })).toBeVisible()
+      const box = await page.locator('main').boundingBox()
+      expect(box?.width ?? 0).toBeGreaterThanOrEqual(300)
+      await assertContained(page)
+      const toggle = page.getByRole('button', { name: 'Toggle wiki pages' })
+      if (width < 768) {
+        await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+        await toggle.click()
+        await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+      } else {
+        // At md and above the sidebar is static, so the collapse control must not steal focus.
+        await expect(toggle).toBeHidden()
+      }
+      await expect(page.getByPlaceholder('Search wiki...')).toBeVisible()
+      const result = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()
+      expect(result.violations.map((v) => `${v.id}: ${v.nodes.length}`)).toEqual([])
+    })
+  }
+}
