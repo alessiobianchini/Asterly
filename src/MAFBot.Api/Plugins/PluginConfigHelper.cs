@@ -28,6 +28,47 @@ public static class PluginConfigHelper
                string.Equals(key, "authorization", StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// Plugin kinds whose <c>EndpointOrCommand</c> is itself a credential: a chat webhook URL lets whoever holds it
+    /// post into the channel (#283). Their endpoint is masked wherever it leaves the API.
+    /// </summary>
+    internal static bool IsSecretEndpointKind(string? kind) =>
+        string.Equals(kind?.Trim(), "builtin:notifier", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Masks the endpoint of a secret-endpoint plugin down to scheme and host plus <c>/***</c>, which is enough to tell
+    /// webhooks apart without being able to use them. Other kinds, whose endpoint is a public base URL, pass through.
+    /// </summary>
+    public static string MaskEndpoint(string? kind, string? endpoint)
+    {
+        var value = endpoint ?? string.Empty;
+        if (!IsSecretEndpointKind(kind) || string.IsNullOrWhiteSpace(value))
+        {
+            return value;
+        }
+
+        return Uri.TryCreate(value.Trim(), UriKind.Absolute, out var uri)
+            ? $"{uri.Scheme}://{uri.Host}/{RedactedPlaceholder}"
+            : RedactedPlaceholder;
+    }
+
+    /// <summary>
+    /// The endpoint to store when a request carries <paramref name="incoming"/>. A masked value sent back (the editor
+    /// round trip, or an export made without secrets) means "keep what is stored", as <c>***</c> does for config
+    /// secrets; anything else replaces the stored value.
+    /// </summary>
+    public static string MergeEndpoint(string? kind, string? existing, string? incoming)
+    {
+        var value = incoming?.Trim() ?? string.Empty;
+        if (IsSecretEndpointKind(kind) &&
+            (value == RedactedPlaceholder || value.EndsWith("/" + RedactedPlaceholder, StringComparison.Ordinal)))
+        {
+            return existing ?? string.Empty;
+        }
+
+        return value;
+    }
+
     public static string RedactConfigJson(string? configJson)
     {
         if (string.IsNullOrWhiteSpace(configJson))

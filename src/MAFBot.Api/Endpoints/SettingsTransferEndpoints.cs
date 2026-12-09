@@ -73,7 +73,7 @@ public static partial class SettingsTransferEndpoints
                 Plugins: plugins.Select(p => new ExportedPlugin(
                     p.Name,
                     p.Kind,
-                    p.EndpointOrCommand,
+                    exportSecrets ? p.EndpointOrCommand : PluginConfigHelper.MaskEndpoint(p.Kind, p.EndpointOrCommand),
                     p.IsEnabled,
                     exportSecrets
                         ? SecretProtector.RemoveUnreadableSecrets(p.ConfigJson)
@@ -235,7 +235,7 @@ public static partial class SettingsTransferEndpoints
                 }
 
                 entity.Kind = string.IsNullOrWhiteSpace(item.Kind) ? "MCP" : item.Kind.Trim();
-                entity.EndpointOrCommand = item.EndpointOrCommand?.Trim() ?? string.Empty;
+                entity.EndpointOrCommand = PluginConfigHelper.MergeEndpoint(entity.Kind, entity.EndpointOrCommand, item.EndpointOrCommand);
                 entity.IsEnabled = item.IsEnabled;
                 entity.ConfigJson = PluginConfigHelper.MergeConfigJson(
                     entity.ConfigJson,
