@@ -85,7 +85,16 @@ public static class SupportBundle
             directory = Path.Combine(dataDir, "logs");
         }
 
-        return Directory.Exists(directory) ? Directory.EnumerateFiles(directory, "*.log").OrderBy(f => f, StringComparer.OrdinalIgnoreCase) : [];
+        if (!Directory.Exists(directory))
+        {
+            return [];
+        }
+
+        // "*.log" alone never matched the rotated "api.log.1" (RollingFileLoggerProvider), so the history from just
+        // before a rotation was missing from the viewer and the bundle (#296).
+        return Directory.EnumerateFiles(directory, "*.log")
+            .Concat(Directory.EnumerateFiles(directory, "*.log.1"))
+            .OrderBy(f => f, StringComparer.OrdinalIgnoreCase);
     }
 
     private static string ReadTail(string path)

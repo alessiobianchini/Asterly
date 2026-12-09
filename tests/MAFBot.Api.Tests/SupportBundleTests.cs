@@ -111,6 +111,21 @@ public class SupportBundleTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Bundle_IncludesTheRotatedLogRedacted()
+    {
+        // Issue 296: "*.log" never matched api.log.1, so a bundle taken right after a rotation missed the history.
+        await File.WriteAllTextAsync(Path.Combine(_root, "logs", "api.log.1"), "[Warning] before rotation Bearer sk-abcdef1234567890abcdef1234567890\n");
+        await File.WriteAllTextAsync(Path.Combine(_root, "logs", "api.log"), "[Warning] after rotation\n");
+
+        using var zip = await DownloadAsync();
+
+        var rotated = Read(zip, "logs/api.log.1");
+        Assert.Contains("before rotation", rotated);
+        Assert.DoesNotContain("abcdef1234567890", rotated);
+        Assert.Contains("after rotation", Read(zip, "logs/api.log"));
+    }
+
+    [Fact]
     public async Task Bundle_KeepsOnlyTheTailOfLargeLogs()
     {
         await File.WriteAllTextAsync(Path.Combine(_root, "logs", "api.log"), new string('a', 600_000) + "\nTHE-END\n");

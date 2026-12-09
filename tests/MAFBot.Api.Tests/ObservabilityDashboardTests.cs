@@ -179,6 +179,20 @@ public class ObservabilityEndpointsTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Logs_IncludeTheRotatedFileOldestFirst()
+    {
+        await File.WriteAllTextAsync(Path.Combine(_root, "logs", "api.log.1"), "[2026-12-06 09:00:00.000 UTC] [Error] A: old failure\n");
+        await File.WriteAllTextAsync(Path.Combine(_root, "logs", "api.log"), "[2026-12-06 10:00:00.000 UTC] [Error] B: new failure\n");
+
+        var result = await GetAsync("/api/observability/logs?level=Error&limit=10");
+
+        var messages = result.GetProperty("entries").EnumerateArray().Select(e => e.GetProperty("message").GetString()).ToList();
+        Assert.Contains("old failure", messages);
+        Assert.Contains("new failure", messages);
+        Assert.True(messages.IndexOf("old failure") < messages.IndexOf("new failure"));
+    }
+
+    [Fact]
     public async Task Logs_WithoutLogFiles_ReportsUnavailable()
     {
         var result = await GetAsync("/api/observability/logs");
