@@ -13,6 +13,8 @@ import {
 import { ApprovalCard } from '../components/ApprovalCard'
 import { BotAvatar } from '../components/BotAvatar'
 import { MarkdownContent } from '../components/MarkdownContent'
+import { CollapsibleMessage } from '../components/CollapsibleMessage'
+import { MAX_MESSAGE_LENGTH, MESSAGE_COUNTER_THRESHOLD } from '../chatLimits'
 import { RoomSidebar } from '../components/RoomSidebar'
 import { usePendingApprovals } from '../hooks/usePendingApprovals'
 import { useRoomChat } from '../hooks/useRoomChat'
@@ -184,7 +186,7 @@ export function ChatPage() {
 
   async function handleSubmit(e?: FormEvent) {
     e?.preventDefault()
-    if (!inputValue.trim() || isStreaming || !activeRoomId) return
+    if (!inputValue.trim() || isStreaming || !activeRoomId || inputValue.length > MAX_MESSAGE_LENGTH) return
     if (activeRoom?.mentionOnly && !activeRoom.isDirect && !mentionsAnyBot(inputValue, activeRoom.bots.map((b) => b.name))) {
       setMentionHint('This room only replies to @mentions. Start your message with @botName, for example @Researcher.')
       return
@@ -863,9 +865,17 @@ export function ChatPage() {
                     </details>
                   )}
                   {isUser ? (
-                    <div className="whitespace-pre-wrap leading-relaxed">{msg.content}</div>
+                    <CollapsibleMessage text={msg.content}>
+                      <div className="whitespace-pre-wrap leading-relaxed">{msg.content}</div>
+                    </CollapsibleMessage>
                   ) : msg.content ? (
-                    <MarkdownContent content={msg.content} />
+                    msg.isStreaming ? (
+                      <MarkdownContent content={msg.content} />
+                    ) : (
+                      <CollapsibleMessage text={msg.content}>
+                        <MarkdownContent content={msg.content} />
+                      </CollapsibleMessage>
+                    )
                   ) : (
                     <div className="inline-flex items-center gap-1.5 leading-relaxed text-slate-500">
                       {msg.isStreaming ? (
@@ -1033,6 +1043,8 @@ export function ChatPage() {
               aria-controls={mentionCandidates.length > 0 ? 'bot-mentions' : undefined}
               aria-activedescendant={mentionCandidates.length > 0 ? `mention-${mentionCandidates[highlightedMentionIndex]?.id ?? mentionCandidates[0].id}` : undefined}
               rows={1}
+              aria-invalid={inputValue.length > MAX_MESSAGE_LENGTH ? true : undefined}
+              aria-describedby={inputValue.length >= MESSAGE_COUNTER_THRESHOLD ? 'message-length-hint' : undefined}
               value={inputValue}
               onChange={(e) => handleInputChange(e.target.value)}
               onKeyDown={handleKeyDown}
@@ -1061,7 +1073,7 @@ export function ChatPage() {
             ) : (
               <button
                 type="submit"
-                disabled={!activeRoom || !inputValue.trim()}
+                disabled={!activeRoom || !inputValue.trim() || inputValue.length > MAX_MESSAGE_LENGTH}
                 className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
               >
                 <Send className="h-3.5 w-3.5" />
@@ -1069,6 +1081,17 @@ export function ChatPage() {
               </button>
             )}
           </form>
+          {inputValue.length >= MESSAGE_COUNTER_THRESHOLD && (
+            <p
+              id="message-length-hint"
+              role="status"
+              className={`mt-1.5 pl-12 text-caption ${inputValue.length > MAX_MESSAGE_LENGTH ? 'text-rose-700' : 'text-slate-500'}`}
+            >
+              {inputValue.length > MAX_MESSAGE_LENGTH
+                ? `${(inputValue.length - MAX_MESSAGE_LENGTH).toLocaleString('en-US')} ${inputValue.length - MAX_MESSAGE_LENGTH === 1 ? 'character' : 'characters'} over the limit of ${MAX_MESSAGE_LENGTH.toLocaleString('en-US')}.`
+                : `${(MAX_MESSAGE_LENGTH - inputValue.length).toLocaleString('en-US')} characters left.`}
+            </p>
+          )}
           <p className="mt-1.5 pl-12 text-caption text-slate-400">
             Tip: include <code className="font-mono text-slate-500">@wiki</code> and a topic to add matching wiki pages to the chat context.
           </p>
