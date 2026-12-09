@@ -5,6 +5,9 @@ namespace MAFBot.Api.Endpoints;
 
 public sealed record AppSettingsDto(bool KeepAwakeEnabled);
 
+/// <summary>Request body of PUT: the field is nullable so a missing or misspelled one is a 400, not "false" (#293).</summary>
+public sealed record AppSettingsRequest(bool? KeepAwakeEnabled);
+
 /// <summary>In-process change signal so a host (the desktop tray) can react to settings saved through the API.</summary>
 public sealed class AppSettingsNotifier
 {
@@ -23,8 +26,13 @@ public static class AppSettingsApi
         routes.MapGet("/api/app-settings", (IServiceProvider services, CancellationToken ct) => ReadAsync(services, ct));
 
         routes.MapPut("/api/app-settings", async (
-            AppSettingsDto request, MafBotDbContext db, AppSettingsNotifier notifier, CancellationToken ct) =>
+            AppSettingsRequest request, MafBotDbContext db, AppSettingsNotifier notifier, CancellationToken ct) =>
         {
+            if (request.KeepAwakeEnabled is not bool keepAwake)
+            {
+                return Results.BadRequest(new { error = "keepAwakeEnabled is required." });
+            }
+
             var row = await db.AppSettings.FindAsync([KeepAwakeEnabledKey], ct);
             if (row is null)
             {
@@ -32,11 +40,12 @@ public static class AppSettingsApi
                 db.AppSettings.Add(row);
             }
 
-            row.Value = request.KeepAwakeEnabled ? "true" : "false";
+            row.Value = keepAwake ? "true" : "false";
             row.UpdatedAt = DateTimeOffset.UtcNow;
             await db.SaveChangesAsync(ct);
-            notifier.Raise(request);
-            return Results.Ok(request);
+            var saved = new AppSettingsDto(keepAwake);
+            notifier.Raise(saved);
+            return Results.Ok(saved);
         });
     }
 
