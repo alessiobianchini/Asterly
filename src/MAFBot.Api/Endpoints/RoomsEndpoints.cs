@@ -11,6 +11,8 @@ namespace MAFBot.Api.Endpoints;
 /// </summary>
 public static class RoomsEndpoints
 {
+    private const int MaxMessagePageSize = 1000;
+
     public static IEndpointRouteBuilder MapRoomsEndpoints(this IEndpointRouteBuilder routes)
     {
         var group = routes.MapGroup("/api/rooms");
@@ -492,17 +494,44 @@ public static class RoomsEndpoints
             return Results.Ok(ToResponse(updated!));
         });
 
-        group.MapGet("/{id:guid}/messages", async (Guid id, MafBotDbContext db, CancellationToken ct) =>
+        group.MapGet("/{id:guid}/messages", async (Guid id, int? limit, string? before, MafBotDbContext db, CancellationToken ct) =>
         {
+            // Optional paging (#305): the newest `limit` messages, optionally only those older than `before`, oldest first.
+            // Without `limit` the whole history is returned, as before.
+            if (limit is < 1)
+            {
+                return Results.BadRequest(new { error = "limit must be at least 1." });
+            }
+
+            DateTimeOffset? beforeInstant = null;
+            if (before is not null)
+            {
+                if (!DateTimeOffset.TryParse(before, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var parsedBefore))
+                {
+                    return Results.BadRequest(new { error = "before must be an ISO 8601 timestamp." });
+                }
+
+                beforeInstant = parsedBefore;
+            }
+
             var roomExists = await db.ChatRooms.AnyAsync(r => r.Id == id, ct);
             if (!roomExists)
             {
                 return Results.NotFound();
             }
 
-            var messages = await db.ChatMessages
-                .AsNoTracking()
-                .Where(m => m.ChatRoomId == id)
+            var query = db.ChatMessages.AsNoTracking().Where(m => m.ChatRoomId == id);
+            if (beforeInstant is { } cursor)
+            {
+                query = query.Where(m => m.CreatedAt < cursor);
+            }
+
+            if (limit is { } pageSize)
+            {
+                query = query.OrderByDescending(m => m.CreatedAt).Take(Math.Min(pageSize, MaxMessagePageSize));
+            }
+
+            var messages = await query
                 .OrderBy(m => m.CreatedAt)
                 .Select(m => new ChatMessageResponse(
                     m.Id,
