@@ -171,10 +171,18 @@ public static class TerminalCommandClassifier
 
     /// <summary>
     /// True when an existing component of <paramref name="fullPath"/> below its allowed root is a symlink or
-    /// junction whose final target lies outside the allowed roots.
+    /// junction whose final target lies outside the allowed roots, or cannot be verified (fail closed).
     /// </summary>
-    internal static bool ThroughLinkOutside(string fullPath, IReadOnlyList<string> allowedRoots)
+    internal static bool ThroughLinkOutside(string fullPath, IReadOnlyList<string> allowedRoots) =>
+        CheckLinks(fullPath, allowedRoots) != LinkCheck.Inside;
+
+    /// <summary>
+    /// Like <see cref="ThroughLinkOutside"/> but says why. <paramref name="finalLinkTarget"/> returns the final target of a
+    /// link, or null when the path is not a link; it may throw <see cref="IOException"/>. Tests inject it.
+    /// </summary>
+    internal static LinkCheck CheckLinks(string fullPath, IReadOnlyList<string> allowedRoots, Func<string, string?>? finalLinkTarget = null)
     {
+        finalLinkTarget ??= RealFinalLinkTarget;
         var roots = allowedRoots.Select(r => Path.GetFullPath(r).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)).ToList();
         for (var current = fullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
              !string.IsNullOrEmpty(current) && !roots.Contains(current, StringComparer.OrdinalIgnoreCase);
@@ -182,23 +190,31 @@ public static class TerminalCommandClassifier
         {
             try
             {
-                FileSystemInfo info = Directory.Exists(current) ? new DirectoryInfo(current) : new FileInfo(current);
-                if (info.Exists && info.LinkTarget is not null)
+                var target = finalLinkTarget(current);
+                if (target is not null && !CliAgentPluginProvider.IsPathWithinAllowedRoots(target, allowedRoots))
                 {
-                    var target = info.ResolveLinkTarget(returnFinalTarget: true);
-                    if (target is null || !CliAgentPluginProvider.IsPathWithinAllowedRoots(target.FullName, allowedRoots))
-                    {
-                        return true;
-                    }
+                    return LinkCheck.Outside;
                 }
             }
             catch (IOException)
             {
-                return true;
+                return LinkCheck.Unresolvable;
             }
         }
 
-        return false;
+        return LinkCheck.Inside;
+    }
+
+    private static string? RealFinalLinkTarget(string current)
+    {
+        FileSystemInfo info = Directory.Exists(current) ? new DirectoryInfo(current) : new FileInfo(current);
+        if (!info.Exists || info.LinkTarget is null)
+        {
+            return null;
+        }
+
+        // A link that resolves to nothing leads nowhere we can vouch for: an empty path is outside every root.
+        return info.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? string.Empty;
     }
 
     private static bool IsDeniedOption(string token, string denied)
@@ -329,4 +345,13 @@ public static class TerminalCommandClassifier
 
         return true;
     }
+}
+
+/// <summary>Outcome of walking a path for symlinks and junctions below an allowed root.</summary>
+internal enum LinkCheck
+{
+    Inside,
+    Outside,
+    /// <summary>A link's target could not be read, so it cannot be shown to stay inside.</summary>
+    Unresolvable,
 }
