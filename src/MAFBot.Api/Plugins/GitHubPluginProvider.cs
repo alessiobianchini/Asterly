@@ -334,6 +334,13 @@ public sealed class GitHubPluginProvider(IHttpClientFactory httpClientFactory) :
             var parts = overrideRepo.Split('/', 2, StringSplitOptions.TrimEntries);
             if (!string.IsNullOrWhiteSpace(parts[0]) && !string.IsNullOrWhiteSpace(parts[1]))
             {
+                // The value comes from the model and is spliced into the request path: dot segments, extra
+                // slashes, '?', '#' or '%' would let a Tier 0 read tool reach another API path with the token (#297).
+                if (!IsValidRepoSegment(parts[0]) || !IsValidRepoSegment(parts[1]))
+                {
+                    return (string.Empty, string.Empty, "Invalid repo: expected 'owner/name' using letters, digits, '-', '_' and '.'.");
+                }
+
                 return (parts[0], parts[1], null);
             }
         }
@@ -345,6 +352,9 @@ public sealed class GitHubPluginProvider(IHttpClientFactory httpClientFactory) :
 
         return (defaultOwner, defaultRepo, null);
     }
+
+    private static bool IsValidRepoSegment(string segment) =>
+        segment is not ("." or "..") && System.Text.RegularExpressions.Regex.IsMatch(segment, @"^[A-Za-z0-9_.\-]+\z");
 
     private static string NormalizeBaseUrl(string? raw, string fallback)
         => (string.IsNullOrWhiteSpace(raw) ? fallback : raw.Trim()).TrimEnd('/');
