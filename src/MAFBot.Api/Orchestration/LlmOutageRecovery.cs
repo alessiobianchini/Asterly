@@ -132,15 +132,33 @@ public sealed class LlmOutageRecoveryService(
         await using var scope = scopeFactory.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<MafBotDbContext>();
         var factory = scope.ServiceProvider.GetRequiredService<ILlmClientFactory>();
-        var endpoints = await db.RoomBots
+        var botEndpoints = await db.RoomBots
             .Where(rb => rb.ChatRoomId == roomId)
-            .Select(rb => rb.BotDefinition.LlmEndpoint!)
-            .Distinct()
+            .Select(rb => rb.BotDefinition.LlmEndpoint)
             .ToListAsync(ct);
-        if (endpoints.Count == 0)
+        if (botEndpoints.Count == 0)
         {
             return false;
         }
+
+        // A bot without its own endpoint uses the default one, as the orchestrator does.
+        if (botEndpoints.Any(e => e is null))
+        {
+            var defaultEndpoint = await db.LlmEndpoints
+                .OrderByDescending(e => e.IsDefault)
+                .FirstOrDefaultAsync(ct);
+            if (defaultEndpoint is null)
+            {
+                return false;
+            }
+
+            botEndpoints.Add(defaultEndpoint);
+        }
+
+        var endpoints = botEndpoints
+            .OfType<LlmEndpoint>()
+            .DistinctBy(e => e.Id)
+            .ToList();
 
         foreach (var endpoint in endpoints)
         {

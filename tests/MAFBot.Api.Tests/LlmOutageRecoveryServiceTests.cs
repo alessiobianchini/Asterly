@@ -59,6 +59,45 @@ public partial class GroupChatOrchestratorTests
     }
 
     [Fact]
+    public async Task OutageProbe_BotWithoutExplicitEndpoint_ProbesTheDefaultEndpoint()
+    {
+        var (db, conn) = await CreateSqliteDbAsync();
+        await using var _ = conn;
+        await using var __ = db;
+        var endpoint = CreateDefaultEndpoint();
+        var bot = CreateBot("BotA", endpoint);
+        bot.LlmEndpoint = null;
+        bot.LlmEndpointId = null;
+        var room = await SeedRoomAsync(db, endpoint, 1, bot);
+        var client = new FlakyChatClient();
+        client.ResponseSteps.Enqueue(FlakyChatClient.Reply("pong"));
+
+        var healthy = await CreateOutageService(db, client).ProbeRoomAsync(room.Id, CancellationToken.None);
+
+        Assert.True(healthy);
+        Assert.Equal(1, client.ResponseCalls);
+    }
+
+    [Fact]
+    public async Task OutageProbe_BotWithoutExplicitEndpointAndDefaultDown_ReportsRoomDown()
+    {
+        var (db, conn) = await CreateSqliteDbAsync();
+        await using var _ = conn;
+        await using var __ = db;
+        var endpoint = CreateDefaultEndpoint();
+        var bot = CreateBot("BotA", endpoint);
+        bot.LlmEndpoint = null;
+        bot.LlmEndpointId = null;
+        var room = await SeedRoomAsync(db, endpoint, 1, bot);
+        var client = new FlakyChatClient();
+        client.ResponseSteps.Enqueue(FlakyChatClient.Throw(TransientError("503")));
+
+        var healthy = await CreateOutageService(db, client).ProbeRoomAsync(room.Id, CancellationToken.None);
+
+        Assert.False(healthy);
+    }
+
+    [Fact]
     public async Task OutageProbe_RoomWithoutBots_ReportsRoomDown()
     {
         var (db, conn) = await CreateSqliteDbAsync();
