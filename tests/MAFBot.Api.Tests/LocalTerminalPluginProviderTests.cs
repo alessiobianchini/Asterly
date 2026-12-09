@@ -60,6 +60,46 @@ public class LocalTerminalPluginProviderTests
     }
 
     [Fact]
+    public async Task TerminalOutput_IsRedactedBeforeItIsReturned()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("mafbot-term-redact-");
+        try
+        {
+            var provider = new LocalTerminalPluginProvider();
+            var entry = new PluginRegistryEntry
+            {
+                Id = Guid.NewGuid(),
+                Name = "term",
+                Kind = LocalTerminalPluginProvider.PluginKind,
+                EndpointOrCommand = OperatingSystem.IsWindows() ? "cmd" : "sh",
+                ConfigJson = System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    allowedWorkspaces = tempDir.FullName,
+                    timeoutSeconds = "30"
+                })
+            };
+            var bot = new BotDefinition { Id = Guid.NewGuid(), Name = "Dev", ApprovalPolicy = ApprovalPolicy.None };
+            var fn = Assert.IsAssignableFrom<AIFunction>(provider.CreateTools(entry, bot)[0]);
+            const string token = "ghp_0123456789abcdefghij0123456789ABCDEF";
+
+            var result = await fn.InvokeAsync(new AIFunctionArguments(new Dictionary<string, object?>
+            {
+                ["command"] = $"echo origin https://x-access-token:{token}@github.com/o/r.git",
+                ["workingDirectory"] = tempDir.FullName
+            }));
+
+            var text = result?.ToString() ?? string.Empty;
+            Assert.Contains("[exitCode: 0]", text);
+            Assert.Contains("origin", text);
+            Assert.DoesNotContain(token, text);
+        }
+        finally
+        {
+            tempDir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task CreateTools_RespectsApprovalPolicyAndSandboxBoundary()
     {
         var tempDir = Directory.CreateTempSubdirectory("mafbot-term-exec-");
