@@ -53,7 +53,7 @@ function isSecretConfigKey(key: string): boolean {
   )
 }
 
-// The Config JSON textarea shows secrets as *** so a typed token is not readable on screen (#282). The real value
+// The Config JSON textarea shows secrets as *** so a typed token is not readable on screen (issue 282). The real value
 // stays in the form state; the masked fields above are where it is typed.
 function maskConfigSecrets(configJson: string): string {
   const parsed = parseConfigObject(configJson)
