@@ -41,6 +41,53 @@ function updateConfigKey(configJson: string, key: string, value: string): string
   return JSON.stringify(parsed, null, 2)
 }
 
+const SECRET_PLACEHOLDER = '***'
+
+// Mirrors PluginConfigHelper.IsSecretKey on the server, so the JSON view hides exactly what the API redacts.
+function isSecretConfigKey(key: string): boolean {
+  const k = key.toLowerCase()
+  return (
+    ['token', 'secret', 'password', 'apikey', 'api_key', 'credential', 'connectionstring'].some((p) => k.includes(p)) ||
+    k === 'pat' ||
+    k === 'authorization'
+  )
+}
+
+// The Config JSON textarea shows secrets as *** so a typed token is not readable on screen (#282). The real value
+// stays in the form state; the masked fields above are where it is typed.
+function maskConfigSecrets(configJson: string): string {
+  const parsed = parseConfigObject(configJson)
+  if (!parsed) {
+    return configJson
+  }
+  let changed = false
+  for (const [key, value] of Object.entries(parsed)) {
+    if (isSecretConfigKey(key) && typeof value === 'string' && value !== '' && value !== SECRET_PLACEHOLDER) {
+      parsed[key] = SECRET_PLACEHOLDER
+      changed = true
+    }
+  }
+  return changed ? JSON.stringify(parsed, null, 2) : configJson
+}
+
+// A *** left in the edited text means "keep the value held in the form" (a typed token, or the server's own ***).
+function unmaskConfigSecrets(edited: string, current: string): string {
+  const parsedEdited = parseConfigObject(edited)
+  const parsedCurrent = parseConfigObject(current)
+  if (!parsedEdited || !parsedCurrent) {
+    return edited
+  }
+  let changed = false
+  for (const [key, value] of Object.entries(parsedEdited)) {
+    const held = parsedCurrent[key]
+    if (isSecretConfigKey(key) && value === SECRET_PLACEHOLDER && typeof held === 'string') {
+      parsedEdited[key] = held
+      changed = true
+    }
+  }
+  return changed ? JSON.stringify(parsedEdited, null, 2) : edited
+}
+
 interface PluginFormState {
   name: string
   kind: string
@@ -736,8 +783,8 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
             <textarea
               id="plugin-config"
               rows={3}
-              value={form.configJson}
-              onChange={(e) => setForm((f) => ({ ...f, configJson: e.target.value }))}
+              value={maskConfigSecrets(form.configJson)}
+              onChange={(e) => setForm((f) => ({ ...f, configJson: unmaskConfigSecrets(e.target.value, f.configJson) }))}
               className="mt-1 w-full rounded-lg border border-slate-300 font-mono text-xs text-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none"
             />
           </div>
