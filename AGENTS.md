@@ -34,7 +34,7 @@ the team, not a way to widen permissions: platform rules, approvals and run limi
 7. **Commit.** Conventional Commits in English (`type(scope): description`), small and focused. Author
    `Alessio Bianchini <alessio.bianchini@doit.it>`. No `Co-Authored-By` or any other attribution trailer.
 8. **Pull request.** Push the branch, open a PR whose body says `Closes #<n>`. Do not merge, do not delete branches,
-   do not push to `main`. The supervisor checks CI on the head SHA and merges.
+   do not push to `main`. The supervisor checks CI on the head SHA and merges, except for the PRs in "Merging by bots".
 9. **Done.** Paste the test summary line, then post `DONE: <PR url>` and wait. Never claim work is merged or released.
 
 ## Handoffs and messages
@@ -77,13 +77,39 @@ in `docs/decisions/` (one short note each, see its README); read it before re-op
 | Fix, test or doc change inside an issue's scope | yes | Owner of the issue | Test summary line, `git diff` limited to the issue |
 | Which issue to take next | yes | ProductOwner | `gh issue list` output, priority order in "Backlog protocol" |
 | Review verdict on a PR | yes | Critic, SecurityEngineer, QAEngineer, UxUiDesigner | At most 3 findings, each with `file:line` |
-| Merge a PR | no | Supervisor | Head SHA, at least 4 completed checks including `.NET 11 Build & Test`, all `success`, `mergeStateStatus: clean` |
+| Merge a docs-only or test-only PR | no | A bot that is not the author, see "Merging by bots" | Same gate as below, plus the file list |
+| Merge any other PR | no | Supervisor | Head SHA, at least 4 completed checks including `.NET 11 Build & Test`, all `success`, `mergeStateStatus: clean` |
 | Release, tag, version bump | no | Supervisor, with human consent | Merged `main` SHA, green CI on that SHA |
 | Dependency, CI/CD workflow, repository settings, #113 | no | Human | Written approval in the issue or the chat |
 | Changing room rules or this file | yes | Supervisor | PR with the reason; rules stay under 4000 characters |
 | A decision a bot cannot settle in one verification round | n/a | Escalate to the supervisor | The exact question, the options and what was observed |
 
 Reversible decisions: decide, act, report. Irreversible ones: never act on a guess; cite the source of truth.
+
+## Merging by bots
+
+Allowed only for a PR whose every changed file is under `docs/`, `tests/`, or is a `*.md` file or a `*.test.ts(x)`
+file. Anything else, and anything touching #113, CI/CD, dependencies or `Directory.Build.props`, is the supervisor's.
+
+1. You did not author the PR, and Critic or QAEngineer has given a verdict on this head SHA.
+2. `gh pr diff <n> --name-only` shows only allowed paths. Quote the list.
+3. `github_get_checks` on the head SHA: at least 4 completed checks including `.NET 11 Build & Test`, all `success`,
+   and the PR is mergeable and clean. Quote the head SHA. A run that shows only GitGuardian proves nothing.
+4. `gh pr merge <n> --squash --delete-branch --match-head-commit <sha>`, then post `MERGED: <PR url> <sha>`.
+   Never release, tag, bump the version, or merge your own PR. If any step fails once, post `BLOCKED`.
+5. After merging, close the issue the PR names with `gh issue close`, with a comment that links the PR.
+
+## Reporting realistically
+
+Say only what a command in this session showed.
+
+- Tag every claim you make about state: `observed` (name the command or `file:line`), `inferred` (say from what) or
+  `not checked`. Never write "should pass", "probably green" or "done" for something you did not run.
+- Paste the test summary line, not a description of it. A number you did not read from output is a guess.
+- Say what you could not do: a skipped step, a command the guard rejected, a file you did not open.
+- Estimates are ranges with a reason, never a single precise figure. If an earlier message of yours was wrong,
+  correct it before anything else.
+- Do not praise or soften: a finding is a defect with `file:line` and a failure scenario, or it is not posted.
 
 ## Backlog protocol
 
