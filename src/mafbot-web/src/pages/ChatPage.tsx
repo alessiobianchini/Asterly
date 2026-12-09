@@ -402,6 +402,7 @@ export function ChatPage() {
     setApprovalAnnouncement({ roomId: activeRoomId, text: fresh.map((a) => `${a.botName} requests approval: ${a.title}`).join('. ') })
   }, [approvals, isLoading, activeRoomId])
 
+  const lastUserMessageId = useMemo(() => messages.findLast((m) => m.role === 'user')?.id, [messages])
   const combinedError = pageError ?? chatError
 
   return (
@@ -772,7 +773,7 @@ export function ChatPage() {
                       >
                         <Copy className="h-3 w-3" />
                       </button>
-                      {isUser && !isStreaming && msg.id === [...messages].reverse().find((m) => m.role === 'user')?.id && (
+                      {isUser && !isStreaming && msg.id === lastUserMessageId && (
                         <button
                           type="button"
                           title="Re-run prompt"

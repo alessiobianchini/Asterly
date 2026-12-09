@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, Copy } from 'lucide-react'
 import type { WikiLink } from '../types/api'
 
@@ -144,7 +144,7 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
   )
 }
 
-export function MarkdownContent({
+export const MarkdownContent = memo(function MarkdownContent({
   content,
   onWikiLink,
   wikiLinks,
@@ -219,4 +219,4 @@ export function MarkdownContent({
       })}
     </div>
   )
-}
+})
