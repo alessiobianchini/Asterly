@@ -75,7 +75,7 @@ public static class PluginsEndpoints
             }
             if (request.EndpointOrCommand is not null)
             {
-                plugin.EndpointOrCommand = request.EndpointOrCommand.Trim();
+                plugin.EndpointOrCommand = PluginConfigHelper.MergeEndpoint(plugin.Kind, plugin.EndpointOrCommand, request.EndpointOrCommand);
             }
             if (request.IsEnabled.HasValue)
             {
@@ -197,7 +197,7 @@ public static class PluginsEndpoints
         plugin.Id,
         plugin.Name,
         plugin.Kind,
-        plugin.EndpointOrCommand,
+        PluginConfigHelper.MaskEndpoint(plugin.Kind, plugin.EndpointOrCommand),
         plugin.IsEnabled,
         PluginConfigHelper.RedactConfigJson(plugin.ConfigJson),
         plugin.CreatedAt,
