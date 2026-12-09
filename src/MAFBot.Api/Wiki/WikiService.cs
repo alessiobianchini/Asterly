@@ -51,7 +51,8 @@ public interface IWikiService
 public sealed class WikiService(
     IOptions<WikiOptions> options,
     IWebHostEnvironment environment,
-    TimeProvider timeProvider) : IWikiService
+    TimeProvider timeProvider,
+    ILogger<WikiService> logger) : IWikiService
 {
     private static readonly Regex WikiLinkPattern = new(@"\[\[([^\]|]+?)(?:\|([^\]]+?))?\]\]", RegexOptions.Compiled);
     private static readonly Regex FencedCodePattern = new(@"```[\s\S]*?```", RegexOptions.Compiled);
@@ -432,7 +433,15 @@ public sealed class WikiService(
         foreach (var file in files)
         {
             var relativePath = Path.GetRelativePath(_rootPath, file).Replace('\\', '/');
-            pages.Add(await ReadPageAsync(relativePath, file, cancellationToken));
+            try
+            {
+                pages.Add(await ReadPageAsync(relativePath, file, cancellationToken));
+            }
+            catch (Exception ex) when (ex is WikiValidationException or IOException or UnauthorizedAccessException)
+            {
+                // One oversized or locked file must not take the whole wiki down (#295). Log the path, never the content.
+                logger.LogWarning("Skipped wiki page {Path}: {Reason}", relativePath, ex.GetType().Name);
+            }
         }
 
         return pages;
