@@ -141,4 +141,28 @@ public sealed class DesktopLogTests : IDisposable
         Assert.True(new FileInfo(LogPath).Length <= 1024 + 256,
             "the file left after a roll must be back under the limit");
     }
+
+    [Fact]
+    public void AnErrorWithItsStackGoesThroughTheCappedWriter()
+    {
+        // Issue 301: LogError used a bare AppendAllText, so repeated failures could grow the file past 2 MiB.
+        Program.AppendToLog(LogPath, new string('x', 200), maxBytes: 100);
+
+        Program.AppendError(LogPath, "Background update check failed", new InvalidOperationException("boom"), maxBytes: 100);
+
+        Assert.True(File.Exists(ArchivedPath), "an over-limit file must be rolled before the error is written");
+        Assert.Contains("Background update check failed: System.InvalidOperationException: boom", ReadLog());
+    }
+
+    [Fact]
+    public void AUiThreadExceptionProducesExactlyOneEntry()
+    {
+        var lines = new List<string>();
+
+        Program.LogUiThreadException(new InvalidOperationException("ui boom"), lines.Add);
+
+        var line = Assert.Single(lines);
+        Assert.Contains("UI thread", line, StringComparison.Ordinal);
+        Assert.Contains("ui boom", line, StringComparison.Ordinal);
+    }
 }

@@ -663,19 +663,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private static bool AutoRestartsEnabled() =>
         RestartSupervisor.WillRestartAnything(RestartSupervisor.ReadOptions(Program.DataDir, Program.AppendLog));
 
-    private void LogError(string message, Exception ex)
-    {
-        try
-        {
-            File.AppendAllText(
-                _logFile,
-                $"[{DateTimeOffset.UtcNow:O}] {message}: {ex}{Environment.NewLine}");
-        }
-        catch
-        {
-            // Ignore logging failures.
-        }
-    }
+    // Through the capped writer (issue 301): the 1 MiB cap and the single archive apply to errors too.
+    private void LogError(string message, Exception ex) => Program.AppendError(_logFile, message, ex);
 
     private static Icon LoadBrandIcon()
     {
