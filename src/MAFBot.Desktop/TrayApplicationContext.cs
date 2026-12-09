@@ -104,7 +104,13 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _openItem.EnabledChanged += (_, _) => openAsAppItem.Enabled = _openItem.Enabled;
         var dataFolderItem = new ToolStripMenuItem("Open Data Folder", null, (_, _) => OpenDataFolder());
         _updateItem = new ToolStripMenuItem("Check for Updates...", null, (_, _) => _ = HandleUpdateMenuClickAsync());
-        var exitItem = new ToolStripMenuItem("Exit", null, (_, _) => _ = ShutdownAndExitAsync(LastExitKind.Deliberate));
+        var exitItem = new ToolStripMenuItem("Exit", null, (_, _) =>
+        {
+            if (ConfirmCancelActiveRuns("Exit"))
+            {
+                _ = ShutdownAndExitAsync(LastExitKind.Deliberate);
+            }
+        });
 
         var menu = new ContextMenuStrip();
         // Creating the first control installed the WinForms context: run notifications are posted back to it.
@@ -470,6 +476,11 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 return;
             }
 
+            if (!string.IsNullOrWhiteSpace(update.SetupDownloadUrl) && !ConfirmCancelActiveRuns("Install the update"))
+            {
+                return;
+            }
+
             if (string.IsNullOrWhiteSpace(update.SetupDownloadUrl))
             {
                 Program.OpenBrowser(update.ReleaseUrl);
@@ -662,6 +673,18 @@ internal sealed class TrayApplicationContext : ApplicationContext
     /// </summary>
     private static bool AutoRestartsEnabled() =>
         RestartSupervisor.WillRestartAnything(RestartSupervisor.ReadOptions(Program.DataDir, Program.AppendLog));
+
+    /// <summary>
+    /// Issue 303: asks before an exit or an update cancels bot runs. No active runs means no prompt. The default button
+    /// is No, the non-destructive answer.
+    /// </summary>
+    private bool ConfirmCancelActiveRuns(string action)
+    {
+        var runs = _webApp?.Services.GetService<MAFBot.Api.Orchestration.InMemoryRunRegistry>()?.ActiveRunCount ?? 0;
+        var message = ActiveRunsGuard.ConfirmationMessage(runs, action);
+        return message is null
+            || MessageBox.Show(message, "Asterly", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+    }
 
     // Through the capped writer (issue 301): the 1 MiB cap and the single archive apply to errors too.
     private void LogError(string message, Exception ex) => Program.AppendError(_logFile, message, ex);
