@@ -173,6 +173,30 @@ public sealed class WikiEndpointsTests
         Assert.Equal(HttpStatusCode.BadRequest, missingContent.StatusCode);
     }
 
+    [Fact]
+    public async Task Wiki_OversizedOrLockedFile_IsSkippedAndOtherPagesStillWork()
+    {
+        await using var fixture = new WikiApiFixture();
+        using var client = fixture.CreateClient();
+        (await client.PostAsJsonAsync("/api/wiki/pages", new { path = "good", title = "Good", content = "deployment notes" })).EnsureSuccessStatusCode();
+        await File.WriteAllTextAsync(Path.Combine(fixture.WikiRoot, "big.md"), new string('a', 1_100_000));
+        var lockedPath = Path.Combine(fixture.WikiRoot, "locked.md");
+        await File.WriteAllTextAsync(lockedPath, "locked");
+        await using var held = new FileStream(lockedPath, FileMode.Open, FileAccess.Read, FileShare.None);
+
+        var list = await client.GetAsync("/api/wiki");
+        var page = await client.GetAsync("/api/wiki/page?path=good");
+        var search = await client.GetStringAsync("/api/wiki/search?q=deployment");
+
+        Assert.Equal(HttpStatusCode.OK, list.StatusCode);
+        var paths = (await list.Content.ReadFromJsonAsync<JsonElement>(JsonOptions)).GetProperty("pages").EnumerateArray().Select(p => p.GetProperty("path").GetString()).ToList();
+        Assert.Contains("good.md", paths);
+        Assert.DoesNotContain("big.md", paths);
+        Assert.DoesNotContain("locked.md", paths);
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        Assert.Contains("good", search);
+    }
+
     private sealed class WikiApiFixture : IAsyncDisposable
     {
         private readonly string _databasePath = Path.Combine(Path.GetTempPath(), $"mafbot-wiki-{Guid.NewGuid():N}.db");
