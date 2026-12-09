@@ -36,7 +36,7 @@ export function ApprovalCard({
   }
 
   return (
-    <div id={`approval-${approval.id}`} tabIndex={-1} className="rounded-xl border border-amber-300 bg-amber-50/80 p-4 shadow-xs">
+    <div id={`approval-${approval.id}`} role="group" aria-label={`Approval request from ${approval.botName}`} tabIndex={-1} className="rounded-xl border border-amber-300 bg-amber-50/80 p-4 shadow-xs">
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-2.5">
           <BotAvatar
@@ -103,6 +103,7 @@ export function ApprovalCard({
             <button
               type="button"
               disabled={isSubmitting}
+              aria-label={`Approve: ${approval.title}`}
               onClick={() => handleAction(true)}
               className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
             >
@@ -112,6 +113,7 @@ export function ApprovalCard({
             <button
               type="button"
               disabled={isSubmitting}
+              aria-label={`Reject: ${approval.title}`}
               onClick={() => handleAction(false)}
               className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-rose-700 disabled:opacity-50"
             >

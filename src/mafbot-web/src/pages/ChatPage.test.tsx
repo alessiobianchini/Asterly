@@ -346,6 +346,40 @@ describe('ChatPage', () => {
     expect(await screen.findByRole('button', { name: /^Turbo Mode on\b/ })).toHaveAttribute('aria-pressed', 'true')
   })
 
+  it('exposes the Turbo Log toggle state with aria-expanded', async () => {
+    setupDefaultFetchMock({ approvals: [] })
+    renderChatPage()
+
+    const toggle = await screen.findByRole('button', { name: 'Turbo Log' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(toggle)
+    await screen.findByRole('region', { name: 'Turbo Log' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('announces a pending approval in an assertive live region', async () => {
+    setupDefaultFetchMock()
+    renderChatPage()
+
+    await screen.findByText('Deploy to production cluster')
+    const region = screen.getByRole('status', { name: 'Approval announcements' })
+    await waitFor(() => expect(region).toHaveTextContent(/requests approval/i))
+  })
+
+  it('announces a finished bot reply once in a polite live region', async () => {
+    setupDefaultFetchMock({ approvals: [] })
+    renderChatPage()
+
+    const input = await screen.findByPlaceholderText(/message #generale/i)
+    await screen.findByText('Hello team, please review our release plan.')
+    const region = screen.getByRole('status', { name: 'Reply announcements' })
+    expect(region).toBeEmptyDOMElement()
+    fireEvent.change(input, { target: { value: 'Please answer' } })
+    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' })
+
+    await waitFor(() => expect(region).toHaveTextContent(/replied/i))
+  })
+
   it('opens the Turbo Log panel', async () => {
     setupDefaultFetchMock({ approvals: [] })
     renderChatPage()

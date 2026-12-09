@@ -161,8 +161,11 @@ function RoomNavigationItem({
             <Hash className="h-3.5 w-3.5 shrink-0 text-slate-400" />
             <span className="truncate">{room.name}</span>
           </span>
-          <span className="shrink-0 rounded-full border border-[var(--maf-line)] bg-slate-100 px-1.5 py-0.5 text-micro font-medium text-slate-700 dark:border-[var(--maf-line)] dark:bg-slate-800 dark:text-slate-200">
+          <span
+            className="shrink-0 rounded-full border border-[var(--maf-line)] bg-slate-100 px-1.5 py-0.5 text-micro font-medium text-slate-700 dark:border-[var(--maf-line)] dark:bg-slate-800 dark:text-slate-200"
+          >
             {room.bots.length}
+            <span className="sr-only"> {room.bots.length === 1 ? 'bot' : 'bots'}</span>
           </span>
         </button>
         <button

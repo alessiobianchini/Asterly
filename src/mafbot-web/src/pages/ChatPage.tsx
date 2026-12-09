@@ -367,6 +367,41 @@ export function ChatPage() {
     return items
   }, [messages, approvals, searchQuery])
 
+  // Screen readers: announce a finished bot reply (never every streamed token) and each new pending approval once.
+  // History that was already on screen when the room opened is not announced.
+  const [replyAnnouncement, setReplyAnnouncement] = useState<{ roomId: string | null; text: string }>({ roomId: null, text: '' })
+  const [approvalAnnouncement, setApprovalAnnouncement] = useState<{ roomId: string | null; text: string }>({ roomId: null, text: '' })
+  const wasStreaming = useRef(false)
+  const announcedApprovalIds = useRef<Set<string> | null>(null)
+  const announcedRoomId = useRef<string | null>(null)
+
+  useEffect(() => {
+    // A reply is announced when a run ends (streaming goes from true to false), so loaded history never is.
+    const runEnded = wasStreaming.current && !isStreaming
+    wasStreaming.current = isStreaming
+    if (!runEnded) return
+    const finished = [...messages].reverse().find((m) => m.role !== 'user' && !m.isStreaming && m.content.trim().length > 0)
+    if (!finished) return
+    const text = finished.content.trim()
+    setReplyAnnouncement({ roomId: activeRoomId, text: `${finished.senderName} replied: ${text.length > 300 ? `${text.slice(0, 300)}...` : text}` })
+  }, [messages, isStreaming, activeRoomId])
+
+  useEffect(() => {
+    if (announcedRoomId.current !== activeRoomId) {
+      announcedRoomId.current = activeRoomId
+      announcedApprovalIds.current = null
+    }
+    const pending = approvals.filter((a) => a.status === 'Pending')
+    if (announcedApprovalIds.current === null) {
+      if (!isLoading) announcedApprovalIds.current = new Set(pending.map((a) => a.id))
+      return
+    }
+    const fresh = pending.filter((a) => !announcedApprovalIds.current!.has(a.id))
+    if (fresh.length === 0) return
+    fresh.forEach((a) => announcedApprovalIds.current!.add(a.id))
+    setApprovalAnnouncement({ roomId: activeRoomId, text: fresh.map((a) => `${a.botName} requests approval: ${a.title}`).join('. ') })
+  }, [approvals, isLoading, activeRoomId])
+
   const combinedError = pageError ?? chatError
 
   return (
@@ -496,6 +531,7 @@ export function ChatPage() {
                 <button
                   type="button"
                   onClick={() => void handleToggleTurboAudit()}
+                  aria-expanded={isTurboAuditOpen && turboAuditRoomId === activeRoom.id}
                   title="Open Turbo Log"
                   className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
                 >
@@ -585,6 +621,13 @@ export function ChatPage() {
             </ol>
           </section>
         )}
+
+        <div role="status" aria-label="Reply announcements" className="sr-only">
+          {replyAnnouncement.roomId === activeRoomId ? replyAnnouncement.text : ''}
+        </div>
+        <div role="status" aria-live="assertive" aria-label="Approval announcements" className="sr-only">
+          {approvalAnnouncement.roomId === activeRoomId ? approvalAnnouncement.text : ''}
+        </div>
 
         <main id="conversation" aria-label="Conversation" tabIndex={-1} ref={viewportRef} onScroll={handleScroll} className="maf-conversation min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6">
           <div ref={contentRef} className="space-y-4">
