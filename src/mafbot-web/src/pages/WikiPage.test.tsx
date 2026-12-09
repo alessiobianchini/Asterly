@@ -117,4 +117,27 @@ describe('WikiPageView', () => {
     fireEvent.keyDown(window, { key: 'p', ctrlKey: true })
     expect(await screen.findByRole('dialog', { name: 'Quick open wiki page' })).toBeInTheDocument()
   })
+
+  it('quick open keeps focus inside, exposes the active option, closes on Escape and restores focus', async () => {
+    api.fetchWikiWorkspace.mockResolvedValue({ pages: [startSummary], recent: [] })
+    api.fetchWikiPage.mockResolvedValue(startPage)
+    renderWiki('/wiki?page=guides%2Fstart.md')
+
+    const editButton = await screen.findByRole('button', { name: 'Edit' })
+    editButton.focus()
+    fireEvent.keyDown(window, { key: 'p', ctrlKey: true })
+    const input = await screen.findByRole('combobox', { name: 'Quick open search' })
+    await waitFor(() => expect(input).toHaveFocus())
+
+    const option = await screen.findByRole('option', { name: /Start/ })
+    expect(input).toHaveAttribute('aria-activedescendant', option.id)
+    expect(option).toHaveAttribute('aria-selected', 'true')
+
+    fireEvent.keyDown(input, { key: 'Tab' })
+    expect(input).toHaveFocus()
+
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Quick open wiki page' })).not.toBeInTheDocument())
+    expect(editButton).toHaveFocus()
+  })
 })

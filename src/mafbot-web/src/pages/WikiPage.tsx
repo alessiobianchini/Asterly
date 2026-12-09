@@ -244,7 +244,17 @@ export function WikiPageView() {
   }, [])
 
   useEffect(() => {
-    if (quickOpen) quickInputRef.current?.focus()
+    if (!quickOpen) return
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    quickInputRef.current?.focus()
+    function closeOnEscape(event: globalThis.KeyboardEvent) {
+      if (event.key === 'Escape') setQuickOpen(false)
+    }
+    document.addEventListener('keydown', closeOnEscape)
+    return () => {
+      document.removeEventListener('keydown', closeOnEscape)
+      opener?.focus()
+    }
   }, [quickOpen])
 
   const quickResults = useMemo(() => {
@@ -399,8 +409,8 @@ export function WikiPageView() {
   }
 
   function handleQuickKeyDown(event: KeyboardEvent<HTMLInputElement>) {
-    if (event.key === 'Escape') {
-      setQuickOpen(false)
+    if (event.key === 'Tab') {
+      event.preventDefault() // the input is the only tab stop: results are reached with the arrow keys
     } else if (event.key === 'ArrowDown' && quickResults.length > 0) {
       event.preventDefault()
       setQuickIndex((index) => (index + 1) % quickResults.length)
@@ -663,13 +673,15 @@ export function WikiPageView() {
               <Search className="h-4 w-4 text-slate-400" />
               <input ref={quickInputRef} value={quickQuery} onChange={(event) => { setQuickQuery(event.target.value); setQuickIndex(0) }}
                 onKeyDown={handleQuickKeyDown} placeholder="Open a wiki page…" aria-label="Quick open search"
+                role="combobox" aria-expanded="true" aria-controls="quick-open-results" aria-autocomplete="list"
+                aria-activedescendant={quickResults[quickIndex] ? `quick-open-option-${quickIndex}` : undefined}
                 className="min-w-0 flex-1 text-sm outline-none" />
               <kbd className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-500">Esc</kbd>
             </label>
-            <ul className="max-h-80 overflow-y-auto p-1">
+            <ul id="quick-open-results" role="listbox" aria-label="Matching wiki pages" className="max-h-80 overflow-y-auto p-1">
               {quickResults.map((item, index) => (
-                <li key={item.path}>
-                  <button type="button" onMouseEnter={() => setQuickIndex(index)} onClick={() => { choosePath(item.path); setQuickOpen(false) }}
+                <li key={item.path} role="presentation">
+                  <button type="button" role="option" id={`quick-open-option-${index}`} aria-selected={index === quickIndex} tabIndex={-1} onMouseEnter={() => setQuickIndex(index)} onClick={() => { choosePath(item.path); setQuickOpen(false) }}
                     className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left ${index === quickIndex ? 'bg-indigo-50 text-indigo-700' : 'text-slate-700 hover:bg-slate-50'}`}>
                     <FileText className="h-4 w-4 shrink-0" />
                     <span className="min-w-0 flex-1 truncate text-sm font-medium">{item.title}</span>
@@ -677,7 +689,7 @@ export function WikiPageView() {
                   </button>
                 </li>
               ))}
-              {quickResults.length === 0 && <li className="px-3 py-6 text-center text-sm text-slate-500">No matching wiki pages.</li>}
+              {quickResults.length === 0 && <li role="presentation" className="px-3 py-6 text-center text-sm text-slate-500">No matching wiki pages.</li>}
             </ul>
           </section>
         </div>
