@@ -383,15 +383,24 @@ public static class RoomsEndpoints
             return Results.Ok(ToResponse(room));
         });
 
-        group.MapDelete("/{id:guid}", async (Guid id, MafBotDbContext db, InMemoryRunRegistry runRegistry, CancellationToken ct) =>
+        group.MapDelete("/{id:guid}", async (Guid id, MafBotDbContext db, InMemoryRunRegistry runRegistry, HttpContext httpContext, CancellationToken ct) =>
         {
-            runRegistry.CancelRun(id);
             var room = await db.ChatRooms.FirstOrDefaultAsync(r => r.Id == id, ct);
             if (room is null)
             {
                 return Results.NotFound();
             }
 
+            var cancelledRunId = await CancelActiveRunAndWaitAsync(runRegistry, id, ct);
+            db.AuditEntries.Add(AuditLog.Create(
+                "room.deleted",
+                id,
+                botName: null,
+                target: room.Name,
+                outcome: cancelledRunId is null ? "deleted" : "cancelled_active_run",
+                detail: cancelledRunId is null ? "Room deleted." : "Room deleted; its active run was cancelled first.",
+                clientIp: httpContext.Connection.RemoteIpAddress?.ToString(),
+                runId: cancelledRunId));
             db.ChatRooms.Remove(room);
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
@@ -492,15 +501,16 @@ public static class RoomsEndpoints
             return Results.Ok(messages);
         });
 
-        group.MapDelete("/{id:guid}/messages", async (Guid id, MafBotDbContext db, InMemoryRunRegistry runRegistry, CancellationToken ct) =>
+        group.MapDelete("/{id:guid}/messages", async (Guid id, MafBotDbContext db, InMemoryRunRegistry runRegistry, HttpContext httpContext, CancellationToken ct) =>
         {
-            runRegistry.CancelRun(id);
             var room = await db.ChatRooms.FirstOrDefaultAsync(r => r.Id == id, ct);
             if (room is null)
             {
                 return Results.NotFound();
             }
 
+            // Cancel first and wait: the run's own cleanup would otherwise race the deletion below.
+            var cancelledRunId = await CancelActiveRunAndWaitAsync(runRegistry, id, ct);
             var messages = await db.ChatMessages.Where(m => m.ChatRoomId == id).ToListAsync(ct);
             var approvals = await db.PendingApprovals.Where(a => a.ChatRoomId == id).ToListAsync(ct);
             db.ChatMessages.RemoveRange(messages);
@@ -509,6 +519,15 @@ public static class RoomsEndpoints
             room.MemorySummary = string.Empty;
             room.CompactedThroughCreatedAt = null;
             room.MemoryUpdatedAt = null;
+            db.AuditEntries.Add(AuditLog.Create(
+                "room.history.cleared",
+                id,
+                botName: null,
+                target: room.Name,
+                outcome: cancelledRunId is null ? "cleared" : "cancelled_active_run",
+                detail: $"Cleared {messages.Count} messages and {approvals.Count} approvals and reset room memory.",
+                clientIp: httpContext.Connection.RemoteIpAddress?.ToString(),
+                runId: cancelledRunId));
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
         });
@@ -610,6 +629,27 @@ public static class RoomsEndpoints
             detail: detail,
             clientIp: httpContext.Connection.RemoteIpAddress?.ToString(),
             runId: httpContext.RequestServices.GetService<InMemoryRunRegistry>()?.ActiveRunId(roomId)));
+    }
+
+    /// <summary>
+    /// Cancels the room's active run, if any, and waits briefly for it to finish so its cleanup cannot race a
+    /// deletion. Returns the id of the run that was cancelled, or null when none was active.
+    /// </summary>
+    private static async Task<Guid?> CancelActiveRunAndWaitAsync(InMemoryRunRegistry runRegistry, Guid roomId, CancellationToken ct)
+    {
+        var runId = runRegistry.ActiveRunId(roomId);
+        if (runId is null)
+        {
+            return null;
+        }
+
+        runRegistry.CancelRun(roomId);
+        for (var i = 0; i < 50 && runRegistry.IsRunActive(roomId); i++)
+        {
+            await Task.Delay(100, ct);
+        }
+
+        return runId;
     }
 
     internal const int MaxRoomNameLength = 100;
