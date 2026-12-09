@@ -440,3 +440,38 @@ describe('useRoomChat resilience', () => {
     expect(result.current.messages.map((m) => m.content)).toEqual(['Saved on the server.'])
   })
 })
+
+describe('useRoomChat history paging', () => {
+  const at = (i: number) => new Date(Date.UTC(2026, 11, 1, 10, i)).toISOString()
+  const message = (i: number) => ({
+    id: `m${i}`, chatRoomId: 'room-1', role: 'user', botDefinitionId: null, senderName: 'u',
+    content: `m${i}`, toolCallsJson: '[]', createdAt: at(i),
+  })
+  const range = (from: number, to: number) => Array.from({ length: to - from }, (_, k) => message(from + k))
+
+  it('loads the newest page, offers older messages and prepends them without duplicates', async () => {
+    vi.mocked(fetchRoomMessages).mockImplementation(async (_room, _signal, page) =>
+      page?.before ? range(0, 100) : range(100, 300),
+    )
+    const { result } = renderHook(() => useRoomChat('room-1'))
+
+    await waitFor(() => expect(result.current.messages).toHaveLength(200))
+    expect(fetchRoomMessages).toHaveBeenCalledWith('room-1', expect.anything(), { limit: 200 })
+    expect(result.current.hasOlder).toBe(true)
+
+    await act(async () => { await result.current.loadOlder() })
+
+    expect(fetchRoomMessages).toHaveBeenLastCalledWith('room-1', undefined, { limit: 200, before: at(100) })
+    expect(result.current.messages).toHaveLength(300)
+    expect(result.current.messages[0].id).toBe('m0')
+    expect(result.current.hasOlder).toBe(false)
+  })
+
+  it('has no older messages when the first page is short', async () => {
+    vi.mocked(fetchRoomMessages).mockResolvedValue(range(0, 5))
+    const { result } = renderHook(() => useRoomChat('room-1'))
+
+    await waitFor(() => expect(result.current.messages).toHaveLength(5))
+    expect(result.current.hasOlder).toBe(false)
+  })
+})

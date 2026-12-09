@@ -35,6 +35,21 @@ function parseToolCallsJson(raw?: string): ChatMessageToolCall[] | undefined {
 const CONNECTION_LOST_MESSAGE = 'Lost connection to the Asterly backend. Reconnecting...'
 const RECOVERY_POLL_MS = 3000
 
+const MESSAGE_PAGE_SIZE = 200
+
+/**
+ * A refetch returns only the newest page. When it is a full page the history may be longer, so the older messages
+ * already loaded are kept; a short page is the whole history and replaces everything (e.g. after a clear).
+ */
+function mergeLatestPage(
+  previous: ChatMessageResponse[],
+  latest: ChatMessageResponse[],
+): ChatMessageResponse[] {
+  if (latest.length < MESSAGE_PAGE_SIZE) return latest
+  const oldest = Date.parse(latest[0].createdAt)
+  return [...previous.filter((m) => Date.parse(m.createdAt) < oldest), ...latest]
+}
+
 function toViewMessages(list: ChatMessageResponse[]): ChatMessageResponse[] {
   return list.map((m) => ({ ...m, toolCalls: m.toolCalls ?? parseToolCallsJson(m.toolCallsJson) }))
 }
@@ -51,6 +66,10 @@ export interface AgentActivity {
 
 export interface UseRoomChatResult {
   messages: ChatMessageResponse[]
+  /** True while the server has messages older than the ones loaded. */
+  hasOlder: boolean
+  isLoadingOlder: boolean
+  loadOlder: () => Promise<void>
   approvals: PendingApprovalResponse[]
   isLoading: boolean
   isStreaming: boolean
@@ -79,6 +98,8 @@ export interface UseRoomChatResult {
 
 export function useRoomChat(roomId: string | null): UseRoomChatResult {
   const [messages, setMessages] = useState<ChatMessageResponse[]>([])
+  const [hasOlder, setHasOlder] = useState(false)
+  const [isLoadingOlder, setIsLoadingOlder] = useState(false)
   const [approvals, setApprovals] = useState<PendingApprovalResponse[]>([])
   const [isLoading, setIsLoading] = useState(false)
   const [isStreaming, setIsStreaming] = useState(false)
@@ -150,6 +171,7 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
       Promise.resolve().then(() => {
         if (activeRoomIdRef.current !== null) return
         setMessages([])
+        setHasOlder(false)
         setApprovals([])
         setIsLoading(false)
         setIsStreaming(false)
@@ -182,7 +204,7 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
         setRoomBusy(false)
         setRecovery(null)
         return Promise.all([
-          fetchRoomMessages(targetRoomId, controller.signal),
+          fetchRoomMessages(targetRoomId, controller.signal, { limit: MESSAGE_PAGE_SIZE }),
           fetchRoomApprovals(targetRoomId, undefined, controller.signal),
           fetchRoomRunStatus(targetRoomId).catch((): RoomRunStatus => ({ isRunning: false })),
         ])
@@ -190,12 +212,8 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
       .then((result) => {
         if (cancelled || activeRoomIdRef.current !== targetRoomId || !result) return
         const [loadedMessages, loadedApprovals, runStatus] = result
-        setMessages(
-          loadedMessages.map((m) => ({
-            ...m,
-            toolCalls: m.toolCalls ?? parseToolCallsJson(m.toolCallsJson),
-          })),
-        )
+        setMessages(toViewMessages(loadedMessages))
+        setHasOlder(loadedMessages.length >= MESSAGE_PAGE_SIZE)
         setApprovals(loadedApprovals)
         if (runStatus.isRunning) {
           setRecovery('following')
@@ -258,12 +276,13 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
     const timer = setInterval(() => {
       Promise.all([
         fetchRoomRunStatus(targetRoomId),
-        fetchRoomMessages(targetRoomId),
+        fetchRoomMessages(targetRoomId, undefined, { limit: MESSAGE_PAGE_SIZE }),
         fetchRoomApprovals(targetRoomId),
       ])
         .then(([status, loadedMessages, loadedApprovals]) => {
           if (activeRoomIdRef.current !== targetRoomId) return
-          setMessages(toViewMessages(loadedMessages))
+          setMessages((prev) => mergeLatestPage(prev, toViewMessages(loadedMessages)))
+          setHasOlder((prev) => prev && loadedMessages.length >= MESSAGE_PAGE_SIZE)
           setApprovals(loadedApprovals)
           setError(null)
           if (status.isRunning) {
@@ -707,18 +726,14 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
 
       try {
         const [refreshedMessages, refreshedApprovals] = await Promise.all([
-          fetchRoomMessages(targetRoomId),
+          fetchRoomMessages(targetRoomId, undefined, { limit: MESSAGE_PAGE_SIZE }),
           fetchRoomApprovals(targetRoomId),
         ])
         if (activeRoomIdRef.current !== targetRoomId) {
           return
         }
-        setMessages(
-          refreshedMessages.map((m) => ({
-            ...m,
-            toolCalls: m.toolCalls ?? parseToolCallsJson(m.toolCallsJson),
-          })),
-        )
+        setMessages((prev) => mergeLatestPage(prev, toViewMessages(refreshedMessages)))
+        setHasOlder((prev) => prev && refreshedMessages.length >= MESSAGE_PAGE_SIZE)
         setApprovals(refreshedApprovals)
 
         let running = (await fetchRoomRunStatus(targetRoomId)).isRunning
@@ -731,18 +746,14 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
         }
 
         const [finalMessages, finalApprovals] = await Promise.all([
-          fetchRoomMessages(targetRoomId),
+          fetchRoomMessages(targetRoomId, undefined, { limit: MESSAGE_PAGE_SIZE }),
           fetchRoomApprovals(targetRoomId),
         ])
         if (activeRoomIdRef.current !== targetRoomId) {
           return
         }
-        setMessages(
-          finalMessages.map((m) => ({
-            ...m,
-            toolCalls: m.toolCalls ?? parseToolCallsJson(m.toolCallsJson),
-          })),
-        )
+        setMessages((prev) => mergeLatestPage(prev, toViewMessages(finalMessages)))
+        setHasOlder((prev) => prev && finalMessages.length >= MESSAGE_PAGE_SIZE)
         setApprovals(finalApprovals)
       } catch {
         // Ignore refresh/status errors after approval resolution succeeded.
@@ -757,12 +768,38 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
     await clearRoomMessages(targetRoomId)
     if (activeRoomIdRef.current === targetRoomId) {
       setMessages([])
+      setHasOlder(false)
       setApprovals([])
     }
   }, [roomId])
 
+  const loadOlder = useCallback(async () => {
+    const targetRoomId = roomId
+    const oldest = messages[0]
+    if (!targetRoomId || !oldest || isLoadingOlder) return
+    setIsLoadingOlder(true)
+    try {
+      const older = await fetchRoomMessages(targetRoomId, undefined, { limit: MESSAGE_PAGE_SIZE, before: oldest.createdAt })
+      if (activeRoomIdRef.current !== targetRoomId) return
+      setMessages((prev) => {
+        const known = new Set(prev.map((m) => m.id))
+        return [...toViewMessages(older).filter((m) => !known.has(m.id)), ...prev]
+      })
+      setHasOlder(older.length >= MESSAGE_PAGE_SIZE)
+    } catch (err: unknown) {
+      if (activeRoomIdRef.current === targetRoomId) {
+        setError(err instanceof Error ? err.message : 'Failed to load older messages.')
+      }
+    } finally {
+      setIsLoadingOlder(false)
+    }
+  }, [roomId, messages, isLoadingOlder])
+
   return {
     messages,
+    hasOlder,
+    isLoadingOlder,
+    loadOlder,
     approvals,
     isLoading,
     isStreaming: isStreaming || recovery === 'following',

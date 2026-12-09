@@ -205,8 +205,15 @@ export function updateRoomPlugins(roomId: string, pluginIds: string[]): Promise<
   })
 }
 
-export function fetchRoomMessages(roomId: string, signal?: AbortSignal): Promise<ChatMessageResponse[]> {
-  return requestJson<ChatMessageResponse[]>(`/api/rooms/${roomId}/messages`, { signal })
+export function fetchRoomMessages(
+  roomId: string,
+  signal?: AbortSignal,
+  page?: { limit: number; before?: string },
+): Promise<ChatMessageResponse[]> {
+  const query = page
+    ? `?limit=${page.limit}${page.before ? `&before=${encodeURIComponent(page.before)}` : ''}`
+    : ''
+  return requestJson<ChatMessageResponse[]>(`/api/rooms/${roomId}/messages${query}`, { signal })
 }
 
 export function fetchRoomApprovals(

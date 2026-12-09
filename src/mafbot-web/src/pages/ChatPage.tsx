@@ -99,6 +99,9 @@ export function ChatPage() {
 
   const {
     messages,
+    hasOlder,
+    isLoadingOlder,
+    loadOlder,
     approvals,
     isLoading,
     isStreaming,
@@ -632,6 +635,18 @@ export function ChatPage() {
 
         <main id="conversation" aria-label="Conversation" tabIndex={-1} ref={viewportRef} onScroll={handleScroll} className="maf-conversation min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6">
           <div ref={contentRef} className="space-y-4">
+          {hasOlder && (
+            <div className="flex justify-center">
+              <button
+                type="button"
+                onClick={() => void loadOlder()}
+                disabled={isLoadingOlder}
+                className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                {isLoadingOlder ? 'Loading older messages...' : 'Load older messages'}
+              </button>
+            </div>
+          )}
           {mentionHint && (
             <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-800">
               {mentionHint}
