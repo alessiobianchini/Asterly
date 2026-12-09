@@ -228,4 +228,36 @@ public class GitHubPullRequestToolsTests
     [InlineData("github_comment")]
     public void NewToolsAreKnownAndNotTreatedAsCritical(string toolName) =>
         Assert.True(ApprovalClassificationRegistry.IsKnownLowRiskTool(toolName));
+
+    [Theory]
+    [InlineData("x/../../user/emails")]
+    [InlineData("acme/app/extra")]
+    [InlineData("acme/app?x=1")]
+    [InlineData("acme/app#frag")]
+    [InlineData("acme/a%2e%2e")]
+    [InlineData("./app")]
+    [InlineData("acme/..")]
+    public async Task RepoArgumentThatCouldChangeThePath_IsRefusedBeforeAnyRequest(string repo)
+    {
+        var recorder = new Recorder();
+        var tools = Tools(recorder, _ => (HttpStatusCode.OK, """{"full_name":"x"}"""));
+
+        var output = await Invoke(Tool(tools, "github_get_repo_info"), ("repo", repo));
+
+        Assert.Empty(recorder.Requests);
+        Assert.Contains("Invalid repo", output);
+    }
+
+    [Theory]
+    [InlineData("octocat/hello-world", "/repos/octocat/hello-world")]
+    [InlineData("a.b/c-d_e", "/repos/a.b/c-d_e")]
+    public async Task ValidRepoArgument_StillReachesThatRepository(string repo, string expectedPath)
+    {
+        var recorder = new Recorder();
+        var tools = Tools(recorder, _ => (HttpStatusCode.OK, """{"full_name":"x","private":false}"""));
+
+        await Invoke(Tool(tools, "github_get_repo_info"), ("repo", repo));
+
+        Assert.Equal(expectedPath, recorder.Requests.Single().PathAndQuery);
+    }
 }
