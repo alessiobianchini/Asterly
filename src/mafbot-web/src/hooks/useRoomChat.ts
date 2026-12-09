@@ -64,7 +64,8 @@ export interface UseRoomChatResult {
   roomBusy: boolean
   /** True while the backend cannot be reached; the hook keeps retrying and reloads the room when it is back. */
   connectionLost: boolean
-  sendMessage: (content: string, replaceActiveRun?: boolean) => Promise<void>
+  /** Resolves to false when nothing was sent or the server refused it (429, 400, 500...), so the caller can restore the text. */
+  sendMessage: (content: string, replaceActiveRun?: boolean) => Promise<boolean>
   /** Re-sends the message refused as "room busy", explicitly replacing (cancelling) the active run. */
   replaceRun: () => Promise<void>
   stopRun: () => Promise<void>
@@ -500,12 +501,13 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
   }, [])
 
   const sendMessage = useCallback(
-    async (content: string, replaceActiveRun = false) => {
+    async (content: string, replaceActiveRun = false): Promise<boolean> => {
       const targetRoomId = roomId
       const trimmed = content.trim()
       if (!targetRoomId || !trimmed || streamAbortRef.current !== null) {
-        return
+        return false
       }
+      let accepted = true
 
       setError(null)
       setRunNotice(null)
@@ -596,7 +598,7 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
         }
       } catch (err: unknown) {
         if (activeRoomIdRef.current !== targetRoomId) {
-          return
+          return true
         }
         if (err instanceof BackendUnreachableError || err instanceof TypeError) {
           // Network failure before or during the stream: the server may still be running the turn.
@@ -607,8 +609,11 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
           setMessages((prev) => prev.filter((m) => m.id !== optimisticId))
           setError(err instanceof Error ? err.message : 'Chat stream failed.')
           if (err instanceof ApiError && err.status === 409) {
+            // The busy banner keeps the text and offers to replace the run.
             busyContentRef.current = trimmed
             setRoomBusy(true)
+          } else {
+            accepted = false
           }
         } else {
           // Aborted by the user: drop leftover streaming placeholders ("Thinking...").
@@ -624,6 +629,7 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
           setAgentActivities([])
         }
       }
+      return accepted
     },
     [roomId, handleAguiEvent],
   )

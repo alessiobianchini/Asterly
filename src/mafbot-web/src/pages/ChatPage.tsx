@@ -170,7 +170,11 @@ export function ChatPage() {
     const text = inputValue
     setInputValue('')
     setMentionQuery(null)
-    await sendMessage(text)
+    // A refused send (429, 400, 500) must not lose the prompt: put the text back unless the user typed something new.
+    const accepted = await sendMessage(text)
+    if (!accepted) {
+      setInputValue((current) => (current.trim() === '' ? text : current))
+    }
   }
 
   function handleKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {

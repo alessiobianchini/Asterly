@@ -619,6 +619,25 @@ describe('ChatPage', () => {
     expect(input).toBeEnabled()
   })
 
+  it('keeps the typed prompt in the composer when the server refuses the send', async () => {
+    setupDefaultFetchMock({
+      approvals: [],
+      onChat: () => new Response(JSON.stringify({ error: 'Too many requests. Retry in 25 s.' }), {
+        status: 429,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    })
+    renderChatPage()
+
+    const input = await screen.findByPlaceholderText(/message #generale/i)
+    await screen.findByText('Hello team, please review our release plan.')
+    fireEvent.change(input, { target: { value: 'This is a long prompt I do not want to lose' } })
+    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' })
+
+    expect(await screen.findByText(/Too many requests/)).toBeInTheDocument()
+    await waitFor(() => expect(input).toHaveValue('This is a long prompt I do not want to lose'))
+  })
+
   it('explains why nothing is sent in a mention-only room when the message has no @mention', async () => {
     const onChat = vi.fn(() => new Response('', { status: 200 }))
     setupDefaultFetchMock({ approvals: [], rooms: [{ ...seededRooms[0], mentionOnly: true }], onChat })

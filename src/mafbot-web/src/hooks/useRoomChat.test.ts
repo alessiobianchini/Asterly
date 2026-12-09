@@ -210,6 +210,38 @@ describe('useRoomChat run limits', () => {
   })
 })
 
+describe('useRoomChat rejected sends', () => {
+  it.each([429, 400, 500])('reports a %i as not accepted, so the caller can keep the typed text', async (status) => {
+    const { ApiError } = await vi.importActual<typeof import('../api/client')>('../api/client')
+    vi.mocked(openRoomChatStream).mockRejectedValueOnce(new ApiError('Too many requests. Retry in 25 s.', status))
+    const { result } = renderHook(() => useRoomChat('room-1'))
+    await waitFor(() => expect(fetchRoomMessages).toHaveBeenCalled())
+
+    let accepted: boolean | undefined
+    await act(async () => {
+      accepted = await result.current.sendMessage('a long prompt')
+    })
+
+    expect(accepted).toBe(false)
+    expect(result.current.error).toBe('Too many requests. Retry in 25 s.')
+  })
+
+  it('reports a successful send as accepted', async () => {
+    vi.mocked(openRoomChatStream).mockResolvedValueOnce(
+      sseResponse([{ type: 'RUN_FINISHED', threadId: 'room-1', runId: 'r1', reason: 'done', turnsCompleted: 1, limitReached: false, timestamp: '2026-11-30T10:00:00Z' }]),
+    )
+    const { result } = renderHook(() => useRoomChat('room-1'))
+    await waitFor(() => expect(fetchRoomMessages).toHaveBeenCalled())
+
+    let accepted: boolean | undefined
+    await act(async () => {
+      accepted = await result.current.sendMessage('go')
+    })
+
+    expect(accepted).toBe(true)
+  })
+})
+
 describe('useRoomChat stop', () => {
   it('removes the streaming "Thinking..." placeholder after Stop', async () => {
     vi.mocked(openRoomChatStream).mockImplementation(async (_roomId, _message, signal) => {
