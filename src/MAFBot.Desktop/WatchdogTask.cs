@@ -21,22 +21,63 @@ internal static class WatchdogTask
     /// <summary>Minutes between evaluations. One minute is the finest schtasks interval that survives a laptop sleep.</summary>
     internal const int IntervalMinutes = 1;
 
-    /// <summary>Builds the register arguments. Pure and separated from execution so no test ever calls schtasks.</summary>
-    internal static string[] BuildRegisterArguments(string exePath) =>
+    /// <summary>
+    /// Builds the register arguments. Pure and separated from execution so no test ever calls schtasks. The task comes
+    /// from an XML definition (<see cref="BuildTaskXml"/>) because plain <c>/sc minute</c> tasks get Task Scheduler's
+    /// power defaults, which skip the watcher on battery (issue 300).
+    /// </summary>
+    internal static string[] BuildRegisterArguments(string xmlPath) =>
     [
         "/create",
         "/tn", TaskName,
-        "/tr", BuildAction(exePath),
-        "/sc", "minute",
-        "/mo", IntervalMinutes.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        "/xml", xmlPath,
         "/f",
     ];
 
+    /// <summary>
+    /// The task definition: every <see cref="IntervalMinutes"/> minute(s) run the quoted-free executable with the literal
+    /// <c>--watch</c> flag, as the current user's interactive token, and - the point of issue 300 - on battery too, both
+    /// when starting and when the charger is pulled. The path is XML-escaped; callers have already refused quotes and
+    /// control characters in it (<see cref="IsSafeExecutablePath"/>).
+    /// </summary>
+    internal static string BuildTaskXml(string exePath, DateTime startBoundaryLocal)
+    {
+        var command = System.Security.SecurityElement.Escape(exePath);
+        var start = startBoundaryLocal.ToString("yyyy-MM-dd'T'HH:mm:00", System.Globalization.CultureInfo.InvariantCulture);
+        return $"""
+            <?xml version="1.0" encoding="UTF-16"?>
+            <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+              <Principals>
+                <Principal id="Author">
+                  <LogonType>InteractiveToken</LogonType>
+                  <RunLevel>LeastPrivilege</RunLevel>
+                </Principal>
+              </Principals>
+              <Settings>
+                <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+                <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+                <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+              </Settings>
+              <Triggers>
+                <TimeTrigger>
+                  <StartBoundary>{start}</StartBoundary>
+                  <Repetition>
+                    <Interval>PT{IntervalMinutes}M</Interval>
+                  </Repetition>
+                </TimeTrigger>
+              </Triggers>
+              <Actions Context="Author">
+                <Exec>
+                  <Command>{command}</Command>
+                  <Arguments>--watch</Arguments>
+                </Exec>
+              </Actions>
+            </Task>
+            """;
+    }
+
     /// <summary>Builds the removal arguments, used by the uninstaller and by a policy that was switched off.</summary>
     internal static string[] BuildUnregisterArguments() => ["/delete", "/tn", TaskName, "/f"];
-
-    /// <summary>The quoted command the task runs. Literal flag only, never derived from configuration content.</summary>
-    internal static string BuildAction(string exePath) => $"\"{exePath}\" --watch";
 
     /// <summary>Builds the probe arguments. Separated from execution so no test ever calls schtasks.</summary>
     internal static string[] BuildQueryArguments() => ["/query", "/tn", TaskName, "/fo", "LIST", "/nh"];
@@ -85,7 +126,31 @@ internal static class WatchdogTask
             return false;
         }
 
-        var (exitCode, output) = (run ?? RunSchtasks)(BuildRegisterArguments(exePath!));
+        var xmlPath = Path.Combine(Path.GetTempPath(), $"asterly-watchdog-{Guid.NewGuid():N}.xml");
+        int exitCode;
+        string output;
+        try
+        {
+            File.WriteAllText(xmlPath, BuildTaskXml(exePath!, DateTime.Now), System.Text.Encoding.Unicode);
+            (exitCode, output) = (run ?? RunSchtasks)(BuildRegisterArguments(xmlPath));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            log($"Could not register the auto-restart watchdog task: could not write its definition ({ex.GetType().Name}).");
+            return false;
+        }
+        finally
+        {
+            try
+            {
+                File.Delete(xmlPath);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // A leftover definition in %TEMP% is harmless; never let cleanup change the outcome.
+            }
+        }
+
         if (exitCode == SuccessExit)
         {
             log($"Auto-restart watchdog task registered; it evaluates every {IntervalMinutes} minute(s).");

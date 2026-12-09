@@ -25,13 +25,29 @@ public sealed class WatchdogTaskTests
         // a task pointing at a deleted exe, which then fails every minute forever.
         Assert.Equal("AsterlyWatchdog", WatchdogTask.TaskName);
         Assert.Contains(WatchdogTask.TaskName, WatchdogTask.BuildUnregisterArguments());
-        Assert.Contains(WatchdogTask.TaskName, WatchdogTask.BuildRegisterArguments(Exe));
+        Assert.Contains(WatchdogTask.TaskName, WatchdogTask.BuildRegisterArguments(@"C:	emp	ask.xml"));
+    }
+
+    private static readonly DateTime Boundary = new(2026, 12, 9, 15, 8, 0);
+
+    [Fact]
+    public void TheTaskRunsOnBatteryBothWhenStartingAndWhenTheChargerIsPulled()
+    {
+        // Issue 300: schtasks' defaults skip the watcher on battery, so auto-restart did nothing on an unplugged laptop.
+        var xml = WatchdogTask.BuildTaskXml(Exe, Boundary);
+
+        Assert.Contains("<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>", xml, StringComparison.Ordinal);
+        Assert.Contains("<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>", xml, StringComparison.Ordinal);
     }
 
     [Fact]
     public void TheActionIsTheExecutablePlusALiteralFlagAndNothingElse()
     {
-        Assert.Equal($"\"{Exe}\" --watch", WatchdogTask.BuildAction(Exe));
+        var xml = WatchdogTask.BuildTaskXml(Exe, Boundary);
+
+        Assert.Contains($"<Command>{Exe}</Command>", xml, StringComparison.Ordinal);
+        Assert.Contains("<Arguments>--watch</Arguments>", xml, StringComparison.Ordinal);
+        Assert.Equal(1, xml.Split("<Exec>").Length - 1);
     }
 
     [Fact]
@@ -39,25 +55,61 @@ public sealed class WatchdogTaskTests
     {
         // Acceptance criterion from #209: no path from user input, chat content, settings or the database reaches the
         // task action. The only inputs are the exe path and the literal flag, so assert exactly that.
-        var action = WatchdogTask.BuildAction(Exe);
+        var xml = WatchdogTask.BuildTaskXml(Exe, Boundary);
 
-        Assert.False(action.Contains("--dataDir", StringComparison.Ordinal));
-        Assert.False(action.Contains("Resilience", StringComparison.Ordinal));
-        Assert.Equal(1, action.Split("--watch").Length - 1);
+        Assert.False(xml.Contains("--dataDir", StringComparison.Ordinal));
+        Assert.False(xml.Contains("Resilience", StringComparison.Ordinal));
+        Assert.Equal(1, xml.Split("--watch").Length - 1);
     }
 
     [Fact]
-    public void RegisterArgumentsAreQuotedForSchtasksAndForceOverwrite()
+    public void ThePathIsXmlEscapedSoItCannotInjectElements()
     {
-        var arguments = WatchdogTask.BuildRegisterArguments(Exe);
+        var xml = WatchdogTask.BuildTaskXml(@"C:\R&D <x>\MAFBot.exe", Boundary);
+
+        Assert.Contains(@"<Command>C:\R&amp;D &lt;x&gt;\MAFBot.exe</Command>", xml, StringComparison.Ordinal);
+        Assert.DoesNotContain("<x>", xml, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheTaskRepeatsEveryMinuteFromTheStartBoundaryAndIsWellFormedXml()
+    {
+        var xml = WatchdogTask.BuildTaskXml(Exe, Boundary);
+
+        Assert.Contains("<StartBoundary>2026-12-09T15:08:00</StartBoundary>", xml, StringComparison.Ordinal);
+        Assert.Contains($"<Interval>PT{WatchdogTask.IntervalMinutes}M</Interval>", xml, StringComparison.Ordinal);
+        Assert.Contains("<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>", xml, StringComparison.Ordinal);
+        System.Xml.Linq.XDocument.Parse(xml);
+    }
+
+    [Fact]
+    public void RegisterArgumentsPointSchtasksAtTheXmlAndForceOverwrite()
+    {
+        var arguments = WatchdogTask.BuildRegisterArguments(@"C:	emp	ask.xml");
 
         Assert.Equal("/create", arguments[0]);
         Assert.Equal(WatchdogTask.TaskName, ValueAfter(arguments, "/tn"));
-        Assert.Equal(WatchdogTask.BuildAction(Exe), ValueAfter(arguments, "/tr"));
-        Assert.Equal("minute", ValueAfter(arguments, "/sc"));
-        Assert.Equal(WatchdogTask.IntervalMinutes.ToString(), ValueAfter(arguments, "/mo"));
+        Assert.Equal(@"C:	emp	ask.xml", ValueAfter(arguments, "/xml"));
+        Assert.DoesNotContain("/tr", arguments);
         // /f is what makes a re-register idempotent instead of failing on the second launch.
         Assert.Contains("/f", arguments);
+    }
+
+    [Fact]
+    public void RegisterWritesTheDefinitionBeforeCallingSchtasksAndRemovesItAfterwards()
+    {
+        string? seenPath = null;
+        string? seenXml = null;
+
+        Assert.True(WatchdogTask.Register(Exe, NullLog, run: args =>
+        {
+            seenPath = ValueAfter(args, "/xml");
+            seenXml = File.ReadAllText(seenPath);
+            return (0, "SUCCESS");
+        }));
+
+        Assert.Contains("<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>", seenXml, StringComparison.Ordinal);
+        Assert.False(File.Exists(seenPath));
     }
 
     [Fact]
