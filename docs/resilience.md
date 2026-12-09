@@ -70,9 +70,11 @@ one generation of history stays readable. Losing the file to size would cost mor
 cannot run (the archive name held open by another process, say) is skipped and the line is written anyway.
 
 A silent self-update is the one stop the supervisor must never undo: the app writes the `clean` marker *before* handing the
-relaunch to the installer, so the setup is the only thing that brings Asterly back. That costs a trade-off worth stating -
-if the installer's own launch fails, the app stays down until the next sign-in, because restarting automatically would
-resurrect the previous version over the files the installer is writing.
+relaunch to the installer, so the setup is the only thing that brings Asterly back. If the installer's own launch fails
+(antivirus block, UAC or SmartScreen cancelled, setup file gone), nothing stops the app, so it keeps running: it writes
+the `running` marker back, logs why, and tells the user the update was not installed, so a later crash is still
+restarted. If the setup does start and then the app is stopped, only the installer brings it back, because restarting
+automatically would resurrect the previous version over the files the installer is writing.
 
 The supervisor itself is the same executable run as `MAFBot.exe --watch`, from a per-user scheduled
 task (`AsterlyWatchdog`, every minute) that the uninstaller removes. Three rules bound it: the task is

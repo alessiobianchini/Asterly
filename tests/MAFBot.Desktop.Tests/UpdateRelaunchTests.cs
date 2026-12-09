@@ -54,6 +54,27 @@ public sealed class UpdateRelaunchTests : IDisposable
     }
 
     [Fact]
+    public void AFailedInstallerLaunchPutsTheRunningMarkerBackAndKeepsTheAppRecoverable()
+    {
+        // Issue 299: the app keeps running after a launch failure (antivirus, UAC cancelled), so a clean marker would
+        // silently disable crash recovery for the rest of the session.
+        var journal = Journal();
+        journal.MarkRunning();
+        var lines = new List<string>();
+
+        var started = GitHubUpdateService.RelaunchViaInstaller(
+            journal,
+            setupPath: Path.Combine(_dir, "MAFBot-Setup.exe"),
+            latestTag: "v9.9.9",
+            log: lines.Add,
+            launchInstaller: _ => throw new InvalidOperationException("blocked by antivirus"));
+
+        Assert.False(started);
+        Assert.Equal(LastExitKind.Running, journal.ReadLastExit());
+        Assert.Contains(lines, l => l.Contains("could not be started", StringComparison.Ordinal) && l.Contains("blocked by antivirus", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void AnUpdateThatChoseToStopSpendsNoRestartAttempt()
     {
         // The decision side of the same contract, pinned here because the acceptance of #224 asks that only the

@@ -487,7 +487,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             {
                 SetUpdateMenuItemText("Check for Updates...");
                 MessageBox.Show(
-                    $"The update could not be applied because Asterly could not record a clean shutdown. It is still running; install v{update.LatestTag.TrimStart('v')} manually from {update.ReleaseUrl}.",
+                    $"The update could not be started (see desktop.log for the reason). Asterly is still running; install v{update.LatestTag.TrimStart('v')} manually from {update.ReleaseUrl}.",
                     "Asterly Update Error",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
