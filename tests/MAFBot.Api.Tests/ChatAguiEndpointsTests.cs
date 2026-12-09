@@ -450,6 +450,75 @@ public class ChatAguiEndpointsTests
     }
 
     [Fact]
+    public async Task DeleteMessages_IsAudited()
+    {
+        await using var fixture = new AguiTestFixture(new ScriptedChatClient(selectorResponses: []));
+        using var client = fixture.CreateClient();
+        var roomId = Assert.Single((await client.GetFromJsonAsync<List<RoomDto>>("/api/rooms", JsonOptions))!).Id;
+
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/api/rooms/{roomId}/messages")).StatusCode);
+
+        using var scope = fixture.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<MafBotDbContext>();
+        var entry = await db.AuditEntries.AsNoTracking().SingleAsync(a => a.Action == "room.history.cleared");
+        Assert.Equal(roomId, entry.ChatRoomId);
+        Assert.Equal("cleared", entry.Outcome);
+    }
+
+    [Fact]
+    public async Task DeleteMessages_DuringActiveRun_WaitsForTheRunAndAuditsTheCancellation()
+    {
+        var streamingStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var fixture = new AguiTestFixture(new SlowStreamingChatClient(streamingStarted));
+        using var client = fixture.CreateClient();
+        var roomId = Assert.Single((await client.GetFromJsonAsync<List<RoomDto>>("/api/rooms", JsonOptions))!).Id;
+
+        using (var scope = fixture.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<MafBotDbContext>();
+            db.RoomMemoryChunks.Add(new RoomMemoryChunk { Id = Guid.NewGuid(), ChatRoomId = roomId, Content = "old fact" });
+            db.PendingApprovals.Add(new PendingApproval { Id = Guid.NewGuid(), ChatRoomId = roomId, BotName = "Researcher", Title = "t" });
+            await db.SaveChangesAsync();
+        }
+
+        using var chatRequest = new HttpRequestMessage(HttpMethod.Post, $"/api/rooms/{roomId}/chat")
+        {
+            Content = JsonContent.Create(new { message = "@Researcher take your time" })
+        };
+        using var chat = await client.SendAsync(chatRequest, HttpCompletionOption.ResponseHeadersRead);
+        Assert.Equal(HttpStatusCode.OK, chat.StatusCode);
+        await streamingStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/api/rooms/{roomId}/messages")).StatusCode);
+
+        // The clear waited for the run to end, so nothing is left to race the deletion.
+        Assert.False((await client.GetFromJsonAsync<JsonElement>($"/api/rooms/{roomId}/status", JsonOptions)).GetProperty("isRunning").GetBoolean());
+        using var verify = fixture.Services.CreateScope();
+        var verifyDb = verify.ServiceProvider.GetRequiredService<MafBotDbContext>();
+        Assert.Empty(await verifyDb.RoomMemoryChunks.AsNoTracking().Where(c => c.ChatRoomId == roomId).ToListAsync());
+        Assert.Empty(await verifyDb.PendingApprovals.AsNoTracking().Where(a => a.ChatRoomId == roomId).ToListAsync());
+        var entry = await verifyDb.AuditEntries.AsNoTracking().SingleAsync(a => a.Action == "room.history.cleared");
+        Assert.Equal("cancelled_active_run", entry.Outcome);
+        Assert.NotNull(entry.RunId);
+    }
+
+    [Fact]
+    public async Task DeleteRoom_IsAudited()
+    {
+        await using var fixture = new AguiTestFixture(new ScriptedChatClient(selectorResponses: []));
+        using var client = fixture.CreateClient();
+        var roomId = Assert.Single((await client.GetFromJsonAsync<List<RoomDto>>("/api/rooms", JsonOptions))!).Id;
+
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/api/rooms/{roomId}")).StatusCode);
+
+        using var scope = fixture.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<MafBotDbContext>();
+        var entry = await db.AuditEntries.AsNoTracking().SingleAsync(a => a.Action == "room.deleted");
+        Assert.Equal(roomId, entry.ChatRoomId);
+        Assert.Equal("deleted", entry.Outcome);
+    }
+
+    [Fact]
     public async Task PostChat_WhileRunIsActive_Returns409UnlessReplaceIsRequested()
     {
         var streamingStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

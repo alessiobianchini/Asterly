@@ -652,7 +652,9 @@ public class MultiProviderLlmTests
         // Append-only: deleting the room keeps its audit trail.
         Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/api/rooms/{roomId}")).StatusCode);
         var forRoom = await client.GetFromJsonAsync<List<JsonElement>>($"/api/audit?roomId={roomId}", JsonOptions);
-        Assert.Equal(["new", "old"], forRoom!.Select(e => e.GetProperty("target").GetString()));
+        // The audit trail outlives the room and now also records the deletion itself (newest first).
+        Assert.Equal(["audited", "new", "old"], forRoom!.Select(e => e.GetProperty("target").GetString()));
+        Assert.Equal("room.deleted", forRoom![0].GetProperty("action").GetString());
     }
 
     [Fact]
