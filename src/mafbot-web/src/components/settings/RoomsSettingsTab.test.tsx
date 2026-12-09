@@ -68,15 +68,18 @@ describe('RoomsSettingsTab run limits', () => {
   })
 
   it('shows the server message when a limit exceeds the global cap', async () => {
+    // The API builds this text from Limits:MaxTokensPerRun (RoomsEndpoints.cs), so the mock
+    // must reuse the same number instead of hard-coding it twice.
+    const globalLimit = 5000000
     vi.mocked(createRoom).mockRejectedValue(
-      new Error('MaxTokensPerRun cannot exceed the global limit of 200000 tokens per run (Limits:MaxTokensPerRun).'),
+      new Error(`MaxTokensPerRun cannot exceed the global limit of ${globalLimit} tokens per run (Limits:MaxTokensPerRun).`),
     )
     openNewRoomForm()
 
-    fireEvent.change(screen.getByLabelText(/max tokens per run/i), { target: { value: '999999' } })
+    fireEvent.change(screen.getByLabelText(/max tokens per run/i), { target: { value: '99999999' } })
     fireEvent.click(screen.getByRole('button', { name: /create room/i }))
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('cannot exceed the global limit of 200000')
+    expect(await screen.findByRole('alert')).toHaveTextContent(`cannot exceed the global limit of ${globalLimit}`)
   })
 })
 
