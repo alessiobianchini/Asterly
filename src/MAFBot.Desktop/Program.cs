@@ -35,6 +35,17 @@ internal static class Program
     /// <summary>Appends one line to the real desktop.log. See <see cref="AppendToLog"/> for the bound.</summary>
     internal static void AppendLog(string message) => AppendToLog(LogFilePath, message);
 
+    /// <summary>Logs an error with its full stack through the capped writer, never around it (issue 301).</summary>
+    internal static void AppendError(string path, string message, Exception ex, long maxBytes = MaxLogBytes) =>
+        AppendToLog(path, $"{message}: {ex}", maxBytes);
+
+    /// <summary>
+    /// The one line a WinForms UI-thread exception leaves in desktop.log (issue 301). Without a handler WinForms only
+    /// showed its Continue/Quit dialog and support saw nothing. The sink is injected so a test never writes the real log.
+    /// </summary>
+    internal static void LogUiThreadException(Exception ex, Action<string> sink) =>
+        sink($"Unhandled UI thread exception ({ex.GetType().Name}): {ex}");
+
     /// <summary>
     /// Appends one line to <paramref name="path"/>, rolling it aside first when it is over <paramref name="maxBytes"/>.
     /// The logger is the last thing that runs when a process is dying, so failures are swallowed rather than thrown, and
@@ -103,6 +114,10 @@ internal static class Program
         TaskScheduler.UnobservedTaskException += (_, e) =>
             AppendLog($"Unobserved task exception: {e.Exception}");
         AppDomain.CurrentDomain.ProcessExit += (_, _) => AppendLog("Process exit");
+        // Issue 301: route UI-thread exceptions to the log instead of only WinForms' Continue/Quit dialog. Must be set
+        // before any control exists.
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+        Application.ThreadException += (_, e) => LogUiThreadException(e.Exception, AppendLog);
 
         RunDesktop(args, runTray: () =>
         {
