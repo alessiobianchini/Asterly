@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using MAFBot.Api.Endpoints;
 using MAFBot.Api.Orchestration;
+using Microsoft.Extensions.Configuration;
 
 namespace MAFBot.Api.Tests;
 
@@ -10,7 +11,8 @@ namespace MAFBot.Api.Tests;
 /// #355: docs/configuration.md shipped defaults that the code no longer uses (the drift that caused #309).
 /// The "Default" column must be the value a fresh install actually gets - the shipped appsettings.json value when
 /// the file sets the key, otherwise the fallback the code applies when the key is missing. A bump on either side
-/// without the other fails <c>dotnet test</c>.
+/// without the other fails <c>dotnet test</c>, and the coverage is bidirectional: a documented row that no
+/// assertion classifies fails too, so deleting or adding a row cannot pass silently.
 /// </summary>
 public sealed class ConfigurationDefaultsDocTests
 {
@@ -27,31 +29,56 @@ public sealed class ConfigurationDefaultsDocTests
 
     private static string DocPath() => Path.Combine(RepoRoot(), "docs", "configuration.md");
 
+    /// <summary>Documented configuration keys that carry no section prefix, so the colon test below cannot see them.</summary>
+    private static readonly string[] KeysWithoutColon = ["AllowedHosts"];
+
+    /// <summary>True for a configuration table row: first cell is a single code span and that key is a configuration key.</summary>
+    private static bool IsConfigurationRow(string line)
+    {
+        if (!line.TrimStart().StartsWith('|', StringComparison.Ordinal) || line.Split('|') is not { Length: >= 3 } cells
+            || !Regex.IsMatch(cells[1], @"^\s*`[A-Za-z][\w.:]*`\s*$"))
+        {
+            return false;
+        }
+
+        var key = cells[1].Trim().Trim('`');
+
+        // The colon separates Section:Key. Rows of the GitHub tool table are single identifiers as well, and a
+        // keyless row is only configuration if it is one of the unprefixed keys the document actually lists.
+        return key.Contains(':') || KeysWithoutColon.Contains(key, StringComparer.Ordinal);
+    }
+
     /// <summary>Key to Default-cell text, for every "| `Key` | value | ... |" row of the document.</summary>
     private static Dictionary<string, string> DocumentedDefaults()
     {
         var result = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var line in File.ReadAllLines(DocPath()))
         {
-            var cells = line.Split('|');
-            if (cells.Length < 3 || !Regex.IsMatch(cells[1], @"^\s*`[A-Za-z][\w.:]*`\s*$"))
+            if (!IsConfigurationRow(line))
             {
                 continue;
             }
 
-            var key = cells[1].Trim().Trim('`');
-            if (key.Contains(':'))
-            {
-                result.TryAdd(key, cells[2].Trim());
-            }
+            var cells = line.Split('|');
+            result.TryAdd(cells[1].Trim().Trim('`'), cells[2].Trim());
         }
 
         return result;
     }
 
-    /// <summary>The raw text of a documented table row, so prose in the Description column counts as documentation.</summary>
-    private static string DocumentedRow(string key) =>
-        File.ReadAllLines(DocPath()).Single(l => l.Contains($"`{key}`", StringComparison.Ordinal) && l.TrimStart().StartsWith('|', StringComparison.Ordinal));
+    /// <summary>
+    /// The raw text of the row that documents <paramref name="key"/>, matched on its first cell only so prose in the
+    /// Description column cannot select the wrong row, with an explicit message if the key is listed twice or absent.
+    /// </summary>
+    private static string DocumentedRow(string key)
+    {
+        var rows = File.ReadAllLines(DocPath())
+            .Where(l => IsConfigurationRow(l) && l.Split('|')[1].Trim().Trim('`') == key)
+            .ToList();
+        Assert.True(rows.Count == 1, $"docs/configuration.md lists {rows.Count} rows for {key}; expected exactly one.");
+
+        return rows[0];
+    }
 
     /// <summary>The first code span of a Default cell: "`5` (`appsettings.json`)" -> "5".</summary>
     private static string? FirstDocumentedValue(string cell) => Regex.Match(cell, @"`([^`]+)`") is { Success: true } m ? m.Groups[1].Value.Trim() : null;
@@ -65,6 +92,13 @@ public sealed class ConfigurationDefaultsDocTests
         var restart = RestartPolicyOptions.Read(null);
         var compaction = CompactionSettings.Read(null);
         var turbo = new TurboSupervisorOptions();
+
+        // Automation needs one listed room, otherwise Read reports the master switch as off (NoRoomsMeansDisabled).
+        var automation = RoomAutomationOptions.Read(new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Automation:Rooms:0:Name"] = "MAFBot" })
+            .Build());
+        var automationRoom = automation.Rooms[0];
+
         return new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["Limits:MaxTurnsPerRun"] = N(limits.MaxTurnsPerRun),
@@ -88,6 +122,12 @@ public sealed class ConfigurationDefaultsDocTests
             ["TurboMode:Supervisor:MaxToolCallsPerRun"] = N(turbo.MaxToolCallsPerRun),
             ["TurboMode:Supervisor:MaxRepeatedCalls"] = N(turbo.MaxRepeatedCalls),
             ["TurboMode:Supervisor:RepeatedCallWindowSeconds"] = N(turbo.RepeatedCallWindowSeconds),
+            ["Automation:Enabled"] = B(automation.Enabled),
+            ["Automation:TickSeconds"] = N(automation.TickInterval.TotalSeconds),
+            ["Automation:Rooms:N:HeartbeatMinutes"] = N(automationRoom.HeartbeatMinutes),
+            ["Automation:Rooms:N:StallMinutes"] = N(automationRoom.StallMinutes),
+            ["Automation:Rooms:N:MaxNudgesPerWindow"] = N(automationRoom.MaxNudgesPerWindow),
+            ["Automation:Rooms:N:WindowHours"] = N(automationRoom.WindowHours),
         };
 
         static string N(double value) => value.ToString(CultureInfo.InvariantCulture);
@@ -111,17 +151,23 @@ public sealed class ConfigurationDefaultsDocTests
         "TurboMode:Supervisor:MaxToolCallsPerRun",
         "TurboMode:Supervisor:MaxRepeatedCalls",
         "TurboMode:Supervisor:RepeatedCallWindowSeconds",
+        "TurboMode:Supervisor:BlockedCommands",
+        "TurboMode:Supervisor:BlockedPaths",
+        "TurboMode:Supervisor:AllowedExternalHosts",
         "Access:AllowRemote",
         "RateLimiting:ChatPermitsPerMinute",
         "RateLimiting:ApiPermitsPerMinute",
+        "Cors:AllowedOrigins",
         "Logging:LogLevel:Default",
         "Logging:LogLevel:Microsoft.AspNetCore",
         "Logging:Console:FormatterName",
         "Logging:Console:FormatterOptions:IncludeScopes",
+        "Logging:Console:FormatterOptions:TimestampFormat",
         "Logging:Console:FormatterOptions:UseUtcTimestamp",
+        "AllowedHosts",
     ];
 
-    /// <summary>Values the shipped appsettings.json distributes; null for a key it does not set or sets as a list/object.</summary>
+    /// <summary>Values the shipped appsettings.json distributes; null for a key it does not set or sets as an object.</summary>
     private static Dictionary<string, string?> ShippedValues()
     {
         using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(RepoRoot(), "src", "MAFBot.Api", "appsettings.json")));
@@ -143,18 +189,50 @@ public sealed class ConfigurationDefaultsDocTests
                 }
             }
 
-            result[key] = found ? node.ValueKind switch
-            {
-                JsonValueKind.True => "true",
-                JsonValueKind.False => "false",
-                JsonValueKind.Number => node.GetRawText(),
-                JsonValueKind.String => node.GetString(),
-                _ => null,
-            } : null;
+            result[key] = found ? Render(node) : null;
         }
 
         return result;
+
+        static string? Render(JsonElement element) => element.ValueKind switch
+        {
+            JsonValueKind.True => "true",
+            JsonValueKind.False => "false",
+            JsonValueKind.Number => element.GetRawText(),
+            JsonValueKind.String => element.GetString(),
+            // A list is documented as its items in order, each in its own code span.
+            JsonValueKind.Array => element.EnumerateArray().Select(Item).Contains(null)
+                ? null
+                : string.Join(", ", element.EnumerateArray().Select(Item).Select(i => $"`{i}`")),
+            _ => null,
+        };
+
+        static string? Item(JsonElement element) => element.ValueKind switch
+        {
+            JsonValueKind.True => "true",
+            JsonValueKind.False => "false",
+            JsonValueKind.Number => element.GetRawText(),
+            JsonValueKind.String => element.GetString(),
+            _ => null,
+        };
     }
+
+    /// <summary>
+    /// Rows whose Default column cannot be compared with a value read from the code. Each entry states why, so the
+    /// coverage test below cannot pass on a row that was simply never classified.
+    /// </summary>
+    private static readonly Dictionary<string, string> NotMachineChecked = new(StringComparer.Ordinal)
+    {
+        ["ConnectionStrings:DefaultConnection"] = "appsettings.json ships no ConnectionStrings section; the fallback is a literal in MafBotHost.",
+        ["DataProtection:KeysPath"] = "Default is a path computed beside the database file, not a constant.",
+        ["Support:LogsDirectory"] = "Default is a folder computed from the database location.",
+        ["Approvals:ApprovalOverrides"] = "Object, not a scalar; its values and invalid tiers are covered by ApprovalClassificationDocTests.",
+        ["ForwardedHeaders:KnownProxies"] = "No default value: the row says what unset means and appsettings.json does not set it.",
+        ["ForwardedHeaders:KnownNetworks"] = "No default value: the row says what unset means and appsettings.json does not set it.",
+        ["Automation:Rooms:N:Name"] = "Required field of a list entry, no default.",
+        ["Automation:Rooms:N:HeartbeatPrompt"] = "Documented in prose; the exact text is pinned by RoomAutomationTests.",
+        ["Compaction:DisableThinkingForEndpoints"] = "Documented as \"empty\"; the code default is an empty list.",
+    };
 
     [Fact]
     public void EveryDocumentedDefaultIsTheValueAFreshInstallGets()
@@ -171,9 +249,28 @@ public sealed class ConfigurationDefaultsDocTests
             Assert.NotNull(expected);
             Assert.True(documented.TryGetValue(key, out var cell), $"{key} is read by the code but missing from docs/configuration.md");
             Assert.NotNull(cell);
-            var value = FirstDocumentedValue(cell!);
-            Assert.NotNull(value);
-            Assert.True(value == expected, $"{key}: documented default is \"{cell}\", a fresh install gets {expected}");
+
+            // A list is compared as the whole cell; a scalar only by its first code span, so a row may add a note.
+            Assert.True(cell == expected || FirstDocumentedValue(cell!) == expected,
+                $"{key}: documented default is \"{cell}\", a fresh install gets {expected}");
+        }
+    }
+
+    [Fact]
+    public void EveryDocumentedDefaultRowIsEitherMachineCheckedOrSaysWhy()
+    {
+        var documented = DocumentedDefaults();
+        var checkedKeys = CodeFallbacks().Keys.Concat(ShippedValues().Keys).Concat(NotMachineChecked.Keys).ToHashSet(StringComparer.Ordinal);
+
+        foreach (var key in documented.Keys)
+        {
+            Assert.True(checkedKeys.Contains(key), $"{key} has a Default column that no assertion compares with the code.");
+        }
+
+        // A key classified but no longer documented is stale bookkeeping, not coverage.
+        foreach (var key in checkedKeys)
+        {
+            Assert.True(documented.ContainsKey(key), $"{key} is classified by this test but docs/configuration.md has no row for it.");
         }
     }
 
@@ -196,23 +293,28 @@ public sealed class ConfigurationDefaultsDocTests
     }
 
     [Fact]
-    public void TheEnvironmentVariableExampleOverridesADocumentedKeyAndLowersIt()
+    public void EnvironmentVariableExamplesOverrideDocumentedKeysWithoutLoweringThem()
     {
-        var example = Regex.Match(File.ReadAllText(DocPath()), @"`(\w+)__(\w+)=([^`]+)`");
-        Assert.True(example.Success, "the environment-variable example is missing from docs/configuration.md");
-        var key = $"{example.Groups[1].Value}:{example.Groups[2].Value}";
         var documented = DocumentedDefaults();
-        Assert.True(documented.TryGetValue(key, out var cell), $"the example overrides {key}, which the document does not list");
-        if (!double.TryParse(example.Groups[3].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var exampleValue)
-            || !double.TryParse(FirstDocumentedValue(cell!)?.Replace("_", string.Empty), NumberStyles.Integer, CultureInfo.InvariantCulture, out var defaultValue))
-        {
-            return; // a non-numeric example (a path, a level) has nothing to compare
-        }
+        var examples = Regex.Matches(File.ReadAllText(DocPath()), @"`([A-Za-z][\w.:]*)__([A-Za-z][\w.]*)=([^`\s]+)`");
+        Assert.True(examples.Count > 0, "the environment-variable example is missing from docs/configuration.md");
 
-        // Raising a global cap by environment is not what the document promises. An example far below the default is
-        // also indistinguishable from a leftover of an older default, which is how 300000 survived the #309 bump.
-        Assert.True(exampleValue < defaultValue, $"{key}: the example sets {exampleValue}, which is above the documented default {defaultValue}");
-        Assert.True(exampleValue >= defaultValue / 10, $"{key}: the example sets {exampleValue}, more than 10x below the documented default {defaultValue}");
+        foreach (var match in examples.Cast<Match>())
+        {
+            var key = $"{match.Groups[1].Value}:{match.Groups[2].Value}";
+            Assert.True(documented.TryGetValue(key, out var cell),
+                $"{key}: an example sets {match.Groups[3].Value} for a key the document does not list");
+            if (!double.TryParse(match.Groups[3].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var exampleValue)
+                || !double.TryParse(FirstDocumentedValue(cell!)?.Replace("_", string.Empty), NumberStyles.Integer, CultureInfo.InvariantCulture, out var defaultValue))
+            {
+                continue; // a non-numeric example (a path, a level) has nothing to compare
+            }
+
+            // Raising a global cap by environment is not what the document promises. An example far below the default is
+            // also indistinguishable from a leftover of an older default, which is how 300000 survived the #309 bump.
+            Assert.True(exampleValue < defaultValue, $"{key}: the example sets {exampleValue}, which is above the documented default {defaultValue}");
+            Assert.True(exampleValue >= defaultValue / 10, $"{key}: the example sets {exampleValue}, more than 10x below the documented default {defaultValue}");
+        }
     }
 
     [Fact]
