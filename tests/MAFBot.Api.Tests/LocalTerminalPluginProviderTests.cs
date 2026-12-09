@@ -198,6 +198,10 @@ public class LocalTerminalPluginProviderTests
     [InlineData("git --config-env=core.fsmonitor=COMSPEC status", false)]
     [InlineData("sort -o out.txt in.txt", false)]
     [InlineData("uniq in.txt out.txt", false)]
+    [InlineData("uniq - out.txt", false)]
+    [InlineData("echo x | uniq - out.txt", false)]
+    [InlineData("uniq file.txt", true)]
+    [InlineData("sort a | uniq", true)]
     [InlineData("find . -fprint out.txt", false)]
     [InlineData("tree -o out.txt", false)]
     // State-changing git / unknown commands.

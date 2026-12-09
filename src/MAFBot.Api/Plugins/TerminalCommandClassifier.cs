@@ -276,8 +276,8 @@ public static class TerminalCommandClassifier
                 return false;
             }
 
-            // "uniq input output" writes the output file.
-            if (name.Equals("uniq", StringComparison.OrdinalIgnoreCase) && tokens.Skip(1).Count(t => !t.StartsWith('-')) > 1)
+            // "uniq input output" writes the output file; a lone "-" (stdin) is an operand too.
+            if (name.Equals("uniq", StringComparison.OrdinalIgnoreCase) && tokens.Skip(1).Count(t => t == "-" || !t.StartsWith('-')) > 1)
             {
                 return false;
             }
