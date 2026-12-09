@@ -24,6 +24,7 @@ export interface RoomSidebarProps {
   onDeleteRoom: (roomId: string) => void
   pendingApprovals?: PendingApprovalResponse[]
   /** While rooms and bots load, or after a load failure, the lists must not claim to be empty. */
+  runningRoomId?: string | null
   workspaceStatus?: 'loading' | 'ready' | 'error'
   onRetryWorkspace?: () => void
 }
@@ -104,6 +105,7 @@ interface RoomNavigationItemProps {
   room: RoomResponse
   active: boolean
   canDelete: boolean
+  isRunning?: boolean
   onSelect: (roomId: string) => void
   onEdit: (roomId: string) => void
   onArchive: (roomId: string, isArchived: boolean) => void
@@ -114,6 +116,7 @@ function RoomNavigationItem({
   room,
   active,
   canDelete,
+  isRunning = false,
   onSelect,
   onEdit,
   onArchive,
@@ -230,7 +233,7 @@ function RoomNavigationItem({
             title={canDelete ? undefined : 'Keep at least one group room.'}
             onClick={() => {
               closeMenu()
-              if (canDelete && window.confirm(`Delete room "${room.name}" and its message history?`)) {
+              if (canDelete && window.confirm(`Delete room "${room.name}" and its message history?${isRunning ? ' Its active run will be cancelled.' : ''}`)) {
                 onDelete(room.id)
               }
             }}
@@ -256,6 +259,7 @@ export function RoomSidebar({
   onDeleteRoom,
   pendingApprovals = [],
   workspaceStatus = 'ready',
+  runningRoomId = null,
   onRetryWorkspace,
 }: RoomSidebarProps) {
   const [isOpen, setIsOpen] = useState(false)
@@ -328,6 +332,7 @@ export function RoomSidebar({
                 <RoomNavigationItem
                   key={room.id}
                   room={room}
+                  isRunning={room.id === runningRoomId}
                   active={room.id === activeRoomId}
                   canDelete={groupRooms.length > 1}
                   onSelect={(roomId) => { onSelectRoom(roomId); closeNavigation() }}
@@ -347,6 +352,7 @@ export function RoomSidebar({
                 <RoomNavigationItem
                   key={room.id}
                   room={room}
+                  isRunning={room.id === runningRoomId}
                   active={room.id === activeRoomId}
                   canDelete={groupRooms.length > 1}
                   onSelect={(roomId) => { onSelectRoom(roomId); closeNavigation() }}

@@ -442,6 +442,7 @@ export function ChatPage() {
         onDeleteRoom={(roomId) => void handleDeleteRoom(roomId)}
         pendingApprovals={pendingApprovals}
         workspaceStatus={workspaceStatus}
+        runningRoomId={isStreaming ? activeRoomId : null}
         onRetryWorkspace={() => { setPageError(null); setWorkspaceStatus('loading'); setWorkspaceReload((n) => n + 1) }}
       />
 

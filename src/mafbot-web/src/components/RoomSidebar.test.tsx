@@ -35,6 +35,7 @@ function renderSidebar({
   allBots = [],
   workspaceStatus,
   onRetryWorkspace,
+  runningRoomId,
 }: {
   onSelectRoom?: (roomId: string) => void
   pendingApprovals?: PendingApprovalResponse[]
@@ -45,6 +46,7 @@ function renderSidebar({
   allBots?: BotResponse[]
   workspaceStatus?: 'loading' | 'ready' | 'error'
   onRetryWorkspace?: () => void
+  runningRoomId?: string | null
 } = {}) {
   render(
     <MemoryRouter>
@@ -60,6 +62,7 @@ function renderSidebar({
         onDeleteRoom={onDeleteRoom}
         workspaceStatus={workspaceStatus}
         onRetryWorkspace={onRetryWorkspace}
+        runningRoomId={runningRoomId}
       />
     </MemoryRouter>,
   )
@@ -330,5 +333,27 @@ describe('RoomSidebar before the workspace is loaded', () => {
     expect(screen.queryByText('No rooms configured.')).not.toBeInTheDocument()
     fireEvent.click(screen.getAllByRole('button', { name: 'Retry' })[0])
     expect(onRetry).toHaveBeenCalled()
+  })
+})
+
+describe('RoomSidebar delete confirmation during a run', () => {
+  it('warns that deleting the room cancels its active run', () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    renderSidebar({ runningRoomId: 'room-1' })
+
+    fireEvent.contextMenu(screen.getByRole('button', { name: /^release/i }), { button: 2 })
+    fireEvent.click(screen.getByRole('button', { name: 'Delete room' }))
+
+    expect(confirm.mock.calls[0][0]).toContain('active run')
+  })
+
+  it('keeps the plain message for a room that is not running', () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    renderSidebar({ runningRoomId: 'room-2' })
+
+    fireEvent.contextMenu(screen.getByRole('button', { name: /^release/i }), { button: 2 })
+    fireEvent.click(screen.getByRole('button', { name: 'Delete room' }))
+
+    expect(confirm.mock.calls[0][0]).not.toContain('active run')
   })
 })
