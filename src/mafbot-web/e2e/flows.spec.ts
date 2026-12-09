@@ -149,7 +149,7 @@ test('send message streams and persists the response', async ({ page }) => {
   const input = page.getByPlaceholder(/message #general/i)
   await input.fill('@Researcher send an update')
   await input.press('Enter')
-  await expect(page.getByText('Deterministic E2E reply')).toBeVisible()
+  await expect(page.locator('#conversation').getByText('Deterministic E2E reply')).toBeVisible()
   await expect.poll(async () => {
     const messages = await (await apiRequest(`/api/rooms/${roomId}/messages`)).json() as { content: string }[]
     return messages.some((message: { content: string }) => message.content === 'Deterministic E2E reply')
@@ -164,7 +164,7 @@ test('approval resumes the real run', async ({ page }) => {
   const input = page.getByPlaceholder(/message #general/i)
   await input.fill('@Researcher draft a plan')
   await input.press('Enter')
-  await expect(page.getByText('Researcher requests approval')).toBeVisible()
+  await expect(page.locator('#conversation').getByText('Researcher requests approval')).toBeVisible()
   await page.getByRole('button', { name: /^Approve/ }).click()
   await expect.poll(async () => {
     const approvals = await (await apiRequest(`/api/rooms/${roomId}/approvals`)).json() as { status: string }[]
