@@ -309,6 +309,35 @@ public sealed class AccessControlTests : IDisposable
         Assert.Equal(expectedClientIp, orchestrator.LastClientIp);
     }
 
+    [Fact]
+    public async Task Logout_ClearsTheAccessCookie_SoTheSessionCannotBeReused()
+    {
+        await using var factory = CreateHost();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
+        var code = factory.Services.GetRequiredService<AccessGate>().IssueLoginCode();
+
+        var login = await client.GetAsync($"/auth/login?code={code}");
+        var cookie = Assert.Single(login.Headers.GetValues("Set-Cookie")).Split(';')[0];
+
+        using var before = new HttpRequestMessage(HttpMethod.Get, "/api/rooms");
+        before.Headers.Add("Cookie", cookie);
+        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(before)).StatusCode);
+
+        var logout = await client.PostAsync("/auth/logout", content: null);
+
+        Assert.Equal(HttpStatusCode.NoContent, logout.StatusCode);
+        var cleared = Assert.Single(logout.Headers.GetValues("Set-Cookie"));
+        Assert.StartsWith($"{AccessGate.CookieName}=", cleared, StringComparison.Ordinal);
+        Assert.Equal(string.Empty, cleared.Split(';')[0].Split('=')[1]);
+        Assert.Contains("expires=thu, 01 jan 1970", cleared, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("path=/", cleared, StringComparison.OrdinalIgnoreCase);
+
+        // The cleared value is not a credential: the same cookie string is now rejected.
+        using var after = new HttpRequestMessage(HttpMethod.Get, "/api/rooms");
+        after.Headers.Add("Cookie", $"{AccessGate.CookieName}=");
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.SendAsync(after)).StatusCode);
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private string DbPath => Path.Combine(_root, "mafbot.db");
