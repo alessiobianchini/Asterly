@@ -14,6 +14,8 @@ environment variables using double underscores, for example `Limits__MaxTokensPe
 | `Limits:MaxTurnsPerRun` | `50` | Global maximum bot turns per run. A room may set a lower cap. |
 | `Limits:MaxTokensPerRun` | `200000` | Global per-run token budget across model calls. A room may set a lower budget. Provider usage is used when available; otherwise MAFBot estimates at four characters per token. |
 | (fixed) chat message length | `100000` characters | `POST /api/rooms/{id}/chat` returns 400 "Message is too long" above this and stores nothing. Not configurable yet. |
+| `TurboMode:Tier3Supervisor:Enabled` | `false` | **Security warning.** When on, an LLM (the default endpoint) reviews escalated Tier 3 calls and can *allow* one without a human; when it is unsure it escalates. A model's verdict is not a deterministic check and can be wrong or manipulated through tool arguments, so enabling it weakens the human-approval guarantee. The room rules are not part of its prompt (decision 0007). Only reachable in a gated Turbo mode: in Turbo Mode as it is today (full permissions, decision 0008) nothing reaches it. |
+| `TurboMode:Tier3Supervisor:TimeoutSeconds` | `30` | How long that review may take before the call is escalated to a human. |
 | `TurboMode:Supervisor:MaxToolCallsPerRun` | `50` | Tool calls allowed before further calls require approval, in a gated Turbo mode. Not consulted when Turbo Mode is on, which is full permissions; see [decision 0008](decisions/0008-turbo-mode-full-permissions.md). |
 | `TurboMode:Supervisor:MaxRepeatedCalls` | `3` | Repeated identical calls allowed before the next call is escalated. |
 | `TurboMode:Supervisor:RepeatedCallWindowSeconds` | `60` | Time window used to count repeated calls. |

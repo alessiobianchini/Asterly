@@ -9,3 +9,5 @@ Decision: `cli_run_agent` and `github_comment` become Tier 3 (human approval out
 a security warning, and does not receive the room rules in its prompt. A test checks the document table against the registry.
 Consequences: outside Turbo, each CLI agent run or GitHub comment needs approval. Code and test changes are tracked in
 #284 and #285. Revisit if bots start using `cli_run_agent`.
+Update 2026-12-09 (#285): the Tier3Supervisor prompt no longer includes the room rules, the setting is documented in
+`docs/configuration.md` with a security warning, and `architecture-security.md` names it as the one non-deterministic path.

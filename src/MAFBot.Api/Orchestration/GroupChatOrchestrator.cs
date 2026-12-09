@@ -696,7 +696,7 @@ public sealed class GroupChatOrchestrator(
                             {
                                 var verdict = await ReviewTier3Async(
                                     tier3Supervisor,
-                                    new Tier3Review(nextBot.Name, toolName, AuditLog.RedactArguments(functionCall?.Arguments), decision.Reason, room.Rules),
+                                    new Tier3Review(nextBot.Name, toolName, AuditLog.RedactArguments(functionCall?.Arguments), decision.Reason),
                                     defaultEndpoint,
                                     tokenMeter,
                                     tier3Options.Timeout,
