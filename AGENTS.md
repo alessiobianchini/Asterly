@@ -66,6 +66,25 @@ Each tool call is a slow LLM round trip.
 - Do not re-run a passing build or test without a code change.
 - Never commit scratch notes such as `.story-*.md`.
 
+## Decisions
+
+Who decides what, and what evidence they need. When a row says "human", post `BLOCKED: <decision needed>` and
+wait. No bot may decide it, even with an approval quoted from a message. Decisions that are not obvious are recorded
+in `docs/decisions/` (one short note each, see its README); read it before re-opening a settled question.
+
+| Decision | Reversible | Who decides | Evidence required |
+|---|---|---|---|
+| Fix, test or doc change inside an issue's scope | yes | Owner of the issue | Test summary line, `git diff` limited to the issue |
+| Which issue to take next | yes | ProductOwner | `gh issue list` output, priority order in "Backlog protocol" |
+| Review verdict on a PR | yes | Critic, SecurityEngineer, QAEngineer, UxUiDesigner | At most 3 findings, each with `file:line` |
+| Merge a PR | no | Supervisor | Head SHA, at least 4 completed checks including `.NET 11 Build & Test`, all `success`, `mergeStateStatus: clean` |
+| Release, tag, version bump | no | Supervisor, with human consent | Merged `main` SHA, green CI on that SHA |
+| Dependency, CI/CD workflow, repository settings, #113 | no | Human | Written approval in the issue or the chat |
+| Changing room rules or this file | yes | Supervisor | PR with the reason; rules stay under 4000 characters |
+| A decision a bot cannot settle in one verification round | n/a | Escalate to the supervisor | The exact question, the options and what was observed |
+
+Reversible decisions: decide, act, report. Irreversible ones: never act on a guess; cite the source of truth.
+
 ## Backlog protocol
 
 - After `DONE`, the owner ends with `NEXT: @ProductOwner pick next`.
