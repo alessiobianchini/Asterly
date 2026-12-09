@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useRef } from "react"
+import { Fragment, useId, useLayoutEffect, useRef } from "react"
 import { createPortal } from "react-dom"
 import { X } from "lucide-react"
 
@@ -60,11 +60,15 @@ export function SlideOver({
   // The caller's handler is usually an inline function; reading it from a ref keeps
   // the open effect from tearing down and re-focusing on every keystroke.
   const onCloseRef = useRef(onClose)
-  useEffect(() => {
+  // Layout effects, not passive ones: a dialog that mounts on top of this one is
+  // visible in the DOM in the same commit, and a test (or a user pressing Escape
+  // immediately) can act on it before passive effects run. Reading the stale
+  // handler then closes the wrong layer.
+  useLayoutEffect(() => {
     onCloseRef.current = onClose
   }, [onClose])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!isOpen || !panelRef.current) return
 
     const panel = panelRef.current
