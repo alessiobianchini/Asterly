@@ -32,7 +32,7 @@ describe('ApprovalCard', () => {
     const onResolve = vi.fn().mockResolvedValue(undefined)
     render(<ApprovalCard approval={makeApproval()} onResolve={onResolve} />)
 
-    fireEvent.click(screen.getByRole('button', { name: /approve/i }))
+    fireEvent.click(screen.getByRole('button', { name: /^approve:/i }))
 
     await waitFor(() => expect(onResolve).toHaveBeenCalledWith('approval-1', true, null))
   })
@@ -51,5 +51,18 @@ describe('ApprovalCard', () => {
     )
 
     expect(screen.queryByRole('button', { name: /approve/i })).not.toBeInTheDocument()
+  })
+  it('gives each card its own Approve and Reject names so several pending approvals can be told apart', () => {
+    render(
+      <>
+        <ApprovalCard approval={makeApproval({ id: 'a1', title: 'Approve terminal_exec (Developer)', botName: 'Developer' })} onResolve={vi.fn()} />
+        <ApprovalCard approval={makeApproval({ id: 'a2', title: 'Approve github_comment (Tester)', botName: 'Tester' })} onResolve={vi.fn()} />
+      </>,
+    )
+
+    const names = screen.getAllByRole('button', { name: /^(approve|reject)/i }).map((b) => b.getAttribute('aria-label'))
+    expect(new Set(names).size).toBe(4)
+    expect(screen.getByRole('button', { name: /^Approve.*terminal_exec/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Reject.*github_comment/ })).toBeInTheDocument()
   })
 })

@@ -165,7 +165,7 @@ test('approval resumes the real run', async ({ page }) => {
   await input.fill('@Researcher draft a plan')
   await input.press('Enter')
   await expect(page.getByText('Researcher requests approval')).toBeVisible()
-  await page.getByRole('button', { name: 'Approve', exact: true }).click()
+  await page.getByRole('button', { name: /^Approve/ }).click()
   await expect.poll(async () => {
     const approvals = await (await apiRequest(`/api/rooms/${roomId}/approvals`)).json() as { status: string }[]
     return approvals.some((approval: { status: string }) => approval.status === 'Approved')
