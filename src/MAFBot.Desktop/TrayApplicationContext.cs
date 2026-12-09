@@ -36,7 +36,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly ToolStripMenuItem _startupItem;
     private readonly ToolStripMenuItem _notificationsItem;
     private readonly SynchronizationContext _ui;
-    private readonly HttpClient _updateHttpClient = new() { Timeout = TimeSpan.FromSeconds(30) };
+    private readonly HttpClient _updateHttpClient = GitHubUpdateService.CreateUpdateClient();
     private readonly CancellationTokenSource _cts = new();
 
     private WebApplication? _webApp;

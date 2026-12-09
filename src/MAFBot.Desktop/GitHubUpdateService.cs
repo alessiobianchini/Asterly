@@ -1,6 +1,8 @@
 using System.Diagnostics;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Reflection;
+using System.Text;
 using System.Text.Json;
 
 namespace MAFBot.Desktop;
@@ -14,8 +16,41 @@ internal sealed record UpdateCheckResult(
 
 internal static class GitHubUpdateService
 {
-    private const string LatestReleaseApiUrl = "https://api.github.com/repos/alessiobianchini/MAFBot/releases/latest";
+    // Issue #302: the repository was renamed but the updater kept asking for the old one, so every release check on a
+    // public install hit a 404 (or the wrong repo's releases). One constant, derived URLs: a second copy of the slug
+    // is what went stale here.
+    private const string RepoSlug = "alessiobianchini/Asterly";
+    private const string LatestReleaseApiUrl = "https://api.github.com/repos/" + RepoSlug + "/releases/latest";
+    private const string ReleasePageUrl = "https://github.com/" + RepoSlug + "/releases";
     private const string SetupAssetName = "MAFBot-Setup.exe";
+
+    /// <summary>Ceiling for a downloaded installer, well above the current ~120 MB build. Issue #302.</summary>
+    internal const long MaxInstallerBytes = 512L * 1024 * 1024;
+
+    /// <summary>Ceiling for the checksums asset, which is a handful of lines. Issue #302.</summary>
+    internal const long MaxChecksumsBytes = 64 * 1024;
+
+    /// <summary>Wall-clock budget for one update download, independent of the client's own timeout. Issue #302.</summary>
+    internal static readonly TimeSpan DefaultDownloadDeadline = TimeSpan.FromMinutes(5);
+
+    /// <summary>Ceiling on hops the updater walks itself, matching the inference path's policy (#261, decision 0003).</summary>
+    internal const int MaxRedirectHops = 5;
+
+    /// <summary>
+    /// The one way the update client is built. Issue #302: the framework's own redirect handling has to be off, because
+    /// <see cref="SendVettedRequestAsync"/> is what checks every hop - and a hop it follows silently is a hop that never
+    /// reaches the host allowlist, which is how a <c>*.github.com</c> response could probe loopback.
+    /// </summary>
+    public static HttpClient CreateUpdateClient() => new(CreateUpdateHandler())
+    {
+        Timeout = TimeSpan.FromSeconds(30),
+    };
+
+    /// <summary>
+    /// Kept as a separate factory, and as a <see cref="SocketsHttpHandler"/> rather than the <c>HttpClientHandler</c>
+    /// that wraps it, so the redirect policy is readable from a test without a live server.
+    /// </summary>
+    internal static SocketsHttpHandler CreateUpdateHandler() => new() { AllowAutoRedirect = false };
 
     public static Version GetCurrentVersion()
     {
@@ -59,15 +94,8 @@ internal static class GitHubUpdateService
         CancellationToken ct)
     {
         var token = await ResolveGitHubTokenAsync(ct);
-        using var request = new HttpRequestMessage(HttpMethod.Get, LatestReleaseApiUrl);
-        request.Headers.UserAgent.Add(new ProductInfoHeaderValue("MAFBot-Desktop", currentVersion.ToString(3)));
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
-        if (!string.IsNullOrWhiteSpace(token))
-        {
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        }
-
-        using var response = await httpClient.SendAsync(request, ct);
+        using var response = await SendVettedRequestAsync(
+            httpClient, LatestReleaseApiUrl, ct, "application/vnd.github+json", token);
         if (!response.IsSuccessStatusCode)
         {
             if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
@@ -85,8 +113,8 @@ internal static class GitHubUpdateService
 
         var tag = root.TryGetProperty("tag_name", out var tagEl) ? tagEl.GetString() ?? string.Empty : string.Empty;
         var htmlUrl = root.TryGetProperty("html_url", out var urlEl)
-            ? urlEl.GetString() ?? "https://github.com/alessiobianchini/MAFBot/releases"
-            : "https://github.com/alessiobianchini/MAFBot/releases";
+            ? urlEl.GetString() ?? ReleasePageUrl
+            : ReleasePageUrl;
 
         if (!TryParseSemVer(tag, out var latestVersion))
         {
@@ -137,26 +165,33 @@ internal static class GitHubUpdateService
     /// Downloads the installer and verifies it (published SHA-256, plus the pinned Authenticode signer on signed builds).
     /// Returns the path only when every check passed; otherwise the file is deleted and the method throws.
     /// </summary>
+    /// <param name="maxBytes">Hard ceiling on the installer body; <see cref="MaxInstallerBytes"/> when not overridden.</param>
+    /// <param name="deadline">Wall-clock budget for both fetches. The <see cref="HttpClient.Timeout"/> only covers the
+    /// headers, so a body that trickles one chunk at a time used to hold the tray open indefinitely (#302).</param>
     public static async Task<string> DownloadSetupAsync(
         HttpClient httpClient,
         string downloadUrl,
         string? checksumsUrl,
         string tag,
-        CancellationToken ct)
+        CancellationToken ct,
+        long maxBytes = MaxInstallerBytes,
+        TimeSpan? deadline = null)
     {
         if (string.IsNullOrWhiteSpace(checksumsUrl))
         {
             throw new InvalidOperationException($"The release does not publish {UpdateVerifier.ChecksumsAssetName}, so the installer cannot be verified.");
         }
 
+        using var deadlineCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadlineCts.CancelAfter(deadline ?? DefaultDownloadDeadline);
+        var bounded = deadlineCts.Token;
+
         string checksums;
-        using (var checksumsResponse = await SendAssetRequestAsync(httpClient, checksumsUrl, ct))
+        using (var checksumsResponse = await SendAssetRequestAsync(httpClient, checksumsUrl, bounded))
         {
-            if (checksumsResponse.Content.Headers.ContentLength > 64 * 1024)
-            {
-                throw new InvalidOperationException($"{UpdateVerifier.ChecksumsAssetName} is unexpectedly large.");
-            }
-            checksums = await checksumsResponse.Content.ReadAsStringAsync(ct);
+            // Issue #302: the cap is enforced on the bytes actually read, not only on the advertised Content-Length,
+            // because a header is attacker-controlled while the body is what fills the disk.
+            checksums = await ReadBoundedAsStringAsync(checksumsResponse, MaxChecksumsBytes, UpdateVerifier.ChecksumsAssetName, bounded);
         }
         var expectedSha256 = UpdateVerifier.FindChecksum(checksums, SetupAssetName);
 
@@ -169,12 +204,18 @@ internal static class GitHubUpdateService
         var targetPath = Path.Combine(updatesDir, $"MAFBot-Setup-{safeTag}.exe");
         var partPath = targetPath + ".part";
 
-        using var response = await SendAssetRequestAsync(httpClient, downloadUrl, ct);
-
-        await using (var fs = new FileStream(partPath, FileMode.Create, FileAccess.Write, FileShare.None))
-        await using (var stream = await response.Content.ReadAsStreamAsync(ct))
+        try
         {
-            await stream.CopyToAsync(fs, ct);
+            using var response = await SendAssetRequestAsync(httpClient, downloadUrl, bounded);
+            await using var fs = new FileStream(partPath, FileMode.Create, FileAccess.Write, FileShare.None);
+            await using var stream = await response.Content.ReadAsStreamAsync(bounded);
+            await CopyBoundedAsync(stream, fs, maxBytes, bounded);
+        }
+        catch
+        {
+            // A partial file must never reach the verifier or a later run, so it is removed on every failure path.
+            TryDelete(partPath);
+            throw;
         }
 
         if (new FileInfo(partPath).Length <= 0)
@@ -197,39 +238,162 @@ internal static class GitHubUpdateService
         return targetPath;
     }
 
-    private static async Task<HttpResponseMessage> SendAssetRequestAsync(HttpClient httpClient, string url, CancellationToken ct)
+    /// <summary>Copies at most <paramref name="maxBytes"/>; exceeding the ceiling or running out of time throws.</summary>
+    internal static async Task CopyBoundedAsync(Stream source, Stream destination, long maxBytes, CancellationToken ct)
     {
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
-            !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
-            !IsAllowedGitHubDownloadHost(uri.Host))
+        if (source.CanSeek && source.Length > maxBytes)
         {
-            throw new InvalidOperationException("Refusing to download update from an untrusted host.");
+            throw new InvalidOperationException($"The installer download exceeded its {maxBytes / (1024 * 1024)} MiB limit.");
         }
 
-        using var request = new HttpRequestMessage(HttpMethod.Get, uri);
-        request.Headers.UserAgent.Add(new ProductInfoHeaderValue("MAFBot-Desktop", "1.0"));
-        if (string.Equals(uri.Host, "api.github.com", StringComparison.OrdinalIgnoreCase))
+        var buffer = new byte[81920];
+        var total = 0L;
+        while (true)
         {
-            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/octet-stream"));
-            var token = await ResolveGitHubTokenAsync(ct);
-            if (!string.IsNullOrWhiteSpace(token))
+            var read = await source.ReadAsync(buffer, ct);
+            if (read <= 0)
             {
-                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                return;
             }
-        }
 
-        var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
-        try
-        {
-            response.EnsureSuccessStatusCode();
-            return response;
-        }
-        catch
-        {
-            response.Dispose();
-            throw;
+            total += read;
+            if (total > maxBytes)
+            {
+                throw new InvalidOperationException($"The installer download exceeded its {maxBytes / (1024 * 1024)} MiB limit.");
+            }
+
+            await destination.WriteAsync(buffer.AsMemory(0, read), ct);
         }
     }
+
+    private static async Task<string> ReadBoundedAsStringAsync(HttpResponseMessage response, long maxBytes, string what, CancellationToken ct)
+    {
+        if (response.Content.Headers.ContentLength > maxBytes)
+        {
+            throw new InvalidOperationException($"{what} is unexpectedly large.");
+        }
+
+        await using var stream = await response.Content.ReadAsStreamAsync(ct);
+        var builder = new StringBuilder();
+        var buffer = new char[8192];
+        var total = 0L;
+        using var reader = new StreamReader(stream);
+        while (true)
+        {
+            var read = await reader.ReadBlockAsync(buffer, ct);
+            if (read <= 0)
+            {
+                return builder.ToString();
+            }
+
+            total += read;
+            if (total > maxBytes)
+            {
+                throw new InvalidOperationException($"{what} is unexpectedly large.");
+            }
+
+            builder.Append(buffer, 0, read);
+        }
+    }
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch (IOException)
+        {
+            // Nothing else to do: the file is a temp artifact and every caller path that uses it re-verifies it.
+        }
+    }
+
+    /// <summary>Sends an asset request and walks its redirects under the same vetting as the release check.</summary>
+    private static Task<HttpResponseMessage> SendAssetRequestAsync(HttpClient httpClient, string url, CancellationToken ct) =>
+        SendVettedRequestAsync(httpClient, url, ct, acceptForApiHost: null, token: null);
+
+    /// <summary>
+    /// Sends a GET on an address the updater derived itself, then follows redirects <em>by hand</em>: every hop is
+    /// checked for https and the GitHub host allowlist before it is requested, so a <c>Location</c> pointing at
+    /// loopback never becomes a request. The framework's own redirect handling would have followed it first and
+    /// checked nothing, which is why <see cref="CreateUpdateClient"/> switches it off (#302, policy of decision 0003).
+    /// The credential is re-attached only on <c>api.github.com</c>: a hop to another host must leave it behind rather
+    /// than rely on <see cref="HttpClient"/> dropping it cross-origin (#267 measured that behaviour, it is not a contract).
+    /// </summary>
+    /// <param name="token">
+    /// A token the caller already resolved, or <c>null</c> to resolve one per hop. The release check passes the token it
+    /// resolved for the asset URLs, so one run cannot send two different credentials; the asset path resolves lazily
+    /// because it has no other reason to shell out to <c>gh</c>.
+    /// </param>
+    private static async Task<HttpResponseMessage> SendVettedRequestAsync(
+        HttpClient httpClient,
+        string url,
+        CancellationToken ct,
+        string? acceptForApiHost,
+        string? token)
+    {
+        var currentUrl = url;
+
+        for (var hop = 0; ; hop++)
+        {
+            if (!Uri.TryCreate(currentUrl, UriKind.Absolute, out var uri) ||
+                !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+                !IsAllowedGitHubDownloadHost(uri.Host))
+            {
+                throw new InvalidOperationException("Refusing to download update from an untrusted host.");
+            }
+
+            using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+            request.Headers.UserAgent.Add(new ProductInfoHeaderValue("MAFBot-Desktop", "1.0"));
+            var isApiHost = string.Equals(uri.Host, "api.github.com", StringComparison.OrdinalIgnoreCase);
+            if (isApiHost)
+            {
+                if (acceptForApiHost is not null)
+                {
+                    request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(acceptForApiHost));
+                }
+
+                var credential = token ?? await ResolveGitHubTokenAsync(ct);
+                if (!string.IsNullOrWhiteSpace(credential))
+                {
+                    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credential.Trim());
+                }
+            }
+
+            var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            if (!IsRedirect(response.StatusCode) || response.Headers.Location is not { } location)
+            {
+                try
+                {
+                    response.EnsureSuccessStatusCode();
+                    return response;
+                }
+                catch
+                {
+                    response.Dispose();
+                    throw;
+                }
+            }
+
+            if (hop >= MaxRedirectHops)
+            {
+                response.Dispose();
+                throw new InvalidOperationException($"The update download redirected more than {MaxRedirectHops} times.");
+            }
+
+            using (response)
+            {
+                currentUrl = location.IsAbsoluteUri ? location.ToString() : new Uri(uri, location).ToString();
+            }
+        }
+    }
+
+    private static bool IsRedirect(HttpStatusCode code) =>
+        code is HttpStatusCode.MovedPermanently or HttpStatusCode.Found or HttpStatusCode.SeeOther
+            or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect;
 
     /// <summary>
     /// Issue #224: hands the relaunch to the installer instead of trying to start the next version from here. The order
