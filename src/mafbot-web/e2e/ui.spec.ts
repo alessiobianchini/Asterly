@@ -362,6 +362,7 @@ test('keyboard tour of the bot editor: every field and action is named and focus
 
 test('wiki at 375px keeps a readable content column, reaches the page list through a toggle and passes axe', async ({ page }) => {
   await seed(page)
+  await page.route('**/api/wiki', (route) => route.fulfill({ json: { pages: [], recent: [] } }))
   await page.setViewportSize({ width: 375, height: 812 })
   await page.goto('/wiki')
   const main = page.getByRole('heading', { name: 'Workspace wiki' })
