@@ -174,31 +174,77 @@ public static class TerminalCommandClassifier
     /// junction whose final target lies outside the allowed roots.
     /// </summary>
     internal static bool ThroughLinkOutside(string fullPath, IReadOnlyList<string> allowedRoots)
+        => CheckLinks(fullPath, allowedRoots) != LinkState.Clear;
+
+    /// <summary>
+    /// #270: same fail-closed walk, but it tells the two denials apart - a link that resolves outside the roots and a
+    /// link whose target could not be read at all. Callers deny on both; only the message the operator sees differs.
+    /// </summary>
+    /// <param name="linkProbe">Reads one path component: (false, null) when it is not a link, (true, target) when the
+    /// link resolves, (true, null) when it cannot be resolved. Throwing <see cref="IOException"/> also means
+    /// unresolvable. Defaults to the real file system; tests inject their own to hit a branch deterministically.</param>
+    internal static LinkState CheckLinks(
+        string fullPath,
+        IReadOnlyList<string> allowedRoots,
+        Func<string, (bool IsLink, string? Target)>? linkProbe = null)
     {
+        linkProbe ??= ReadLinkFromDisk;
         var roots = allowedRoots.Select(r => Path.GetFullPath(r).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)).ToList();
         for (var current = fullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
              !string.IsNullOrEmpty(current) && !roots.Contains(current, StringComparer.OrdinalIgnoreCase);
              current = Path.GetDirectoryName(current))
         {
+            (bool IsLink, string? Target) link;
             try
             {
-                FileSystemInfo info = Directory.Exists(current) ? new DirectoryInfo(current) : new FileInfo(current);
-                if (info.Exists && info.LinkTarget is not null)
-                {
-                    var target = info.ResolveLinkTarget(returnFinalTarget: true);
-                    if (target is null || !CliAgentPluginProvider.IsPathWithinAllowedRoots(target.FullName, allowedRoots))
-                    {
-                        return true;
-                    }
-                }
+                link = linkProbe(current);
             }
             catch (IOException)
             {
-                return true;
+                return LinkState.Unresolvable;
+            }
+
+            if (!link.IsLink)
+            {
+                continue;
+            }
+
+            if (link.Target is null)
+            {
+                return LinkState.Unresolvable;
+            }
+
+            if (!CliAgentPluginProvider.IsPathWithinAllowedRoots(link.Target, allowedRoots))
+            {
+                return LinkState.Outside;
             }
         }
 
-        return false;
+        return LinkState.Clear;
+    }
+
+    /// <summary>Outcome of the #106 link walk, so a caller can tell a real escape from an unreadable link (#270).</summary>
+    internal enum LinkState
+    {
+        /// <summary>No link below the root, or every link resolves inside the allowed roots.</summary>
+        Clear,
+
+        /// <summary>A link resolves to a path outside the allowed roots: deny, and say so.</summary>
+        Outside,
+
+        /// <summary>A link is present but its target could not be read: deny fail-closed, without claiming an escape.</summary>
+        Unresolvable,
+    }
+
+    private static (bool IsLink, string? Target) ReadLinkFromDisk(string path)
+    {
+        FileSystemInfo info = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
+        if (!info.Exists || info.LinkTarget is null)
+        {
+            return (false, null);
+        }
+
+        return (true, info.ResolveLinkTarget(returnFinalTarget: true)?.FullName);
     }
 
     private static bool IsDeniedOption(string token, string denied)

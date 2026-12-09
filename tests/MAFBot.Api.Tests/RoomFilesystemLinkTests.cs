@@ -145,4 +145,67 @@ public sealed class RoomFilesystemLinkTests : IDisposable
 
         Assert.Contains("inside-content", result);
     }
+
+    // #270: the two denials used to share one state, so an unreadable link target was reported as an escape.
+    // The probe seam makes each branch reachable without depending on what this sandbox allows.
+    [Fact]
+    public void CheckLinks_UnreadableLinkTarget_IsUnresolvableNotOutside()
+    {
+        var link = Path.Combine(_root, "alias", "note.txt");
+
+        Assert.Equal(TerminalCommandClassifier.LinkState.Unresolvable,
+            TerminalCommandClassifier.CheckLinks(link, [_root], _ => throw new IOException("Access denied")));
+    }
+
+    [Fact]
+    public void CheckLinks_LinkResolvingToNothing_IsUnresolvableNotOutside()
+    {
+        var link = Path.Combine(_root, "alias", "note.txt");
+
+        Assert.Equal(TerminalCommandClassifier.LinkState.Unresolvable,
+            TerminalCommandClassifier.CheckLinks(link, [_root], current => current.EndsWith("alias") ? (true, null) : (false, null)));
+    }
+
+    [Fact]
+    public void CheckLinks_LinkTargetOutsideRoots_IsOutside()
+    {
+        var link = Path.Combine(_root, "alias", "note.txt");
+
+        Assert.Equal(TerminalCommandClassifier.LinkState.Outside,
+            TerminalCommandClassifier.CheckLinks(link, [_root],
+                current => current.EndsWith("alias") ? (true, Path.Combine(_outside, "secret.txt")) : (false, null)));
+    }
+
+    [Fact]
+    public void CheckLinks_LinkTargetInsideRoots_IsClear()
+    {
+        var link = Path.Combine(_root, "alias", "note.txt");
+
+        Assert.Equal(TerminalCommandClassifier.LinkState.Clear,
+            TerminalCommandClassifier.CheckLinks(link, [_root],
+                current => current.EndsWith("alias") ? (true, Path.Combine(_root, "real")) : (false, null)));
+        Assert.False(TerminalCommandClassifier.ThroughLinkOutside(link, [_root]));
+    }
+
+    [Fact]
+    public async Task ReadFile_BrokenLinkInsideRoot_NeverClaimsItEscapedTheAllowedFolders()
+    {
+        var gone = Path.Combine(_base, "gone");
+        Directory.CreateDirectory(gone);
+        if (!TryCreateDirectoryLink(Path.Combine(_root, "alias"), gone)) { return; }
+        Directory.Delete(gone);
+
+        string result;
+        try
+        {
+            result = await InvokeAsync("room_read_file", new() { ["path"] = Path.Combine(_root, "alias", "note.txt") });
+        }
+        finally
+        {
+            // Recreate the target so the link is resolvable again and Dispose can remove it by its LinkTarget.
+            Directory.CreateDirectory(gone);
+        }
+
+        Assert.DoesNotContain("outside the room's allowed folders", result);
+    }
 }

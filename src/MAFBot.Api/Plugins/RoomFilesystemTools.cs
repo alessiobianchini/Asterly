@@ -192,7 +192,16 @@ public static class RoomFilesystemTools
                 fullPath.StartsWith(rootWithSep, comparison))
             {
                 // #106: a symlink or junction below the root must not lead outside the allowed folders.
-                if (TerminalCommandClassifier.ThroughLinkOutside(fullPath, roots))
+                // #270: both non-clear states are denied, but an unreadable link target is not "outside", and naming a
+                // root it allegedly escaped would point the operator at permissions that are already correct.
+                var linkState = TerminalCommandClassifier.CheckLinks(fullPath, roots);
+                if (linkState == TerminalCommandClassifier.LinkState.Unresolvable)
+                {
+                    error = $"Access denied: cannot resolve the link target of '{rawPath}'.";
+                    return false;
+                }
+
+                if (linkState == TerminalCommandClassifier.LinkState.Outside)
                 {
                     break;
                 }
