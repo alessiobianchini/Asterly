@@ -8,8 +8,8 @@ Settings (`Resilience:*` in `appsettings.json`):
 |---|---|---|
 | `ConnectTimeoutSeconds` | 10 | Opening the TCP/TLS connection to the LLM endpoint. |
 | `ResponseTimeoutSeconds` | 120 | Waiting for the first streamed update (or for a whole non-streaming answer). |
-| `StreamIdleTimeoutSeconds` | 90 | After the first update, waiting for the next one. Paused while a tool runs. |
-| `MaxAttempts` | 3 | Attempts per call, including the first. |
+| `StreamIdleTimeoutSeconds` | 300 | After the first update, waiting for the next one. Paused while a tool runs. |
+| `MaxAttempts` | 3 | Attempts per call, including the first; `appsettings.json` ships `5`. |
 | `BaseDelayMilliseconds` | 1000 | Base of the exponential backoff (with jitter). |
 | `MaxRetryDelaySeconds` | 30 | Longest wait; a longer `Retry-After` fails the call instead of waiting. |
 
@@ -20,8 +20,8 @@ Retried: HTTP 429, 408, 5xx, network errors, timeouts. Not retried: other 4xx (e
   the turn's first round. After that a retry could repeat visible text or a tool with side effects, so the turn fails
   with a clear message. An idle stream after the first token is never retried.
 - **Speaker selection and memory compaction** (`LlmResilience.GetResponseWithRetryAsync`): no tools, no side effects,
-  so every transient failure is retried. Compaction stays within its own 60-second budget and, if it still fails, the
-  run continues without it.
+  so every transient failure is retried. Compaction stays within its own `Compaction:TimeoutSeconds` budget (default
+  180 seconds) and, if it still fails, the run continues without it.
 - The OpenAI SDK's own retry policy is off (`ClientRetryPolicy(0)`): all retries are counted and bounded here.
 - Metrics: `mafbot.llm.attempts`, `mafbot.llm.retries{reason}`, `mafbot.llm.timeouts`. Logs carry endpoint name,
   reason and status code only (no prompts, answers or keys).

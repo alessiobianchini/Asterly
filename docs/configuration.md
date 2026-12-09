@@ -9,14 +9,14 @@ environment variables using double underscores, for example `Limits__MaxTokensPe
 | --- | --- | --- |
 | `ConnectionStrings:DefaultConnection` | `Data Source=mafbot.db` | SQLite connection string. |
 | `DataProtection:KeysPath` | `<database file>.keys` beside the database | Optional Data Protection key-ring directory. |
-| `Approvals:TimeoutMinutes` | `120` | Minutes before an unanswered approval expires; must be positive. |
+| `Approvals:TimeoutMinutes` | `120` | Minutes before an unanswered approval expires; must be positive. Fractional values are allowed. When the key is missing or not positive the code falls back to `30` minutes, so an invalid value silently shortens the window. |
 | `Approvals:ApprovalOverrides` | `{}` | Per-tool tier overrides; see [approval classification](../APPROVAL_CLASSIFICATION.md). Invalid tiers fail application startup. |
 | `Limits:MaxTurnsPerRun` | `50` | Global maximum bot turns per run. A room may set a lower cap. |
-| `Limits:MaxTokensPerRun` | `200000` | Global per-run token budget across model calls. A room may set a lower budget. Provider usage is used when available; otherwise MAFBot estimates at four characters per token. |
+| `Limits:MaxTokensPerRun` | `5000000` | Global per-run token budget across model calls. A room may set a lower budget. Provider usage is used when available; otherwise MAFBot estimates at four characters per token. |
 | (fixed) chat message length | `100000` characters | `POST /api/rooms/{id}/chat` returns 400 "Message is too long" above this and stores nothing. Not configurable yet. |
 | `TurboMode:Tier3Supervisor:Enabled` | `false` | **Security warning.** When on, an LLM (the default endpoint) reviews escalated Tier 3 calls and can *allow* one without a human; when it is unsure it escalates. A model's verdict is not a deterministic check and can be wrong or manipulated through tool arguments, so enabling it weakens the human-approval guarantee. The room rules are not part of its prompt (decision 0007). Only reachable in a gated Turbo mode: in Turbo Mode as it is today (full permissions, decision 0008) nothing reaches it. |
 | `TurboMode:Tier3Supervisor:TimeoutSeconds` | `30` | How long that review may take before the call is escalated to a human. |
-| `TurboMode:Supervisor:MaxToolCallsPerRun` | `50` | Tool calls allowed before further calls require approval, in a gated Turbo mode. Not consulted when Turbo Mode is on, which is full permissions; see [decision 0008](decisions/0008-turbo-mode-full-permissions.md). |
+| `TurboMode:Supervisor:MaxToolCallsPerRun` | `250` | Tool calls allowed before further calls require approval, in a gated Turbo mode. Not consulted when Turbo Mode is on, which is full permissions; see [decision 0008](decisions/0008-turbo-mode-full-permissions.md). |
 | `TurboMode:Supervisor:MaxRepeatedCalls` | `3` | Repeated identical calls allowed before the next call is escalated. |
 | `TurboMode:Supervisor:RepeatedCallWindowSeconds` | `60` | Time window used to count repeated calls. |
 | `TurboMode:Supervisor:BlockedCommands` | `rm -rf`, `git reset --hard`, `git push --force`, `sudo`, `drop table`, `delete from`, `truncate table` | Additional command patterns to block from automatic approval. Configured values are added to the defaults. |
@@ -24,10 +24,15 @@ environment variables using double underscores, for example `Limits__MaxTokensPe
 | `TurboMode:Supervisor:AllowedExternalHosts` | `localhost`, `127.0.0.1`, `::1`, `api.github.com` | Legacy setting retained for compatibility; external mutations require approval regardless of this list. |
 | `Resilience:ConnectTimeoutSeconds` | `10` | LLM connection timeout. |
 | `Resilience:ResponseTimeoutSeconds` | `120` | Maximum wait for the first LLM response update. |
-| `Resilience:MaxAttempts` | `3` | Maximum attempts for retryable LLM failures; capped at 10. |
+| `Resilience:MaxAttempts` | `5` (`appsettings.json`); `3` when the key is unset | Maximum attempts for retryable LLM failures; capped at 10. |
 | `Resilience:BaseDelayMilliseconds` | `1000` | Base delay for exponential retry backoff. |
 | `Resilience:MaxRetryDelaySeconds` | `30` | Maximum retry delay, including a provider's `Retry-After`. |
-| `Resilience:StreamIdleTimeoutSeconds` | `90` | Maximum idle wait between streamed response updates. |
+| `Resilience:StreamIdleTimeoutSeconds` | `300` | Maximum idle wait between streamed response updates. |
+| `Resilience:OutageRecovery:Enabled` | `true` | Whether a run that failed because the endpoint stayed down is probed and resumed automatically. |
+| `Resilience:OutageRecovery:ProbeIntervalSeconds` | `60` | How often a pending outage is probed. |
+| `Resilience:OutageRecovery:MaxWaitMinutes` | `360` | How long an outage may last before the room is left stopped instead of resumed. |
+| `Resilience:OutageRecovery:MaxResumes` | `3` | Outage resumes allowed for one pending outage before giving up. |
+| `Watchdog:MaxResumes` | `2` | Stalls one run may auto-resume through the in-run watchdog; `0` disables it. Distinct from the `AsterlyWatchdog` scheduled task controlled by `Resilience:AutoRestart:*`. |
 | `Resilience:AutoRestart:Enabled` | `true` | Whether a run may start again after an exit the user did not ask for. `false` also removes the `AsterlyWatchdog` scheduled task. See [unexpected exits](resilience.md#unexpected-exits). |
 | `Resilience:AutoRestart:MaxRestarts` | `3` | Restarts allowed inside the window before the app stays stopped; `0` turns them off, keeps the exit logging and removes the `AsterlyWatchdog` scheduled task. |
 | `Resilience:AutoRestart:WindowMinutes` | `10` | Sliding window that counts those restarts, so a crash loop stops spinning without blocking a later run. |
@@ -51,8 +56,9 @@ Turbo-enabled room starts a run, and invalid values fail that run explicitly whe
 gate anything in Turbo Mode: Turbo runs every tool call without approval, so these settings and the two lists below
 apply only to the gated mode that is currently unreachable, and changing them cannot weaken or strengthen a Turbo
 room. See [decision 0008](decisions/0008-turbo-mode-full-permissions.md).
-For Limits, missing, invalid, or non-positive values use the defaults above. Room turn and token caps can lower, but
-not raise, the global limits.
+For Limits, missing, invalid, or non-positive values use the defaults above (`Limits:MaxTokensPerRun` accepts `0`, which
+means "no global budget" and lets a room cap decide). Room turn and token caps can lower, but
+not raise, the global limits. `Resilience:MaxAttempts` is capped at 10, so a larger configured value runs as 10.
 
 The API can also be bound through the standard `urls` or `Kestrel:Endpoints` settings. With remote access disabled,
 configure loopback addresses only. Provider credentials and plugin settings are managed in the application and
