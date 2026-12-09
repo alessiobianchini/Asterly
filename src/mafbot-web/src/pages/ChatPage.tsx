@@ -371,40 +371,24 @@ export function ChatPage() {
   // History that was already on screen when the room opened is not announced.
   const [replyAnnouncement, setReplyAnnouncement] = useState<{ roomId: string | null; text: string }>({ roomId: null, text: '' })
   const [approvalAnnouncement, setApprovalAnnouncement] = useState<{ roomId: string | null; text: string }>({ roomId: null, text: '' })
-  const announcedReplyId = useRef<string | null | undefined>(undefined)
+  const wasStreaming = useRef(false)
   const announcedApprovalIds = useRef<Set<string> | null>(null)
   const announcedRoomId = useRef<string | null>(null)
-  const streamedReplyIds = useRef<Set<string>>(new Set())
 
   useEffect(() => {
-    if (announcedRoomId.current !== activeRoomId) {
-      // A different room starts from a clean slate.
-      announcedRoomId.current = activeRoomId
-      announcedReplyId.current = undefined
-      announcedApprovalIds.current = null
-      streamedReplyIds.current = new Set()
-    }
-    // History present when the room finished loading is the baseline and is never announced.
-    if (isLoading) return
-    if (streamedReplyIds.current.size === 0 && announcedReplyId.current === undefined) {
-      messages.forEach((m) => streamedReplyIds.current.add(m.id))
-      announcedReplyId.current = null
-      return
-    }
-    const finished = [...messages].reverse().find(
-      (m) => m.role !== 'user' && !m.isStreaming && m.content.trim().length > 0 && !streamedReplyIds.current.has(m.id),
-    )
-    if (finished && finished.id !== announcedReplyId.current) {
-      announcedReplyId.current = finished.id
-      const text = finished.content.trim()
-      setReplyAnnouncement({ roomId: activeRoomId, text: `${finished.senderName} replied: ${text.length > 300 ? `${text.slice(0, 300)}...` : text}` })
-    }
-  }, [messages, isLoading, activeRoomId])
+    // A reply is announced when a run ends (streaming goes from true to false), so loaded history never is.
+    const runEnded = wasStreaming.current && !isStreaming
+    wasStreaming.current = isStreaming
+    if (!runEnded) return
+    const finished = [...messages].reverse().find((m) => m.role !== 'user' && !m.isStreaming && m.content.trim().length > 0)
+    if (!finished) return
+    const text = finished.content.trim()
+    setReplyAnnouncement({ roomId: activeRoomId, text: `${finished.senderName} replied: ${text.length > 300 ? `${text.slice(0, 300)}...` : text}` })
+  }, [messages, isStreaming, activeRoomId])
 
   useEffect(() => {
     if (announcedRoomId.current !== activeRoomId) {
       announcedRoomId.current = activeRoomId
-      announcedReplyId.current = undefined
       announcedApprovalIds.current = null
     }
     const pending = approvals.filter((a) => a.status === 'Pending')
