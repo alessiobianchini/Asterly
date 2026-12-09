@@ -218,6 +218,43 @@ public static class ApprovalClassificationRegistry
     internal static bool IsKnownLowRiskTool(string toolName) =>
         ClassifyToolName(toolName.Trim().ToLowerInvariant()) is ApprovalTier.Tier0 or ApprovalTier.Tier1;
 
+    /// <summary>
+    /// Every tool name the registry classifies explicitly, with its default tier. One table, read by
+    /// <see cref="ClassifyToolName"/> and by the test that keeps APPROVAL_CLASSIFICATION.md identical to it (#284).
+    /// Terminal tools are listed at Tier 0 here but are contextual: their real tier comes from the command.
+    /// </summary>
+    internal static readonly IReadOnlyDictionary<string, ApprovalTier> ExplicitToolTiers = BuildExplicitToolTiers();
+
+    private static Dictionary<string, ApprovalTier> BuildExplicitToolTiers()
+    {
+        var tiers = new Dictionary<string, ApprovalTier>(StringComparer.Ordinal);
+        void Add(ApprovalTier tier, params string[] names)
+        {
+            foreach (var name in names)
+            {
+                tiers.Add(name, tier);
+            }
+        }
+
+        Add(ApprovalTier.Tier0,
+            "terminal_exec", "terminal_exec_critical", "shell",
+            "github_list_issues", "github_get_repo_info", "github_list_pull_requests", "github_get_pull_request", "github_get_checks",
+            "jira_search_issues", "jira_get_issue",
+            "devops_query_work_items", "devops_get_work_item",
+            "web_search", "web_fetch", "sql_query_readonly",
+            "read_file", "file_read", "run_tests",
+            "room_list_directory", "room_read_file", "room_search_files", "room_search_code", "memory_search");
+        Add(ApprovalTier.Tier1,
+            "write_file", "edit_file", "create_file", "file_write", "file_edit", "file_create",
+            "room_write_file", "room_edit_file");
+        Add(ApprovalTier.Tier2, "file_delete", "file_remove");
+        // Decision 0007 (#284): a CLI agent runs arbitrary commands and a GitHub comment is public, so both need a human.
+        Add(ApprovalTier.Tier3,
+            "github_create_issue", "jira_create_issue", "devops_create_work_item",
+            "propose_critical_decision", "notify_webhook", "cli_run_agent", "github_comment");
+        return tiers;
+    }
+
     private static ApprovalTier? ClassifyToolName(string toolName)
     {
         if (SensitiveToolName.IsMatch(toolName))
@@ -225,25 +262,7 @@ public static class ApprovalClassificationRegistry
             return ApprovalTier.Tier3;
         }
 
-        return toolName switch
-        {
-            "terminal_exec" or "terminal_exec_critical" or "shell" => ApprovalTier.Tier0,
-            "github_list_issues" or "github_get_repo_info" or
-            "github_list_pull_requests" or "github_get_pull_request" or "github_get_checks" or
-            "jira_search_issues" or "jira_get_issue" or
-            "devops_query_work_items" or "devops_get_work_item" or
-            "web_search" or "web_fetch" or "sql_query_readonly" or
-            "read_file" or "file_read" or "run_tests"
-                or "room_list_directory" or "room_read_file" or "room_search_files" or "room_search_code" or "memory_search" => ApprovalTier.Tier0,
-            "write_file" or "edit_file" or "create_file" or
-            "file_write" or "file_edit" or "file_create" or
-            "room_write_file" or "room_edit_file" or "github_comment" => ApprovalTier.Tier1,
-            "file_delete" or "file_remove" => ApprovalTier.Tier2,
-            "github_create_issue" or "jira_create_issue" or "devops_create_work_item" or
-            "propose_critical_decision" or "notify_webhook" => ApprovalTier.Tier3,
-            "cli_run_agent" => ApprovalTier.Tier1,
-            _ => null
-        };
+        return ExplicitToolTiers.TryGetValue(toolName, out var tier) ? tier : null;
     }
 
     internal static bool IsTerminalTool(string toolName) =>

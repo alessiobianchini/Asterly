@@ -18,12 +18,15 @@ The registry classifies runtime tool calls using explicit tool names and, when a
 | Tool(s) | Default tier | Context rules |
 |---|---:|---|
 | `terminal_exec`, `terminal_exec_critical`, `shell` | Contextual | Read-only allowlisted command → Tier 0; tests/build/lint/typecheck, workspace file writes, `git add`, or local `git commit` → Tier 1; `git reset --hard`, `git clean -f`, ordinary `git push` → Tier 2; unknown commands, path traversal/absolute paths, recursive deletion, `sudo`, SQL mutation, publishing, external HTTP mutation, and force push → Tier 3 |
-| `github_list_issues`, `github_get_repo_info` | Tier 0 | Read-only API calls |
-| `github_create_issue` | Tier 3 | Writes to a remote repository |
+| `github_list_issues`, `github_get_repo_info`, `github_list_pull_requests`, `github_get_pull_request`, `github_get_checks` | Tier 0 | Read-only API calls |
+| `github_create_issue`, `github_comment` | Tier 3 | Writes to a remote repository (a comment is public) |
 | `jira_search_issues`, `jira_get_issue` | Tier 0 | Read-only API calls |
 | `jira_create_issue`, `devops_create_work_item` | Tier 3 | Writes to an external project service |
 | `devops_query_work_items`, `devops_get_work_item` | Tier 0 | Read-only API calls |
 | `web_search`, `web_fetch`, `sql_query_readonly` | Tier 0 | Read-only queries |
+| `read_file`, `file_read`, `run_tests`, `room_list_directory`, `room_read_file`, `room_search_files`, `room_search_code`, `memory_search` | Tier 0 | Read-only file, search and test tools |
+| `write_file`, `edit_file`, `create_file`, `file_write`, `file_edit`, `file_create`, `room_write_file`, `room_edit_file` | Tier 1 | Reversible workspace writes; the room tools are limited to the room's allowed folders |
+| `file_delete`, `file_remove` | Tier 2 | Destructive file operations |
 | `cli_run_agent`, `notify_webhook`, `propose_critical_decision` | Tier 3 | Agent execution, external notification, or critical decision |
 | MCP-provided and other custom tools | Tier 3 | Unknown capabilities fail closed unless explicitly classified by an override; call-context risks can still raise the tier |
 
@@ -60,4 +63,4 @@ Automated tests cover the tier/mode matrix and approval flows, but not the compl
 
 ## Scope and limits
 
-The current providers do not expose dedicated file-editor, `run_tests`, LSP, or recursive-agent-spawn tools. The registry includes explicit names for file operations and test tools; custom providers must configure an override for those names. Local terminal commands are classified from their actual command arguments. The app has no recursive agent-spawn tool or agent-depth model, so the recursive-spawn threshold from Issue #26 cannot be detected or tested in this runtime.
+The room tools (`room_read_file`, `room_write_file`, `room_edit_file` and friends) are the built-in file tools; there are no LSP or recursive-agent-spawn tools. The registry also lists generic file and test names (`write_file`, `run_tests`, ...) for custom providers, which must configure an override to change them. A test keeps this table identical to the registry. Local terminal commands are classified from their actual command arguments. The app has no recursive agent-spawn tool or agent-depth model, so the recursive-spawn threshold from Issue #26 cannot be detected or tested in this runtime.

@@ -221,11 +221,14 @@ public class GitHubPullRequestToolsTests
         Assert.IsType<ApprovalRequiredAIFunction>(tools.Single(t => t.Name == "github_comment"));
     }
 
+    [Fact]
+    public void GithubCommentIsAnExternalWriteAndNeedsAHuman() =>
+        Assert.False(ApprovalClassificationRegistry.IsKnownLowRiskTool("github_comment")); // Tier 3 since #284
+
     [Theory]
     [InlineData("github_list_pull_requests")]
     [InlineData("github_get_pull_request")]
     [InlineData("github_get_checks")]
-    [InlineData("github_comment")]
     public void NewToolsAreKnownAndNotTreatedAsCritical(string toolName) =>
         Assert.True(ApprovalClassificationRegistry.IsKnownLowRiskTool(toolName));
 
