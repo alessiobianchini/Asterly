@@ -11,6 +11,7 @@ import { SettingsFormDialog } from './SettingsFormDialog'
 import { serializeForm } from './settingsFormDirty'
 import { findDuplicateName, getDuplicateNameIds } from './settingsValidation'
 import type {
+  BotResponse,
   LlmEndpointResponse,
   LlmEndpointUpsertRequest,
   LlmProviderDescriptor,
@@ -128,11 +129,16 @@ function endpointToForm(endpoint: LlmEndpointResponse): EndpointFormState {
 export interface EndpointsSettingsTabProps {
   endpoints: LlmEndpointResponse[]
   onEndpointsChange: (endpoints: LlmEndpointResponse[]) => void
+  /** Bots, so the delete confirmation can name the ones that lose their endpoint. */
+  bots?: BotResponse[]
+  onBotsChange?: (bots: BotResponse[]) => void
 }
 
 export function EndpointsSettingsTab({
   endpoints,
   onEndpointsChange,
+  bots = [],
+  onBotsChange,
 }: EndpointsSettingsTabProps) {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [isFormOpen, setIsFormOpen] = useState(false)
@@ -220,13 +226,22 @@ export function EndpointsSettingsTab({
   }
 
   async function handleDelete(endpoint: LlmEndpointResponse) {
-    if (!window.confirm(`Delete LLM endpoint "${endpoint.name}"?`)) {
+    const dependents = bots.filter((bot) => bot.llmEndpointId === endpoint.id)
+    const warning = dependents.length > 0
+      ? `Delete LLM endpoint "${endpoint.name}"?
+
+${dependents.length} bot(s) use it and will be left without an endpoint: ${dependents.map((bot) => bot.name).join(', ')}.`
+      : `Delete LLM endpoint "${endpoint.name}"?`
+    if (!window.confirm(warning)) {
       return
     }
     setError(null)
     try {
       await deleteEndpoint(endpoint.id)
       onEndpointsChange(endpoints.filter((ep) => ep.id !== endpoint.id))
+      if (dependents.length > 0) {
+        onBotsChange?.(bots.map((bot) => (bot.llmEndpointId === endpoint.id ? { ...bot, llmEndpointId: null } : bot)))
+      }
       if (editingId === endpoint.id) {
         closeForm()
       }

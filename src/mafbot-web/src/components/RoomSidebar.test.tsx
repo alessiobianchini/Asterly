@@ -33,6 +33,8 @@ function renderSidebar({
   onArchiveRoom = vi.fn(),
   onDeleteRoom = vi.fn(),
   allBots = [],
+  workspaceStatus,
+  onRetryWorkspace,
 }: {
   onSelectRoom?: (roomId: string) => void
   pendingApprovals?: PendingApprovalResponse[]
@@ -41,6 +43,8 @@ function renderSidebar({
   onArchiveRoom?: (roomId: string, isArchived: boolean) => void
   onDeleteRoom?: (roomId: string) => void
   allBots?: BotResponse[]
+  workspaceStatus?: 'loading' | 'ready' | 'error'
+  onRetryWorkspace?: () => void
 } = {}) {
   render(
     <MemoryRouter>
@@ -54,6 +58,8 @@ function renderSidebar({
         onEditRoom={onEditRoom}
         onArchiveRoom={onArchiveRoom}
         onDeleteRoom={onDeleteRoom}
+        workspaceStatus={workspaceStatus}
+        onRetryWorkspace={onRetryWorkspace}
       />
     </MemoryRouter>,
   )
@@ -307,5 +313,22 @@ describe('RoomSidebar room actions', () => {
 
     const botsSectionBtn = screen.getByRole('button', { name: /bots.*0/i })
     expect(botsSectionBtn).toBeInTheDocument()
+  })
+})
+describe('RoomSidebar before the workspace is loaded', () => {
+  it('says Loading instead of claiming there are no rooms or bots', () => {
+    renderSidebar({ roomList: [], pendingApprovals: [], workspaceStatus: 'loading' })
+    expect(screen.getByText('Loading rooms...')).toBeInTheDocument()
+    expect(screen.getByText('Loading bots...')).toBeInTheDocument()
+    expect(screen.queryByText('No rooms configured.')).not.toBeInTheDocument()
+    expect(screen.queryByText('No enabled bots.')).not.toBeInTheDocument()
+  })
+
+  it('offers Retry after a load failure instead of the empty message', () => {
+    const onRetry = vi.fn()
+    renderSidebar({ roomList: [], pendingApprovals: [], workspaceStatus: 'error', onRetryWorkspace: onRetry })
+    expect(screen.queryByText('No rooms configured.')).not.toBeInTheDocument()
+    fireEvent.click(screen.getAllByRole('button', { name: 'Retry' })[0])
+    expect(onRetry).toHaveBeenCalled()
   })
 })
