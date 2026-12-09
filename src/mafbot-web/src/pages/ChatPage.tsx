@@ -804,7 +804,7 @@ export function ChatPage() {
                         title="Copy message"
                         aria-label="Copy message"
                         onClick={() => void copyMessage(msg.id, msg.content)}
-                        className={`rounded p-1 ${
+                        className={`relative rounded p-1 ${
                           isUser ? 'text-indigo-200 hover:bg-indigo-500 hover:text-white' : 'text-slate-400 hover:bg-slate-200 hover:text-slate-700'
                         }`}
                       >
