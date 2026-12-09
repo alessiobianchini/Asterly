@@ -75,6 +75,10 @@ internal sealed class TrayApplicationContext : ApplicationContext
             Program.AppendLog($"Could not record the start of this session: {ex.GetType().Name}");
         }
 
+        // Issue 298: Windows ends the session without running ShutdownAndExitAsync; record a clean exit first.
+        var sessionEnd = new SessionEndRecorder(_session.MarkCleanExit, Program.AppendLog);
+        Microsoft.Win32.SystemEvents.SessionEnding += (_, _) => sessionEnd.OnSessionEnding();
+
         _trayIcon = LoadBrandIcon();
 
         _statusItem = new ToolStripMenuItem("Status: Starting...") { Enabled = false };
