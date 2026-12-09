@@ -70,7 +70,9 @@ configuration accordingly.
 Turbo Mode is a room-level opt-in. When an otherwise approval-gated tool call reaches the supervisor, it auto-approves
 only calls it classifies as routine; calls involving destructive patterns, protected paths, path traversal, unknown
 operations, external mutations, excessive tool volume, or repeated calls are escalated to the normal
-approval flow. This is a deterministic check, not a general-purpose command sandbox. See
+approval flow. This supervisor is a deterministic check, not a general-purpose command sandbox. The one exception is the optional
+`TurboMode:Tier3Supervisor` (off by default), an LLM review that can approve a Tier 3 call; see [configuration](configuration.md)
+for its warning. It never receives the room rules. See
 [configuration](configuration.md) for supervisor settings and [approval classification](../APPROVAL_CLASSIFICATION.md)
 for the tier matrix and limitations.
 
