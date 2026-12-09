@@ -13,7 +13,7 @@ environment variables using double underscores, for example `Limits__MaxTokensPe
 | `Approvals:ApprovalOverrides` | `{}` | Per-tool tier overrides; see [approval classification](../APPROVAL_CLASSIFICATION.md). Invalid tiers fail application startup. |
 | `Limits:MaxTurnsPerRun` | `50` | Global maximum bot turns per run. A room may set a lower cap. |
 | `Limits:MaxTokensPerRun` | `200000` | Global per-run token budget across model calls. A room may set a lower budget. Provider usage is used when available; otherwise MAFBot estimates at four characters per token. |
-| `TurboMode:Supervisor:MaxToolCallsPerRun` | `50` | Turbo tool calls allowed before further calls require approval. |
+| `TurboMode:Supervisor:MaxToolCallsPerRun` | `50` | Tool calls allowed before further calls require approval, in a gated Turbo mode. Not consulted when Turbo Mode is on, which is full permissions; see [decision 0008](decisions/0008-turbo-mode-full-permissions.md). |
 | `TurboMode:Supervisor:MaxRepeatedCalls` | `3` | Repeated identical calls allowed before the next call is escalated. |
 | `TurboMode:Supervisor:RepeatedCallWindowSeconds` | `60` | Time window used to count repeated calls. |
 | `TurboMode:Supervisor:BlockedCommands` | `rm -rf`, `git reset --hard`, `git push --force`, `sudo`, `drop table`, `delete from`, `truncate table` | Additional command patterns to block from automatic approval. Configured values are added to the defaults. |
@@ -44,7 +44,10 @@ environment variables using double underscores, for example `Limits__MaxTokensPe
 | `AllowedHosts` | `*` | ASP.NET Core host filtering. With remote access disabled, MAFBot separately enforces a loopback `Host`. |
 
 All three numeric Turbo supervisor settings must be integers from 1 through 100,000. They are read when a
-Turbo-enabled room starts a run, and invalid values fail that run explicitly when the settings are read.
+Turbo-enabled room starts a run, and invalid values fail that run explicitly when the settings are read. They do not
+gate anything in Turbo Mode: Turbo runs every tool call without approval, so these settings and the two lists below
+apply only to the gated mode that is currently unreachable, and changing them cannot weaken or strengthen a Turbo
+room. See [decision 0008](decisions/0008-turbo-mode-full-permissions.md).
 For Limits, missing, invalid, or non-positive values use the defaults above. Room turn and token caps can lower, but
 not raise, the global limits.
 

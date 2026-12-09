@@ -335,7 +335,7 @@ describe('ChatPage', () => {
     // Press the shortcut the instant the toggle renders (as a slow CI runner can): it must already work.
     await new Promise<void>((resolve) => {
       const observer = new MutationObserver(() => {
-        if (!screen.queryByRole('button', { name: 'Turbo Mode off' })) return
+        if (!screen.queryByRole('button', { name: /^Turbo Mode off\b/ })) return
         observer.disconnect()
         fireEvent.keyDown(window, { key: 't', ctrlKey: true, shiftKey: true })
         resolve()
@@ -343,7 +343,7 @@ describe('ChatPage', () => {
       observer.observe(document.body, { childList: true, subtree: true, attributes: true })
     })
 
-    expect(await screen.findByRole('button', { name: 'Turbo Mode on' })).toHaveAttribute('aria-pressed', 'true')
+    expect(await screen.findByRole('button', { name: /^Turbo Mode on\b/ })).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('opens the Turbo Log panel', async () => {
@@ -353,7 +353,7 @@ describe('ChatPage', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Turbo Log' }))
 
     expect(await screen.findByRole('region', { name: 'Turbo Log' })).toBeInTheDocument()
-    expect(screen.getByText('No Turbo Mode decisions have been recorded for this room.')).toBeInTheDocument()
+    expect(screen.getByText(/Turbo Mode does not gate tool calls/)).toBeInTheDocument()
   })
 
   it('shows a live escalation toast with a link to the approval card', async () => {

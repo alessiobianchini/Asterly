@@ -39,13 +39,13 @@ Each bot has an approval policy, defaulting to `CriticalOnly`:
 
 | Policy | Behavior |
 | --- | --- |
-| `None` | In normal mode, bot replies and tool calls proceed without human approval. Plugin-specific validation still applies; Turbo Mode applies its supervisor regardless of policy. |
+| `None` | In normal mode, bot replies and tool calls proceed without human approval. Plugin-specific validation still applies. Turbo Mode runs without approval for every policy, `Always` included. |
 | `CriticalOnly` | Replies proceed without approval; tools are approval-gated according to their classification and provider rules. For the local terminal, allowlisted read-only commands use `terminal_exec`, while other commands use `terminal_exec_critical`. |
 | `Always` | Each bot reply and tool call is approval-gated. |
 
 Approval requests wait up to `Approvals:TimeoutMinutes` (120 minutes by default); an unanswered request expires
-without executing the operation. Stopping a run cancels its pending approval. In Turbo Mode, the supervisor may
-auto-approve a tool call that it classifies as routine; bot replies under `Always` remain approval-gated. Tool
+without executing the operation. Stopping a run cancels its pending approval. In Turbo Mode no tool call is ever
+approval-gated; bot replies under `Always` remain approval-gated. Tool
 exposure and approval policy are computed by the application, not by room instructions or model output.
 
 #### Outbound tools after a private read

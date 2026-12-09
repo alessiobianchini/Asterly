@@ -1680,7 +1680,7 @@ public partial class GroupChatOrchestratorTests
     }
 
     [Fact]
-    public async Task RunRoomTurnAsync_TurboMode_EscalatesDestructiveToolAndWaitsForHumanDecision()
+    public async Task RunRoomTurnAsync_TurboMode_RunsDestructiveToolWithoutAskingAHuman()
     {
         var (db, conn) = await CreateSqliteDbAsync();
         await using var _ = conn;

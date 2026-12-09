@@ -467,9 +467,9 @@ export function ChatPage() {
                 <button
                   type="button"
                   aria-pressed={activeRoom.turboModeEnabled}
-                  aria-label={`Turbo Mode ${activeRoom.turboModeEnabled ? 'on' : 'off'}`}
+                  aria-label={`Turbo Mode ${activeRoom.turboModeEnabled ? 'on' : 'off'}, runs every tool call without approval`}
                   onClick={() => void handleToggleTurboMode()}
-                  title="Toggle Turbo Mode (Ctrl+Shift+T)"
+                  title="Turbo Mode: every tool call runs without approval, no supervisor (Ctrl+Shift+T)"
                   className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium focus-visible:outline-2 focus-visible:outline-indigo-600 ${
                     activeRoom.turboModeEnabled
                       ? 'border-amber-300 bg-amber-50 text-amber-800'
@@ -560,7 +560,9 @@ export function ChatPage() {
             </div>
             {turboAuditError && <p role="alert" className="text-xs text-rose-700">{turboAuditError}</p>}
             {!turboAuditError && turboAuditEntries.length === 0 && (
-              <p className="text-xs text-slate-500">No Turbo Mode decisions have been recorded for this room.</p>
+              <p className="text-xs text-slate-500">
+                Nothing to report: Turbo Mode does not gate tool calls, so only on/off changes are recorded.
+              </p>
             )}
             <ol className="space-y-2">
               {turboAuditEntries.map((entry) => (
