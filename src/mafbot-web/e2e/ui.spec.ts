@@ -63,8 +63,15 @@ async function seed(page: Page, approvalStatus = 'Pending') {
   })
 }
 
+// The app fades colors with a short global transition. Axe reads computed colors, so a scan that lands mid-fade sees a
+// blend of the old and new color and reports a false contrast failure (#341). Freeze transitions before scanning.
+async function runAxe(page: Page) {
+  await page.addStyleTag({ content: '*, *::before, *::after { transition: none !important; animation: none !important; }' })
+  return new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()
+}
+
 async function assertAccessible(page: Page) {
-  const result = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()
+  const result = await runAxe(page)
   expect(result.violations.map(({ id, nodes }) => ({ id, nodes: nodes.map(({ target, failureSummary }) => ({ target, failureSummary })) }))).toEqual([])
 }
 
@@ -384,7 +391,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
         await expect(toggle).toBeHidden()
       }
       await expect(page.getByPlaceholder('Search wiki...')).toBeVisible()
-      const result = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()
+      const result = await runAxe(page)
       expect(result.violations.map((v) => `${v.id}: ${v.nodes.length}`)).toEqual([])
     })
   }
