@@ -519,6 +519,59 @@ public class ChatAguiEndpointsTests
     }
 
     [Fact]
+    public async Task UpdateRoom_ChangingAllowedFolders_IsAuditedOnceAndUnchangedWritesNothing()
+    {
+        await using var fixture = new AguiTestFixture(new ScriptedChatClient(selectorResponses: []));
+        using var client = fixture.CreateClient();
+        var room = Assert.Single((await client.GetFromJsonAsync<List<RoomDto>>("/api/rooms", JsonOptions))!);
+
+        var widen = await client.PutAsJsonAsync($"/api/rooms/{room.Id}", new { name = room.Name, allowedFoldersJson = "[\"C:\\\\\"]" });
+        Assert.Equal(HttpStatusCode.OK, widen.StatusCode);
+        var same = await client.PutAsJsonAsync($"/api/rooms/{room.Id}", new { name = room.Name, allowedFoldersJson = "[\"C:\\\\\"]" });
+        Assert.Equal(HttpStatusCode.OK, same.StatusCode);
+
+        using var scope = fixture.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<MafBotDbContext>();
+        var entry = await db.AuditEntries.AsNoTracking().SingleAsync(a => a.Action == "room.folders.changed");
+        Assert.Equal(room.Id, entry.ChatRoomId);
+        Assert.Contains("C:", entry.Detail);
+    }
+
+    [Fact]
+    public async Task UpdateRoom_ChangingPluginBindings_IsAudited()
+    {
+        await using var fixture = new AguiTestFixture(new ScriptedChatClient(selectorResponses: []));
+        using var client = fixture.CreateClient();
+        var room = Assert.Single((await client.GetFromJsonAsync<List<RoomDto>>("/api/rooms", JsonOptions))!);
+
+        var viaUpdate = await client.PutAsJsonAsync($"/api/rooms/{room.Id}", new { name = room.Name, pluginBindingsJson = "[\"terminal-a\"]" });
+        Assert.Equal(HttpStatusCode.OK, viaUpdate.StatusCode);
+        var viaPlugins = await client.PutAsJsonAsync($"/api/rooms/{room.Id}/plugins", new { pluginIds = new[] { "terminal-a", "github-b" } });
+        Assert.Equal(HttpStatusCode.OK, viaPlugins.StatusCode);
+
+        using var scope = fixture.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<MafBotDbContext>();
+        var entries = await db.AuditEntries.AsNoTracking().Where(a => a.Action == "room.plugins.changed").ToListAsync();
+        Assert.Equal(2, entries.Count);
+        Assert.Contains(entries, e => e.Detail.Contains("github-b"));
+    }
+
+    [Fact]
+    public async Task CreateRoom_WithAllowedFolders_IsAudited()
+    {
+        await using var fixture = new AguiTestFixture(new ScriptedChatClient(selectorResponses: []));
+        using var client = fixture.CreateClient();
+
+        var created = await client.PostAsJsonAsync("/api/rooms", new { name = "scoped", allowedFoldersJson = "[\"D:/work\"]" });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+
+        using var scope = fixture.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<MafBotDbContext>();
+        var entry = await db.AuditEntries.AsNoTracking().SingleAsync(a => a.Action == "room.folders.changed");
+        Assert.Contains("work", entry.Detail);
+    }
+
+    [Fact]
     public async Task PostChat_WhileRunIsActive_Returns409UnlessReplaceIsRequested()
     {
         var streamingStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

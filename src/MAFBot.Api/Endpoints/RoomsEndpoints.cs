@@ -204,6 +204,8 @@ public static class RoomsEndpoints
             db.ChatRooms.Add(room);
             AuditRulesChange(db, room.Id, string.Empty, room.Rules, httpContext);
             AuditProjectContextChange(db, room.Id, string.Empty, room.ProjectContext, httpContext);
+            AuditScopeChange(db, room.Id, "room.folders.changed", "allowed-folders", null, room.AllowedFoldersJson, httpContext);
+            AuditScopeChange(db, room.Id, "room.plugins.changed", "plugin-bindings", null, room.PluginBindingsJson, httpContext);
             await db.SaveChangesAsync(ct);
 
             var created = await LoadRoomWithBotsAsync(db, room.Id, asNoTracking: true, ct);
@@ -309,6 +311,7 @@ public static class RoomsEndpoints
                 {
                     return Results.BadRequest(new { error = pluginError });
                 }
+                AuditScopeChange(db, room.Id, "room.plugins.changed", "plugin-bindings", room.PluginBindingsJson, normalizedPluginsJson, httpContext);
                 room.PluginBindingsJson = normalizedPluginsJson;
             }
             if (request.AllowedFoldersJson is not null)
@@ -317,6 +320,7 @@ public static class RoomsEndpoints
                 {
                     return Results.BadRequest(new { error = folderError });
                 }
+                AuditScopeChange(db, room.Id, "room.folders.changed", "allowed-folders", room.AllowedFoldersJson, normalizedFoldersJson, httpContext);
                 room.AllowedFoldersJson = normalizedFoldersJson;
             }
 
@@ -363,6 +367,7 @@ public static class RoomsEndpoints
             Guid id,
             UpdateRoomPluginsRequest request,
             MafBotDbContext db,
+            HttpContext httpContext,
             CancellationToken ct) =>
         {
             var room = await LoadRoomWithBotsAsync(db, id, asNoTracking: false, ct);
@@ -377,7 +382,9 @@ public static class RoomsEndpoints
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
-            room.PluginBindingsJson = JsonSerializer.Serialize(distinctPlugins);
+            var newBindings = JsonSerializer.Serialize(distinctPlugins);
+            AuditScopeChange(db, room.Id, "room.plugins.changed", "plugin-bindings", room.PluginBindingsJson, newBindings, httpContext);
+            room.PluginBindingsJson = newBindings;
             await db.SaveChangesAsync(ct);
 
             return Results.Ok(ToResponse(room));
@@ -603,6 +610,37 @@ public static class RoomsEndpoints
         string newContext,
         HttpContext httpContext)
         => AuditRoomInstructionsChange(db, roomId, "project-context", oldContext, newContext, httpContext);
+
+    /// <summary>
+    /// Records a change to what a room's tools can reach: its allowed folders or its plugin bindings (#286). Both
+    /// values are JSON arrays; blank counts as "[]", and an unchanged value writes nothing.
+    /// </summary>
+    internal static void AuditScopeChange(
+        MafBotDbContext db,
+        Guid roomId,
+        string action,
+        string target,
+        string? oldJson,
+        string? newJson,
+        HttpContext httpContext)
+    {
+        var oldValue = string.IsNullOrWhiteSpace(oldJson) ? "[]" : oldJson.Trim();
+        var newValue = string.IsNullOrWhiteSpace(newJson) ? "[]" : newJson.Trim();
+        if (oldValue == newValue)
+        {
+            return;
+        }
+
+        db.AuditEntries.Add(AuditLog.Create(
+            action,
+            roomId,
+            botName: null,
+            target,
+            outcome: "updated",
+            detail: SecretRedactor.Redact($"{oldValue} -> {newValue}"),
+            clientIp: httpContext.Connection.RemoteIpAddress?.ToString(),
+            runId: httpContext.RequestServices.GetService<InMemoryRunRegistry>()?.ActiveRunId(roomId)));
+    }
 
     private static void AuditRoomInstructionsChange(
         MafBotDbContext db,
