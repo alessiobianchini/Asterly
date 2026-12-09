@@ -673,7 +673,7 @@ public static class RoomsEndpoints
     /// Cancels the room's active run, if any, and waits briefly for it to finish so its cleanup cannot race a
     /// deletion. Returns the id of the run that was cancelled, or null when none was active.
     /// </summary>
-    private static async Task<Guid?> CancelActiveRunAndWaitAsync(InMemoryRunRegistry runRegistry, Guid roomId, CancellationToken ct)
+    internal static async Task<Guid?> CancelActiveRunAndWaitAsync(InMemoryRunRegistry runRegistry, Guid roomId, CancellationToken ct)
     {
         var runId = runRegistry.ActiveRunId(roomId);
         if (runId is null)
