@@ -404,7 +404,7 @@ internal static class GitHubUpdateService
     /// (<see cref="RestartSupervisor.Decide"/>), so exactly one thing brings the app back: the installer.
     /// </summary>
     /// <param name="log">Where this explains itself to desktop.log; required, never defaulted (#234).</param>
-    /// <returns>Whether the installer was started. False means nothing was launched and the app must keep running.</returns>
+    /// <returns>Whether the installer was started. False means nothing was launched (or the launch failed, in which case the live marker is restored) and the app must keep running.</returns>
     internal static bool RelaunchViaInstaller(
         SessionJournal journal,
         string setupPath,
@@ -426,7 +426,28 @@ internal static class GitHubUpdateService
         }
 
         log($"Update to {latestTag}: handing the relaunch to the installer; this run exits cleanly so the watchdog stays out of it.");
-        (launchInstaller ?? new Action<string>(LaunchSilentInstaller))(setupPath);
+        try
+        {
+            (launchInstaller ?? new Action<string>(LaunchSilentInstaller))(setupPath);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Issue 299: the setup never started (antivirus, UAC or SmartScreen cancelled, file gone), so nothing will
+            // stop this process and it keeps running. Put the live marker back, otherwise the clean one written above
+            // would silently disable crash recovery for the rest of the session.
+            log($"Update to {latestTag}: the installer could not be started ({ex.Message}); this run keeps going.");
+            try
+            {
+                journal.MarkRunning();
+            }
+            catch (Exception markEx) when (markEx is not OperationCanceledException)
+            {
+                log($"Update to {latestTag}: the live marker could not be restored ({markEx.Message}); crash recovery is off until the next start.");
+            }
+
+            return false;
+        }
+
         return true;
     }
 
