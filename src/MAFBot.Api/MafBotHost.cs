@@ -156,6 +156,9 @@ public static class MafBotHost
 
         var app = builder.Build();
 
+        // Plugin providers reach SafeEndpointClient statically, so its refusals are traced through this logger (#281).
+        SafeEndpointClient.Logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger(nameof(SafeEndpointClient));
+
         var runRegistry = app.Services.GetRequiredService<InMemoryRunRegistry>();
         app.Lifetime.ApplicationStopping.Register(() => runRegistry.CancelAllRuns());
 

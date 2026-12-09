@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using Microsoft.Extensions.Logging;
 
 namespace MAFBot.Api.Plugins;
 
@@ -17,6 +18,9 @@ internal static class SafeEndpointClient
 
     /// <summary>Short body explaining a refused hop; providers surface it instead of an internal payload.</summary>
     public const string RefusalBody = SafeWebFetch.BlockedMessage;
+
+    /// <summary>Where refusals are traced; set once at startup, a no-op logger until then.</summary>
+    public static ILogger Logger { get; set; } = Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
 
     public static HttpClient Create(IHttpClientFactory httpClientFactory) => httpClientFactory.CreateClient(ClientName);
 
@@ -67,22 +71,24 @@ internal static class SafeEndpointClient
                     var next = location.IsAbsoluteUri ? location : new Uri(current.RequestUri!, location);
                     if (next.Scheme != Uri.UriSchemeHttp && next.Scheme != Uri.UriSchemeHttps)
                     {
-                        return Refusal(HttpStatusCode.BadRequest, "The endpoint redirected to a non-HTTP address, which is refused.");
+                        return Refusal(HttpStatusCode.BadRequest, "The endpoint redirected to a non-HTTP address, which is refused.", hop, current.RequestUri);
                     }
 
                     if (WebSearchPluginProvider.IsPrivateOrLoopbackHost(next))
                     {
-                        return Refusal(HttpStatusCode.Forbidden, RefusalBody);
+                        return Refusal(HttpStatusCode.Forbidden, RefusalBody, hop, current.RequestUri);
                     }
 
                     // Providers carry their credentials in the client's default headers, which travel on every
-                    // request that client sends. A same-host hop is what a redirect on the configured endpoint
-                    // normally is; leaving the configured host would hand those credentials to whoever answers
-                    // there, so such a redirect is refused instead of followed.
-                    if (!string.Equals(next.Host, request.RequestUri!.Host, StringComparison.OrdinalIgnoreCase))
+                    // request that client sends. Only what a redirect on the configured endpoint normally is -
+                    // the same origin, or a plain-HTTP to HTTPS upgrade of the same host - is followed (decision
+                    // 0003, #281). A different host, an https to http downgrade or another port would hand those
+                    // credentials to a service the operator never configured, so it is refused instead.
+                    if (!IsSameOrigin(current.RequestUri!, next) && !IsHttpsUpgrade(current.RequestUri!, next))
                     {
                         return Refusal(HttpStatusCode.Forbidden,
-                            "The endpoint redirected to a different host, which is refused because the configured credentials would travel with it.");
+                            "The endpoint redirected to a different origin, which is refused because the configured credentials would travel with it.",
+                            hop, current.RequestUri);
                     }
 
                     owned?.Dispose();
@@ -90,7 +96,7 @@ internal static class SafeEndpointClient
                 }
             }
 
-            return Refusal(HttpStatusCode.GatewayTimeout, "The endpoint redirected too many times.");
+            return Refusal(HttpStatusCode.GatewayTimeout, "The endpoint redirected too many times.", SafeWebFetch.MaxRedirects, request.RequestUri);
         }
         finally
         {
@@ -105,9 +111,36 @@ internal static class SafeEndpointClient
         code is HttpStatusCode.MovedPermanently or HttpStatusCode.Found or HttpStatusCode.SeeOther
             or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect;
 
-    private static HttpResponseMessage Refusal(HttpStatusCode statusCode, string reason) => new(statusCode)
+    private static bool IsSameOrigin(Uri from, Uri next) =>
+        string.Equals(from.Scheme, next.Scheme, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(from.Host, next.Host, StringComparison.OrdinalIgnoreCase)
+        && from.Port == next.Port;
+
+    private static bool IsHttpsUpgrade(Uri from, Uri next) =>
+        from.Scheme == Uri.UriSchemeHttp && next.Scheme == Uri.UriSchemeHttps
+        && string.Equals(from.Host, next.Host, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Builds the refusal and traces it. The line names the configured origin (rebuilt from scheme, host and port, so
+    /// no userinfo is printed) but never the refused hop, as <see cref="EndpointRedirectPolicy"/> does (#265, #267).
+    /// </summary>
+    private static HttpResponseMessage Refusal(HttpStatusCode statusCode, string reason, int hop, Uri? origin)
     {
-        ReasonPhrase = reason,
-        Content = new StringContent(reason, Encoding.UTF8, "text/plain")
-    };
+        try
+        {
+            Logger.LogWarning("Refused a redirect from {EndpointOrigin} at hop {HopIndex}: {Reason}",
+                origin is null ? "(no address)" : $"{origin.Scheme}://{origin.Host}:{origin.Port}", hop, reason);
+        }
+        catch (Exception ex) when (ex is ObjectDisposedException or AggregateException)
+        {
+            // The logger is process-wide; one that was disposed with its host (shutdown, or a test host) must not
+            // turn a refusal into an exception.
+        }
+
+        return new HttpResponseMessage(statusCode)
+        {
+            ReasonPhrase = reason,
+            Content = new StringContent(reason, Encoding.UTF8, "text/plain")
+        };
+    }
 }
