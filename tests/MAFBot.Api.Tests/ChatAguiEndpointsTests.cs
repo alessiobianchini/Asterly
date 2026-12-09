@@ -572,6 +572,42 @@ public class ChatAguiEndpointsTests
     }
 
     [Fact]
+    public async Task PostChat_MessageAboveTheLimit_Returns400AndStoresNothing()
+    {
+        await using var fixture = new AguiTestFixture(new ScriptedChatClient(selectorResponses: []));
+        using var client = fixture.CreateClient();
+        var roomId = Assert.Single((await client.GetFromJsonAsync<List<RoomDto>>("/api/rooms", JsonOptions))!).Id;
+
+        using var response = await client.PostAsJsonAsync($"/api/rooms/{roomId}/chat", new { message = "@Researcher " + new string('a', 100_000) });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var error = (await response.Content.ReadFromJsonAsync<JsonElement>(JsonOptions)).GetProperty("error").GetString();
+        Assert.Contains("too long", error);
+        Assert.Contains("100000", error);
+        var stored = await client.GetFromJsonAsync<List<JsonElement>>($"/api/rooms/{roomId}/messages", JsonOptions);
+        Assert.Empty(stored!);
+    }
+
+    [Fact]
+    public async Task PostChat_MessageExactlyAtTheLimit_IsAccepted()
+    {
+        var streamingStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var fixture = new AguiTestFixture(new SlowStreamingChatClient(streamingStarted));
+        using var client = fixture.CreateClient();
+        var roomId = Assert.Single((await client.GetFromJsonAsync<List<RoomDto>>("/api/rooms", JsonOptions))!).Id;
+        const string mention = "@Researcher ";
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/rooms/{roomId}/chat")
+        {
+            Content = JsonContent.Create(new { message = mention + new string('a', 100_000 - mention.Length) })
+        };
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        await client.PostAsync($"/api/rooms/{roomId}/stop", content: null);
+    }
+
+    [Fact]
     public async Task PostChat_WhileRunIsActive_Returns409UnlessReplaceIsRequested()
     {
         var streamingStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

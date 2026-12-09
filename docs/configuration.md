@@ -13,6 +13,7 @@ environment variables using double underscores, for example `Limits__MaxTokensPe
 | `Approvals:ApprovalOverrides` | `{}` | Per-tool tier overrides; see [approval classification](../APPROVAL_CLASSIFICATION.md). Invalid tiers fail application startup. |
 | `Limits:MaxTurnsPerRun` | `50` | Global maximum bot turns per run. A room may set a lower cap. |
 | `Limits:MaxTokensPerRun` | `200000` | Global per-run token budget across model calls. A room may set a lower budget. Provider usage is used when available; otherwise MAFBot estimates at four characters per token. |
+| (fixed) chat message length | `100000` characters | `POST /api/rooms/{id}/chat` returns 400 "Message is too long" above this and stores nothing. Not configurable yet. |
 | `TurboMode:Supervisor:MaxToolCallsPerRun` | `50` | Tool calls allowed before further calls require approval, in a gated Turbo mode. Not consulted when Turbo Mode is on, which is full permissions; see [decision 0008](decisions/0008-turbo-mode-full-permissions.md). |
 | `TurboMode:Supervisor:MaxRepeatedCalls` | `3` | Repeated identical calls allowed before the next call is escalated. |
 | `TurboMode:Supervisor:RepeatedCallWindowSeconds` | `60` | Time window used to count repeated calls. |

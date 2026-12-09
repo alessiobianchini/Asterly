@@ -60,6 +60,9 @@ public static class ChatAguiEndpoints
         return routes;
     }
 
+    /// <summary>Maximum length of one chat message, in characters (#294).</summary>
+    public const int MaxMessageLength = 100000;
+
     private static async Task StreamRoomChatAsync(
         Guid roomId,
         ChatTurnRequest request,
@@ -77,9 +80,20 @@ public static class ChatAguiEndpoints
             return;
         }
 
+        var message = request.Message.Trim();
+        if (message.Length > MaxMessageLength)
+        {
+            httpContext.Response.StatusCode = StatusCodes.Status400BadRequest;
+            await httpContext.Response.WriteAsJsonAsync(
+                new { error = $"Message is too long: the maximum is {MaxMessageLength} characters." },
+                SseJsonOptions,
+                ct);
+            return;
+        }
+
         var currentRunId = Guid.Empty;
         await using var events = orchestrator
-            .RunRoomTurnAsync(roomId, request.Message.Trim(), ct, request.ReplaceActiveRun)
+            .RunRoomTurnAsync(roomId, message, ct, request.ReplaceActiveRun)
             .GetAsyncEnumerator(ct);
 
         try
