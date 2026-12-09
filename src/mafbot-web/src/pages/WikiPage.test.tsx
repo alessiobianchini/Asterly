@@ -140,4 +140,58 @@ describe('WikiPageView', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Quick open wiki page' })).not.toBeInTheDocument())
     expect(editButton).toHaveFocus()
   })
+
+  it('asks before closing the window while a draft is unsaved', async () => {
+    api.fetchWikiWorkspace.mockResolvedValue({ pages: [startSummary], recent: [] })
+    api.fetchWikiPage.mockResolvedValue(startPage)
+    renderWiki('/wiki?page=guides%2Fstart.md')
+
+    const clean = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(clean)
+    expect(clean.defaultPrevented).toBe(false)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Markdown content' }), { target: { value: 'changed' } })
+    const dirty = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(dirty)
+    expect(dirty.defaultPrevented).toBe(true)
+  })
+
+  it('keeps the draft when the Chat link is cancelled', async () => {
+    api.fetchWikiWorkspace.mockResolvedValue({ pages: [startSummary], recent: [] })
+    api.fetchWikiPage.mockResolvedValue(startPage)
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    renderWiki('/wiki?page=guides%2Fstart.md')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Markdown content' }), { target: { value: 'changed' } })
+    fireEvent.click(screen.getByRole('link', { name: 'Chat' }))
+
+    expect(confirm).toHaveBeenCalled()
+    expect(screen.getByRole('textbox', { name: 'Markdown content' })).toHaveValue('changed')
+    confirm.mockRestore()
+  })
+
+  it('shows a loading state, not the empty workspace, while a requested page loads', async () => {
+    api.fetchWikiWorkspace.mockResolvedValue({ pages: [startSummary], recent: [] })
+    api.fetchWikiPage.mockReturnValue(new Promise(() => {}))
+    renderWiki('/wiki?page=guides%2Fstart.md')
+
+    expect(await screen.findByText('Loading page...')).toBeInTheDocument()
+    expect(screen.queryByText('Create your first page')).not.toBeInTheDocument()
+  })
+
+  it('says Searching while the search debounce is pending and never shows literal asterisks in the preview', async () => {
+    api.fetchWikiWorkspace.mockResolvedValue({ pages: [startSummary], recent: [] })
+    api.searchWikiPages.mockReturnValue(new Promise(() => {}))
+    renderWiki()
+
+    fireEvent.change(await screen.findByPlaceholderText('Search wiki...'), { target: { value: 'sta' } })
+    expect(screen.getByText('Searching...')).toBeInTheDocument()
+    expect(screen.queryByText('No matches.')).not.toBeInTheDocument()
+
+    fireEvent.change(screen.getByPlaceholderText('Search wiki...'), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create wiki page' }))
+    expect(screen.getByText('Nothing to preview yet.')).toBeInTheDocument()
+  })
 })
