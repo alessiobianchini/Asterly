@@ -183,6 +183,11 @@ export function SettingsPage() {
       matchesSection: `${tab.label} ${tab.keywords}`.toLowerCase().includes(needle),
     }))
     .filter((tab) => !needle || tab.matchesSection || tab.count > 0)
+  useEffect(() => {
+    // On a narrow screen the tab strip scrolls sideways: keep the selected tab visible.
+    document.getElementById(`settings-tab-${activeTab}`)?.scrollIntoView?.({ inline: 'nearest', block: 'nearest' })
+  }, [activeTab, isLoading])
+
   const focusableTab = visibleTabs.some((tab) => tab.id === activeTab) ? activeTab : visibleTabs[0]?.id
 
   function selectTab(id: SettingsTab, focus = false) {
@@ -352,6 +357,8 @@ export function SettingsPage() {
                   <EndpointsSettingsTab
                     endpoints={endpoints}
                     onEndpointsChange={setEndpoints}
+                    bots={bots}
+                    onBotsChange={setBots}
                   />
                 )}
                 {activeTab === 'plugins' && (

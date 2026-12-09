@@ -23,6 +23,21 @@ export interface RoomSidebarProps {
   onArchiveRoom: (roomId: string, isArchived: boolean) => void
   onDeleteRoom: (roomId: string) => void
   pendingApprovals?: PendingApprovalResponse[]
+  /** While rooms and bots load, or after a load failure, the lists must not claim to be empty. */
+  workspaceStatus?: 'loading' | 'ready' | 'error'
+  onRetryWorkspace?: () => void
+}
+
+function WorkspaceStatusNote({ status, what, onRetry }: { status: 'loading' | 'error'; what: string; onRetry?: () => void }) {
+  if (status === 'loading') {
+    return <p role="status" className="px-2 py-1.5 text-xs text-slate-400">Loading {what}...</p>
+  }
+  return (
+    <p className="px-2 py-1.5 text-xs text-slate-500">
+      Could not load {what}.{' '}
+      {onRetry && <button type="button" onClick={onRetry} className="font-medium text-indigo-700 underline">Retry</button>}
+    </p>
+  )
 }
 
 interface CollapsibleSectionProps {
@@ -240,6 +255,8 @@ export function RoomSidebar({
   onArchiveRoom,
   onDeleteRoom,
   pendingApprovals = [],
+  workspaceStatus = 'ready',
+  onRetryWorkspace,
 }: RoomSidebarProps) {
   const [isOpen, setIsOpen] = useState(false)
   const toggleRef = useRef<HTMLButtonElement | null>(null)
@@ -298,7 +315,9 @@ export function RoomSidebar({
 
         <CollapsibleSection id="rooms" label="Rooms" count={activeRooms.length}>
           <nav className="space-y-0.5" aria-label="Chat rooms">
-            {activeRooms.length === 0 ? (
+            {workspaceStatus !== 'ready' && activeRooms.length === 0 ? (
+              <WorkspaceStatusNote status={workspaceStatus} what="rooms" onRetry={onRetryWorkspace} />
+            ) : activeRooms.length === 0 ? (
               <p className="px-2 py-1.5 text-xs text-slate-400">
                 {archivedRooms.length > 0
                   ? 'No active rooms. Check Archived below or add a room in Settings.'
@@ -342,7 +361,9 @@ export function RoomSidebar({
 
         <CollapsibleSection id="bots" label="Bots" count={enabledBots.length}>
           <nav className="space-y-0.5" aria-label="Direct bot chats">
-            {enabledBots.length === 0 ? (
+            {workspaceStatus !== 'ready' && enabledBots.length === 0 ? (
+              <WorkspaceStatusNote status={workspaceStatus} what="bots" onRetry={onRetryWorkspace} />
+            ) : enabledBots.length === 0 ? (
               <p className="px-2 py-1.5 text-xs text-slate-400">
                 No enabled bots.
               </p>

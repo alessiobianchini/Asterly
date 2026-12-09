@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { EndpointsSettingsTab } from './EndpointsSettingsTab'
-import type { LlmEndpointResponse } from '../../types/api'
+import type { BotResponse, LlmEndpointResponse } from '../../types/api'
 
 vi.mock('../../api/client', () => ({
   createEndpoint: vi.fn(),
@@ -53,5 +53,22 @@ describe('endpoint key status', () => {
     renderRow(endpoint({ hasApiKey: false, secretUnreadable: true }))
     expect(screen.getByText(/re-enter api key/i)).toBeInTheDocument()
     expect(screen.queryByText('API key missing')).not.toBeInTheDocument()
+  })
+})
+
+describe('endpoint delete confirmation', () => {
+  it('names the bots that lose their endpoint and clears them locally after the delete', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const onBotsChange = vi.fn()
+    const bot = { id: 'b1', name: 'Developer', llmEndpointId: 'e-1' } as BotResponse
+    const other = { id: 'b2', name: 'Tester', llmEndpointId: 'e-2' } as BotResponse
+    render(<EndpointsSettingsTab endpoints={[endpoint()]} onEndpointsChange={vi.fn()} bots={[bot, other]} onBotsChange={onBotsChange} />)
+
+    fireEvent.click(screen.getByRole('button', { name: /delete/i }))
+
+    expect(confirm.mock.calls[0][0]).toContain('Developer')
+    expect(confirm.mock.calls[0][0]).not.toContain('Tester')
+    await waitFor(() => expect(onBotsChange).toHaveBeenCalledWith([{ ...bot, llmEndpointId: null }, other]))
+    confirm.mockRestore()
   })
 })

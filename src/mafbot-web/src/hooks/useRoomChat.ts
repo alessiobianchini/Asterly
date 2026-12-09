@@ -504,6 +504,8 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
         } else if (event.reason === 'Approval rejected' || event.reason === 'Approval expired') {
           // Without a notice the run just stops: tell the user why nothing else happened.
           setRunNotice(`${event.reason}. The bot did not continue.`)
+        } else if (event.turnsCompleted === 0) {
+          setRunNotice('No bot replied. Mention a bot with @name to choose who answers.')
         }
         setOrchestratorStatus(null)
         setAgentActivities([])

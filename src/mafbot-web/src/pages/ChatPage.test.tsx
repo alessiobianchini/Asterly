@@ -380,6 +380,38 @@ describe('ChatPage', () => {
     await waitFor(() => expect(region).toHaveTextContent(/replied/i))
   })
 
+  it('tells the user when a run ends without any bot replying', async () => {
+    setupDefaultFetchMock({
+      approvals: [],
+      onChat: () => sseResponse([
+        { type: 'RUN_STARTED', threadId: ROOM_ID, runId: 'run-0', timestamp: '2026-11-30T10:00:00Z' },
+        { type: 'RUN_FINISHED', threadId: ROOM_ID, runId: 'run-0', reason: 'Orchestrator finished', turnsCompleted: 0, timestamp: '2026-11-30T10:00:01Z' },
+      ]),
+    })
+    renderChatPage()
+
+    const input = await screen.findByPlaceholderText(/message #generale/i)
+    fireEvent.change(input, { target: { value: 'hello without a mention' } })
+    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' })
+
+    expect(await screen.findByText(/No bot replied/)).toBeInTheDocument()
+  })
+
+  it('confirms a copy and reports a clipboard failure without an unhandled rejection', async () => {
+    setupDefaultFetchMock({ approvals: [] })
+    const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('denied'))
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    renderChatPage()
+
+    await screen.findByText('Hello team, please review our release plan.')
+    const [copy] = screen.getAllByRole('button', { name: 'Copy message' })
+    fireEvent.click(copy)
+    await waitFor(() => expect(screen.getAllByText('Copied').length).toBeGreaterThan(0))
+
+    fireEvent.click(copy)
+    expect(await screen.findByText(/Could not copy the message/)).toBeInTheDocument()
+  })
+
   it('opens the Turbo Log panel', async () => {
     setupDefaultFetchMock({ approvals: [] })
     renderChatPage()

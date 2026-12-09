@@ -56,11 +56,30 @@ export function ChatPage() {
   const { viewportRef, contentRef, handleScroll, scrollToBottom, isFollowing } = useChatAutoScroll(activeRoomId)
   const turboAuditRequestId = useRef(0)
 
+  const [workspaceStatus, setWorkspaceStatus] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [workspaceReload, setWorkspaceReload] = useState(0)
+  const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null)
+  const [copyError, setCopyError] = useState<string | null>(null)
+
+  async function copyMessage(id: string, content: string) {
+    try {
+      await navigator.clipboard.writeText(content)
+      setCopyError(null)
+      setCopiedMessageId(id)
+      window.setTimeout(() => setCopiedMessageId((current) => (current === id ? null : current)), 2000)
+    } catch {
+      setCopiedMessageId(null)
+      setCopyError('Could not copy the message. Allow clipboard access and try again.')
+    }
+  }
+
   useEffect(() => {
     let cancelled = false
     Promise.all([fetchRooms(), fetchBots()])
       .then(([loadedRooms, loadedBots]) => {
         if (cancelled) return
+        setWorkspaceStatus('ready')
+        setPageError(null)
         setRooms(loadedRooms)
         setAllBots(loadedBots)
         if (loadedRooms.length > 0) {
@@ -71,13 +90,14 @@ export function ChatPage() {
       })
       .catch((err: unknown) => {
         if (cancelled) return
+        setWorkspaceStatus('error')
         setPageError(err instanceof Error ? err.message : 'Failed to load workspace.')
       })
 
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [workspaceReload])
 
   const activeRoom = useMemo(
     () => rooms.find((r) => r.id === activeRoomId) ?? null,
@@ -406,7 +426,7 @@ export function ChatPage() {
   }, [approvals, isLoading, activeRoomId])
 
   const lastUserMessageId = useMemo(() => messages.findLast((m) => m.role === 'user')?.id, [messages])
-  const combinedError = pageError ?? chatError
+  const combinedError = pageError ?? chatError ?? copyError
 
   return (
     <div className="flex h-dvh flex-col bg-white text-slate-900 sm:flex-row">
@@ -421,6 +441,8 @@ export function ChatPage() {
         onArchiveRoom={(roomId, isArchived) => void handleArchiveRoom(roomId, isArchived)}
         onDeleteRoom={(roomId) => void handleDeleteRoom(roomId)}
         pendingApprovals={pendingApprovals}
+        workspaceStatus={workspaceStatus}
+        onRetryWorkspace={() => { setPageError(null); setWorkspaceStatus('loading'); setWorkspaceReload((n) => n + 1) }}
       />
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -781,12 +803,13 @@ export function ChatPage() {
                         type="button"
                         title="Copy message"
                         aria-label="Copy message"
-                        onClick={() => void navigator.clipboard?.writeText(msg.content)}
+                        onClick={() => void copyMessage(msg.id, msg.content)}
                         className={`rounded p-1 ${
                           isUser ? 'text-indigo-200 hover:bg-indigo-500 hover:text-white' : 'text-slate-400 hover:bg-slate-200 hover:text-slate-700'
                         }`}
                       >
-                        <Copy className="h-3 w-3" />
+                        {copiedMessageId === msg.id ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                        <span className="sr-only" role="status">{copiedMessageId === msg.id ? 'Copied' : ''}</span>
                       </button>
                       {isUser && !isStreaming && msg.id === lastUserMessageId && (
                         <button
