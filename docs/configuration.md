@@ -1,7 +1,7 @@
 # Configuration
 
 MAFBot reads standard ASP.NET Core configuration sources. Values in `appsettings.json` can be overridden with
-environment variables using double underscores, for example `Limits__MaxTokensPerRun=300000`.
+environment variables using double underscores, for example `Limits__MaxTokensPerRun=2000000`.
 
 ## Application settings
 
