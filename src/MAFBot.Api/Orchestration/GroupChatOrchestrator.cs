@@ -1300,18 +1300,27 @@ public sealed class GroupChatOrchestrator(
             return false;
         }
 
+        // A live waiter means its run is still the room's active run; read it before the waiter is consumed.
+        var runId = runRegistry.ActiveRunId(approval.ChatRoomId);
+
+        // Win the waiter first: with two racing resolves (two tabs, or a resolve against the timeout) only the
+        // winner is applied, so only the winner may be persisted and audited. The loser gets false (409) (#291).
+        if (!runRegistry.TryResolveApproval(approvalId, approved, comment))
+        {
+            return false;
+        }
+
         approval.Status = approved ? "Approved" : "Rejected";
         approval.Comment = comment;
         approval.ResolvedAt = DateTimeOffset.UtcNow;
         db.AuditEntries.Add(AuditLog.Create(
             "approval.resolved", approval.ChatRoomId, approval.BotName, approval.Title, approval.Status, comment, clientIp: clientIp,
-            // A live waiter (checked above) means its run is still the room's active run.
-            runId: runRegistry.ActiveRunId(approval.ChatRoomId)));
+            runId: runId));
 
         await db.SaveChangesAsync(ct);
         scope.ServiceProvider.GetService<MafBotMetrics>()?.Approval(approved ? "approved" : "rejected");
 
-        return runRegistry.TryResolveApproval(approvalId, approved, comment);
+        return true;
     }
 
     public bool CancelRoomRun(Guid roomId) => runRegistry.CancelRun(roomId);
