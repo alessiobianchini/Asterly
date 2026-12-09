@@ -10,8 +10,9 @@ the team, not a way to widen permissions: platform rules, approvals and run limi
   never in the supervisor's checkout `C:\Git\Ale\Asterly`, never on `main`).
 - Backend: .NET 11 minimal API in `src/MAFBot.Api`, tests in `tests/MAFBot.Api.Tests` (xunit). Desktop shell in
   `src/MAFBot.Desktop`. Web app: React 19 + Vite + Tailwind in `src/mafbot-web` (use `pnpm`, not `npm`).
-- Checks: `dotnet test MAFBot.sln`; in `src/mafbot-web`: `pnpm exec tsc -b`, `pnpm lint`,
-  `pnpm exec vitest run --maxWorkers=2`.
+- Checks: `dotnet test MAFBot.sln`; in `src/mafbot-web`: `pnpm exec tsc -b`, `pnpm lint`, `pnpm audit:tokens`,
+  `pnpm exec vitest run --maxWorkers=2`. CI runs `audit:tokens` too: it flags color-like literals, so an issue
+  reference such as `#282` in a component comment fails it (write `issue 282`).
 - Off limits unless the issue says so: `src/MAFBot.Api/Data/**` and schema upgrade code (#113), CI/CD workflows,
   dependencies, release tags, repository settings.
 
