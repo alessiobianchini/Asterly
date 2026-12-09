@@ -42,7 +42,7 @@ public static class PluginsEndpoints
             {
                 Id = Guid.NewGuid(),
                 Name = request.Name.Trim(),
-                Kind = string.IsNullOrWhiteSpace(request.Kind) ? "mcp" : request.Kind.Trim(),
+                Kind = string.IsNullOrWhiteSpace(request.Kind) ? "mcp" : PluginConfigHelper.NormalizeKind(request.Kind),
                 EndpointOrCommand = request.EndpointOrCommand?.Trim() ?? string.Empty,
                 IsEnabled = request.IsEnabled ?? true,
                 ConfigJson = string.IsNullOrWhiteSpace(request.ConfigJson) ? "{}" : request.ConfigJson
@@ -71,7 +71,7 @@ public static class PluginsEndpoints
             plugin.Name = request.Name.Trim();
             if (!string.IsNullOrWhiteSpace(request.Kind))
             {
-                plugin.Kind = request.Kind.Trim();
+                plugin.Kind = PluginConfigHelper.NormalizeKind(request.Kind);
             }
             if (request.EndpointOrCommand is not null)
             {
@@ -168,14 +168,9 @@ public static class PluginsEndpoints
         }
 
         var kind = string.IsNullOrWhiteSpace(request.Kind) ? "mcp" : request.Kind.Trim();
-        var isHttpPlugin = kind is "builtin:github" or "builtin:azure-devops" or "builtin:jira" or "builtin:notifier" or "builtin:web-search";
-        if (isHttpPlugin && !string.IsNullOrWhiteSpace(request.EndpointOrCommand))
+        if (!PluginConfigHelper.IsValidEndpointForKind(kind, request.EndpointOrCommand))
         {
-            if (!Uri.TryCreate(request.EndpointOrCommand.Trim(), UriKind.Absolute, out var uri) ||
-                (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
-            {
-                return Results.BadRequest(new { error = "EndpointOrCommand must be a valid http or https URL for this plugin kind." });
-            }
+            return Results.BadRequest(new { error = "EndpointOrCommand must be a valid http or https URL for this plugin kind." });
         }
 
         if (!string.IsNullOrWhiteSpace(request.ConfigJson))

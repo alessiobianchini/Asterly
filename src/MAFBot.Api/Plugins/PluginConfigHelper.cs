@@ -28,6 +28,32 @@ public static class PluginConfigHelper
                string.Equals(key, "authorization", StringComparison.OrdinalIgnoreCase);
     }
 
+    private static readonly string[] HttpPluginKinds =
+        ["builtin:github", "builtin:azure-devops", "builtin:jira", "builtin:notifier", "builtin:web-search"];
+
+    /// <summary>Plugin kinds whose endpoint is an http(s) base URL; matched case-insensitively like provider dispatch (#287).</summary>
+    public static bool IsHttpPluginKind(string? kind) =>
+        HttpPluginKinds.Contains(kind?.Trim() ?? string.Empty, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Built-in kinds are stored lower-case so every comparison agrees; other kinds (MCP, ...) are only trimmed.</summary>
+    public static string NormalizeKind(string? kind)
+    {
+        var value = kind?.Trim() ?? string.Empty;
+        return value.StartsWith("builtin:", StringComparison.OrdinalIgnoreCase) ? value.ToLowerInvariant() : value;
+    }
+
+    /// <summary>True when <paramref name="endpoint"/> is acceptable for <paramref name="kind"/>: blank, or http(s) for an HTTP kind.</summary>
+    public static bool IsValidEndpointForKind(string? kind, string? endpoint)
+    {
+        if (!IsHttpPluginKind(kind) || string.IsNullOrWhiteSpace(endpoint))
+        {
+            return true;
+        }
+
+        return Uri.TryCreate(endpoint.Trim(), UriKind.Absolute, out var uri) &&
+               (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
+    }
+
     /// <summary>
     /// Plugin kinds whose <c>EndpointOrCommand</c> is itself a credential: a chat webhook URL lets whoever holds it
     /// post into the channel (#283). Their endpoint is masked wherever it leaves the API.
