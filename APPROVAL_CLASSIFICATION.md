@@ -1,17 +1,17 @@
 # Approval classification
 
-The registry classifies runtime tool calls using explicit tool names and, when available, their arguments. Unknown names default to Tier 3; words such as `read` or `search` do not imply safety. Turbo Mode uses the same deterministic classifier as normal mode; it does not call an LLM to decide risk.
+The registry classifies runtime tool calls using explicit tool names and, when available, their arguments. Unknown names default to Tier 3; words such as `read` or `search` do not imply safety. The tiers below decide **normal mode** only: in Turbo Mode the registry is not consulted for approval and no call is ever prompted (see [decision 0008](docs/decisions/0008-turbo-mode-full-permissions.md)).
 
 ## Approval matrix
 
 | Tier | Normal mode | Turbo Mode | Typical use |
 |---|---|---|---|
-| Tier 0 — Safe/read-only | Auto-approve | Auto-approve | Search, list, read-only Git inspection, `run_tests`, lint/typecheck tools |
-| Tier 1 — Reversible workspace work | Human approval | Auto-approve | File create/edit/write, workspace build, `dotnet test`, `npm test`, `git add`, local `git commit` |
-| Tier 2 — Destructive/shared state | Human approval | Supervisor escalation to human approval | File deletion, `git reset --hard`, `git clean -fd`, ordinary `git push` |
-| Tier 3 — External/high impact | Human approval | Supervisor escalation to human approval | Credential access, arbitrary shell, recursive deletion, force push, external HTTP mutations, publishing, notifications, agent/CLI calls |
+| Tier 0 — Safe/read-only | Auto-approve | Auto-run, no prompt | Search, list, read-only Git inspection, `run_tests`, lint/typecheck tools |
+| Tier 1 — Reversible workspace work | Human approval | Auto-run, no prompt | File create/edit/write, workspace build, `dotnet test`, `npm test`, `git add`, local `git commit` |
+| Tier 2 — Destructive/shared state | Human approval | Auto-run, no prompt | File deletion, `git reset --hard`, `git clean -fd`, ordinary `git push` |
+| Tier 3 — External/high impact | Human approval | Auto-run, no prompt | Credential access, arbitrary shell, recursive deletion, force push, external HTTP mutations, publishing, notifications, agent/CLI calls |
 
-`ApprovalClassificationRegistry.RequiresApproval` is the single tier/mode gate. Existing per-bot `ApprovalPolicy.Always` and explicit critical-decision approvals remain additive gates; they can require more review but cannot lower a tier's requirement. For compatibility, a bot explicitly configured with `ApprovalPolicy.None` continues to bypass normal-mode prompts; Turbo Mode still applies the tier gate regardless of that setting.
+`ApprovalClassificationRegistry.RequiresApproval` is the single tier gate for normal mode. Existing per-bot `ApprovalPolicy.Always` and explicit critical-decision approvals remain additive gates; they can require more review but cannot lower a tier's requirement. For compatibility, a bot explicitly configured with `ApprovalPolicy.None` continues to bypass normal-mode prompts. **Turbo Mode bypasses every one of these gates, `Always` included**: `RuntimeAgentFactory` suppresses the approval wrapper when the room has Turbo Mode on, so the tier of a call never changes what happens in a Turbo room.
 
 ## Built-in tools
 
