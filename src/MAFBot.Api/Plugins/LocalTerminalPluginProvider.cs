@@ -241,7 +241,8 @@ public sealed class LocalTerminalPluginProvider : IBotPluginProvider, ITurboMode
         if (!string.IsNullOrWhiteSpace(stdout)) combined.AppendLine(stdout.Trim());
         if (!string.IsNullOrWhiteSpace(stderr)) combined.AppendLine($"[stderr] {stderr.Trim()}");
 
-        var text = combined.ToString().Trim();
+        // Redact before truncating so a secret cut in half cannot slip past the patterns.
+        var text = SecretRedactor.Redact(combined.ToString().Trim());
         if (text.Length > MaxOutputChars)
         {
             text = text[..MaxOutputChars] + "\n...[truncated]";
