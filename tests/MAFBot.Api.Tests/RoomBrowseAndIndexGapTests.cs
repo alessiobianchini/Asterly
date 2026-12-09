@@ -35,6 +35,13 @@ public sealed class RoomBrowseAndIndexGapTests : IDisposable
 
     private HttpClient CreateClient() => _factory.CreateAuthenticatedClient();
 
+    // Snapshot taken before the request: a drive that is mounted or ejected while the request is in
+    // flight would otherwise make the listing count flap (#362 review, finding 1).
+    private static string[] ReadyDriveRoots() => DriveInfo.GetDrives()
+        .Where(d => d.IsReady)
+        .Select(d => d.RootDirectory.FullName)
+        .ToArray();
+
     private async Task<Guid> CreateRoomAsync(HttpClient client, string name)
     {
         var created = await client.PostAsJsonAsync("/api/rooms", new { name });
@@ -48,6 +55,7 @@ public sealed class RoomBrowseAndIndexGapTests : IDisposable
     public async Task BrowseFolders_NoPath_ListsReadyDriveRoots()
     {
         using var client = CreateClient();
+        var expectedRoots = ReadyDriveRoots();
 
         var body = await (await client.GetAsync("/api/rooms/browse-folders")).Content
             .ReadFromJsonAsync<JsonElement>(JsonOptions);
@@ -55,11 +63,23 @@ public sealed class RoomBrowseAndIndexGapTests : IDisposable
         Assert.Equal(string.Empty, body.GetProperty("currentPath").GetString());
         Assert.False(body.GetProperty("parentPath").ValueKind is not JsonValueKind.Null);
         var drives = body.GetProperty("folders").EnumerateArray().ToList();
-        Assert.Equal(DriveInfo.GetDrives().Count(d => d.IsReady), drives.Count);
+        Assert.Equal(expectedRoots.Length, drives.Count);
         foreach (var drive in drives)
         {
             Assert.Equal(drive.GetProperty("fullPath").GetString(), drive.GetProperty("name").GetString());
+            Assert.Contains(drive.GetProperty("fullPath").GetString(), expectedRoots);
         }
+    }
+
+    [Fact]
+    public async Task BrowseFolders_AnonymousRequest_IsRejectedBeforeAnyPathIsListed()
+    {
+        // browse-folders lists the whole filesystem, so it must never answer an unauthenticated caller.
+        using var client = _factory.CreateClient();
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/rooms/browse-folders")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized,
+            (await client.GetAsync($"/api/rooms/browse-folders?path={Uri.EscapeDataString(_treeRoot)}")).StatusCode);
     }
 
     [Fact]
