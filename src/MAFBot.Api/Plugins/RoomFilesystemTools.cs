@@ -182,6 +182,7 @@ public static class RoomFilesystemTools
             ? StringComparison.OrdinalIgnoreCase
             : StringComparison.Ordinal;
 
+        var linkCheck = LinkCheck.Outside;
         foreach (var root in roots)
         {
             var rootWithSep = root.EndsWith(Path.DirectorySeparatorChar) || root.EndsWith(Path.AltDirectorySeparatorChar)
@@ -192,7 +193,8 @@ public static class RoomFilesystemTools
                 fullPath.StartsWith(rootWithSep, comparison))
             {
                 // #106: a symlink or junction below the root must not lead outside the allowed folders.
-                if (TerminalCommandClassifier.ThroughLinkOutside(fullPath, roots))
+                linkCheck = TerminalCommandClassifier.CheckLinks(fullPath, roots);
+                if (linkCheck != LinkCheck.Inside)
                 {
                     break;
                 }
@@ -201,9 +203,14 @@ public static class RoomFilesystemTools
             }
         }
 
-        error = $"Access denied: '{rawPath}' is outside the room's allowed folders.";
+        error = AccessDeniedMessage(rawPath, linkCheck);
         return false;
     }
+
+    /// <summary>#270: a link that cannot be read is not "outside"; say what actually failed.</summary>
+    internal static string AccessDeniedMessage(string rawPath, LinkCheck linkCheck) => linkCheck == LinkCheck.Unresolvable
+        ? $"Access denied: cannot resolve the link target of '{rawPath}', so it cannot be shown to stay inside the room's allowed folders."
+        : $"Access denied: '{rawPath}' is outside the room's allowed folders.";
 
     private static string ListDirectory(IReadOnlyList<string> roots, string? path)
     {
