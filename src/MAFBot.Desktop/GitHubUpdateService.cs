@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Reflection;
+using System.Text;
 using System.Text.Json;
 
 namespace MAFBot.Desktop;
@@ -14,8 +15,22 @@ internal sealed record UpdateCheckResult(
 
 internal static class GitHubUpdateService
 {
-    private const string LatestReleaseApiUrl = "https://api.github.com/repos/alessiobianchini/MAFBot/releases/latest";
+    // Issue #302: the repository was renamed but the updater kept asking for the old one, so every release check on a
+    // public install hit a 404 (or the wrong repo's releases). One constant, derived URLs: a second copy of the slug
+    // is what went stale here.
+    private const string RepoSlug = "alessiobianchini/Asterly";
+    private const string LatestReleaseApiUrl = "https://api.github.com/repos/" + RepoSlug + "/releases/latest";
+    private const string ReleasePageUrl = "https://github.com/" + RepoSlug + "/releases";
     private const string SetupAssetName = "MAFBot-Setup.exe";
+
+    /// <summary>Ceiling for a downloaded installer, well above the current ~120 MB build. Issue #302.</summary>
+    internal const long MaxInstallerBytes = 512L * 1024 * 1024;
+
+    /// <summary>Ceiling for the checksums asset, which is a handful of lines. Issue #302.</summary>
+    internal const long MaxChecksumsBytes = 64 * 1024;
+
+    /// <summary>Wall-clock budget for one update download, independent of the client's own timeout. Issue #302.</summary>
+    internal static readonly TimeSpan DefaultDownloadDeadline = TimeSpan.FromMinutes(5);
 
     public static Version GetCurrentVersion()
     {
@@ -85,8 +100,8 @@ internal static class GitHubUpdateService
 
         var tag = root.TryGetProperty("tag_name", out var tagEl) ? tagEl.GetString() ?? string.Empty : string.Empty;
         var htmlUrl = root.TryGetProperty("html_url", out var urlEl)
-            ? urlEl.GetString() ?? "https://github.com/alessiobianchini/MAFBot/releases"
-            : "https://github.com/alessiobianchini/MAFBot/releases";
+            ? urlEl.GetString() ?? ReleasePageUrl
+            : ReleasePageUrl;
 
         if (!TryParseSemVer(tag, out var latestVersion))
         {
@@ -137,26 +152,33 @@ internal static class GitHubUpdateService
     /// Downloads the installer and verifies it (published SHA-256, plus the pinned Authenticode signer on signed builds).
     /// Returns the path only when every check passed; otherwise the file is deleted and the method throws.
     /// </summary>
+    /// <param name="maxBytes">Hard ceiling on the installer body; <see cref="MaxInstallerBytes"/> when not overridden.</param>
+    /// <param name="deadline">Wall-clock budget for both fetches. The <see cref="HttpClient.Timeout"/> only covers the
+    /// headers, so a body that trickles one chunk at a time used to hold the tray open indefinitely (#302).</param>
     public static async Task<string> DownloadSetupAsync(
         HttpClient httpClient,
         string downloadUrl,
         string? checksumsUrl,
         string tag,
-        CancellationToken ct)
+        CancellationToken ct,
+        long maxBytes = MaxInstallerBytes,
+        TimeSpan? deadline = null)
     {
         if (string.IsNullOrWhiteSpace(checksumsUrl))
         {
             throw new InvalidOperationException($"The release does not publish {UpdateVerifier.ChecksumsAssetName}, so the installer cannot be verified.");
         }
 
+        using var deadlineCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadlineCts.CancelAfter(deadline ?? DefaultDownloadDeadline);
+        var bounded = deadlineCts.Token;
+
         string checksums;
-        using (var checksumsResponse = await SendAssetRequestAsync(httpClient, checksumsUrl, ct))
+        using (var checksumsResponse = await SendAssetRequestAsync(httpClient, checksumsUrl, bounded))
         {
-            if (checksumsResponse.Content.Headers.ContentLength > 64 * 1024)
-            {
-                throw new InvalidOperationException($"{UpdateVerifier.ChecksumsAssetName} is unexpectedly large.");
-            }
-            checksums = await checksumsResponse.Content.ReadAsStringAsync(ct);
+            // Issue #302: the cap is enforced on the bytes actually read, not only on the advertised Content-Length,
+            // because a header is attacker-controlled while the body is what fills the disk.
+            checksums = await ReadBoundedAsStringAsync(checksumsResponse, MaxChecksumsBytes, UpdateVerifier.ChecksumsAssetName, bounded);
         }
         var expectedSha256 = UpdateVerifier.FindChecksum(checksums, SetupAssetName);
 
@@ -169,12 +191,18 @@ internal static class GitHubUpdateService
         var targetPath = Path.Combine(updatesDir, $"MAFBot-Setup-{safeTag}.exe");
         var partPath = targetPath + ".part";
 
-        using var response = await SendAssetRequestAsync(httpClient, downloadUrl, ct);
-
-        await using (var fs = new FileStream(partPath, FileMode.Create, FileAccess.Write, FileShare.None))
-        await using (var stream = await response.Content.ReadAsStreamAsync(ct))
+        try
         {
-            await stream.CopyToAsync(fs, ct);
+            using var response = await SendAssetRequestAsync(httpClient, downloadUrl, bounded);
+            await using var fs = new FileStream(partPath, FileMode.Create, FileAccess.Write, FileShare.None);
+            await using var stream = await response.Content.ReadAsStreamAsync(bounded);
+            await CopyBoundedAsync(stream, fs, maxBytes, bounded);
+        }
+        catch
+        {
+            // A partial file must never reach the verifier or a later run, so it is removed on every failure path.
+            TryDelete(partPath);
+            throw;
         }
 
         if (new FileInfo(partPath).Length <= 0)
@@ -195,6 +223,79 @@ internal static class GitHubUpdateService
 
         File.Move(partPath, targetPath, overwrite: true);
         return targetPath;
+    }
+
+    /// <summary>Copies at most <paramref name="maxBytes"/>; exceeding the ceiling or running out of time throws.</summary>
+    internal static async Task CopyBoundedAsync(Stream source, Stream destination, long maxBytes, CancellationToken ct)
+    {
+        if (source.CanSeek && source.Length > maxBytes)
+        {
+            throw new InvalidOperationException($"The installer download exceeded its {maxBytes / (1024 * 1024)} MiB limit.");
+        }
+
+        var buffer = new byte[81920];
+        var total = 0L;
+        while (true)
+        {
+            var read = await source.ReadAsync(buffer, ct);
+            if (read <= 0)
+            {
+                return;
+            }
+
+            total += read;
+            if (total > maxBytes)
+            {
+                throw new InvalidOperationException($"The installer download exceeded its {maxBytes / (1024 * 1024)} MiB limit.");
+            }
+
+            await destination.WriteAsync(buffer.AsMemory(0, read), ct);
+        }
+    }
+
+    private static async Task<string> ReadBoundedAsStringAsync(HttpResponseMessage response, long maxBytes, string what, CancellationToken ct)
+    {
+        if (response.Content.Headers.ContentLength > maxBytes)
+        {
+            throw new InvalidOperationException($"{what} is unexpectedly large.");
+        }
+
+        await using var stream = await response.Content.ReadAsStreamAsync(ct);
+        var builder = new StringBuilder();
+        var buffer = new char[8192];
+        var total = 0L;
+        using var reader = new StreamReader(stream);
+        while (true)
+        {
+            var read = await reader.ReadBlockAsync(buffer, ct);
+            if (read <= 0)
+            {
+                return builder.ToString();
+            }
+
+            total += read;
+            if (total > maxBytes)
+            {
+                throw new InvalidOperationException($"{what} is unexpectedly large.");
+            }
+
+            builder.Append(buffer, 0, read);
+        }
+    }
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch (IOException)
+        {
+            // Nothing else to do: the file is a temp artifact and every caller path that uses it re-verifies it.
+        }
     }
 
     private static async Task<HttpResponseMessage> SendAssetRequestAsync(HttpClient httpClient, string url, CancellationToken ct)
