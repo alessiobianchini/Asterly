@@ -412,6 +412,24 @@ describe('ChatPage', () => {
     expect(await screen.findByText(/Could not copy the message/)).toBeInTheDocument()
   })
 
+  it('shows the remaining characters near the limit and blocks sending above it', async () => {
+    setupDefaultFetchMock({ approvals: [] })
+    renderChatPage()
+
+    const input = await screen.findByPlaceholderText(/message #generale/i)
+    fireEvent.change(input, { target: { value: 'short' } })
+    expect(screen.queryByText(/characters left/i)).not.toBeInTheDocument()
+
+    fireEvent.change(input, { target: { value: 'a'.repeat(95_000) } })
+    expect(screen.getByText(/5,000 characters left/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled()
+
+    fireEvent.change(input, { target: { value: 'a'.repeat(100_001) } })
+    expect(screen.getByText(/1 character over the limit/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
+    expect(input).toHaveAttribute('aria-invalid', 'true')
+  })
+
   it('opens the Turbo Log panel', async () => {
     setupDefaultFetchMock({ approvals: [] })
     renderChatPage()
