@@ -365,7 +365,7 @@ test('wiki at 375px keeps a readable content column, reaches the page list throu
   await page.route('**/api/wiki', (route) => route.fulfill({ json: { pages: [], recent: [] } }))
   await page.setViewportSize({ width: 375, height: 812 })
   await page.goto('/wiki')
-  const main = page.getByRole('heading', { name: 'Workspace wiki' })
+  const main = page.getByRole('heading', { name: 'Workspace wiki', exact: true })
   await expect(main).toBeVisible()
   const box = await page.locator('main').boundingBox()
   expect(box?.width ?? 0).toBeGreaterThanOrEqual(300)
