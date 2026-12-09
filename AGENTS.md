@@ -99,6 +99,15 @@ Facts that cost the team time before. Check the source of truth if one looks out
   tracked in #257; report a new flaky test as an issue instead of retrying it silently.
 - **Tests must not touch real user data.** Desktop tests never write to `%LOCALAPPDATA%\MAFBot` (the real
   `desktop.log`, journal or wiki): inject the path or the log sink, as `RestartSupervisor` and `Program.AppendToLog` do.
+- **Web lane in the bots' terminal channel.** `pnpm install --frozen-lockfile` fails there with
+  `ERR_PNPM_CMD_SHIM_READ_MANIFEST ... untrusted mount point. (os error 448)` on a fresh worktree and on one that
+  already has `node_modules`: the channel cannot traverse the store's hardlinks. `--package-import-method=copy` alone
+  does not help. What works (all observed): `pnpm install --frozen-lockfile --node-linker=hoisted
+  --package-import-method=copy` (exit 0, ~8 s), then run the checks with the pre-script deps check off —
+  `pnpm --config.verifyDepsBeforeRun=false exec vitest run --maxWorkers=2`,
+  `pnpm --config.verifyDepsBeforeRun=false exec tsc -b`, `pnpm --config.verifyDepsBeforeRun=false exec oxlint`.
+  Never use plain `pnpm exec`/`pnpm lint` after that install: its pre-script install rewrites `node_modules` back to
+  the symlinked layout and breaks the links again. Tracked in #268.
 - **LLM endpoint down.** The internal endpoint is reached over a VPN that drops. On connect timeouts do not loop:
   the platform pauses nudges and resumes the room when the endpoint is back. Post one `BLOCKED` line if you are mid-task.
 - **Memory.** Room memory is compacted only at the start of a run. Durable facts belong in room messages (decision,
