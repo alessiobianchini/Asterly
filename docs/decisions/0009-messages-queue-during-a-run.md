@@ -12,3 +12,6 @@ Consequences: a bot turn already streaming does not see the message until the ne
 memory and is dropped when the run ends; the stored message stays in the history and a later run reads it as
 ordinary history. The 409 busy answer remains only for the race where a run starts between the check and the
 registration.
+Two ways to send during a run, as in Claude Code: Send (Enter) queues for the next turn as above; Queue for later
+(Ctrl/Cmd+Enter, or its button) is held in the browser and sent as a new run when the current one has ended. Held
+messages are listed above the composer and can be cancelled; they are lost if the page is reloaded.

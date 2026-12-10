@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { Activity, ArrowDown, BookOpen, Check, Copy, Download, Eraser, Loader2, Paperclip, RotateCcw, Search, Send, Settings, ShieldAlert, Square, Wrench, Zap } from 'lucide-react'
+import { Activity, ArrowDown, BookOpen, Check, Copy, Download, Eraser, Loader2, Paperclip, RotateCcw, Search, Send, Settings, ShieldAlert, Square, Wrench, X, Zap } from 'lucide-react'
 import {
   fetchAuditEntries,
   fetchBots,
@@ -135,6 +135,9 @@ export function ChatPage() {
     roomBusy,
     replaceRun,
     sendMessage,
+    deferredMessages,
+    queueForLater,
+    cancelDeferred,
     stopRun,
     resolveApprovalItem,
     clearMessages,
@@ -184,7 +187,7 @@ export function ChatPage() {
     inputRef.current?.focus()
   }
 
-  async function handleSubmit(e?: FormEvent) {
+  async function handleSubmit(e?: FormEvent, later = false) {
     e?.preventDefault()
     if (!inputValue.trim() || !activeRoomId || inputValue.length > MAX_MESSAGE_LENGTH) return
     if (activeRoom?.mentionOnly && !activeRoom.isDirect && !mentionsAnyBot(inputValue, activeRoom.bots.map((b) => b.name))) {
@@ -195,6 +198,10 @@ export function ChatPage() {
     const text = inputValue
     setInputValue('')
     setMentionQuery(null)
+    if (later && isStreaming) {
+      queueForLater(text)
+      return
+    }
     // A refused send (429, 400, 500) must not lose the prompt: put the text back unless the user typed something new.
     const accepted = await sendMessage(text)
     if (!accepted) {
@@ -233,7 +240,8 @@ export function ChatPage() {
 
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
-      void handleSubmit()
+      // Ctrl/Cmd+Enter while a run is active holds the message until the run ends.
+      void handleSubmit(undefined, e.ctrlKey || e.metaKey)
     }
   }
 
@@ -1079,13 +1087,41 @@ export function ChatPage() {
             <button
               type="submit"
               disabled={!activeRoom || !inputValue.trim() || inputValue.length > MAX_MESSAGE_LENGTH}
-              title={isStreaming ? 'Send now: the bots read it at the start of their next turn' : undefined}
+              title={isStreaming ? 'Send now: the bots read it at the start of their next turn (Enter)' : undefined}
               className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
             >
               <Send className="h-3.5 w-3.5" />
-              {isStreaming ? 'Queue' : 'Send'}
+              Send
             </button>
+            {isStreaming && (
+              <button
+                type="button"
+                disabled={!activeRoom || !inputValue.trim() || inputValue.length > MAX_MESSAGE_LENGTH}
+                title="Hold this message and send it when the run ends (Ctrl+Enter)"
+                onClick={() => void handleSubmit(undefined, true)}
+                className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-300 px-3 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                Queue for later
+              </button>
+            )}
           </form>
+          {deferredMessages.length > 0 && (
+            <ul aria-label="Messages queued for later" className="mt-2 space-y-1">
+              {deferredMessages.map((m) => (
+                <li key={m.id} className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-700">
+                  <span className="min-w-0 flex-1 truncate">{m.content}</span>
+                  <button
+                    type="button"
+                    aria-label={`Cancel queued message: ${m.content.slice(0, 40)}`}
+                    onClick={() => cancelDeferred(m.id)}
+                    className="rounded p-0.5 text-slate-500 hover:bg-slate-200 hover:text-slate-800"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
           {inputValue.length >= MESSAGE_COUNTER_THRESHOLD && (
             <p
               id="message-length-hint"

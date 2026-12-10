@@ -86,6 +86,10 @@ export interface UseRoomChatResult {
   connectionLost: boolean
   /** Resolves to false when nothing was sent or the server refused it (429, 400, 500...), so the caller can restore the text. */
   sendMessage: (content: string, replaceActiveRun?: boolean) => Promise<boolean>
+  /** Messages held back with "queue for later": each is sent as a new run once the current one has ended. */
+  deferredMessages: DeferredMessage[]
+  queueForLater: (content: string) => void
+  cancelDeferred: (id: string) => void
   /** Re-sends the message refused as "room busy", explicitly replacing (cancelling) the active run. */
   replaceRun: () => Promise<void>
   stopRun: () => Promise<void>
@@ -95,6 +99,12 @@ export interface UseRoomChatResult {
     comment: string | null,
   ) => Promise<void>
   clearMessages: () => Promise<void>
+}
+
+export interface DeferredMessage {
+  id: string
+  roomId: string
+  content: string
 }
 
 export function useRoomChat(roomId: string | null): UseRoomChatResult {
@@ -112,6 +122,7 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
   const [turboEscalation, setTurboEscalation] = useState<{ approvalId: string; reason: string } | null>(null)
   const [roomBusy, setRoomBusy] = useState(false)
   // 'reconnecting': backend unreachable; 'following': backend back but a run we lost the stream of is still active.
+  const [streamEnds, setStreamEnds] = useState(0)
   const [recovery, setRecovery] = useState<'reconnecting' | 'following' | null>(null)
   const busyContentRef = useRef<string | null>(null)
   const activeRoomIdRef = useRef<string | null>(roomId)
@@ -689,6 +700,7 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
         if (streamAbortRef.current === controller) {
           streamAbortRef.current = null
         }
+        setStreamEnds((n) => n + 1)
         if (activeRoomIdRef.current === targetRoomId) {
           setIsStreaming(false)
           setOrchestratorStatus(null)
@@ -699,6 +711,39 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
     },
     [roomId, handleAguiEvent],
   )
+
+  const [deferredMessages, setDeferredMessages] = useState<DeferredMessage[]>([])
+  const deferredRef = useRef<DeferredMessage[]>([])
+
+  const queueForLater = useCallback(
+    (content: string) => {
+      const trimmed = content.trim()
+      if (!roomId || !trimmed) return
+      deferredRef.current = [...deferredRef.current, { id: `deferred-${crypto.randomUUID()}`, roomId, content: trimmed }]
+      setDeferredMessages(deferredRef.current)
+    },
+    [roomId],
+  )
+
+  const cancelDeferred = useCallback((id: string) => {
+    deferredRef.current = deferredRef.current.filter((m) => m.id !== id)
+    setDeferredMessages(deferredRef.current)
+  }, [])
+
+  // The next deferred message of this room starts a new run once the current one is over.
+  const flushDeferred = useCallback(async () => {
+    const [next, ...rest] = deferredRef.current.filter((m) => m.roomId === roomId)
+    if (!next) return
+    deferredRef.current = rest
+    setDeferredMessages(rest)
+    await sendMessage(next.content)
+  }, [roomId, sendMessage])
+  const runIsActive = isStreaming || recovery === 'following'
+  useEffect(() => {
+    if (!runIsActive && streamAbortRef.current === null && deferredRef.current.length > 0) {
+      void flushDeferred()
+    }
+  }, [runIsActive, flushDeferred, deferredMessages, streamEnds])
 
   const replaceRun = useCallback(async () => {
     const content = busyContentRef.current
@@ -858,6 +903,9 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
     roomBusy,
     connectionLost: recovery === 'reconnecting',
     sendMessage,
+    deferredMessages: deferredMessages.filter((m) => m.roomId === roomId),
+    queueForLater,
+    cancelDeferred,
     replaceRun,
     stopRun,
     resolveApprovalItem,
