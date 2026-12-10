@@ -184,7 +184,7 @@ public static class RoomsEndpoints
                 Name = normalizedName,
                 MaxConsecutiveTurns = request.MaxConsecutiveTurns ?? 50,
                 MentionOnly = request.MentionOnly ?? false,
-                MaxTokensPerRun = request.MaxTokensPerRun is > 0 ? request.MaxTokensPerRun : null,
+                MaxTokensPerRun = request.MaxTokensPerRun is >= 0 ? request.MaxTokensPerRun : null,
                 Rules = request.Rules?.Trim() ?? string.Empty,
                 ProjectContext = request.ProjectContext?.Trim() ?? string.Empty,
                 ModelIdOverride = NormalizeModelId(request.ModelIdOverride),
@@ -291,8 +291,8 @@ public static class RoomsEndpoints
             }
             if (request.MaxTokensPerRun.HasValue)
             {
-                // 0 resets the room to the global cap.
-                room.MaxTokensPerRun = request.MaxTokensPerRun > 0 ? request.MaxTokensPerRun : null;
+                // -1 resets the room to inherit the endpoint or global budget; 0 is unlimited.
+                room.MaxTokensPerRun = request.MaxTokensPerRun >= 0 ? request.MaxTokensPerRun : null;
             }
             if (request.Rules is not null)
             {
@@ -782,17 +782,9 @@ public static class RoomsEndpoints
             return Results.BadRequest(new { error = $"Room project context cannot exceed {MaxRoomProjectContextLength} characters." });
         }
 
-        if (request.MaxTokensPerRun is < 0)
+        if (request.MaxTokensPerRun is < -1)
         {
-            return Results.BadRequest(new { error = "MaxTokensPerRun must be 0 (use the global limit) or a positive number." });
-        }
-
-        if (request.MaxTokensPerRun > limits.MaxTokensPerRun)
-        {
-            return Results.BadRequest(new
-            {
-                error = $"MaxTokensPerRun cannot exceed the global limit of {limits.MaxTokensPerRun} tokens per run (Limits:MaxTokensPerRun)."
-            });
+            return Results.BadRequest(new { error = "MaxTokensPerRun must be -1 (inherit), 0 (unlimited) or a positive number." });
         }
 
         return null;

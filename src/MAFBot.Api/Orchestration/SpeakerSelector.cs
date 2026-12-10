@@ -95,7 +95,8 @@ public sealed class SpeakerSelector(ILlmClientFactory clientFactory)
         var rawText = response.Text ?? string.Empty;
         tokenMeter?.Add(
             RunTokenMeter.ProviderTokens(response.Usage),
-            messages.Sum(m => (long)(m.Text?.Length ?? 0)) + rawText.Length);
+            messages.Sum(m => (long)(m.Text?.Length ?? 0)) + rawText.Length,
+            endpoint.Name);
 
         var selected = ParseSelection(rawText, bots);
         if (selected is null &&

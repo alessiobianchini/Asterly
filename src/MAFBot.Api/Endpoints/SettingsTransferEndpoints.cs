@@ -69,7 +69,8 @@ public static partial class SettingsTransferEndpoints
                     exportSecrets && !string.IsNullOrWhiteSpace(SecretProtector.Readable(e.ApiKey)) ? e.ApiKey : null,
                     e.ModelId,
                     e.ApiVersion,
-                    e.IsDefault)).ToList(),
+                    e.IsDefault,
+                    e.MaxTokensPerRun)).ToList(),
                 Plugins: plugins.Select(p => new ExportedPlugin(
                     p.Name,
                     p.Kind,
@@ -220,6 +221,11 @@ public static partial class SettingsTransferEndpoints
                     }
                 }
                 entity.IsDefault = item.IsDefault;
+                // Bundles exported before the endpoint budget existed omit it: keep the stored value.
+                if (item.MaxTokensPerRun is { } endpointTokens)
+                {
+                    entity.MaxTokensPerRun = endpointTokens >= 0 ? endpointTokens : null;
+                }
                 endpointsImported++;
             }
 
@@ -316,12 +322,10 @@ public static partial class SettingsTransferEndpoints
 
                 entity.MaxConsecutiveTurns = Math.Clamp(item.MaxConsecutiveTurns, 0, 100);
                 // Bundles exported before MaxTokensPerRun existed omit it: keep the stored value (null for new rooms).
-                // Values above the global cap are clamped to it; 0 or negative means "use the global cap".
+                // A room value overrides the endpoint and global budgets (0 = unlimited); a negative value means inherit.
                 if (item.MaxTokensPerRun is { } maxTokens)
                 {
-                    entity.MaxTokensPerRun = maxTokens > 0
-                        ? (int)Math.Min(maxTokens, RunLimits.Read(configuration).MaxTokensPerRun)
-                        : null;
+                    entity.MaxTokensPerRun = maxTokens >= 0 ? maxTokens : null;
                 }
                 entity.PluginBindingsJson = ResolveNamesToPluginBindingsJson(item.PluginBindings, pluginsByName);
                 if (item.Rules is not null)
@@ -602,7 +606,8 @@ public static partial class SettingsTransferEndpoints
         string? ApiKey,
         string ModelId,
         string? ApiVersion,
-        bool IsDefault);
+        bool IsDefault,
+        long? MaxTokensPerRun = null);
 
     public sealed record ExportedPlugin(
         string Name,

@@ -93,6 +93,8 @@ export interface LlmEndpointResponse {
   createdAt: string
   /** The stored API key cannot be decrypted on this machine and is treated as missing. */
   secretUnreadable?: boolean
+  /** Per-run token budget for this endpoint: null = inherit the global cap, 0 = unlimited. */
+  maxTokensPerRun?: number | null
 }
 
 export interface LlmEndpointUpsertRequest {
@@ -103,6 +105,8 @@ export interface LlmEndpointUpsertRequest {
   modelId?: string | null
   apiVersion?: string | null
   isDefault?: boolean | null
+  /** -1 resets to inherit, 0 = unlimited; omit to keep the stored value. */
+  maxTokensPerRun?: number | null
 }
 
 export interface DiscoverModelsResponse {
@@ -167,7 +171,7 @@ export interface RoomUpsertRequest {
   name: string
   maxConsecutiveTurns?: number
   mentionOnly?: boolean
-  /** 0 resets the room to the global cap. */
+  /** -1 resets the room to inherit the endpoint or global budget, 0 = unlimited. */
   maxTokensPerRun?: number
   /** Omit to keep the current rules; an empty string clears them. */
   rules?: string

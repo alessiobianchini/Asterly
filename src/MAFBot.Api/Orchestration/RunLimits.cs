@@ -2,7 +2,8 @@ namespace MAFBot.Api.Orchestration;
 
 /// <summary>
 /// Global per-run caps from configuration ("Limits:MaxTurnsPerRun", "Limits:MaxTokensPerRun").
-/// A room can only lower a cap, never raise it; a room value of 0/null means "use the global cap".
+/// The token budget of a run is the room value if set, else the value of the endpoint it runs on, else the global cap;
+/// 0 means unlimited at every level, null means inherit. Turn limits are never unlimited.
 /// </summary>
 public sealed record RunLimits(int MaxTurnsPerRun, long MaxTokensPerRun)
 {
@@ -19,10 +20,9 @@ public sealed record RunLimits(int MaxTurnsPerRun, long MaxTokensPerRun)
     public int EffectiveTurns(int roomMaxConsecutiveTurns) =>
         roomMaxConsecutiveTurns > 0 ? Math.Min(roomMaxConsecutiveTurns, MaxTurnsPerRun) : MaxTurnsPerRun;
 
-    public long EffectiveTokens(int? roomMaxTokensPerRun) =>
-        MaxTokensPerRun <= 0
-            ? (roomMaxTokensPerRun is > 0 ? roomMaxTokensPerRun.Value : 0)
-            : (roomMaxTokensPerRun is > 0 ? Math.Min(roomMaxTokensPerRun.Value, MaxTokensPerRun) : MaxTokensPerRun);
+    /// <summary>Budget in tokens (0 = unlimited): room value if set, else endpoint value if set, else the global cap.</summary>
+    public long ResolveTokenBudget(int? roomMaxTokensPerRun, long? endpointMaxTokensPerRun) =>
+        roomMaxTokensPerRun ?? endpointMaxTokensPerRun ?? MaxTokensPerRun;
 
     public static long EstimateTokens(long characters) => (characters + CharsPerToken - 1) / CharsPerToken;
 }
@@ -33,16 +33,25 @@ public sealed record RunLimits(int MaxTurnsPerRun, long MaxTokensPerRun)
 /// </summary>
 public sealed class RunTokenMeter(MafBotMetrics? metrics = null)
 {
+    private readonly Dictionary<string, long> perEndpoint = new(StringComparer.Ordinal);
+
     public long Total { get; private set; }
+
+    /// <summary>Tokens spent on one endpoint in this run (calls added without an endpoint are not attributed).</summary>
+    public long TotalFor(string endpointName) => perEndpoint.GetValueOrDefault(endpointName);
 
     public bool Estimated { get; private set; }
 
     /// <summary>Adds one call and returns its token count.</summary>
-    public long Add(long? providerTokens, long fallbackCharacters)
+    public long Add(long? providerTokens, long fallbackCharacters, string? endpointName = null)
     {
         var tokens = providerTokens ?? RunLimits.EstimateTokens(fallbackCharacters);
         Estimated |= providerTokens is null;
         Total += tokens;
+        if (endpointName is not null)
+        {
+            perEndpoint[endpointName] = perEndpoint.GetValueOrDefault(endpointName) + tokens;
+        }
         metrics?.Tokens(tokens, estimated: providerTokens is null);
         return tokens;
     }

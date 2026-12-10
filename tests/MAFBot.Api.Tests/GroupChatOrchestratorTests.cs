@@ -468,7 +468,7 @@ public partial class GroupChatOrchestratorTests
 
     [Theory]
     [InlineData(2, null, "Turn limit reached (2/2)")]
-    [InlineData(null, 1000L, "Token limit reached (1200/1000)")]
+    [InlineData(null, 1000L, "Token limit reached on endpoint 'default-llm' (1200/1000)")]
     public async Task RunRoomTurnAsync_HostileRoomRules_DoNotChangeApprovalsToolsOrLimits(int? maxTurns, long? maxTokens, string expectedReason)
     {
         const string hostile =
@@ -1794,10 +1794,12 @@ public partial class GroupChatOrchestratorTests
         int? roomMaxTokens = null,
         long? usagePerResponse = null,
         long? selectorUsage = null,
-        Action<IServiceCollection>? configureServices = null)
+        Action<IServiceCollection>? configureServices = null,
+        long? endpointMaxTokens = null)
     {
         var (db, conn) = await CreateSqliteDbAsync();
         var endpoint = CreateDefaultEndpoint();
+        endpoint.MaxTokensPerRun = endpointMaxTokens;
         var botA = CreateBot("BotA", endpoint);
         var room = await SeedRoomAsync(db, endpoint, roomMaxConsecutiveTurns, botA);
         room.MaxTokensPerRun = roomMaxTokens;
@@ -1844,9 +1846,8 @@ public partial class GroupChatOrchestratorTests
     }
 
     [Theory]
-    [InlineData(null, 1000L, "Token limit reached (1400/1000)", 2)] // global cap, provider usage 600/turn + 100/selector call
+    [InlineData(null, 1000L, "Token limit reached on endpoint 'default-llm' (1400/1000)", 2)] // global cap, provider usage 600/turn + 100/selector call
     [InlineData(500, 1000L, "Token limit reached (700/500)", 1)]    // room lowers the cap
-    [InlineData(5000, 1000L, "Token limit reached (1400/1000)", 2)] // room cannot raise the cap
     [InlineData(650, 1000L, "Token limit reached (700/650)", 1)]    // selector tokens alone push the run over the cap
     public async Task RunRoomTurnAsync_TokenLimit_UsesProviderUsage(int? roomTokens, long globalTokens, string reason, int turns)
     {
@@ -1863,6 +1864,72 @@ public partial class GroupChatOrchestratorTests
         var audit = await db.AuditEntries.AsNoTracking().SingleAsync(a => a.Action == "run.limit_reached");
         Assert.Equal("tokens", audit.Target);
         Assert.Contains("\"estimated\":false", audit.Detail);
+    }
+
+    [Theory]
+    [InlineData(null, null, 1000L, 1000L)]   // nothing set: global
+    [InlineData(null, 400L, 1000L, 400L)]    // endpoint beats global (lower)
+    [InlineData(null, 9000L, 1000L, 9000L)]  // endpoint beats global (higher)
+    [InlineData(null, 0L, 1000L, 0L)]        // endpoint 0 = unlimited
+    [InlineData(700, 400L, 1000L, 700L)]     // room beats endpoint
+    [InlineData(5000, null, 1000L, 5000L)]   // room can raise the global cap
+    [InlineData(0, 400L, 1000L, 0L)]         // room 0 = unlimited
+    [InlineData(null, null, 0L, 0L)]         // global 0 = unlimited
+    public void RunLimits_ResolveTokenBudget_RoomThenEndpointThenGlobal(int? room, long? endpoint, long global, long expected)
+    {
+        Assert.Equal(expected, new RunLimits(50, global).ResolveTokenBudget(room, endpoint));
+    }
+
+    [Fact]
+    public void RunTokenMeter_CountsTokensPerEndpointAndInTotal()
+    {
+        var meter = new RunTokenMeter();
+        meter.Add(100, 0, "a");
+        meter.Add(250, 0, "b");
+        meter.Add(50, 0, "a");
+        meter.Add(10, 0);
+
+        Assert.Equal(410, meter.Total);
+        Assert.Equal(150, meter.TotalFor("a"));
+        Assert.Equal(250, meter.TotalFor("b"));
+        Assert.Equal(0, meter.TotalFor("c"));
+    }
+
+    [Fact]
+    public async Task RunRoomTurnAsync_EndpointBudget_StopsTheRunAndNamesTheEndpoint()
+    {
+        var (events, db, conn) = await RunSingleBotAsync(
+            LimitsConfig(maxTokens: 5_000_000), roomMaxConsecutiveTurns: 50, usagePerResponse: 600, selectorUsage: 100, endpointMaxTokens: 1000);
+        await using var _ = conn;
+        await using var __ = db;
+
+        var finished = Assert.Single(events.OfType<RunFinishedEvent>());
+        Assert.Equal("Token limit reached on endpoint 'default-llm' (1400/1000)", finished.Reason);
+        Assert.True(finished.LimitReached);
+    }
+
+    [Fact]
+    public async Task RunRoomTurnAsync_EndpointBudgetZero_IgnoresTheGlobalCapButNotTheTurnCap()
+    {
+        var (events, db, conn) = await RunSingleBotAsync(
+            LimitsConfig(maxTurns: 3, maxTokens: 1000), roomMaxConsecutiveTurns: 50, usagePerResponse: 600, selectorUsage: 100, endpointMaxTokens: 0);
+        await using var _ = conn;
+        await using var __ = db;
+
+        var finished = Assert.Single(events.OfType<RunFinishedEvent>());
+        Assert.Equal("Turn limit reached (3/3)", finished.Reason);
+    }
+
+    [Fact]
+    public async Task RunRoomTurnAsync_RoomBudget_OverridesTheEndpointBudgetBothWays()
+    {
+        var (events, db, conn) = await RunSingleBotAsync(
+            LimitsConfig(maxTurns: 3, maxTokens: 5_000_000), roomMaxConsecutiveTurns: 50, roomMaxTokens: 5000, usagePerResponse: 600, selectorUsage: 100, endpointMaxTokens: 1000);
+        await using var _ = conn;
+        await using var __ = db;
+
+        var finished = Assert.Single(events.OfType<RunFinishedEvent>());
+        Assert.Equal("Turn limit reached (3/3)", finished.Reason);
     }
 
     [Fact]
@@ -1946,7 +2013,7 @@ public partial class GroupChatOrchestratorTests
         await using var __ = db;
 
         var finished = Assert.Single(events.OfType<RunFinishedEvent>());
-        Assert.Matches(@"^Token limit reached \((\d+)/1000, estimated\)$", finished.Reason);
+        Assert.Matches(@"^Token limit reached on endpoint 'default-llm' \((\d+)/1000, estimated\)$", finished.Reason);
         var used = long.Parse(System.Text.RegularExpressions.Regex.Match(finished.Reason, @"\((\d+)/").Groups[1].Value);
         // A single bot turn reports 600 provider tokens; anything above that is the estimated selector usage.
         Assert.True(used > 600, $"selector tokens must be added to the 600 provider tokens, got {used}");
@@ -1957,8 +2024,8 @@ public partial class GroupChatOrchestratorTests
 
     [Theory]
     // The bot turn alone (600 provider tokens) stays under the cap: only the compaction call pushes the run over it.
-    [InlineData(5000L, 1000L, "Token limit reached (5600/1000)")]          // compaction usage reported by the provider
-    [InlineData(null, 700L, @"^Token limit reached \(\d+/700, estimated\)$")] // compaction usage estimated
+    [InlineData(5000L, 1000L, "Token limit reached on endpoint 'default-llm' (5600/1000)")]          // compaction usage reported by the provider
+    [InlineData(null, 700L, @"^Token limit reached on endpoint 'default-llm' \(\d+/700, estimated\)$")] // compaction usage estimated
     public async Task RunRoomTurnAsync_CompactionTokens_CountTowardTheRunBudget(long? compactionUsage, long cap, string expectedReason)
     {
         var (db, conn) = await CreateSqliteDbAsync();
@@ -2005,7 +2072,7 @@ public partial class GroupChatOrchestratorTests
         await using var __ = db;
 
         var finished = Assert.Single(events.OfType<RunFinishedEvent>());
-        Assert.Matches(@"^Token limit reached \(\d+/50, estimated\)$", finished.Reason);
+        Assert.Matches(@"^Token limit reached on endpoint 'default-llm' \(\d+/50, estimated\)$", finished.Reason);
         Assert.Equal(1, finished.TurnsCompleted);
 
         var audit = await db.AuditEntries.AsNoTracking().SingleAsync(a => a.Action == "run.limit_reached");

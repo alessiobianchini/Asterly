@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { EndpointsSettingsTab } from './EndpointsSettingsTab'
+import { createEndpoint } from '../../api/client'
 import type { BotResponse, LlmEndpointResponse } from '../../types/api'
 
 vi.mock('../../api/client', () => ({
@@ -70,5 +71,40 @@ describe('endpoint delete confirmation', () => {
     expect(confirm.mock.calls[0][0]).not.toContain('Tester')
     await waitFor(() => expect(onBotsChange).toHaveBeenCalledWith([{ ...bot, llmEndpointId: null }, other]))
     confirm.mockRestore()
+  })
+})
+
+describe('endpoint token budget', () => {
+  function openNewForm() {
+    render(<EndpointsSettingsTab endpoints={[]} onEndpointsChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: /new endpoint/i }))
+    fireEvent.change(screen.getByLabelText(/endpoint name/i), { target: { value: 'vllm-internal' } })
+    fireEvent.change(screen.getByLabelText(/base url/i), { target: { value: 'http://localhost:8000/v1' } })
+  }
+
+  it('explains the field and inherits by default (sends -1)', async () => {
+    vi.mocked(createEndpoint).mockResolvedValue(endpoint())
+    openNewForm()
+
+    expect(screen.getByLabelText(/max tokens per run/i)).toHaveAccessibleDescription(/0 = unlimited, empty = use the default/i)
+    fireEvent.click(screen.getByRole('button', { name: /create endpoint/i }))
+
+    await waitFor(() => expect(createEndpoint).toHaveBeenCalledWith(expect.objectContaining({ maxTokensPerRun: -1 })))
+  })
+
+  it('sends 0 for unlimited and a number for a cap', async () => {
+    vi.mocked(createEndpoint).mockResolvedValue(endpoint())
+    openNewForm()
+
+    fireEvent.change(screen.getByLabelText(/max tokens per run/i), { target: { value: '0' } })
+    fireEvent.click(screen.getByRole('button', { name: /create endpoint/i }))
+
+    await waitFor(() => expect(createEndpoint).toHaveBeenCalledWith(expect.objectContaining({ maxTokensPerRun: 0 })))
+  })
+
+  it('shows the stored budget when editing and in the row', () => {
+    render(<EndpointsSettingsTab endpoints={[endpoint({ maxTokensPerRun: 500000 })]} onEndpointsChange={vi.fn()} />)
+
+    expect(screen.getByText(/500000 tokens per run|500,000 tokens per run/)).toBeInTheDocument()
   })
 })

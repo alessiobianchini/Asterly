@@ -97,6 +97,8 @@ interface EndpointFormState {
   modelId: string
   apiVersion: string
   isDefault: boolean
+  /** Empty = inherit the global budget, 0 = unlimited. */
+  maxTokensPerRun: string
 }
 
 function emptyEndpointForm(): EndpointFormState {
@@ -109,6 +111,7 @@ function emptyEndpointForm(): EndpointFormState {
     modelId: '',
     apiVersion: '',
     isDefault: false,
+    maxTokensPerRun: '',
   }
 }
 
@@ -123,6 +126,7 @@ function endpointToForm(endpoint: LlmEndpointResponse): EndpointFormState {
     modelId: endpoint.modelId,
     apiVersion: endpoint.apiVersion ?? PROVIDER_CATALOG[provider].defaultApiVersion ?? '',
     isDefault: endpoint.isDefault,
+    maxTokensPerRun: endpoint.maxTokensPerRun === null || endpoint.maxTokensPerRun === undefined ? '' : String(endpoint.maxTokensPerRun),
   }
 }
 
@@ -199,6 +203,7 @@ export function EndpointsSettingsTab({
         ? form.apiVersion.trim() || descriptor.defaultApiVersion
         : null,
       isDefault: form.isDefault,
+      maxTokensPerRun: form.maxTokensPerRun.trim() === '' ? -1 : Math.max(0, Math.floor(Number(form.maxTokensPerRun) || 0)),
     }
 
     try {
@@ -424,6 +429,23 @@ ${dependents.length} bot(s) use it and will be left without an endpoint: ${depen
           </div>
 
           <div>
+            <label htmlFor="ep-max-tokens" className="block text-sm font-medium text-slate-700">
+              Max Tokens per Run
+            </label>
+            <input
+              id="ep-max-tokens"
+              type="number"
+              min={0}
+              value={form.maxTokensPerRun}
+              placeholder="Default"
+              aria-describedby="ep-max-tokens-help"
+              onChange={(e) => setForm((f) => ({ ...f, maxTokensPerRun: e.target.value }))}
+              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+            />
+            <p id="ep-max-tokens-help" className="mt-1 text-xs text-slate-500">0 = unlimited, empty = use the default (Limits:MaxTokensPerRun). A room can override it.</p>
+          </div>
+
+          <div>
             <label htmlFor="ep-apikey" className="block text-sm font-medium text-slate-700">
               API Key {!activeDescriptor.requiresApiKey && <span className="font-normal text-slate-400">(optional)</span>}
             </label>
@@ -536,6 +558,11 @@ ${dependents.length} bot(s) use it and will be left without an endpoint: ${depen
                     <p className="mt-0.5 text-xs text-slate-400">
                       {PROVIDER_CATALOG[ep.provider ?? 'OpenAiCompatible']?.modelIdLabel ?? 'Model'}: {ep.modelId}
                       {ep.apiVersion ? ` · API Version: ${ep.apiVersion}` : ''}
+                      {ep.maxTokensPerRun === 0
+                        ? ' · Unlimited tokens per run'
+                        : ep.maxTokensPerRun
+                          ? ` · ${ep.maxTokensPerRun.toLocaleString('en-US')} tokens per run`
+                          : ''}
                     </p>
                   </div>
 

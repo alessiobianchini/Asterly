@@ -71,7 +71,8 @@ public static class LlmEndpointsApi
                 ApiKey = request.ApiKey ?? string.Empty,
                 ModelId = string.IsNullOrWhiteSpace(request.ModelId) ? "default" : request.ModelId.Trim(),
                 ApiVersion = apiVersion,
-                IsDefault = request.IsDefault ?? false
+                IsDefault = request.IsDefault ?? false,
+                MaxTokensPerRun = request.MaxTokensPerRun is >= 0 ? request.MaxTokensPerRun : null
             };
 
             db.LlmEndpoints.Add(endpoint);
@@ -120,6 +121,11 @@ public static class LlmEndpointsApi
             if (request.IsDefault.HasValue)
             {
                 endpoint.IsDefault = request.IsDefault.Value;
+            }
+            if (request.MaxTokensPerRun.HasValue)
+            {
+                // -1 resets to inherit the global budget; 0 is unlimited; omitted keeps the stored value.
+                endpoint.MaxTokensPerRun = request.MaxTokensPerRun >= 0 ? request.MaxTokensPerRun : null;
             }
 
             await db.SaveChangesAsync(ct);
@@ -242,6 +248,11 @@ public static class LlmEndpointsApi
             (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
         {
             return Results.BadRequest(new { error = "BaseUrl must be a valid HTTP or HTTPS URL." });
+        }
+
+        if (request.MaxTokensPerRun is < -1)
+        {
+            return Results.BadRequest(new { error = "MaxTokensPerRun must be -1 (inherit), 0 (unlimited) or a positive number." });
         }
 
         var normalizedName = request.Name.Trim().ToLowerInvariant();
@@ -482,7 +493,8 @@ public static class LlmEndpointsApi
         endpoint.ApiVersion,
         endpoint.IsDefault,
         endpoint.CreatedAt,
-        SecretProtector.IsUnreadable(endpoint.ApiKey));
+        SecretProtector.IsUnreadable(endpoint.ApiKey),
+        endpoint.MaxTokensPerRun);
 
     public sealed record LlmEndpointUpsertRequest(
         string Name,
@@ -491,7 +503,8 @@ public static class LlmEndpointsApi
         string? ModelId,
         bool? IsDefault,
         LlmProviderKind? Provider = null,
-        string? ApiVersion = null);
+        string? ApiVersion = null,
+        long? MaxTokensPerRun = null);
 
     public sealed record LlmEndpointResponse(
         Guid Id,
@@ -503,7 +516,8 @@ public static class LlmEndpointsApi
         string? ApiVersion,
         bool IsDefault,
         DateTimeOffset CreatedAt,
-        bool SecretUnreadable = false);
+        bool SecretUnreadable = false,
+        long? MaxTokensPerRun = null);
 
     public sealed record DiscoverModelsResponse(IReadOnlyList<string> Models);
 

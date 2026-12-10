@@ -254,6 +254,12 @@ public static class MafBotHost
                 cancellationToken);
             await EnsureColumnExistsAsync(
                 db,
+                "LlmEndpoints",
+                "MaxTokensPerRun",
+                "ALTER TABLE \"LlmEndpoints\" ADD COLUMN \"MaxTokensPerRun\" INTEGER NULL;",
+                cancellationToken);
+            await EnsureColumnExistsAsync(
+                db,
                 "ChatRooms",
                 "MaxTokensPerRun",
                 "ALTER TABLE \"ChatRooms\" ADD COLUMN \"MaxTokensPerRun\" INTEGER NULL;",

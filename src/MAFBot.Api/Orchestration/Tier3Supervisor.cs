@@ -42,7 +42,7 @@ public sealed class LlmTier3Supervisor(ILlmClientFactory clientFactory) : ITier3
         var messages = BuildMessages(request);
         var response = await clientFactory.CreateClient(endpoint).GetResponseAsync(messages, cancellationToken: ct);
         var text = response.Text ?? string.Empty;
-        tokenMeter?.Add(RunTokenMeter.ProviderTokens(response.Usage), messages.Sum(m => (long)(m.Text?.Length ?? 0)) + text.Length);
+        tokenMeter?.Add(RunTokenMeter.ProviderTokens(response.Usage), messages.Sum(m => (long)(m.Text?.Length ?? 0)) + text.Length, endpoint.Name);
         return Parse(text);
     }
 

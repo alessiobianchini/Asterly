@@ -12,7 +12,7 @@ environment variables using double underscores, for example `Limits__MaxTokensPe
 | `Approvals:TimeoutMinutes` | `120` | Minutes before an unanswered approval expires; must be positive. Fractional values are allowed. When the key is missing or not positive the code falls back to `30` minutes, so an invalid value silently shortens the window. |
 | `Approvals:ApprovalOverrides` | `{}` | Per-tool tier overrides; see [approval classification](../APPROVAL_CLASSIFICATION.md). Invalid tiers fail application startup. |
 | `Limits:MaxTurnsPerRun` | `50` | Global maximum bot turns per run. A room may set a lower cap. |
-| `Limits:MaxTokensPerRun` | `5000000` | Global per-run token budget across model calls. A room may set a lower budget. Provider usage is used when available; otherwise MAFBot estimates at four characters per token. |
+| `Limits:MaxTokensPerRun` | `5000000` | Fallback per-run token budget across model calls (`0` = unlimited). An LLM endpoint and a room can override it, see "Token budget" below. Provider usage is used when available; otherwise MAFBot estimates at four characters per token. |
 | (fixed) chat message length | `100000` characters | `POST /api/rooms/{id}/chat` returns 400 "Message is too long" above this and stores nothing. Not configurable yet. |
 | `TurboMode:Tier3Supervisor:Enabled` | `false` | **Security warning.** When on, an LLM (the default endpoint) reviews escalated Tier 3 calls and can *allow* one without a human; when it is unsure it escalates. A model's verdict is not a deterministic check and can be wrong or manipulated through tool arguments, so enabling it weakens the human-approval guarantee. The room rules are not part of its prompt (decision 0007). Only reachable in a gated Turbo mode: in Turbo Mode as it is today (full permissions, decision 0008) nothing reaches it. |
 | `TurboMode:Tier3Supervisor:TimeoutSeconds` | `30` | How long that review may take before the call is escalated to a human. |
@@ -57,8 +57,8 @@ gate anything in Turbo Mode: Turbo runs every tool call without approval, so the
 apply only to the gated mode that is currently unreachable, and changing them cannot weaken or strengthen a Turbo
 room. See [decision 0008](decisions/0008-turbo-mode-full-permissions.md).
 For Limits, missing, invalid, or non-positive values use the defaults above (`Limits:MaxTokensPerRun` accepts `0`, which
-means "no global budget" and lets a room cap decide). Room turn and token caps can lower, but
-not raise, the global limits. `Resilience:MaxAttempts` is capped at 10, so a larger configured value runs as 10.
+means "no global budget"). Room turn caps can lower, but not raise, the global turn limit.
+The token budget has its own rule, below. `Resilience:MaxAttempts` is capped at 10, so a larger configured value runs as 10.
 
 The API can also be bound through the standard `urls` or `Kestrel:Endpoints` settings. With remote access disabled,
 configure loopback addresses only. Provider credentials and plugin settings are managed in the application and
@@ -131,3 +131,20 @@ The GitHub plugin (`owner`, `repo`, `token`) gives bots these tools, all limited
 | `github_create_issue` | write | Create an issue. Always approval-gated. |
 
 There is no tool to merge, push, approve, delete a branch or change repository content: merging stays with the owner. The new tools do not accept a `repo` override, so the token cannot be pointed at another repository through them. Note that a comment can carry any text the bot has seen; like a command run through the terminal, it is not covered by the outbound-data guard that applies to `web_fetch`/`web_search`.
+
+## Token budget
+
+The budget of a run is resolved from the most specific setting that is present:
+
+1. the room's **Max tokens per run**, if set;
+2. else the **Max tokens per run** of the LLM endpoint the speaking bot uses, if set;
+3. else `Limits:MaxTokensPerRun`.
+
+At every level `0` means unlimited and an empty value means "inherit" (through the API, `-1` resets a stored value to
+inherit; omitting the field keeps it). A room or endpoint value can be higher or lower than the global one.
+
+Metering: when only the endpoint or global budget applies, tokens are counted per endpoint, and a turn is stopped when
+the budget of its **own** endpoint is reached ("Token limit reached on endpoint 'X' (used/limit)"). Speaker selection,
+memory compaction and supervisor calls count towards the endpoint they use. When the room sets a value it caps the
+**whole run** (all endpoints together). The turn limit (`Limits:MaxTurnsPerRun`) and loop supervision are not affected
+by an unlimited token budget.
