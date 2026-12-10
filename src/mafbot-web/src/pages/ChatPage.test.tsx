@@ -348,6 +348,23 @@ describe('ChatPage', () => {
     expect(toggle).toHaveAccessibleDescription(/runs every tool call without approval/i)
   })
 
+  it('warns that Clear deletes messages, pending approvals and room memory permanently, and does nothing when declined', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const fetchMock = setupDefaultFetchMock({ approvals: [] })
+    renderChatPage()
+
+    const clear = await screen.findByRole('button', { name: /^clear$/i })
+    await waitFor(() => expect(clear).toBeEnabled())
+    fireEvent.click(clear)
+
+    const text = String(confirmSpy.mock.calls[0][0])
+    expect(text).toMatch(/messages/i)
+    expect(text).toMatch(/pending approvals/i)
+    expect(text).toMatch(/memory/i)
+    expect(text).toMatch(/cannot be undone/i)
+    expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining('/messages'), expect.objectContaining({ method: 'DELETE' }))
+  })
+
   it('asks for confirmation before enabling Turbo Mode and does nothing when it is declined', async () => {
     const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
     const fetchMock = setupDefaultFetchMock({ approvals: [] })

@@ -393,7 +393,12 @@ export function ChatPage() {
   }
 
   async function handleClearRoom() {
-    if (!activeRoom || !window.confirm(`Clear all messages in ${activeRoom.name}?`)) return
+    if (
+      !activeRoom ||
+      !window.confirm(
+        `Delete the history of ${activeRoom.name}? This removes all its messages, its pending approvals and the room memory (summary and indexed chunks). It cannot be undone.`,
+      )
+    ) return
     await runRoomAction(clearMessages, 'Failed to clear room messages.')
   }
 
