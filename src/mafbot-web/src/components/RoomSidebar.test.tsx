@@ -78,6 +78,16 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+describe('RoomSidebar Turbo Mode marker (issue 415)', () => {
+  it('marks a room that has Turbo Mode on with a text alternative', () => {
+    renderSidebar({ roomList: [{ ...rooms[0], turboModeEnabled: true }, rooms[1]] })
+
+    expect(screen.getAllByText('Turbo Mode is on')).toHaveLength(1)
+    expect(screen.getByRole('button', { name: /^release/ })).toHaveTextContent('Turbo Mode is on')
+    expect(screen.getByRole('button', { name: /^ops/ })).not.toHaveTextContent('Turbo Mode is on')
+  })
+})
+
 describe('RoomSidebar pending approvals', () => {
   it('exposes a mobile disclosure and closes it after choosing a room', () => {
     const onSelectRoom = vi.fn()

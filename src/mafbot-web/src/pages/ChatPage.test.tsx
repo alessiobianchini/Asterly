@@ -319,6 +319,24 @@ describe('ChatPage', () => {
     )
   })
 
+  it('shows a banner above the composer while Turbo Mode is on and turns it off from there (issue 415)', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const fetchMock = setupDefaultFetchMock({ approvals: [] })
+    renderChatPage()
+    expect(screen.queryByRole('region', { name: 'Turbo Mode is on' })).not.toBeInTheDocument()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Turbo OFF' }))
+
+    const banner = await screen.findByRole('region', { name: 'Turbo Mode is on' })
+    expect(banner).toHaveTextContent('Turbo Mode: tools run without approval')
+    fireEvent.click(within(banner).getByRole('button', { name: 'Turn off' }))
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Turbo Mode is on' })).not.toBeInTheDocument())
+    expect(fetchMock).toHaveBeenCalledWith(
+      `/api/rooms/${ROOM_ID}/turbo-mode`,
+      expect.objectContaining({ body: JSON.stringify({ enabled: false }) }),
+    )
+  })
+
   it('renders Turbo Mode toggle with a single label and clear visible on/off state text', async () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     setupDefaultFetchMock({ approvals: [] })
