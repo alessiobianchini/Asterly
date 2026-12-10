@@ -149,7 +149,7 @@ public sealed class SpeakerSelector(ILlmClientFactory clientFactory)
         !message.Content.Contains('?') &&
         ClosureRegex.IsMatch(message.Content);
 
-    private const int MaxSelectorMemoryChars = 600;
+    internal const int MaxSelectorMemoryChars = 600;
 
     internal static string BuildSelectorPrompt(
         IReadOnlyList<BotDefinition> bots,
@@ -184,8 +184,10 @@ public sealed class SpeakerSelector(ILlmClientFactory clientFactory)
         sb.AppendLine("- Otherwise, reply ONLY with the exact bot name to speak next, or DONE only when the user's request is truly complete.");
         if (!string.IsNullOrWhiteSpace(memorySummary))
         {
-            sb.AppendLine("Room memory (earlier context, excerpt):");
-            sb.AppendLine(memorySummary.Length > MaxSelectorMemoryChars ? memorySummary[..MaxSelectorMemoryChars] + "..." : memorySummary);
+            // Truncate first, wrap second: cutting the wrapped block would delete the closing tag and reopen it.
+            var excerpt = memorySummary.Length > MaxSelectorMemoryChars ? memorySummary[..MaxSelectorMemoryChars] + "..." : memorySummary;
+            sb.AppendLine(UntrustedContent.Block(
+                "memory", "Room memory (earlier context, excerpt, summarized by a model from bot messages)", excerpt));
         }
 
         sb.AppendLine("Recent conversation:");
