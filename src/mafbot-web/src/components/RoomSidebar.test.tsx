@@ -357,3 +357,111 @@ describe('RoomSidebar delete confirmation during a run', () => {
     expect(confirm.mock.calls[0][0]).not.toContain('active run')
   })
 })
+
+function makeBots(count: number): BotResponse[] {
+  return Array.from({ length: count }, (_, index) => ({
+    id: `bot-${index + 1}`,
+    name: `Bot${index + 1}`,
+    avatarIcon: 'Bot',
+    avatarColor: 'blue',
+    roleDescription: `Does job number ${index + 1}`,
+    isEnabled: true,
+    systemPrompt: '',
+    llmEndpointId: null,
+    baseUrlOverride: null,
+    hasApiKeyOverride: false,
+    modelIdOverride: null,
+    approvalPolicy: 'None' as const,
+    pluginBindingsJson: '[]',
+    mcpServerIdsJson: '[]',
+    createdAt: '2026-11-30T10:00:00Z',
+  }))
+}
+
+function makeRooms(count: number): RoomResponse[] {
+  return Array.from({ length: count }, (_, index) => ({
+    id: `r-${index + 1}`,
+    name: `room-${index + 1}`,
+    maxConsecutiveTurns: 6,
+    pluginBindingsJson: '[]',
+    createdAt: '2026-11-30T10:00:00Z',
+    bots: [],
+    turboModeEnabled: false,
+  }))
+}
+
+describe('RoomSidebar navigation (issue 192)', () => {
+  it('shows only the name in a bot row and keeps the role as tooltip and accessible description', () => {
+    renderSidebar({ allBots: makeBots(2) })
+
+    const row = screen.getByRole('button', { name: 'Bot1' })
+    expect(screen.queryByText('Does job number 1')).not.toBeInTheDocument()
+    expect(row).toHaveAttribute('title', 'Does job number 1')
+    expect(row).toHaveAccessibleDescription('Does job number 1')
+  })
+
+  it('offers a filter only when a list is long, and narrows the list as the user types', () => {
+    const { unmount } = render(
+      <MemoryRouter>
+        <RoomSidebar rooms={rooms} activeRoomId="room-1" allBots={makeBots(3)} onSelectRoom={vi.fn()} onSelectBot={vi.fn()} onEditRoom={vi.fn()} onArchiveRoom={vi.fn()} onDeleteRoom={vi.fn()} />
+      </MemoryRouter>,
+    )
+    expect(screen.queryByRole('searchbox', { name: 'Filter bots' })).not.toBeInTheDocument()
+    unmount()
+
+    renderSidebar({ allBots: makeBots(10) })
+    const filter = screen.getByRole('searchbox', { name: 'Filter bots' })
+    fireEvent.change(filter, { target: { value: 'bot10' } })
+
+    expect(screen.getByRole('button', { name: 'Bot10' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Bot2' })).not.toBeInTheDocument()
+    fireEvent.change(filter, { target: { value: 'zzz' } })
+    expect(screen.getByText('No bots match.')).toBeInTheDocument()
+  })
+
+  it('filters long room lists too', () => {
+    renderSidebar({ roomList: makeRooms(9), pendingApprovals: [] })
+
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Filter rooms' }), { target: { value: 'room-9' } })
+
+    expect(screen.getByRole('button', { name: /^room-9/ })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^room-2/ })).not.toBeInTheDocument()
+  })
+
+  it('moves between bots with the arrow keys, Home and End', () => {
+    renderSidebar({ allBots: makeBots(4) })
+    const first = screen.getByRole('button', { name: 'Bot1' })
+    first.focus()
+
+    fireEvent.keyDown(first, { key: 'ArrowDown' })
+    expect(screen.getByRole('button', { name: 'Bot2' })).toHaveFocus()
+
+    fireEvent.keyDown(document.activeElement as Element, { key: 'End' })
+    expect(screen.getByRole('button', { name: 'Bot4' })).toHaveFocus()
+
+    fireEvent.keyDown(document.activeElement as Element, { key: 'ArrowDown' })
+    expect(screen.getByRole('button', { name: 'Bot4' })).toHaveFocus()
+
+    fireEvent.keyDown(document.activeElement as Element, { key: 'ArrowUp' })
+    expect(screen.getByRole('button', { name: 'Bot3' })).toHaveFocus()
+
+    fireEvent.keyDown(document.activeElement as Element, { key: 'Home' })
+    expect(screen.getByRole('button', { name: 'Bot1' })).toHaveFocus()
+  })
+
+  it('moves between rooms with the arrow keys without stopping on the room action buttons', () => {
+    renderSidebar({ roomList: makeRooms(3), pendingApprovals: [] })
+    const first = screen.getByRole('button', { name: /^room-1/ })
+    first.focus()
+
+    fireEvent.keyDown(first, { key: 'ArrowDown' })
+
+    expect(screen.getByRole('button', { name: /^room-2/ })).toHaveFocus()
+  })
+
+  it('names the persistent footer link Workspace settings', () => {
+    renderSidebar()
+
+    expect(screen.getByRole('link', { name: /^Workspace settings/ })).toHaveAttribute('href', '/settings')
+  })
+})
