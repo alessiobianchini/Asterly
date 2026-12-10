@@ -15,6 +15,7 @@ public sealed class InMemoryRunRegistry
     private readonly Lock _runLock = new();
     private readonly Dictionary<Guid, CancellationTokenSource> _activeRuns = new();
     private readonly Dictionary<Guid, Guid> _activeRunIds = new();
+    private readonly Dictionary<Guid, List<MAFBot.Api.Data.ChatMessage>> _queuedMessages = new();
     private readonly ConcurrentDictionary<Guid, TaskCompletionSource<ApprovalResolution>> _pendingApprovals = new();
 
     /// <summary>
@@ -50,6 +51,43 @@ public sealed class InMemoryRunRegistry
         }
 
         return cts;
+    }
+
+    /// <summary>
+    /// Queues an already stored user message for the run active in <paramref name="roomId"/>; false when no run
+    /// is active (the caller then starts a run instead). The run takes it at its next turn boundary.
+    /// </summary>
+    public bool TryEnqueueUserMessage(Guid roomId, MAFBot.Api.Data.ChatMessage message)
+    {
+        lock (_runLock)
+        {
+            if (!_activeRuns.ContainsKey(roomId))
+            {
+                return false;
+            }
+
+            if (!_queuedMessages.TryGetValue(roomId, out var list))
+            {
+                _queuedMessages[roomId] = list = [];
+            }
+
+            list.Add(message);
+            return true;
+        }
+    }
+
+    /// <summary>Removes and returns the messages queued for the run of <paramref name="roomId"/>, oldest first.</summary>
+    public IReadOnlyList<MAFBot.Api.Data.ChatMessage> DrainQueuedUserMessages(Guid roomId)
+    {
+        lock (_runLock)
+        {
+            if (!_queuedMessages.Remove(roomId, out var list))
+            {
+                return [];
+            }
+
+            return list;
+        }
     }
 
     /// <summary>The id of the run active in <paramref name="roomId"/>, or null when none is.</summary>
@@ -142,6 +180,7 @@ public sealed class InMemoryRunRegistry
             {
                 _activeRuns.Remove(roomId);
                 _activeRunIds.Remove(roomId);
+                _queuedMessages.Remove(roomId);
             }
 
             cts.Dispose();

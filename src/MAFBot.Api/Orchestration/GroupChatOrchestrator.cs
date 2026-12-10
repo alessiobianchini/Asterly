@@ -319,9 +319,25 @@ public sealed class GroupChatOrchestrator(
                     turn);
             }
 
+            // Messages the user sent while this run was active join the context at a turn boundary (issue 375).
+            bool TakeQueuedUserMessages()
+            {
+                var queued = runRegistry.DrainQueuedUserMessages(roomId);
+                foreach (var message in queued)
+                {
+                    history.Add(message);
+                    lastMessageText = message.Content;
+                    // A new instruction replaces a pending watchdog nudge.
+                    watchdogBot = null;
+                }
+
+                return queued.Count > 0;
+            }
+
             for (var turn = 0; turn < maxTurns; turn++)
             {
                 runCt.ThrowIfCancellationRequested();
+                TakeQueuedUserMessages();
 
                 var mentionCandidates = lastSpeakerBotId.HasValue
                     ? enabledBots.Where(b => b.Id != lastSpeakerBotId.Value).ToList()
@@ -367,6 +383,10 @@ public sealed class GroupChatOrchestrator(
                             nextBot = watchdogBot!;
                             watchdogBot = null;
                         }
+                        else if (TakeQueuedUserMessages())
+                        {
+                            continue;
+                        }
                         else
                         {
                             await writer.WriteAsync(
@@ -377,6 +397,11 @@ public sealed class GroupChatOrchestrator(
                     }
                     else if (room.MentionOnly)
                     {
+                        if (TakeQueuedUserMessages())
+                        {
+                            continue;
+                        }
+
                         // Mention-only rooms never pick a speaker autonomously.
                         await writer.WriteAsync(
                             new RunFinishedEvent(roomId, "Mention-only room: no @mention, run finished", turnsCompleted, DateTimeOffset.UtcNow),
@@ -402,6 +427,11 @@ public sealed class GroupChatOrchestrator(
 
                         if (nextBot is null)
                         {
+                            if (TakeQueuedUserMessages())
+                            {
+                                continue;
+                            }
+
                             await writer.WriteAsync(
                                 new RunFinishedEvent(roomId, "Orchestrator finished", turnsCompleted, DateTimeOffset.UtcNow),
                                 runCt);

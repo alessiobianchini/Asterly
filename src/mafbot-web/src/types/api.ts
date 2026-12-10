@@ -219,6 +219,8 @@ export interface ChatMessageResponse {
   avatarIcon?: string
   avatarColor?: string
   isStreaming?: boolean
+  /** Sent while a run was active: stored, delivered to the bots at the next turn boundary. */
+  queued?: boolean
   reasoning?: string
   toolCalls?: ChatMessageToolCall[]
   modelName?: string | null

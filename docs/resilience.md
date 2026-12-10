@@ -98,7 +98,9 @@ degrades to manual starts.
 
 ## Room interruptions
 
-Only one run may be active per room. A second tab receives HTTP 409 and can explicitly replace the run, which
-cancels the first. If a chat stream drops, the UI reports the lost connection, polls for the backend and reloads
+Only one run may be active per room. A message sent while a run is active is stored and answered with HTTP 202
+(`queued: true`); the run adds it to its context at the next turn boundary (see
+[decision 0009](decisions/0009-messages-queue-during-a-run.md)). Sending with `replaceActiveRun: true` cancels the
+active run instead. Stop is the only way to end a run early. If a chat stream drops, the UI reports the lost connection, polls for the backend and reloads
 persisted messages and approvals; if the run is still active, it follows its state until it ends. An interrupted
 stream is not replayed, and unpersisted partial output may be lost.

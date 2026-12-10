@@ -657,7 +657,8 @@ describe('ChatPage', () => {
       type: 'RUN_STARTED', threadId: ROOM_ID, runId: 'focus-run',
     })
     await screen.findByRole('status', { name: 'Active agents' })
-    expect(input).toBeDisabled()
+    expect(input).toBeEnabled() // the composer stays usable during a run: messages queue (issue 375)
+    expect(screen.getByRole('button', { name: 'Queue' })).toBeDisabled() // empty input: nothing to queue
     expect(stop).toHaveFocus()
 
     if (ending === 'stop') {

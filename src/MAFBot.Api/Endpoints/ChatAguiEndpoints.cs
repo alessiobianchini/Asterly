@@ -69,6 +69,7 @@ public static class ChatAguiEndpoints
         Guid roomId,
         ChatTurnRequest request,
         IGroupChatOrchestrator orchestrator,
+        InMemoryRunRegistry runRegistry,
         MafBotDbContext db,
         HttpContext httpContext,
         CancellationToken ct)
@@ -100,6 +101,32 @@ public static class ChatAguiEndpoints
             httpContext.Response.StatusCode = StatusCodes.Status404NotFound;
             await httpContext.Response.WriteAsJsonAsync(new { error = "Room was not found." }, SseJsonOptions, ct);
             return;
+        }
+
+        // A message sent while a run is active is stored now and joins that run at its next turn boundary (issue 375).
+        if (!request.ReplaceActiveRun && runRegistry.IsRunActive(roomId))
+        {
+            var queuedMessage = new Data.ChatMessage
+            {
+                Id = Guid.NewGuid(),
+                ChatRoomId = roomId,
+                Role = "user",
+                SenderName = "User",
+                Content = message,
+                CreatedAt = DateTimeOffset.UtcNow,
+            };
+            db.ChatMessages.Add(queuedMessage);
+            await db.SaveChangesAsync(ct);
+            if (runRegistry.TryEnqueueUserMessage(roomId, queuedMessage))
+            {
+                httpContext.Response.StatusCode = StatusCodes.Status202Accepted;
+                await httpContext.Response.WriteAsJsonAsync(new { queued = true, messageId = queuedMessage.Id }, SseJsonOptions, ct);
+                return;
+            }
+
+            // The run ended meanwhile: drop the stored copy and start a normal run with the message.
+            db.ChatMessages.Remove(queuedMessage);
+            await db.SaveChangesAsync(ct);
         }
 
         var currentRunId = Guid.Empty;

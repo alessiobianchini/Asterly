@@ -7,6 +7,7 @@ import {
   fetchRoomMessages,
   fetchRoomRunStatus,
   openRoomChatStream,
+  queueRoomMessage,
   resolveApproval,
   stopRoomRun,
 } from '../api/client'
@@ -323,6 +324,8 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
         break
 
       case 'TEXT_MESSAGE_START':
+        // The next turn has started, so messages queued during the previous one are in its context now.
+        setMessages((prev) => (prev.some((m) => m.queued) ? prev.map((m) => (m.queued ? { ...m, queued: false } : m)) : prev))
         setOrchestratorStatus(`${event.botName} is thinking...`)
         setAgentActivities((prev) => {
           const updatedPrev = prev.map((a) =>
@@ -506,6 +509,7 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
         break
 
       case 'RUN_FINISHED':
+        setMessages((prev) => (prev.some((m) => m.queued) ? prev.map((m) => (m.queued ? { ...m, queued: false } : m)) : prev))
         if (event.limitReached) {
           setRunNotice(event.reason)
         } else if (event.reason === 'Approval rejected' || event.reason === 'Approval expired') {
@@ -520,6 +524,7 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
         break
 
       case 'RUN_ERROR':
+        setMessages((prev) => (prev.some((m) => m.queued) ? prev.map((m) => (m.queued ? { ...m, queued: false } : m)) : prev))
         setError(event.message)
         setOrchestratorStatus(null)
         setAgentActivities([])
@@ -532,8 +537,33 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
     async (content: string, replaceActiveRun = false): Promise<boolean> => {
       const targetRoomId = roomId
       const trimmed = content.trim()
-      if (!targetRoomId || !trimmed || streamAbortRef.current !== null) {
+      if (!targetRoomId || !trimmed) {
         return false
+      }
+      if (streamAbortRef.current !== null) {
+        // A run is streaming in this tab: store the message for its next turn instead of opening a second run.
+        try {
+          const result = await queueRoomMessage(targetRoomId, trimmed)
+          if (activeRoomIdRef.current === targetRoomId && result.queued) {
+            setMessages((prev) => [
+              ...prev,
+              {
+                id: result.messageId,
+                chatRoomId: targetRoomId,
+                role: 'user',
+                botDefinitionId: null,
+                senderName: 'User',
+                content: trimmed,
+                createdAt: new Date().toISOString(),
+                queued: true,
+              },
+            ])
+          }
+          return true
+        } catch (err: unknown) {
+          setError(err instanceof Error ? err.message : 'The message could not be queued.')
+          return false
+        }
       }
       let accepted = true
 
@@ -564,6 +594,14 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
         const response = await openRoomChatStream(targetRoomId, trimmed, controller.signal, replaceActiveRun)
         if (!response.body) {
           throw new Error('Streaming response body is empty.')
+        }
+
+        if (response.status === 202) {
+          // A run started elsewhere (another tab) is active: the server queued the message for it. Follow that run.
+          const queued = (await response.json()) as { messageId: string }
+          setMessages((prev) => prev.map((m) => (m.id === optimisticId ? { ...m, id: queued.messageId, queued: true } : m)))
+          setRecovery('following')
+          return true
         }
 
         const reader = response.body.getReader()

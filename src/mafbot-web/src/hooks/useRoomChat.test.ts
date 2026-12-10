@@ -6,6 +6,7 @@ import {
   fetchRoomMessages,
   fetchRoomRunStatus,
   openRoomChatStream,
+  queueRoomMessage,
   stopRoomRun,
 } from '../api/client'
 import type { PendingApprovalResponse } from '../types/api'
@@ -18,6 +19,7 @@ vi.mock('../api/client', async (importOriginal) => ({
   fetchRoomMessages: vi.fn(),
   fetchRoomRunStatus: vi.fn(),
   openRoomChatStream: vi.fn(),
+  queueRoomMessage: vi.fn(),
   resolveApproval: vi.fn(),
   stopRoomRun: vi.fn(),
 }))
@@ -283,6 +285,46 @@ describe('useRoomChat stop', () => {
     expect(stopRoomRun).toHaveBeenCalledWith('room-1')
     expect(result.current.messages.some((m) => m.isStreaming)).toBe(false)
     expect(result.current.messages.map((m) => m.content)).toEqual(['deploy please'])
+  })
+})
+
+describe('useRoomChat queued messages', () => {
+  it('queues a message sent while a run streams instead of opening a second stream', async () => {
+    vi.mocked(openRoomChatStream).mockImplementation(async (_roomId, _message, signal) => {
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          signal?.addEventListener('abort', () =>
+            controller.error(new DOMException('The operation was aborted.', 'AbortError')),
+          )
+        },
+      })
+      return new Response(body)
+    })
+    vi.mocked(queueRoomMessage).mockResolvedValue({ queued: true, messageId: 'server-msg-2' })
+
+    const { result } = renderHook(() => useRoomChat('room-1'))
+    await waitFor(() => expect(fetchRoomMessages).toHaveBeenCalled())
+    act(() => {
+      void result.current.sendMessage('first')
+    })
+    await waitFor(() => expect(result.current.isStreaming).toBe(true))
+
+    let accepted = false
+    await act(async () => {
+      accepted = await result.current.sendMessage('steer left')
+    })
+
+    expect(accepted).toBe(true)
+    expect(openRoomChatStream).toHaveBeenCalledTimes(1)
+    expect(queueRoomMessage).toHaveBeenCalledWith('room-1', 'steer left')
+    expect(result.current.messages.find((m) => m.content === 'steer left')).toMatchObject({
+      id: 'server-msg-2',
+      queued: true,
+    })
+
+    await act(async () => {
+      await result.current.stopRun()
+    })
   })
 })
 
