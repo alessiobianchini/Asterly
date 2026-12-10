@@ -306,6 +306,77 @@ describe('SlideOver', () => {
     expect(document.body.style.overflow).toBe('')
   })
 
+  it('hands Escape ownership back to the dialog underneath when the top one unmounts', () => {
+    const outerClose = vi.fn()
+    const innerClose = vi.fn()
+    const { rerender } = render(
+      <>
+        <SlideOver isOpen onClose={outerClose} title="Outer">
+          <p>outer body</p>
+        </SlideOver>
+        <SlideOver isOpen onClose={innerClose} title="Inner">
+          <p>inner body</p>
+        </SlideOver>
+      </>,
+    )
+
+    const dialogs = screen.getAllByRole('dialog')
+    expect(dialogs).toHaveLength(2)
+
+    // Close the top layer through its own prop, then press Escape on what remains:
+    // ownership must move down one level instead of leaking to a stale entry.
+    rerender(
+      <>
+        <SlideOver isOpen onClose={outerClose} title="Outer">
+          <p>outer body</p>
+        </SlideOver>
+        <SlideOver isOpen={false} onClose={innerClose} title="Inner">
+          <p>inner body</p>
+        </SlideOver>
+      </>,
+    )
+
+    const outer = screen.getByRole('dialog', { name: 'Outer' })
+    fireEvent.keyDown(outer, { key: 'Escape' })
+
+    expect(outerClose).toHaveBeenCalledTimes(1)
+    expect(innerClose).not.toHaveBeenCalled()
+  })
+
+  it('stacks a dialog reopened in the same commit on top of the one that stays open', () => {
+    const outerClose = vi.fn()
+    const innerClose = vi.fn()
+    const { rerender } = render(
+      <>
+        <SlideOver isOpen onClose={outerClose} title="Outer">
+          <p>outer body</p>
+        </SlideOver>
+        <SlideOver isOpen={false} onClose={innerClose} title="Inner">
+          <p>inner body</p>
+        </SlideOver>
+      </>,
+    )
+
+    // One commit that unmounts nothing and opens the second layer: the stack order
+    // is decided by effect order, so a re-opened layer must end up owning Escape.
+    rerender(
+      <>
+        <SlideOver isOpen onClose={outerClose} title="Outer">
+          <p>outer body</p>
+        </SlideOver>
+        <SlideOver isOpen onClose={innerClose} title="Inner">
+          <p>inner body</p>
+        </SlideOver>
+      </>,
+    )
+
+    const inner = screen.getByRole('dialog', { name: 'Inner' })
+    fireEvent.keyDown(inner, { key: 'Escape' })
+
+    expect(innerClose).toHaveBeenCalledTimes(1)
+    expect(outerClose).not.toHaveBeenCalled()
+  })
+
   it('gives stacked dialogs distinct aria-labelledby ids', () => {
     render(
       <>
