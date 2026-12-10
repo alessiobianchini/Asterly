@@ -15,6 +15,8 @@ public class CliAgentCredentialAndApprovalTests
     [InlineData("auth", "token", "--hostname", "github.com")]
     [InlineData("-R", "owner/repo", "auth", "token")]
     [InlineData("--repo", "owner/repo", "auth", "token")]
+    [InlineData("auth", "--hostname", "github.com", "token")]
+    [InlineData("auth", "-t", "token")]
     [InlineData("auth", "status", "-t")]
     [InlineData("auth", "status", "--show-token")]
     [InlineData("-R", "owner/repo", "auth", "status", "--show-token")]

@@ -165,32 +165,17 @@ public sealed class CliAgentPluginProvider : IBotPluginProvider
             return false;
         }
 
-        // gh accepts global flags before the subcommand ("gh -R owner/repo auth token"), so the subcommand is
-        // looked for among the non-flag tokens instead of args[0]; a flag never hides a credential dump (458 review).
-        var subcommands = args.Where(a => !a.StartsWith('-')).ToList();
-
-        if (Adjacent(subcommands, "auth", "token"))
+        // gh accepts persistent flags in any position and a flag value is not itself a flag ("gh auth --hostname
+        // github.com token"), so adjacency of the subcommand words is not enough: naming both auth and token in one
+        // gh call is refused fail-closed (458 review). "gh auth status" alone does not print a token.
+        var words = args.Where(a => !a.StartsWith('-')).ToList();
+        if (!words.Contains("auth", StringComparer.OrdinalIgnoreCase))
         {
-            return true;
+            return false;
         }
 
-        // gh auth status -t / --show-token prints the token; plain "gh auth status" only says whether one exists.
-        return subcommands.Contains("auth", StringComparer.OrdinalIgnoreCase)
-            && args.Any(a => a is "-t" or "--show-token");
-    }
-
-    private static bool Adjacent(IReadOnlyList<string> tokens, string first, string second)
-    {
-        for (var i = 0; i + 1 < tokens.Count; i++)
-        {
-            if (string.Equals(tokens[i], first, StringComparison.OrdinalIgnoreCase)
-                && string.Equals(tokens[i + 1], second, StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-
-        return false;
+        return words.Contains("token", StringComparer.OrdinalIgnoreCase)
+            || args.Any(a => a is "-t" or "--show-token");
     }
 
     /// <summary>
