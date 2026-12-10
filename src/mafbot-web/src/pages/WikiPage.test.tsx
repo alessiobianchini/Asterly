@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { WikiPageView } from './WikiPage'
 import type { WikiPage, WikiPageSummary } from '../types/api'
@@ -71,6 +71,24 @@ describe('WikiPageView', () => {
       }
       return api.createdPage
     })
+  })
+
+  it('lists the existing pages on the landing view instead of the first-run empty state', async () => {
+    const second: WikiPageSummary = { ...startSummary, path: 'guides/setup.md', title: 'Setup' }
+    api.fetchWikiWorkspace.mockImplementation(async () => ({ pages: [startSummary, second], recent: [second] }))
+    renderWiki()
+
+    const landing = await screen.findByRole('region', { name: 'Wiki pages' })
+    expect(screen.queryByRole('button', { name: /Create your first page/ })).not.toBeInTheDocument()
+    expect(landing).toHaveTextContent('2 pages')
+    fireEvent.click(within(landing).getByRole('button', { name: /Setup/ }))
+    await waitFor(() => expect(api.fetchWikiPage).toHaveBeenCalledWith('guides/setup.md'))
+  })
+
+  it('still invites the user to create the first page when the wiki is empty', async () => {
+    renderWiki()
+
+    expect(await screen.findByRole('button', { name: /Create your first page/ })).toBeInTheDocument()
   })
 
   it('names the browser tab after the Wiki', async () => {
