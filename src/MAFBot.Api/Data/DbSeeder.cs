@@ -16,7 +16,8 @@ public static class DbSeeder
                 Id = Guid.NewGuid(),
                 Name = "freellmapi",
                 BaseUrl = "http://localhost:8000/v1",
-                ApiKey = "freellmapi",
+                // No key: a key equal to the name would be masked everywhere as a known secret, hiding the endpoint name in errors.
+                ApiKey = string.Empty,
                 ModelId = "default",
                 IsDefault = true
             });
