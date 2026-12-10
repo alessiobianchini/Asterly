@@ -123,6 +123,12 @@ public sealed class RuntimeAgentFactory(
             tools.Add(RoomMemoryIndex.CreateSearchTool(scopeFactory, memoryRoomId));
         }
 
+        // A lookup the bot hands to a helper with its own context (read-only tools only, see ResearchSubagent).
+        if (tools.Any(t => ResearchSubagent.IsReadOnlyTool(t.Name)))
+        {
+            tools.Add(ResearchSubagent.Create(chatClient, tools.ToList()));
+        }
+
         foreach (var (plugin, provider) in SelectBoundPlugins(bot, enabledPlugins, additionalPluginBindings))
         {
             var pluginTools = turboMode && provider is ITurboModePluginProvider turboProvider

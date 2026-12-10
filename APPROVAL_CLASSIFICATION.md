@@ -24,7 +24,7 @@ The registry classifies runtime tool calls using explicit tool names and, when a
 | `jira_create_issue`, `devops_create_work_item` | Tier 3 | Writes to an external project service |
 | `devops_query_work_items`, `devops_get_work_item` | Tier 0 | Read-only API calls |
 | `web_search`, `web_fetch`, `sql_query_readonly` | Tier 0 | Read-only queries |
-| `read_file`, `file_read`, `run_tests`, `room_list_directory`, `room_read_file`, `room_search_files`, `room_search_code`, `memory_search` | Tier 0 | Read-only file, search and test tools |
+| `read_file`, `file_read`, `run_tests`, `room_list_directory`, `room_read_file`, `room_search_files`, `room_search_code`, `memory_search`, `research_subtask` | Tier 0 | Read-only file, search and test tools; `research_subtask` runs a helper that only gets the read-only room tools |
 | `write_file`, `edit_file`, `create_file`, `file_write`, `file_edit`, `file_create`, `room_write_file`, `room_edit_file` | Tier 1 | Reversible workspace writes; the room tools are limited to the room's allowed folders |
 | `file_delete`, `file_remove` | Tier 2 | Destructive file operations |
 | `cli_run_agent`, `notify_webhook`, `propose_critical_decision` | Tier 3 | Agent execution, external notification, or critical decision |

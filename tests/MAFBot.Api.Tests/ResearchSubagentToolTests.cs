@@ -1,0 +1,92 @@
+using MAFBot.Api.Agents;
+using Microsoft.Extensions.AI;
+
+namespace MAFBot.Api.Tests;
+
+public sealed class ResearchSubagentToolTests
+{
+    private static AIFunction Tool(string name) => AIFunctionFactory.Create(() => "x", name);
+
+    [Fact]
+    public async Task ReturnsTheHelpersAnswer_AndOnlyHandsOverReadOnlyTools()
+    {
+        var client = new RecordingClient("the answer");
+        var research = ResearchSubagent.Create(client, [Tool("room_read_file"), Tool("room_search_code"), Tool("room_write_file"), Tool("terminal_exec")]);
+
+        var result = await research.InvokeAsync(new AIFunctionArguments { ["question"] = "where is X defined?" });
+
+        Assert.Equal("research_subtask", research.Name);
+        Assert.Equal("the answer", result?.ToString());
+        Assert.Contains("where is X defined?", string.Join("\n", client.Messages));
+        Assert.Equal(["room_read_file", "room_search_code"], client.ToolNames.Order(StringComparer.Ordinal).ToArray());
+    }
+
+    [Fact]
+    public async Task LongAnswersAreTruncated_SoTheCallersContextStaysSmall()
+    {
+        var research = ResearchSubagent.Create(new RecordingClient(new string('a', 10_000)), [Tool("room_read_file")], maxAnswerChars: 500);
+
+        var result = (await research.InvokeAsync(new AIFunctionArguments { ["question"] = "q" }))?.ToString() ?? "";
+
+        Assert.InRange(result.Length, 500, 700);
+        Assert.Contains("truncated", result, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ATimeoutIsReportedAsText_InsteadOfFailingTheCallersTurn()
+    {
+        var research = ResearchSubagent.Create(new HangingClient(), [Tool("room_read_file")], timeout: TimeSpan.FromMilliseconds(100));
+
+        var result = (await research.InvokeAsync(new AIFunctionArguments { ["question"] = "q" }))?.ToString() ?? "";
+
+        Assert.Contains("timed out", result, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void ABotWithRoomFilesystemTools_GetsTheHelper_AndABotWithoutReadToolsDoesNot()
+    {
+        var endpoint = new MAFBot.Api.Data.LlmEndpoint { Id = Guid.NewGuid(), Name = "e", BaseUrl = "http://localhost:8000/v1", ApiKey = "k", ModelId = "m" };
+        var factory = new RuntimeAgentFactory(new OpenAiCompatibleClientFactory(), []);
+        var bot = new MAFBot.Api.Data.BotDefinition { Id = Guid.NewGuid(), Name = "Dev", ApprovalPolicy = MAFBot.Api.Data.ApprovalPolicy.CriticalOnly };
+
+        var withFolders = factory.CreateAgent(bot, endpoint, allowedFolders: [Path.GetTempPath()]).GetService<ChatOptions>()!.Tools!.Select(t => t.Name).ToList();
+        var without = factory.CreateAgent(bot, endpoint).GetService<ChatOptions>()!.Tools!.Select(t => t.Name).ToList();
+
+        Assert.Contains("research_subtask", withFolders);
+        Assert.DoesNotContain("research_subtask", without);
+    }
+
+    private sealed class RecordingClient(string answer) : IChatClient
+    {
+        public List<string> Messages { get; } = [];
+        public List<string> ToolNames { get; } = [];
+
+        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
+        {
+            Messages.AddRange(messages.Select(m => m.Text));
+            ToolNames.AddRange(options?.Tools?.Select(t => t.Name) ?? []);
+            return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, answer)));
+        }
+
+        public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+        public void Dispose() { }
+    }
+
+    private sealed class HangingClient : IChatClient
+    {
+        public async Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return new ChatResponse();
+        }
+
+        public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+        public void Dispose() { }
+    }
+}
