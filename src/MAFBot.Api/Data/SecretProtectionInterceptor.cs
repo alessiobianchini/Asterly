@@ -53,7 +53,7 @@ public sealed class SecretProtectionInterceptor : SaveChangesInterceptor, IMater
                 RegisterKnownSecrets(plugin.ConfigJson, isJson: true);
                 // Decrypt whatever the kind: Unprotect leaves a plain value alone, and the kind may have changed since.
                 plugin.EndpointOrCommand = protector.Unprotect(plugin.EndpointOrCommand) ?? string.Empty;
-                if (PluginConfigHelper.IsSecretEndpointKind(plugin.Kind))
+                if (PluginConfigHelper.IsEncryptedEndpointKind(plugin.Kind))
                 {
                     RegisterKnownSecrets(plugin.EndpointOrCommand, isJson: false);
                 }
@@ -130,9 +130,9 @@ public sealed class SecretProtectionInterceptor : SaveChangesInterceptor, IMater
                 continue;
             }
 
-            if (entry.Entity is PluginRegistryEntry { } notifier && PluginConfigHelper.IsSecretEndpointKind(notifier.Kind))
+            if (entry.Entity is PluginRegistryEntry { } notifier && PluginConfigHelper.IsEncryptedEndpointKind(notifier.Kind))
             {
-                // The webhook URL of a notifier is its credential (issue 283).
+                // The webhook URL of a notifier and the connection string of a SQL plugin are credentials (issues 283, 383).
                 var endpoint = entry.Property(nameof(PluginRegistryEntry.EndpointOrCommand));
                 if (entry.State != EntityState.Modified || endpoint.IsModified)
                 {
