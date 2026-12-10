@@ -45,9 +45,13 @@ export function SettingsFormDialog({
 
   // The prompt replaces nothing on screen, so a keyboard user would otherwise
   // keep focus on a control that no longer performs the action they expect.
+  // When the prompt goes away its focused button goes with it: put focus back where the user was (issue 407).
   useEffect(() => {
-    if (guard.confirmDiscard) {
-      keepEditingRef.current?.focus()
+    if (!guard.confirmDiscard) return
+    const previous = document.activeElement as HTMLElement | null
+    keepEditingRef.current?.focus()
+    return () => {
+      if (previous && previous !== document.body && previous.isConnected) previous.focus()
     }
   }, [guard.confirmDiscard])
 

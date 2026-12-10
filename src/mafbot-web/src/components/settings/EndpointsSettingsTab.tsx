@@ -177,6 +177,8 @@ export function EndpointsSettingsTab({
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
+    // aria-disabled keeps focus on the button while saving, so a second activation is ignored here (issue 409).
+    if (isSaving) return
     setError(null)
 
     const trimmedName = form.name.trim()
@@ -496,8 +498,8 @@ ${dependents.length} bot(s) use it and will be left without an endpoint: ${depen
             </label>
             <button
               type="submit"
-              disabled={isSaving}
-              className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-60"
+              aria-disabled={isSaving || undefined}
+              className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-60 aria-disabled:opacity-60"
             >
               {isSaving ? 'Saving...' : editingId ? 'Save Endpoint' : 'Create Endpoint'}
             </button>

@@ -108,3 +108,24 @@ describe('endpoint token budget', () => {
     expect(screen.getByText(/500000 tokens per run|500,000 tokens per run/)).toBeInTheDocument()
   })
 })
+
+describe('endpoint save button while saving', () => {
+  it('stays focusable (aria-disabled) and ignores a second activation', async () => {
+    vi.mocked(createEndpoint).mockReturnValue(new Promise(() => {}))
+    render(<EndpointsSettingsTab endpoints={[]} onEndpointsChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: /new endpoint/i }))
+    fireEvent.change(screen.getByLabelText(/endpoint name/i), { target: { value: 'slow' } })
+    fireEvent.change(screen.getByLabelText(/base url/i), { target: { value: 'http://localhost:8000/v1' } })
+
+    const submit = screen.getByRole('button', { name: /create endpoint/i })
+    submit.focus()
+    fireEvent.click(submit)
+
+    const saving = await screen.findByRole('button', { name: /saving/i })
+    expect(saving).not.toBeDisabled()
+    expect(saving).toHaveAttribute('aria-disabled', 'true')
+    expect(saving).toHaveFocus()
+    fireEvent.click(saving)
+    expect(createEndpoint).toHaveBeenCalledTimes(1)
+  })
+})
