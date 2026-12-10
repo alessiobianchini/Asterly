@@ -135,6 +135,29 @@ describe('Bot list row chips', () => {
   })
 })
 
+describe('Bot form validation errors (issue 408)', () => {
+  it('marks the name field invalid, describes it with the message and moves focus to it', async () => {
+    const existing = {
+      id: 'b-1', name: 'AuditBot', roleDescription: 'r', systemPrompt: 'p', isEnabled: true,
+      avatarIcon: 'Bot', avatarColor: '#6366f1', llmEndpointId: null, baseUrlOverride: null,
+      hasApiKeyOverride: false, modelIdOverride: null, approvalPolicy: 'CriticalOnly' as const,
+      pluginBindingsJson: '[]', mcpServerIdsJson: '[]', createdAt: '2026-12-01T10:00:00Z',
+    }
+    render(<BotsSettingsTab bots={[existing]} endpoints={[]} plugins={[]} onBotsChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: /new bot/i }))
+    fireEvent.change(screen.getByLabelText('Bot Name'), { target: { value: 'AuditBot' } })
+    fireEvent.click(screen.getByRole('button', { name: /create bot/i }))
+
+    // The user is at the bottom of a scrollable dialog next to the submit button, so an
+    // alert rendered above the body is invisible: the message has to land on the field.
+    const name = screen.getByLabelText('Bot Name')
+    await waitFor(() => expect(name).toHaveAttribute('aria-invalid', 'true'))
+    expect(name).toHaveAccessibleDescription(/already exists/)
+    expect(name).toHaveFocus()
+    expect(createBot).not.toHaveBeenCalled()
+  })
+})
+
 describe('Bot editor sections', () => {
   it('groups the fields under Identity, Instructions, Model, Tools and Approvals', () => {
     render(<BotsSettingsTab bots={[]} endpoints={[]} plugins={[]} onBotsChange={vi.fn()} />)

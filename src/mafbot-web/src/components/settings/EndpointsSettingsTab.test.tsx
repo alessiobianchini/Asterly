@@ -109,6 +109,22 @@ describe('endpoint token budget', () => {
   })
 })
 
+describe('endpoint validation errors (issue 408)', () => {
+  it('marks Base URL invalid, describes it with the server message and moves focus to it', async () => {
+    vi.mocked(createEndpoint).mockRejectedValue(new Error('BaseUrl must be a valid HTTP or HTTPS URL.'))
+    render(<EndpointsSettingsTab endpoints={[]} onEndpointsChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: /new endpoint/i }))
+    fireEvent.change(screen.getByLabelText(/endpoint name/i), { target: { value: 'ftp-ep' } })
+    fireEvent.change(screen.getByLabelText(/base url/i), { target: { value: 'ftp://nope' } })
+    fireEvent.click(screen.getByRole('button', { name: /create endpoint/i }))
+
+    const baseUrl = screen.getByLabelText(/base url/i)
+    await waitFor(() => expect(baseUrl).toHaveAttribute('aria-invalid', 'true'))
+    expect(baseUrl).toHaveAccessibleDescription(/valid HTTP or HTTPS URL/)
+    expect(baseUrl).toHaveFocus()
+  })
+})
+
 describe('endpoint save button while saving', () => {
   it('stays focusable (aria-disabled) and ignores a second activation', async () => {
     vi.mocked(createEndpoint).mockReturnValue(new Promise(() => {}))

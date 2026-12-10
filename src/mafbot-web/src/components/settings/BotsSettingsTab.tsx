@@ -32,6 +32,8 @@ import type {
 import { BotAvatar } from '../BotAvatar'
 import { SecretUnreadableBadge } from './SecretUnreadableBadge'
 import { findDuplicateName, getDuplicateNameIds } from './settingsValidation'
+import useFieldError, { fieldErrorProps, type FieldErrorRule } from './settingsFieldError'
+import { FieldErrorText } from './FieldErrorText'
 import tokens from '../../tokens.json'
 import { BotSkillsEditor } from './BotSkillsEditor'
 import {
@@ -252,6 +254,15 @@ function buildBotTogglePayload(bot: BotResponse, isEnabled: boolean): BotUpsertR
   }
 }
 
+/**
+ * Which input a rejected bot save belongs to. Matches both the local duplicate
+ * check and the server wording, so the message lands where it was triggered.
+ */
+const BOT_FIELD_ERROR_RULES: FieldErrorRule[] = [
+  { fieldId: 'bot-name', pattern: /already exists|Bot name must be/i },
+  { fieldId: 'bot-baseurl-override', pattern: /BaseUrlOverride/i },
+]
+
 export function BotsSettingsTab({
   bots,
   endpoints,
@@ -267,6 +278,7 @@ export function BotsSettingsTab({
   const [bulkLoadingIds, setBulkLoadingIds] = useState<string[]>([])
 
   const editingBot = editingId ? bots.find((b) => b.id === editingId) ?? null : null
+  const fieldError = useFieldError(error, BOT_FIELD_ERROR_RULES)
   const duplicateNameIds = getDuplicateNameIds(bots)
   const mcpPlugins = plugins.filter((p) => p.kind.toLowerCase() === 'mcp')
   const toolPlugins = plugins.filter((p) => p.kind.toLowerCase() !== 'mcp')
@@ -617,7 +629,9 @@ export function BotsSettingsTab({
                 onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
                 placeholder="e.g. Architect"
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+                {...fieldErrorProps('bot-name', fieldError)}
               />
+              <FieldErrorText fieldId="bot-name" error={fieldError} />
               <p className="mt-1 text-xs text-slate-400">2-32 letters, digits, underscores, or hyphens.</p>
             </div>
 
@@ -799,7 +813,9 @@ export function BotsSettingsTab({
                   onChange={(e) => setForm((f) => ({ ...f, baseUrlOverride: e.target.value }))}
                   placeholder="https://custom.endpoint/v1"
                   className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+                  {...fieldErrorProps('bot-baseurl-override', fieldError)}
                 />
+                <FieldErrorText fieldId="bot-baseurl-override" error={fieldError} />
               </div>
 
               <div>

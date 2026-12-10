@@ -10,6 +10,8 @@ import { SecretUnreadableBadge } from './SecretUnreadableBadge'
 import { SettingsFormDialog } from './SettingsFormDialog'
 import { serializeForm } from './settingsFormDirty'
 import { findDuplicateName, getDuplicateNameIds } from './settingsValidation'
+import useFieldError, { fieldErrorProps, type FieldErrorRule } from './settingsFieldError'
+import { FieldErrorText } from './FieldErrorText'
 import type {
   BotResponse,
   LlmEndpointResponse,
@@ -138,6 +140,16 @@ export interface EndpointsSettingsTabProps {
   onBotsChange?: (bots: BotResponse[]) => void
 }
 
+/**
+ * Which input a rejected endpoint save belongs to: the local duplicate check and
+ * the server both name the field in their message, so the message can follow it.
+ */
+const ENDPOINT_FIELD_ERROR_RULES: FieldErrorRule[] = [
+  { fieldId: 'ep-name', pattern: /already exists|Endpoint name is required/i },
+  { fieldId: 'ep-baseurl', pattern: /BaseUrl/i },
+  { fieldId: 'ep-max-tokens', pattern: /MaxTokensPerRun/i },
+]
+
 export function EndpointsSettingsTab({
   endpoints,
   onEndpointsChange,
@@ -151,6 +163,8 @@ export function EndpointsSettingsTab({
   const [error, setError] = useState<string | null>(null)
   const [discoveringId, setDiscoveringId] = useState<string | null>(null)
   const [discoveredByEndpoint, setDiscoveredByEndpoint] = useState<Record<string, string[]>>({})
+
+  const fieldError = useFieldError(error, ENDPOINT_FIELD_ERROR_RULES)
 
   const editingEndpoint = editingId ? endpoints.find((e) => e.id === editingId) ?? null : null
   const duplicateNameIds = getDuplicateNameIds(endpoints)
@@ -378,8 +392,10 @@ ${dependents.length} bot(s) use it and will be left without an endpoint: ${depen
                 value={form.name}
                 onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
                 placeholder="e.g. freellmapi"
+                {...fieldErrorProps('ep-name', fieldError)}
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
               />
+              <FieldErrorText fieldId="ep-name" error={fieldError} />
             </div>
 
             <div>
@@ -409,8 +425,10 @@ ${dependents.length} bot(s) use it and will be left without an endpoint: ${depen
                 value={form.baseUrl}
                 onChange={(e) => setForm((f) => ({ ...f, baseUrl: e.target.value }))}
                 placeholder={activeDescriptor.defaultBaseUrl}
+                {...fieldErrorProps('ep-baseurl', fieldError)}
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
               />
+              <FieldErrorText fieldId="ep-baseurl" error={fieldError} />
             </div>
 
             {activeDescriptor.requiresApiVersion && (
@@ -440,11 +458,12 @@ ${dependents.length} bot(s) use it and will be left without an endpoint: ${depen
               min={0}
               value={form.maxTokensPerRun}
               placeholder="Default"
-              aria-describedby="ep-max-tokens-help"
+              {...fieldErrorProps('ep-max-tokens', fieldError, 'ep-max-tokens-help')}
               onChange={(e) => setForm((f) => ({ ...f, maxTokensPerRun: e.target.value }))}
               className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
             />
             <p id="ep-max-tokens-help" className="mt-1 text-xs text-slate-500">0 = unlimited, empty = use the default (Limits:MaxTokensPerRun). A room can override it.</p>
+            <FieldErrorText fieldId="ep-max-tokens" error={fieldError} />
           </div>
 
           <div>
