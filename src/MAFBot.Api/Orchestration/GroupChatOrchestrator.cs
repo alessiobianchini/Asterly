@@ -833,7 +833,7 @@ public sealed class GroupChatOrchestrator(
                 }
                 }
                 catch (LlmCallException ex) when (
-                    contentBuilder.Length == 0 && turnToolCalls.Count == 0 && IsTransientLlmFailure(ex) &&
+                    contentBuilder.Length == 0 && turnToolCalls.Count == 0 && IsTransientLlmFailure(ex) && !IsConnectionFailure(ex) &&
                     watchdogResumes < maxWatchdogResumes && turn + 1 < maxTurns)
                 {
                     // Nothing was shown or executed yet: close the empty bubble and run the same bot again.
@@ -1325,6 +1325,11 @@ public sealed class GroupChatOrchestrator(
         configuration?.GetValue<int?>("Watchdog:MaxResumes") is int resumes and >= 0 ? resumes : 2;
 
     // Same classification the retry policy uses; a timeout surfaces as a cancellation of the attempt.
+    // An endpoint that refuses connections stays down for the whole watchdog window: resuming only repeats the
+    // retries (about 96 s in all) before the same error. It fails after the first set of retries instead (issue 411).
+    private static bool IsConnectionFailure(LlmCallException ex) =>
+        ex.InnerException is { } inner && LlmResilience.Classify(inner)?.Reason == "unreachable";
+
     private static bool IsTransientLlmFailure(LlmCallException ex) =>
         ex.InnerException is OperationCanceledException ||
         (ex.InnerException is { } inner && LlmResilience.Classify(inner) is not null);
