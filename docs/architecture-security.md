@@ -68,17 +68,31 @@ configuration accordingly.
 
 ### Turbo Mode and audit log
 
-Turbo Mode is a room-level opt-in. When an otherwise approval-gated tool call reaches the supervisor, it auto-approves
-only calls it classifies as routine; calls involving destructive patterns, protected paths, path traversal, unknown
-operations, external mutations, excessive tool volume, or repeated calls are escalated to the normal
-approval flow. This supervisor is a deterministic check, not a general-purpose command sandbox. The one exception is the optional
-`TurboMode:Tier3Supervisor` (off by default), an LLM review that can approve a Tier 3 call; see [configuration](configuration.md)
-for its warning. It never receives the room rules. See
-[configuration](configuration.md) for supervisor settings and [approval classification](../APPROVAL_CLASSIFICATION.md)
-for the tier matrix and limitations.
+Turbo Mode is a room-level opt-in, and it is **full permissions**: in a Turbo room every tool call runs immediately,
+with no approval prompt and no supervisor in its path. The tier matrix and the approval gates above are normal-mode
+mechanics only. See [decision 0008](decisions/0008-turbo-mode-full-permissions.md).
 
-MAFBot writes approval outcomes, executed tool calls, Turbo supervisor decisions, run-limit events, and room
-security-relevant changes to the append-only `AuditEntries` table. There is no API to edit or delete audit entries.
+Two gates survive Turbo:
+
+- a reply from a bot whose `ApprovalPolicy` is `Always` is still approval-gated;
+- the local terminal still refuses commands that reference paths outside the room's allowed folders.
+
+Everything else runs unattended, including destructive commands and external mutations. Enabling Turbo on a room is
+itself a security-relevant change, so do not enable it in a room whose bots can reach files, credentials or networks
+you are not willing to expose.
+
+**Not active in Turbo Mode.** The deterministic supervisor described in earlier drafts, and the optional
+`TurboMode:Tier3Supervisor` (off by default) that would let an LLM review approve a Tier 3 call, are not reachable
+from a Turbo run: no approval request is ever produced, so the code that would consult them never executes. The
+`TurboMode:Supervisor:*` settings and their deny lists are read by nothing that can act on them and are kept only for
+a future gated mode; changing them cannot weaken or strengthen a Turbo room. See
+[configuration](configuration.md) for those settings and [approval classification](../APPROVAL_CLASSIFICATION.md)
+for the normal-mode tier matrix and limitations.
+
+MAFBot writes approval outcomes, executed tool calls, Turbo Mode on/off changes, run-limit events, and room
+security-relevant changes to the append-only `AuditEntries` table. In a Turbo room the only Turbo entry is
+`turbo.mode_changed`, recorded when the mode is switched on or off; there are no supervisor decisions to record.
+There is no API to edit or delete audit entries.
 Tool arguments are redacted using secret-like key names and audit details are truncated at 4,000 characters;
 approval comments are not necessarily secret-redacted. Entries include timestamps and may include the room/run, bot,
 actor, OS user, or client IP. The table has no room foreign key, so entries survive room deletion and chat-history
