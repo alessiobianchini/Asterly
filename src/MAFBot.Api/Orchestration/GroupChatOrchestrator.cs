@@ -98,6 +98,7 @@ public sealed class GroupChatOrchestrator(
         ChannelWriter<OrchestratorEvent> writer)
     {
         CancellationTokenSource? runCts = null;
+        string? speakingBotName = null;
         var turnsCompleted = 0;
         var humanApprovalsRequested = 0;
         string? approvalMode = null;
@@ -476,6 +477,7 @@ public sealed class GroupChatOrchestrator(
                 }
 
                 pendingMentionQueue.RemoveAll(b => b.Id == nextBot.Id);
+                speakingBotName = nextBot.Name;
 
                 var botEndpoint = nextBot.LlmEndpoint ?? defaultEndpoint;
                 ResolveBudget(botEndpoint);
@@ -1090,7 +1092,7 @@ public sealed class GroupChatOrchestrator(
             if (outageRegistry is { Enabled: true } && ex is LlmCallException llmFailure && IsTransientLlmFailure(llmFailure))
             {
                 // The endpoint stayed down after every retry: the recovery service resumes this room when it answers again.
-                outageRegistry.RecordFailure(roomId);
+                outageRegistry.RecordFailure(roomId, speakingBotName);
                 message += " Asterly will resume this room automatically when the endpoint is back.";
             }
 

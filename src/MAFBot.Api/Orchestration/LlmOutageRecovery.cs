@@ -31,17 +31,18 @@ public sealed class LlmOutageRegistry(TimeProvider? timeProvider = null, bool en
 {
     public bool Enabled { get; } = enabled;
 
-    public sealed record Pending(Guid RoomId, DateTimeOffset FirstFailureAt, int Failures, int Resumes);
+    public sealed record Pending(Guid RoomId, DateTimeOffset FirstFailureAt, int Failures, int Resumes, string? BotName = null);
 
     private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
     private readonly ConcurrentDictionary<Guid, Pending> _pending = new();
 
     /// <summary>Records a failed run. A room that is already waiting keeps its first-failure time and resume count.</summary>
-    public void RecordFailure(Guid roomId) =>
+    /// <param name="botName">The bot that was speaking: the resume addresses it, so mention-only rooms continue (issue 394).</param>
+    public void RecordFailure(Guid roomId, string? botName = null) =>
         _pending.AddOrUpdate(
             roomId,
-            _ => new Pending(roomId, _time.GetUtcNow(), 1, 0),
-            (_, current) => current with { Failures = current.Failures + 1 });
+            _ => new Pending(roomId, _time.GetUtcNow(), 1, 0, botName),
+            (_, current) => current with { Failures = current.Failures + 1, BotName = botName ?? current.BotName });
 
     public IReadOnlyList<Pending> Snapshot() => _pending.Values.ToList();
 
@@ -186,7 +187,11 @@ public sealed class LlmOutageRecoveryService(
     {
         await using var scope = scopeFactory.CreateAsyncScope();
         var orchestrator = scope.ServiceProvider.GetRequiredService<IGroupChatOrchestrator>();
-        await foreach (var _ in orchestrator.RunRoomTurnAsync(roomId, LlmOutageRecovery.ResumeMessage, ct))
+        // Without a mention a mention-only room ends the run at once with zero turns.
+        var message = registry.TryGet(roomId, out var pending) && !string.IsNullOrWhiteSpace(pending.BotName)
+            ? $"@{pending.BotName} {LlmOutageRecovery.ResumeMessage}"
+            : LlmOutageRecovery.ResumeMessage;
+        await foreach (var _ in orchestrator.RunRoomTurnAsync(roomId, message, ct))
         {
         }
     }

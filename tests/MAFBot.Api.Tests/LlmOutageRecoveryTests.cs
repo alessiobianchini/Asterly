@@ -19,6 +19,29 @@ public partial class GroupChatOrchestratorTests
     }
 
     [Fact]
+    public async Task RunRoomTurnAsync_PersistentTransientError_RemembersTheBotThatWasSpeaking()
+    {
+        var registry = new LlmOutageRegistry();
+        var client = new FlakyChatClient(Enumerable.Repeat(FlakyChatClient.Fail(TransientError("503")), 5).ToArray());
+
+        await RunFlakyAsync(client, ResilienceConfig(maxAttempts: 3), outageRegistry: registry);
+
+        Assert.Equal("BotA", Assert.Single(registry.Snapshot()).BotName);
+    }
+
+    [Fact]
+    public void Registry_KeepsTheKnownBotWhenALaterFailureHasNone()
+    {
+        var registry = new LlmOutageRegistry();
+        var room = Guid.NewGuid();
+
+        registry.RecordFailure(room, "Developer");
+        registry.RecordFailure(room);
+
+        Assert.Equal("Developer", Assert.Single(registry.Snapshot()).BotName);
+    }
+
+    [Fact]
     public async Task RunRoomTurnAsync_NonTransientError_IsNotRecordedAsOutage()
     {
         var registry = new LlmOutageRegistry();
