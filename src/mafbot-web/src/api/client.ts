@@ -535,7 +535,10 @@ export async function openRoomChatStream(
 }
 
 /** Stores a message for the run already active in the room; the server hands it to the bots at the next turn. */
-export async function queueRoomMessage(roomId: string, message: string): Promise<{ queued: boolean; messageId: string }> {
+export async function queueRoomMessage(
+  roomId: string,
+  message: string,
+): Promise<{ queued: boolean; messageId: string; response?: Response }> {
   const response = await fetchOrUnreachable(`${API_BASE}/api/rooms/${roomId}/chat`, {
     method: 'POST',
     credentials: 'include',
@@ -546,9 +549,9 @@ export async function queueRoomMessage(roomId: string, message: string): Promise
     throw await toApiError(response)
   }
   if (response.status !== 202) {
-    // The run ended before the message arrived and the server started a new one: let it finish in the background.
-    void response.body?.cancel().catch(() => {})
-    return { queued: false, messageId: '' }
+    // The run ended before the message arrived and the server started a new one: hand its stream to the caller,
+    // which shows the message and follows that run (issue 398).
+    return { queued: false, messageId: '', response }
   }
   return (await response.json()) as { queued: boolean; messageId: string }
 }

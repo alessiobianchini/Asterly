@@ -568,6 +568,8 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
       if (!targetRoomId || !trimmed) {
         return false
       }
+      // Set when the queue request turned out to have started a new run: its stream is followed below.
+      let adoptedResponse: Response | undefined
       if (streamAbortRef.current !== null) {
         // A run is streaming in this tab: store the message for its next turn instead of opening a second run.
         try {
@@ -587,7 +589,11 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
               },
             ])
           }
-          return true
+          if (!result.response) {
+            return true
+          }
+          // The previous run had just ended and the server started a new one for this message: follow it here.
+          adoptedResponse = result.response
         } catch (err: unknown) {
           setError(err instanceof Error ? err.message : 'The message could not be queued.')
           return false
@@ -619,9 +625,13 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
       streamAbortRef.current = controller
 
       try {
-        const response = await openRoomChatStream(targetRoomId, trimmed, controller.signal, replaceActiveRun)
+        const response = adoptedResponse ?? (await openRoomChatStream(targetRoomId, trimmed, controller.signal, replaceActiveRun))
         if (!response.body) {
           throw new Error('Streaming response body is empty.')
+        }
+        if (adoptedResponse) {
+          // Not opened with this controller's signal: let Stop end the read as well.
+          controller.signal.addEventListener('abort', () => void response.body?.cancel().catch(() => {}))
         }
 
         if (response.status === 202) {
