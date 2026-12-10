@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { ChatPage } from './ChatPage'
 import type { PendingApprovalResponse } from '../types/api'
@@ -705,6 +705,29 @@ describe('ChatPage', () => {
     fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' })
 
     expect(await screen.findByRole('alert')).toHaveTextContent("Could not load tools from MCP server 'Docs'")
+  })
+
+  it('offers Open endpoint settings and Retry when the endpoint is unreachable (issue 411)', async () => {
+    let calls = 0
+    setupDefaultFetchMock({
+      approvals: [],
+      onChat: () => {
+        calls += 1
+        return sseResponse([
+          { type: 'RUN_ERROR', threadId: ROOM_ID, runId: `run-${calls}`, message: "LLM endpoint 'default-llm' is unreachable (network error)", timestamp: '2026-11-30T10:00:00Z' },
+        ])
+      },
+    })
+    renderChatPage()
+
+    const input = await screen.findByPlaceholderText(/message #generale/i)
+    fireEvent.change(input, { target: { value: 'hello' } })
+    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' })
+
+    const alert = await screen.findByRole('alert')
+    expect(within(alert).getByRole('link', { name: /open endpoint settings/i })).toHaveAttribute('href', '/settings?tab=endpoints')
+    fireEvent.click(within(alert).getByRole('button', { name: /retry/i }))
+    await waitFor(() => expect(calls).toBe(2))
   })
 
   it('streams AG-UI bot responses when sending a message', async () => {

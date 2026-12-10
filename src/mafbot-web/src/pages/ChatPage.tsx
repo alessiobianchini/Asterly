@@ -465,7 +465,8 @@ export function ChatPage() {
     setApprovalAnnouncement({ roomId: activeRoomId, text: fresh.map((a) => `${a.botName} requests approval: ${a.title}`).join('. ') })
   }, [approvals, isLoading, activeRoomId])
 
-  const lastUserMessageId = useMemo(() => messages.findLast((m) => m.role === 'user')?.id, [messages])
+  const lastUserMessage = useMemo(() => messages.findLast((m) => m.role === 'user'), [messages])
+  const lastUserMessageId = lastUserMessage?.id
   const combinedError = pageError ?? chatError ?? copyError
 
   return (
@@ -732,6 +733,25 @@ export function ChatPage() {
                 >
                   Replace run
                 </button>
+              )}
+              {!pageError && chatError && /^LLM endpoint '.*' is unreachable/.test(chatError) && (
+                <>
+                  <Link
+                    to="/settings?tab=endpoints"
+                    className="ml-2 rounded border border-rose-300 px-2 py-0.5 font-semibold hover:bg-rose-100 focus-visible:outline-2 focus-visible:outline-rose-600"
+                  >
+                    Open endpoint settings
+                  </Link>
+                  {lastUserMessage && (
+                    <button
+                      type="button"
+                      onClick={() => void sendMessage(lastUserMessage.content)}
+                      className="ml-2 rounded border border-rose-300 px-2 py-0.5 font-semibold hover:bg-rose-100 focus-visible:outline-2 focus-visible:outline-rose-600"
+                    >
+                      Retry
+                    </button>
+                  )}
+                </>
               )}
             </div>
           )}
