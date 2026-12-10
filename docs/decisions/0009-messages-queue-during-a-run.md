@@ -15,3 +15,4 @@ registration.
 Two ways to send during a run, as in Claude Code: Send (Enter) queues for the next turn as above; Queue for later
 (Ctrl/Cmd+Enter, or its button) is held in the browser and sent as a new run when the current one has ended. Held
 messages are listed above the composer and can be cancelled; they are lost if the page is reloaded.
+Teardown window (issue 377): where the run is about to end, an empty drain marks it closing atomically; from then on it accepts no message, so the endpoint starts a new run for it, which may take over the room without cancelling the closing one. Runs that end for other reasons (Stop, limits, errors) discard what is still queued; the stored message stays in the history and the next run reads it from there.
