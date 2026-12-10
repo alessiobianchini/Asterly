@@ -1,3 +1,4 @@
+import { KeyboardShortcutsDialog } from '../components/KeyboardShortcutsDialog'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Activity, ArrowDown, BookOpen, Check, Copy, Download, Eraser, Loader2, Paperclip, RotateCcw, Search, Send, Settings, ShieldAlert, Square, Wrench, X, Zap } from 'lucide-react'
@@ -45,6 +46,7 @@ export function ChatPage() {
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null)
   const pendingApprovals = usePendingApprovals()
   const [inputValue, setInputValue] = useState('')
+  const [isShortcutsOpen, setIsShortcutsOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [mentionQuery, setMentionQuery] = useState<string | null>(null)
   const [highlightedMentionIndex, setHighlightedMentionIndex] = useState(0)
@@ -281,6 +283,18 @@ export function ChatPage() {
       setPageError(err instanceof Error ? err.message : 'Failed to update Turbo Mode.')
     }
   }, [activeRoom])
+
+  useEffect(() => {
+    function handleHelpShortcut(event: globalThis.KeyboardEvent) {
+      if (event.key !== '?' || event.ctrlKey || event.metaKey || event.altKey) return
+      const target = event.target
+      if (target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))) return
+      event.preventDefault()
+      setIsShortcutsOpen(true)
+    }
+    window.addEventListener('keydown', handleHelpShortcut)
+    return () => window.removeEventListener('keydown', handleHelpShortcut)
+  }, [])
 
   // Layout effect: the listener must track the active room in the same commit that renders the toggle,
   // otherwise a shortcut pressed right after the room loads is handled by the stale (no-room) listener.
@@ -574,6 +588,7 @@ export function ChatPage() {
                 <button
                   type="button"
                   aria-pressed={activeRoom.turboModeEnabled}
+                  aria-keyshortcuts="Control+Shift+T"
                   aria-describedby="turbo-mode-description"
                   onClick={() => void handleToggleTurboMode()}
                   title="Turbo Mode: every tool call runs without approval, no supervisor (Ctrl+Shift+T)"
@@ -1198,6 +1213,7 @@ export function ChatPage() {
                 type="button"
                 disabled={!activeRoom || !inputValue.trim() || inputValue.length > MAX_MESSAGE_LENGTH}
                 title="Hold this message and send it when the run ends (Ctrl+Enter)"
+                aria-keyshortcuts="Control+Enter"
                 onClick={() => void handleSubmit(undefined, true)}
                 className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-300 px-3 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
               >
@@ -1234,9 +1250,17 @@ export function ChatPage() {
             </p>
           )}
           <p className="mt-1.5 pl-12 text-caption text-slate-400">
-            Tip: include <code className="font-mono text-slate-500">@wiki</code> and a topic to add matching wiki pages to the chat context.
+            Tip: include <code className="font-mono text-slate-500">@wiki</code> and a topic to add matching wiki pages to the chat context.{' '}
+            <button
+              type="button"
+              onClick={() => setIsShortcutsOpen(true)}
+              className="underline hover:text-slate-700 focus-visible:outline-2 focus-visible:outline-indigo-600"
+            >
+              Keyboard shortcuts
+            </button>
           </p>
         </footer>
+        {isShortcutsOpen && <KeyboardShortcutsDialog onClose={() => setIsShortcutsOpen(false)} />}
       </div>
     </div>
   )
