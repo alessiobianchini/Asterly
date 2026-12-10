@@ -145,8 +145,13 @@ The CLI-agent plugin (`builtin:cli-agent`, tool `cli_run_agent`) runs one allowl
 | `skipPermissions` | `false` | Adds `--dangerously-skip-permissions` to an `agy` print call. Off by default and never settable by the model: without it `agy -p` keeps its own approval prompts. |
 
 Two protections always apply, whatever the settings: output (stdout, stderr and the detail of a non-zero exit) goes
-through `SecretRedactor` before it reaches the model or the transcript, and `gh auth token` / `gh auth status -t` are
-refused because they print a live credential.
+through `SecretRedactor` before it reaches the model or the transcript, and a `gh` call that prints a live credential
+(`auth token`, or `auth status` with `-t`/`--show-token`, at any position in the arguments) is refused.
+
+Behavior change in 1.17.23 (issue 458): `--dangerously-skip-permissions` used to be added automatically to every `agy`
+print call. It is now opt-in, so an existing `agy` plugin that relied on it starts showing `agy`'s own approval prompts
+and the tool call waits instead of running unattended. Set `skipPermissions` to `true` in that plugin's config to keep
+the previous behaviour, after deciding the bot may run `agy` without a human in the loop.
 
 ## Token budget
 

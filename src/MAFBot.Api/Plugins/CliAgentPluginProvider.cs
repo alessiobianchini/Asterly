@@ -165,18 +165,32 @@ public sealed class CliAgentPluginProvider : IBotPluginProvider
             return false;
         }
 
-        if (!string.Equals(args[0], "auth", StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
+        // gh accepts global flags before the subcommand ("gh -R owner/repo auth token"), so the subcommand is
+        // looked for among the non-flag tokens instead of args[0]; a flag never hides a credential dump (458 review).
+        var subcommands = args.Where(a => !a.StartsWith('-')).ToList();
 
-        if (args.Count > 1 && string.Equals(args[1], "token", StringComparison.OrdinalIgnoreCase))
+        if (Adjacent(subcommands, "auth", "token"))
         {
             return true;
         }
 
         // gh auth status -t / --show-token prints the token; plain "gh auth status" only says whether one exists.
-        return args.Any(a => a is "-t" or "--show-token");
+        return subcommands.Contains("auth", StringComparer.OrdinalIgnoreCase)
+            && args.Any(a => a is "-t" or "--show-token");
+    }
+
+    private static bool Adjacent(IReadOnlyList<string> tokens, string first, string second)
+    {
+        for (var i = 0; i + 1 < tokens.Count; i++)
+        {
+            if (string.Equals(tokens[i], first, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(tokens[i + 1], second, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
