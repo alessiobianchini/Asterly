@@ -51,6 +51,12 @@ public sealed class SecretProtectionInterceptor : SaveChangesInterceptor, IMater
             case PluginRegistryEntry plugin:
                 plugin.ConfigJson = protector.UnprotectConfigJson(plugin.ConfigJson);
                 RegisterKnownSecrets(plugin.ConfigJson, isJson: true);
+                // Decrypt whatever the kind: Unprotect leaves a plain value alone, and the kind may have changed since.
+                plugin.EndpointOrCommand = protector.Unprotect(plugin.EndpointOrCommand) ?? string.Empty;
+                if (PluginConfigHelper.IsSecretEndpointKind(plugin.Kind))
+                {
+                    RegisterKnownSecrets(plugin.EndpointOrCommand, isJson: false);
+                }
                 break;
         }
 
@@ -122,6 +128,23 @@ public sealed class SecretProtectionInterceptor : SaveChangesInterceptor, IMater
             if (entry.State is not (EntityState.Added or EntityState.Modified))
             {
                 continue;
+            }
+
+            if (entry.Entity is PluginRegistryEntry { } notifier && PluginConfigHelper.IsSecretEndpointKind(notifier.Kind))
+            {
+                // The webhook URL of a notifier is its credential (issue 283).
+                var endpoint = entry.Property(nameof(PluginRegistryEntry.EndpointOrCommand));
+                if (entry.State != EntityState.Modified || endpoint.IsModified)
+                {
+                    var plainUrl = (string?)endpoint.CurrentValue;
+                    RegisterKnownSecrets(plainUrl, isJson: false);
+                    var storedUrl = protector.Protect(plainUrl);
+                    if (!string.Equals(storedUrl, plainUrl, StringComparison.Ordinal))
+                    {
+                        endpoint.CurrentValue = storedUrl;
+                        restores.Add((endpoint, plainUrl));
+                    }
+                }
             }
 
             var (property, isJson) = entry.Entity switch
