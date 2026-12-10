@@ -681,6 +681,26 @@ export function WikiPageView() {
           </div>
         ) : selectedPath && !pageError ? (
           <div role="status" className="flex flex-1 items-center justify-center p-8 text-sm text-slate-500">Loading page...</div>
+        ) : pages.length > 0 ? (
+          <div className="flex flex-1 items-start justify-center overflow-y-auto p-6">
+            <section aria-label="Wiki pages" className="w-full max-w-xl">
+              <h2 className="text-lg font-semibold text-slate-900">Your workspace wiki</h2>
+              <p className="mt-1 text-sm text-slate-500">{pages.length} {pages.length === 1 ? 'page' : 'pages'}. Pick one to open it, or start a new page.</p>
+              <ul className="mt-4 divide-y divide-slate-100 rounded-lg border border-slate-200 bg-white">
+                {[...recent, ...pages.filter((item) => !recent.some((r) => r.path === item.path))].map((item) => (
+                  <li key={item.path}>
+                    <button type="button" onClick={() => choosePath(item.path)} className="flex w-full flex-col px-3 py-2 text-left hover:bg-slate-50">
+                      <span className="text-sm font-medium text-slate-900">{item.title}</span>
+                      <span className="text-xs text-slate-500">{item.path}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              <button type="button" onClick={() => startNewPage()} className="mt-4 inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700">
+                <Plus className="h-4 w-4" /> New page
+              </button>
+            </section>
+          </div>
         ) : (
           <div className="flex flex-1 items-center justify-center p-8 text-center">
             <div className="max-w-md">
