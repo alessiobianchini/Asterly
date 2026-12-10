@@ -33,22 +33,9 @@ public static class AuditEndpoints
             var entries = await query
                 .OrderByDescending(a => a.CreatedAt)
                 .Take(Math.Clamp(limit ?? DefaultLimit, 1, MaxLimit))
-                .Select(a => new AuditEntryResponse(
-                    a.Id,
-                    a.CreatedAt,
-                    a.Action,
-                    a.ChatRoomId,
-                    a.RunId,
-                    a.BotName,
-                    a.Target,
-                    a.Outcome,
-                    a.Detail,
-                    a.Actor,
-                    a.OsUser,
-                    a.ClientIp))
                 .ToListAsync(ct);
 
-            return Results.Ok(entries);
+            return Results.Ok(entries.Select(ToResponse).ToList());
         });
 
         routes.MapGet("/api/audit/export", async (
@@ -123,21 +110,42 @@ public static class AuditEndpoints
     private static readonly string[] ExportColumns =
         ["id", "createdAt", "action", "chatRoomId", "runId", "botName", "target", "outcome", "detail", "actor", "osUser", "clientIp"];
 
-    private static string[] ExportValues(AuditEntry a) =>
-    [
-        a.Id.ToString(),
-        a.CreatedAt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
+    // The list and the export both go through ToResponse, so they cannot diverge on what they mask.
+    private static AuditEntryResponse ToResponse(AuditEntry a) => new(
+        a.Id,
+        a.CreatedAt,
         a.Action,
-        a.ChatRoomId?.ToString() ?? string.Empty,
-        a.RunId?.ToString() ?? string.Empty,
-        Redact(a.BotName),
+        a.ChatRoomId,
+        a.RunId,
+        RedactOrNull(a.BotName),
         Redact(a.Target),
         Redact(a.Outcome),
         Redact(a.Detail),
-        Redact(a.Actor),
-        Redact(a.OsUser),
-        a.ClientIp ?? string.Empty,
-    ];
+        RedactOrNull(a.Actor),
+        RedactOrNull(a.OsUser),
+        a.ClientIp);
+
+    private static string[] ExportValues(AuditEntry entry)
+    {
+        var a = ToResponse(entry);
+        return
+        [
+            a.Id.ToString(),
+            a.CreatedAt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
+            a.Action,
+            a.ChatRoomId?.ToString() ?? string.Empty,
+            a.RunId?.ToString() ?? string.Empty,
+            a.BotName ?? string.Empty,
+            a.Target,
+            a.Outcome,
+            a.Detail,
+            a.Actor ?? string.Empty,
+            a.OsUser ?? string.Empty,
+            a.ClientIp ?? string.Empty,
+        ];
+    }
+
+    private static string? RedactOrNull(string? value) => string.IsNullOrEmpty(value) ? value : SecretRedactor.Redact(value);
 
     // Detail is redacted when written; redact again on the way out so an export never carries a secret.
     private static string Redact(string? value) => string.IsNullOrEmpty(value) ? string.Empty : SecretRedactor.Redact(value);
