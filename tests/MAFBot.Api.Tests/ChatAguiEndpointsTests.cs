@@ -711,6 +711,55 @@ public class ChatAguiEndpointsTests
     }
 
     [Fact]
+    public async Task PostChat_QueuedDuringADirectChat_GetsAnotherTurn()
+    {
+        var gated = new GatedChatClient();
+        await using var fixture = new AguiTestFixture(gated);
+        using var client = fixture.CreateClient();
+        var room = Assert.Single((await client.GetFromJsonAsync<List<RoomDto>>("/api/rooms", JsonOptions))!);
+        var botId = Assert.Single(room.Bots, b => b.Name == "Researcher").Id;
+        using var created = await client.PostAsync($"/api/rooms/direct/{botId}", content: null);
+        var direct = await created.Content.ReadFromJsonAsync<RoomDto>(JsonOptions);
+
+        using var firstRequest = new HttpRequestMessage(HttpMethod.Post, $"/api/rooms/{direct!.Id}/chat")
+        {
+            Content = JsonContent.Create(new { message = "first question" })
+        };
+        using var first = await client.SendAsync(firstRequest, HttpCompletionOption.ResponseHeadersRead);
+        await gated.FirstTurnStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        using var queued = await client.PostAsJsonAsync($"/api/rooms/{direct.Id}/chat", new { message = "DIRECT-QUEUED follow-up" });
+        Assert.Equal(HttpStatusCode.Accepted, queued.StatusCode);
+        gated.ReleaseFirstTurn.TrySetResult();
+        await ReadAllSseEventsAsync(first);
+
+        Assert.True(gated.StreamingCalls.Count >= 2, "the queued message must get its own turn, even with a turn cap of 1");
+        Assert.Contains("DIRECT-QUEUED follow-up", string.Join("\n", gated.StreamingCalls[1]));
+    }
+
+    [Fact]
+    public async Task PostChat_QueuedMessageMentioningTheBotThatJustSpoke_GetsAnotherTurn()
+    {
+        var gated = new GatedChatClient();
+        await using var fixture = new AguiTestFixture(gated);
+        using var client = fixture.CreateClient();
+        var room = Assert.Single((await client.GetFromJsonAsync<List<RoomDto>>("/api/rooms", JsonOptions))!);
+
+        using var firstRequest = new HttpRequestMessage(HttpMethod.Post, $"/api/rooms/{room.Id}/chat")
+        {
+            Content = JsonContent.Create(new { message = "@Researcher first" })
+        };
+        using var first = await client.SendAsync(firstRequest, HttpCompletionOption.ResponseHeadersRead);
+        await gated.FirstTurnStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        using var queued = await client.PostAsJsonAsync($"/api/rooms/{room.Id}/chat", new { message = "@Researcher SECOND-QUEUED" });
+        Assert.Equal(HttpStatusCode.Accepted, queued.StatusCode);
+        gated.ReleaseFirstTurn.TrySetResult();
+        await ReadAllSseEventsAsync(first);
+
+        Assert.True(gated.StreamingCalls.Count >= 2, "a queued mention of the last speaker must not be ignored");
+        Assert.Contains("SECOND-QUEUED", string.Join("\n", gated.StreamingCalls[1]));
+    }
+
+    [Fact]
     public async Task PutRoomRules_DuringActiveRun_AuditEntryCarriesThatRunId()
     {
         var streamingStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

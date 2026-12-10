@@ -336,12 +336,28 @@ public sealed class GroupChatOrchestrator(
                 return queued.Count > 0;
             }
 
-            for (var turn = 0; turn < maxTurns; turn++)
+            for (var turn = 0; ; turn++)
             {
                 runCt.ThrowIfCancellationRequested();
-                TakeQueuedUserMessages();
+                var tookQueued = false;
+                if (turn >= maxTurns)
+                {
+                    // The cap bounds the turns one user message may cause. A message accepted with 202 while the run
+                    // was active is a new user message: it gets its own budget instead of being left unanswered.
+                    if (!TakeQueuedUserMessages(closeIfEmpty: true))
+                    {
+                        break;
+                    }
 
-                var mentionCandidates = lastSpeakerBotId.HasValue
+                    maxTurns = turn + runLimits.EffectiveTurns(room.MaxConsecutiveTurns);
+                    tookQueued = true;
+                }
+
+                tookQueued |= TakeQueuedUserMessages();
+
+                // A queued message may address the bot that just spoke ("@ThatBot do X too"): the last-speaker
+                // exclusion only exists to stop bots answering themselves, not to ignore the user.
+                var mentionCandidates = lastSpeakerBotId.HasValue && !tookQueued
                     ? enabledBots.Where(b => b.Id != lastSpeakerBotId.Value).ToList()
                     : enabledBots;
 
@@ -376,7 +392,7 @@ public sealed class GroupChatOrchestrator(
                 {
                     if (room.IsDirect)
                     {
-                        if (turnsCompleted == 0)
+                        if (turnsCompleted == 0 || tookQueued)
                         {
                             nextBot = enabledBots[0];
                         }
