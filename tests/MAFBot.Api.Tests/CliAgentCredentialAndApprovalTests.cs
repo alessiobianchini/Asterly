@@ -18,6 +18,8 @@ public class CliAgentCredentialAndApprovalTests
     [InlineData("auth", "status", "-t")]
     [InlineData("auth", "status", "--show-token")]
     [InlineData("-R", "owner/repo", "auth", "status", "--show-token")]
+    [InlineData("auth", "--hostname", "github.com", "token")]
+    [InlineData("auth", "-h", "github.com", "token")]
     public void GhCredentialDumps_AreRefused(params string[] args)
     {
         // gh accepts global flags before the subcommand, so the check must not look at args[0] alone.

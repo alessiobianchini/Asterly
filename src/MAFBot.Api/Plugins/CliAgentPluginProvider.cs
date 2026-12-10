@@ -179,18 +179,15 @@ public sealed class CliAgentPluginProvider : IBotPluginProvider
             && args.Any(a => a is "-t" or "--show-token");
     }
 
+    /// <summary>
+    /// True when <paramref name="second"/> follows <paramref name="first"/>, not necessarily adjacently: a flag value such as
+    /// <c>--hostname github.com</c> may sit between them ("gh auth --hostname github.com token").
+    /// </summary>
     private static bool Adjacent(IReadOnlyList<string> tokens, string first, string second)
     {
-        for (var i = 0; i + 1 < tokens.Count; i++)
-        {
-            if (string.Equals(tokens[i], first, StringComparison.OrdinalIgnoreCase)
-                && string.Equals(tokens[i + 1], second, StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-
-        return false;
+        var firstIndex = tokens.ToList().FindIndex(t => string.Equals(t, first, StringComparison.OrdinalIgnoreCase));
+        return firstIndex >= 0
+            && tokens.Skip(firstIndex + 1).Any(t => string.Equals(t, second, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>
