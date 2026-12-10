@@ -419,6 +419,33 @@ describe('useRoomChat resilience', () => {
     expect(result.current.agentActivities).toEqual([])
   })
 
+  it('does not refetch the history on every poll while the same turn is still running', async () => {
+    vi.useFakeTimers()
+    const turn = (messageId: string) => ({
+      messageId, botId: 'bot-1', botName: 'Architect', avatarIcon: 'bot', avatarColor: '#0af',
+      content: 'working', toolCalls: [], startedAt: '2026-12-05T10:00:00Z',
+    })
+    vi.mocked(fetchRoomMessages).mockResolvedValue([serverMessage])
+    vi.mocked(fetchRoomRunStatus).mockResolvedValue({ isRunning: true, activeTurn: turn('live-1') })
+
+    renderHook(() => useRoomChat('room-1'))
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    const afterLoad = vi.mocked(fetchRoomMessages).mock.calls.length
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(9000) })
+    expect(vi.mocked(fetchRoomMessages).mock.calls.length).toBe(afterLoad)
+
+    // A new turn means the previous one was saved: the history is fetched again.
+    vi.mocked(fetchRoomRunStatus).mockResolvedValue({ isRunning: true, activeTurn: turn('live-2') })
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+    expect(vi.mocked(fetchRoomMessages).mock.calls.length).toBe(afterLoad + 1)
+
+    // And so is the run ending.
+    vi.mocked(fetchRoomRunStatus).mockResolvedValue({ isRunning: false })
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+    expect(vi.mocked(fetchRoomMessages).mock.calls.length).toBe(afterLoad + 2)
+  })
+
   it('retries loading the room while the backend is down at startup', async () => {
     vi.useFakeTimers()
     const { BackendUnreachableError } = await vi.importActual<typeof import('../api/client')>('../api/client')

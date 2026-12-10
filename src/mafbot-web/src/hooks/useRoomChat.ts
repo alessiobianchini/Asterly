@@ -99,6 +99,7 @@ export interface UseRoomChatResult {
 export function useRoomChat(roomId: string | null): UseRoomChatResult {
   const [messages, setMessages] = useState<ChatMessageResponse[]>([])
   const [hasOlder, setHasOlder] = useState(false)
+  const followedTurnRef = useRef<string | null>(null)
   const [isLoadingOlder, setIsLoadingOlder] = useState(false)
   const [approvals, setApprovals] = useState<PendingApprovalResponse[]>([])
   const [isLoading, setIsLoading] = useState(false)
@@ -214,6 +215,7 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
         const [loadedMessages, loadedApprovals, runStatus] = result
         setMessages(toViewMessages(loadedMessages))
         setHasOlder(loadedMessages.length >= MESSAGE_PAGE_SIZE)
+        followedTurnRef.current = runStatus.isRunning ? runStatus.activeTurn?.messageId ?? null : null
         setApprovals(loadedApprovals)
         if (runStatus.isRunning) {
           setRecovery('following')
@@ -274,15 +276,19 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
     if (!recovery || !roomId) return
     const targetRoomId = roomId
     const timer = setInterval(() => {
-      Promise.all([
-        fetchRoomRunStatus(targetRoomId),
-        fetchRoomMessages(targetRoomId, undefined, { limit: MESSAGE_PAGE_SIZE }),
-        fetchRoomApprovals(targetRoomId),
-      ])
-        .then(([status, loadedMessages, loadedApprovals]) => {
+      Promise.all([fetchRoomRunStatus(targetRoomId), fetchRoomApprovals(targetRoomId)])
+        .then(async ([status, loadedApprovals]) => {
           if (activeRoomIdRef.current !== targetRoomId) return
-          setMessages((prev) => mergeLatestPage(prev, toViewMessages(loadedMessages)))
-          setHasOlder((prev) => prev && loadedMessages.length >= MESSAGE_PAGE_SIZE)
+          // The history only changes when a turn is saved. While the same turn keeps running, status and approvals are
+          // enough; fetch it again when the turn changes, the run ends, or the backend was unreachable (#305).
+          const turnId = status.isRunning ? status.activeTurn?.messageId ?? null : null
+          if (recovery === 'reconnecting' || !status.isRunning || turnId === null || turnId !== followedTurnRef.current) {
+            const loadedMessages = await fetchRoomMessages(targetRoomId, undefined, { limit: MESSAGE_PAGE_SIZE })
+            if (activeRoomIdRef.current !== targetRoomId) return
+            followedTurnRef.current = turnId
+            setMessages((prev) => mergeLatestPage(prev, toViewMessages(loadedMessages)))
+            setHasOlder((prev) => prev && loadedMessages.length >= MESSAGE_PAGE_SIZE)
+          }
           setApprovals(loadedApprovals)
           setError(null)
           if (status.isRunning) {
@@ -290,6 +296,7 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
             setOrchestratorStatus('A run is still in progress on the server; refreshing...')
             showActiveTurn(targetRoomId, status.activeTurn)
           } else {
+            followedTurnRef.current = null
             setRecovery(null)
             setOrchestratorStatus(null)
             setAgentActivities([])
