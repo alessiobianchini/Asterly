@@ -18,6 +18,7 @@ import { AuditSettingsTab } from '../components/settings/AuditSettingsTab'
 import { ObservabilitySettingsTab } from '../components/settings/ObservabilitySettingsTab'
 import { SettingsGeneralTab } from '../components/settings/SettingsGeneralTab'
 import { SystemDoctorPanel } from '../components/settings/SystemDoctorPanel'
+import { useDocumentTitle } from '../hooks/useDocumentTitle'
 import type {
   BotResponse,
   LlmEndpointResponse,
@@ -187,6 +188,8 @@ export function SettingsPage() {
     // On a narrow screen the tab strip scrolls sideways: keep the selected tab visible.
     document.getElementById(`settings-tab-${activeTab}`)?.scrollIntoView?.({ inline: 'nearest', block: 'nearest' })
   }, [activeTab, isLoading])
+
+  useDocumentTitle(`Settings – ${tabs.find((tab) => tab.id === activeTab)?.label ?? 'Settings'}`)
 
   const focusableTab = visibleTabs.some((tab) => tab.id === activeTab) ? activeTab : visibleTabs[0]?.id
 

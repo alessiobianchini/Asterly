@@ -73,6 +73,12 @@ describe('WikiPageView', () => {
     })
   })
 
+  it('names the browser tab after the Wiki', async () => {
+    renderWiki()
+
+    await waitFor(() => expect(document.title).toBe('Wiki · Asterly'))
+  })
+
   it('creates a Markdown page and renders a live preview', async () => {
     renderWiki()
 
