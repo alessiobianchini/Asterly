@@ -116,6 +116,8 @@ Run the backend and frontend checks from the repository root:
 ```powershell
 dotnet build MAFBot.sln
 dotnet test MAFBot.sln --no-build
+# MAFBot.sln does not include the Desktop projects; run their tests explicitly (Windows)
+dotnet test tests/MAFBot.Desktop.Tests/MAFBot.Desktop.Tests.csproj
 
 pnpm --dir src/mafbot-web install --frozen-lockfile
 pnpm --dir src/mafbot-web lint
