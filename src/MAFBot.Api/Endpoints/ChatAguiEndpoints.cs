@@ -168,7 +168,8 @@ public static class ChatAguiEndpoints
                     currentRunId = started.UserMessageId;
                 }
 
-                var payload = MapToAguiPayload(evt, currentRunId);
+                var unread = evt is RunFinishedEvent or RunErrorEvent ? runRegistry.TakeUnreadQueuedMessageIds(roomId, currentRunId) : null;
+                var payload = MapToAguiPayload(evt, currentRunId, unread);
                 if (payload is null)
                 {
                     continue;
@@ -188,7 +189,7 @@ public static class ChatAguiEndpoints
         }
     }
 
-    internal static object? MapToAguiPayload(OrchestratorEvent evt, Guid currentRunId) => evt switch
+    internal static object? MapToAguiPayload(OrchestratorEvent evt, Guid currentRunId, IReadOnlyList<Guid>? unreadQueuedMessageIds = null) => evt switch
     {
         RunStartedEvent e => new
         {
@@ -274,6 +275,7 @@ public static class ChatAguiEndpoints
             reason = e.Reason,
             turnsCompleted = e.TurnsCompleted,
             limitReached = e.LimitReached,
+            unreadQueuedMessageIds = unreadQueuedMessageIds ?? [],
             timestamp = e.Timestamp
         },
         RunErrorEvent e => new
@@ -281,6 +283,7 @@ public static class ChatAguiEndpoints
             type = "RUN_ERROR",
             message = e.Error,
             threadId = e.RoomId,
+            unreadQueuedMessageIds = unreadQueuedMessageIds ?? [],
             timestamp = e.Timestamp
         },
         ToolCallStartEvent e => new

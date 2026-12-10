@@ -221,6 +221,8 @@ export interface ChatMessageResponse {
   isStreaming?: boolean
   /** Sent while a run was active: stored, delivered to the bots at the next turn boundary. */
   queued?: boolean
+  /** Queued while a run was active, but the run ended before the bots read it (issue 392). */
+  undelivered?: boolean
   reasoning?: string
   toolCalls?: ChatMessageToolCall[]
   modelName?: string | null
@@ -329,12 +331,15 @@ export type AguiEvent =
       reason: string
       turnsCompleted: number
       limitReached?: boolean
+      /** Queued messages the run ended without reading. */
+      unreadQueuedMessageIds?: string[]
       timestamp: string
     }
   | {
       type: 'RUN_ERROR'
       message: string
       threadId: string
+      unreadQueuedMessageIds?: string[]
       timestamp: string
     }
   | {

@@ -138,6 +138,7 @@ export function ChatPage() {
     deferredMessages,
     queueForLater,
     cancelDeferred,
+    resendUndelivered,
     stopRun,
     resolveApprovalItem,
     clearMessages,
@@ -838,6 +839,18 @@ export function ChatPage() {
                   {msg.queued && (
                     <p role="status" className="mt-1 text-caption text-indigo-100">
                       Queued: the bots read it at the start of their next turn.
+                    </p>
+                  )}
+                  {msg.undelivered && (
+                    <p role="status" className="mt-1 flex flex-wrap items-center gap-2 text-caption text-amber-100">
+                      <span>Not delivered: the run ended before the bots read it.</span>
+                      <button
+                        type="button"
+                        onClick={() => void resendUndelivered(msg.id)}
+                        className="rounded border border-amber-200 px-1.5 py-0.5 font-medium hover:bg-indigo-500"
+                      >
+                        Send again
+                      </button>
                     </p>
                   )}
                   {msg.toolCalls && msg.toolCalls.length > 0 && (

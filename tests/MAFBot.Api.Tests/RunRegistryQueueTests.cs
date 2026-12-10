@@ -53,4 +53,88 @@ public sealed class RunRegistryQueueTests
         Assert.NotNull(registry.TryRegisterRun(room, replace: false, Guid.NewGuid()));
         Assert.Null(registry.TryRegisterRun(room, replace: false, Guid.NewGuid()));
     }
+
+    // ---- issue 392: a queued message the run never read must be reported, not silently dropped ------------------
+
+    [Fact]
+    public void UnreadQueuedMessages_AreReportedOnceWhileTheRunIsStillActive()
+    {
+        var registry = new InMemoryRunRegistry();
+        var room = Guid.NewGuid();
+        var run = Guid.NewGuid();
+        registry.TryRegisterRun(room, replace: false, run);
+        var first = Message("one");
+        var second = Message("two");
+        registry.TryEnqueueUserMessage(room, first);
+        registry.TryEnqueueUserMessage(room, second);
+
+        Assert.Equal([first.Id, second.Id], registry.TakeUnreadQueuedMessageIds(room, run));
+        Assert.Empty(registry.TakeUnreadQueuedMessageIds(room, run));
+        // The run is ending: it must not accept more.
+        Assert.False(registry.TryEnqueueUserMessage(room, Message("too late")));
+    }
+
+    [Fact]
+    public void UnreadQueuedMessages_SurviveTheRunBeingCompleted_ForTheConsumerOfItsFinalEvent()
+    {
+        var registry = new InMemoryRunRegistry();
+        var room = Guid.NewGuid();
+        var run = Guid.NewGuid();
+        var cts = registry.TryRegisterRun(room, replace: false, run)!;
+        var queued = Message("left behind");
+        registry.TryEnqueueUserMessage(room, queued);
+
+        registry.CompleteRun(room, cts);
+
+        Assert.Equal([queued.Id], registry.TakeUnreadQueuedMessageIds(room, run));
+        Assert.Empty(registry.TakeUnreadQueuedMessageIds(room, run));
+    }
+
+    [Fact]
+    public void AMessageThatWasReadIsNeverReportedAsUnread()
+    {
+        var registry = new InMemoryRunRegistry();
+        var room = Guid.NewGuid();
+        var run = Guid.NewGuid();
+        var cts = registry.TryRegisterRun(room, replace: false, run)!;
+        registry.TryEnqueueUserMessage(room, Message("read"));
+        registry.DrainQueuedUserMessages(room);
+
+        registry.CompleteRun(room, cts);
+
+        Assert.Empty(registry.TakeUnreadQueuedMessageIds(room, run));
+    }
+
+    [Fact]
+    public void ReplacingARun_ReportsWhatTheReplacedRunHadNotRead()
+    {
+        var registry = new InMemoryRunRegistry();
+        var room = Guid.NewGuid();
+        var run = Guid.NewGuid();
+        registry.TryRegisterRun(room, replace: false, run);
+        var queued = Message("orphan");
+        registry.TryEnqueueUserMessage(room, queued);
+
+        registry.TryRegisterRun(room, replace: true, Guid.NewGuid());
+
+        Assert.Equal([queued.Id], registry.TakeUnreadQueuedMessageIds(room, run));
+    }
+
+    [Fact]
+    public void TheFinalEventOfAClosedRun_NeverTakesTheQueueOfTheRunThatTookOver()
+    {
+        var registry = new InMemoryRunRegistry();
+        var room = Guid.NewGuid();
+        var closingRun = Guid.NewGuid();
+        registry.TryRegisterRun(room, replace: false, closingRun);
+        registry.DrainQueuedUserMessages(room, closeIfEmpty: true);
+        var nextRun = Guid.NewGuid();
+        registry.TryRegisterRun(room, replace: false, nextRun);
+        var queued = Message("for the new run");
+        Assert.True(registry.TryEnqueueUserMessage(room, queued));
+
+        Assert.Empty(registry.TakeUnreadQueuedMessageIds(room, closingRun));
+
+        Assert.Equal([queued.Id], registry.TakeUnreadQueuedMessageIds(room, nextRun));
+    }
 }
