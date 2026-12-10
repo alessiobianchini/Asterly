@@ -241,22 +241,18 @@ public class AgentsMdContextTests : IDisposable
 
     // --- supervisor review of head 35842ef (#422) ---
 
-    [Fact]
+    [FileLinkCapableFact]
     public void Compose_SymlinkedFile_IsNotRead()
     {
         var outside = Write("outside/AGENTS.md", "Text that lives outside the room's folders.");
         var workspace = Path.Combine(_root, "workspace");
         Directory.CreateDirectory(workspace);
         var link = Path.Combine(workspace, AgentsMdContext.FileName);
-        if (!TryCreateFileLink(link, outside))
-        {
-            return; // links need Developer Mode or elevation; there is nothing to prove without them
-        }
+        Assert.True(FileLinkCapability.TryCreate(link, outside), "the link fixture could not be created");
 
         // Read the attributes instead of the target: Windows refuses to traverse a link it considers an
         // untrusted mount point, so a content read would fail for reasons unrelated to the guard. Asserting on the
         // guard itself is what makes the assertion below about our code and not about the OS.
-        Assert.True((new FileInfo(link).Attributes & FileAttributes.ReparsePoint) != 0, "the fixture made no real link");
         Assert.True(AgentsMdContext.IsLinkOrTooBig(new FileInfo(link)),
             "a reparse point must be rejected by the guard, otherwise this test passes only because the OS blocks it");
         Assert.Null(AgentsMdContext.Compose([workspace]));
@@ -298,19 +294,6 @@ public class AgentsMdContextTests : IDisposable
 
         Assert.Equal(1, composed.Split("Identical repository conventions.").Length - 1);
         Assert.Equal(1, composed.Split("### ").Length - 1);
-    }
-
-    private static bool TryCreateFileLink(string linkPath, string targetPath)
-    {
-        try
-        {
-            File.CreateSymbolicLink(linkPath, targetPath);
-            return true;
-        }
-        catch (Exception)
-        {
-            return false;
-        }
     }
 
     // --- prompt composition ---
