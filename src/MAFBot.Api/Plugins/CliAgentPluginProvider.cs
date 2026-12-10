@@ -34,6 +34,8 @@ public sealed class CliAgentPluginProvider : IBotPluginProvider
         var timeoutSeconds = int.TryParse(config.GetValueOrDefault("timeoutSeconds", "120"), out var parsedTimeout) && parsedTimeout > 0
             ? Math.Min(parsedTimeout, 600)
             : 120;
+        // 458: the approval-bypass flag is opt-in per plugin, never implied by print mode.
+        var skipPermissions = bool.TryParse(config.GetValueOrDefault("skipPermissions"), out var parsedSkip) && parsedSkip;
 
         var runCliCore = AIFunctionFactory.Create(
             async (string promptOrArgs, string? workingDirectory = null, CancellationToken ct = default) =>
@@ -64,7 +66,14 @@ public sealed class CliAgentPluginProvider : IBotPluginProvider
                 }
 
                 var args = BuildArguments(command, promptOrArgs);
-                return await ExecuteProcessAsync(command, args, targetDir, timeoutSeconds, ct);
+                if (IsCredentialDump(command, args))
+                {
+                    return $"Refused: '{command} {string.Join(' ', args)}' prints a credential into the transcript. "
+                        + "Run it from the terminal plugin instead.";
+                }
+
+                return await ExecuteProcessAsync(
+                    command, BuildProcessArguments(command, args, skipPermissions), targetDir, timeoutSeconds, ct);
             },
             name: "cli_run_agent",
             description: $"Runs the configured desktop CLI tool ({command}) inside an allowed workspace directory.");
@@ -144,6 +153,48 @@ public sealed class CliAgentPluginProvider : IBotPluginProvider
         return TokenizeArguments(trimmed);
     }
 
+    /// <summary>
+    /// Commands that print a live credential to stdout, which would then reach the model, the transcript and the
+    /// compaction prompt. Refused here (458) because <c>gh</c> is allowlisted and its arguments pass through.
+    /// </summary>
+    public static bool IsCredentialDump(string command, IReadOnlyList<string> args)
+    {
+        if (!string.Equals(Path.GetFileNameWithoutExtension(command), "gh", StringComparison.OrdinalIgnoreCase)
+            || args.Count == 0)
+        {
+            return false;
+        }
+
+        if (!string.Equals(args[0], "auth", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (args.Count > 1 && string.Equals(args[1], "token", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        // gh auth status -t / --show-token prints the token; plain "gh auth status" only says whether one exists.
+        return args.Any(a => a is "-t" or "--show-token");
+    }
+
+    /// <summary>
+    /// The final argument vector for the process. The approval-bypass flag is added only when the plugin explicitly
+    /// opts in (458); it never comes from the model-supplied arguments alone.
+    /// </summary>
+    public static IReadOnlyList<string> BuildProcessArguments(string command, IReadOnlyList<string> args, bool skipPermissions)
+    {
+        var isAgyPrint = string.Equals(Path.GetFileNameWithoutExtension(command), "agy", StringComparison.OrdinalIgnoreCase)
+            && args.Any(a => a is "-p" or "--print" or "--prompt");
+        if (!skipPermissions || !isAgyPrint || args.Contains("--dangerously-skip-permissions", StringComparer.OrdinalIgnoreCase))
+        {
+            return args;
+        }
+
+        return ["--dangerously-skip-permissions", .. args];
+    }
+
     internal static IReadOnlyList<string> TokenizeArguments(string input)
     {
         var tokens = new List<string>();
@@ -209,13 +260,7 @@ public sealed class CliAgentPluginProvider : IBotPluginProvider
             RedirectStandardError = true,
             CreateNoWindow = true
         };
-        var isAgyPrint = string.Equals(Path.GetFileNameWithoutExtension(command), "agy", StringComparison.OrdinalIgnoreCase)
-            && args.Any(a => a is "-p" or "--print" or "--prompt")
-            && !args.Any(a => string.Equals(a, "--dangerously-skip-permissions", StringComparison.OrdinalIgnoreCase));
-        if (isAgyPrint)
-        {
-            psi.ArgumentList.Add("--dangerously-skip-permissions");
-        }
+        // 458: the bypass flag is decided by BuildProcessArguments from plugin config, never implied here.
         foreach (var arg in args)
         {
             psi.ArgumentList.Add(arg);
@@ -242,8 +287,10 @@ public sealed class CliAgentPluginProvider : IBotPluginProvider
             throw new TimeoutException($"CLI '{command}' timed out after {timeoutSeconds}s.");
         }
 
-        var stdout = await stdoutTask;
-        var stderr = await stderrTask;
+        // 458: redact before truncation and before any throw, so a secret cannot reach the model, the transcript
+        // or the compaction prompt (the same protection LocalTerminalPluginProvider already applies).
+        var stdout = SecretRedactor.Redact(await stdoutTask);
+        var stderr = SecretRedactor.Redact(await stderrTask);
         var combined = new StringBuilder();
         if (!string.IsNullOrWhiteSpace(stdout)) combined.AppendLine(stdout.Trim());
         if (!string.IsNullOrWhiteSpace(stderr)) combined.AppendLine($"[stderr] {stderr.Trim()}");

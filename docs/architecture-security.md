@@ -66,6 +66,21 @@ referenced paths against those roots, including symlinks. This is **not an opera
 critical command runs as the MAFBot process user and can have that user's permissions. Treat workspace and shell
 configuration accordingly.
 
+### CLI agent
+
+The CLI-agent plugin runs an allowlisted executable (`claude`, `agy`, `codex`, `gh`) with the same workspace check as
+the terminal plugin, and it adds no shell. Two differences matter for the threat model (#458):
+
+- **Output is redacted, not just bounded.** stdout, stderr and the detail of a non-zero exit pass through
+  `SecretRedactor` *before* truncation, so a token printed by a subprocess cannot reach the model, the transcript or
+  the compaction prompt. A secret split by the truncation limit stays masked because redaction runs first.
+- **`--dangerously-skip-permissions` is configuration, not behaviour.** `agy` in print mode used to get the flag
+  automatically, which let an internal agent run an external CLI with approvals off. It is now gated behind the
+  plugin's `skipPermissions` setting (default `false`) and is never taken from model-supplied arguments.
+- **Credential dumps are refused.** `gh auth token` and `gh auth status -t` return a refusal instead of running,
+  because `gh` is allowlisted and its arguments pass through. `gh` is kept in the allowlist: `pr view`, `issue list`
+  and the connection test still need it.
+
 ### Turbo Mode and audit log
 
 Turbo Mode is a room-level opt-in, and it is **full permissions**: in a Turbo room every tool call runs immediately,
