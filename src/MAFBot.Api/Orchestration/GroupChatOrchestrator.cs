@@ -30,7 +30,8 @@ public sealed class GroupChatOrchestrator(
         Guid roomId,
         string userMessage,
         [EnumeratorCancellation] CancellationToken ct = default,
-        bool replaceActiveRun = false)
+        bool replaceActiveRun = false,
+        string senderName = "User")
     {
         var channel = Channel.CreateBounded<OrchestratorEvent>(new BoundedChannelOptions(200)
         {
@@ -39,7 +40,7 @@ public sealed class GroupChatOrchestrator(
             FullMode = BoundedChannelFullMode.Wait
         });
 
-        var executionTask = ExecuteRunAsync(roomId, userMessage, replaceActiveRun, channel.Writer);
+        var executionTask = ExecuteRunAsync(roomId, userMessage, replaceActiveRun, senderName, channel.Writer);
         var consumedToEnd = false;
 
         try
@@ -95,6 +96,7 @@ public sealed class GroupChatOrchestrator(
         Guid roomId,
         string userMessage,
         bool replaceActiveRun,
+        string senderName,
         ChannelWriter<OrchestratorEvent> writer)
     {
         CancellationTokenSource? runCts = null;
@@ -188,7 +190,7 @@ public sealed class GroupChatOrchestrator(
                 Id = runId,
                 ChatRoomId = roomId,
                 Role = "user",
-                SenderName = "User",
+                SenderName = senderName,
                 Content = userMessage,
                 CreatedAt = DateTimeOffset.UtcNow
             };

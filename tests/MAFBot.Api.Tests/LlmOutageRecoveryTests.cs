@@ -30,6 +30,18 @@ public partial class GroupChatOrchestratorTests
     }
 
     [Fact]
+    public async Task RunRoomTurnAsync_WithASenderName_StoresThePromptUnderThatName()
+    {
+        var client = new FlakyChatClient(FlakyChatClient.Text("ok"));
+
+        var senders = new List<string>();
+        await RunFlakyAsync(client, ResilienceConfig(), senderName: LlmOutageRecovery.ResumeSender,
+            afterRun: db => senders.AddRange(db.ChatMessages.Where(m => m.Role == "user").Select(m => m.SenderName)));
+
+        Assert.Equal(LlmOutageRecovery.ResumeSender, Assert.Single(senders));
+    }
+
+    [Fact]
     public void Registry_KeepsTheKnownBotWhenALaterFailureHasNone()
     {
         var registry = new LlmOutageRegistry();

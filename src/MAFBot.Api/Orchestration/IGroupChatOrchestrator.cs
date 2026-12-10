@@ -9,7 +9,8 @@ public interface IGroupChatOrchestrator
         Guid roomId,
         string userMessage,
         CancellationToken ct = default,
-        bool replaceActiveRun = false);
+        bool replaceActiveRun = false,
+        string senderName = "User");
 
     Task<bool> ResolveApprovalAsync(
         Guid approvalId,

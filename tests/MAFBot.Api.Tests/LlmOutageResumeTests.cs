@@ -45,17 +45,72 @@ public class LlmOutageResumeTests
         Assert.Equal((room, "@Developer " + LlmOutageRecovery.ResumeMessage), Assert.Single(orchestrator.Runs));
     }
 
+    [Fact]
+    public async Task ResumeRoom_SendsThePromptAsTheSystemNotAsTheUser()
+    {
+        var orchestrator = new RecordingOrchestrator();
+        var service = ServiceFor(orchestrator, new LlmOutageRegistry());
+
+        await service.ResumeRoomAsync(Guid.NewGuid(), CancellationToken.None);
+
+        Assert.Equal(LlmOutageRecovery.ResumeSender, Assert.Single(orchestrator.Senders));
+        Assert.NotEqual("User", LlmOutageRecovery.ResumeSender);
+    }
+
+    [Fact]
+    public async Task ResumeRoom_ThatProducedNoTurn_DoesNotCountTowardMaxResumes()
+    {
+        var registry = new LlmOutageRegistry();
+        var room = Guid.NewGuid();
+        registry.RecordFailure(room, "Developer");
+        registry.MarkResumed(room);
+        var service = ServiceFor(new RecordingOrchestrator { TurnsToReport = 0 }, registry);
+
+        await service.ResumeRoomAsync(room, CancellationToken.None);
+
+        Assert.Equal(0, Assert.Single(registry.Snapshot()).Resumes);
+    }
+
+    [Fact]
+    public async Task ResumeRoom_ThatProducedATurn_KeepsTheResumeCounted()
+    {
+        var registry = new LlmOutageRegistry();
+        var room = Guid.NewGuid();
+        registry.RecordFailure(room, "Developer");
+        registry.MarkResumed(room);
+        var service = ServiceFor(new RecordingOrchestrator(), registry);
+
+        await service.ResumeRoomAsync(room, CancellationToken.None);
+
+        Assert.Equal(1, Assert.Single(registry.Snapshot()).Resumes);
+    }
+
+    private static LlmOutageRecoveryService ServiceFor(IGroupChatOrchestrator orchestrator, LlmOutageRegistry registry)
+    {
+        var services = new ServiceCollection().AddScoped(_ => orchestrator).BuildServiceProvider();
+        return new LlmOutageRecoveryService(
+            services.GetRequiredService<IServiceScopeFactory>(),
+            registry,
+            new ConfigurationBuilder().Build(),
+            NullLogger<LlmOutageRecoveryService>.Instance);
+    }
+
     private sealed class RecordingOrchestrator : IGroupChatOrchestrator
     {
         public List<(Guid RoomId, string Message)> Runs { get; } = [];
         public bool Drained { get; private set; }
 
+        public int TurnsToReport { get; init; } = 1;
+        public List<string> Senders { get; } = [];
+
         public async IAsyncEnumerable<OrchestratorEvent> RunRoomTurnAsync(
-            Guid roomId, string userMessage, [EnumeratorCancellation] CancellationToken ct = default, bool replaceActiveRun = false)
+            Guid roomId, string userMessage, [EnumeratorCancellation] CancellationToken ct = default, bool replaceActiveRun = false,
+            string senderName = "User")
         {
             Runs.Add((roomId, userMessage));
+            Senders.Add(senderName);
             await Task.Yield();
-            yield return new RunFinishedEvent(roomId, "done", 1, DateTimeOffset.UtcNow);
+            yield return new RunFinishedEvent(roomId, "done", TurnsToReport, DateTimeOffset.UtcNow);
             Drained = true;
         }
 

@@ -454,7 +454,7 @@ public sealed class AccessControlTests : IDisposable
     {
         public string? LastClientIp { get; private set; }
 
-        public IAsyncEnumerable<OrchestratorEvent> RunRoomTurnAsync(Guid roomId, string userMessage, CancellationToken ct = default, bool replaceActiveRun = false) =>
+        public IAsyncEnumerable<OrchestratorEvent> RunRoomTurnAsync(Guid roomId, string userMessage, CancellationToken ct = default, bool replaceActiveRun = false, string senderName = "User") =>
             throw new NotSupportedException();
 
         public Task<bool> ResolveApprovalAsync(Guid approvalId, bool approved, string? comment, CancellationToken ct = default, string? clientIp = null)
