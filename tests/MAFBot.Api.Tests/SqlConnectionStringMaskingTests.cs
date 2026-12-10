@@ -15,7 +15,7 @@ namespace MAFBot.Api.Tests;
 /// </summary>
 public partial class SettingsApiTests
 {
-    private const string SecretPassword = "FaKePa55w0rd";
+    private const string SecretPassword = "Sentinel";
     private const string SqlConnectionString = $"Data Source=C:\\data\\orders.db;Password={SecretPassword}";
     private const string MaskedCredential = "Password=" + PluginConfigHelper.RedactedPlaceholder;
 
