@@ -16,6 +16,8 @@ public sealed class InMemoryRunRegistry
     private readonly Dictionary<Guid, CancellationTokenSource> _activeRuns = new();
     private readonly Dictionary<Guid, Guid> _activeRunIds = new();
     private readonly Dictionary<Guid, List<MAFBot.Api.Data.ChatMessage>> _queuedMessages = new();
+    // Runs that took their last queued message and are about to end: they accept no more messages.
+    private readonly HashSet<Guid> _closingRuns = new();
     private readonly ConcurrentDictionary<Guid, TaskCompletionSource<ApprovalResolution>> _pendingApprovals = new();
 
     /// <summary>
@@ -29,10 +31,19 @@ public sealed class InMemoryRunRegistry
 
         lock (_runLock)
         {
-            if (_activeRuns.TryGetValue(roomId, out previous) && !replace)
+            var found = _activeRuns.TryGetValue(roomId, out previous);
+            if (found && _closingRuns.Remove(roomId))
+            {
+                // The active run has taken its last message and is ending: the new run takes over without cancelling it
+                // (cancelling would break the old run's final event); its CompleteRun no longer matches and leaves us alone.
+                previous = null;
+            }
+            else if (found && !replace)
             {
                 return null;
             }
+
+            _queuedMessages.Remove(roomId);
 
             cts = new CancellationTokenSource();
             _activeRuns[roomId] = cts;
@@ -61,7 +72,7 @@ public sealed class InMemoryRunRegistry
     {
         lock (_runLock)
         {
-            if (!_activeRuns.ContainsKey(roomId))
+            if (!_activeRuns.ContainsKey(roomId) || _closingRuns.Contains(roomId))
             {
                 return false;
             }
@@ -77,16 +88,23 @@ public sealed class InMemoryRunRegistry
     }
 
     /// <summary>Removes and returns the messages queued for the run of <paramref name="roomId"/>, oldest first.</summary>
-    public IReadOnlyList<MAFBot.Api.Data.ChatMessage> DrainQueuedUserMessages(Guid roomId)
+    public IReadOnlyList<MAFBot.Api.Data.ChatMessage> DrainQueuedUserMessages(Guid roomId, bool closeIfEmpty = false)
     {
         lock (_runLock)
         {
-            if (!_queuedMessages.Remove(roomId, out var list))
+            if (_queuedMessages.Remove(roomId, out var list) && list.Count > 0)
             {
-                return [];
+                return list;
             }
 
-            return list;
+            // With closeIfEmpty an empty drain marks the run as closing, atomically with the drain, so no message
+            // is accepted for a run that will not read it (the endpoint then starts a new run instead; issue 377).
+            if (closeIfEmpty && _activeRuns.ContainsKey(roomId))
+            {
+                _closingRuns.Add(roomId);
+            }
+
+            return [];
         }
     }
 
@@ -181,6 +199,7 @@ public sealed class InMemoryRunRegistry
                 _activeRuns.Remove(roomId);
                 _activeRunIds.Remove(roomId);
                 _queuedMessages.Remove(roomId);
+                _closingRuns.Remove(roomId);
             }
 
             cts.Dispose();

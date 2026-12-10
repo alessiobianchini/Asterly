@@ -320,9 +320,11 @@ public sealed class GroupChatOrchestrator(
             }
 
             // Messages the user sent while this run was active join the context at a turn boundary (issue 375).
-            bool TakeQueuedUserMessages()
+            // closeIfEmpty is for the points where the run is about to end: an empty drain then closes the run to new
+            // messages atomically (issue 377), so none is accepted that this run would never read.
+            bool TakeQueuedUserMessages(bool closeIfEmpty = false)
             {
-                var queued = runRegistry.DrainQueuedUserMessages(roomId);
+                var queued = runRegistry.DrainQueuedUserMessages(roomId, closeIfEmpty);
                 foreach (var message in queued)
                 {
                     history.Add(message);
@@ -383,7 +385,7 @@ public sealed class GroupChatOrchestrator(
                             nextBot = watchdogBot!;
                             watchdogBot = null;
                         }
-                        else if (TakeQueuedUserMessages())
+                        else if (TakeQueuedUserMessages(closeIfEmpty: true))
                         {
                             continue;
                         }
@@ -397,7 +399,7 @@ public sealed class GroupChatOrchestrator(
                     }
                     else if (room.MentionOnly)
                     {
-                        if (TakeQueuedUserMessages())
+                        if (TakeQueuedUserMessages(closeIfEmpty: true))
                         {
                             continue;
                         }
@@ -427,7 +429,7 @@ public sealed class GroupChatOrchestrator(
 
                         if (nextBot is null)
                         {
-                            if (TakeQueuedUserMessages())
+                            if (TakeQueuedUserMessages(closeIfEmpty: true))
                             {
                                 continue;
                             }
