@@ -254,6 +254,18 @@ describe('SettingsPage', () => {
     vi.restoreAllMocks()
   })
 
+  it('names the browser tab after the selected Settings category', async () => {
+    setupFetchMock()
+
+    render(
+      <MemoryRouter initialEntries={['/settings?tab=audit']}>
+        <SettingsPage />
+      </MemoryRouter>,
+    )
+
+    await waitFor(() => expect(document.title).toBe('Settings – Audit · Asterly'))
+  })
+
   it('creates a new bot via the Bots tab form', async () => {
     const fetchSpy = setupFetchMock()
 

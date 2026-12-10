@@ -295,6 +295,13 @@ describe('ChatPage', () => {
     expect(await screen.findByText('I checked the checklist and all prerequisites are ready.')).toBeInTheDocument()
   })
 
+  it('names the browser tab after the active room', async () => {
+    setupDefaultFetchMock({ approvals: [] })
+    renderChatPage()
+
+    await waitFor(() => expect(document.title).toBe('#generale · Asterly'))
+  })
+
   it('toggles Turbo Mode and persists the room preference', async () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     const fetchMock = setupDefaultFetchMock({ approvals: [] })

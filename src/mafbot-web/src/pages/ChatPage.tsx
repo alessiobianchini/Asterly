@@ -19,6 +19,7 @@ import { RoomSidebar } from '../components/RoomSidebar'
 import { usePendingApprovals } from '../hooks/usePendingApprovals'
 import { useRoomChat } from '../hooks/useRoomChat'
 import { useChatAutoScroll } from '../hooks/useChatAutoScroll'
+import { useDocumentTitle } from '../hooks/useDocumentTitle'
 import type { AuditEntryResponse, BotResponse, RoomResponse } from '../types/api'
 
 /** Same rule as the server (SpeakerSelector.ExtractMentionedBots): "@Name", case-insensitive, not inside a word. */
@@ -105,6 +106,8 @@ export function ChatPage() {
     () => rooms.find((r) => r.id === activeRoomId) ?? null,
     [rooms, activeRoomId],
   )
+
+  useDocumentTitle(activeRoom?.name)
 
   const botLookup = useMemo(() => {
     const map = new Map<string, { avatarIcon: string; avatarColor: string }>()

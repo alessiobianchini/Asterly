@@ -13,6 +13,7 @@ import {
   updateWikiPage,
 } from '../api/client'
 import { MarkdownContent } from '../components/MarkdownContent'
+import { useDocumentTitle } from '../hooks/useDocumentTitle'
 import type { WikiPage, WikiPageSummary } from '../types/api'
 
 interface TreeNode {
@@ -139,6 +140,7 @@ export function WikiPageView() {
   const [pages, setPages] = useState<WikiPageSummary[]>([])
   const [recent, setRecent] = useState<WikiPageSummary[]>([])
   const [page, setPage] = useState<WikiPage | null>(null)
+  useDocumentTitle(page ? `${page.title} – Wiki` : 'Wiki')
   const [backlinks, setBacklinks] = useState<WikiPageSummary[]>([])
   const [isEditing, setIsEditing] = useState(false)
   const [draftTitle, setDraftTitle] = useState('')
