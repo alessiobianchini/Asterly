@@ -1,12 +1,13 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace MAFBot.Api.Plugins;
 
 /// <summary>
 /// Helpers for parsing, redacting, and merging secret-bearing plugin JSON configuration.
 /// </summary>
-public static class PluginConfigHelper
+public static partial class PluginConfigHelper
 {
     public const string RedactedPlaceholder = "***";
 
@@ -55,20 +56,71 @@ public static class PluginConfigHelper
     }
 
     /// <summary>
-    /// Plugin kinds whose <c>EndpointOrCommand</c> is itself a credential: a chat webhook URL lets whoever holds it
-    /// post into the channel (#283). Their endpoint is masked wherever it leaves the API.
+    /// Plugin kinds whose <c>EndpointOrCommand</c> is encrypted at rest: the webhook URL of a notifier is the
+    /// credential that lets whoever holds it post into the channel (#283). A connection string is masked too (#379)
+    /// but stays a plain column, so it is deliberately not listed here.
     /// </summary>
     internal static bool IsSecretEndpointKind(string? kind) =>
         string.Equals(kind?.Trim(), "builtin:notifier", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>The kind whose <c>EndpointOrCommand</c> is a connection string rather than a URL.</summary>
+    private static bool IsConnectionStringEndpointKind(string? kind) =>
+        string.Equals(kind?.Trim(), "builtin:sql-readonly", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Credential keywords of a connection string; values containing <c>;</c> cannot be represented in one.</summary>
+    [GeneratedRegex(@"(^|;\s*)(password|pwd)\s*=\s*([^;]*)", RegexOptions.IgnoreCase)]
+    private static partial Regex ConnectionStringCredentialRegex();
+
     /// <summary>
-    /// Masks the endpoint of a secret-endpoint plugin down to scheme and host plus <c>/***</c>, which is enough to tell
-    /// webhooks apart without being able to use them. Other kinds, whose endpoint is a public base URL, pass through.
+    /// Masks the credential of a connection string down to <c>***</c>, leaving the rest (host, file name) readable so
+    /// two databases can still be told apart. A value with no credential keyword is a plain path and passes through.
+    /// </summary>
+    private static string MaskConnectionString(string value) =>
+        ConnectionStringCredentialRegex().Replace(value, "$1$2=" + RedactedPlaceholder);
+
+    /// <summary>
+    /// Replaces a masked credential in <paramref name="incoming"/> with the stored one, so editing a connection string
+    /// through the round trip changes everything except the password that the UI never received.
+    /// </summary>
+    private static string MergeConnectionString(string? existing, string incoming)
+    {
+        var stored = ConnectionStringCredentialRegex().Matches(existing ?? string.Empty);
+        if (stored.Count == 0)
+        {
+            return incoming;
+        }
+
+        var next = 0;
+        return ConnectionStringCredentialRegex().Replace(incoming, match =>
+        {
+            if (!string.Equals(match.Groups[3].Value, RedactedPlaceholder, StringComparison.Ordinal) || next >= stored.Count)
+            {
+                return match.Value;
+            }
+
+            return $"{match.Groups[1].Value}{match.Groups[2].Value}={stored[next++].Groups[3].Value}";
+        });
+    }
+
+    /// <summary>
+    /// Masks what the endpoint of a plugin reveals: the webhook URL down to scheme and host plus <c>/***</c>, a
+    /// connection string down to its credential keyword only (#379). Both keep enough to tell two entries apart.
+    /// Other kinds, whose endpoint is a public base URL or a command, pass through.
     /// </summary>
     public static string MaskEndpoint(string? kind, string? endpoint)
     {
         var value = endpoint ?? string.Empty;
-        if (!IsSecretEndpointKind(kind) || string.IsNullOrWhiteSpace(value))
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return value;
+        }
+
+        if (IsConnectionStringEndpointKind(kind))
+        {
+            return MaskConnectionString(value);
+        }
+
+        if (!IsSecretEndpointKind(kind))
         {
             return value;
         }
@@ -86,6 +138,11 @@ public static class PluginConfigHelper
     public static string MergeEndpoint(string? kind, string? existing, string? incoming)
     {
         var value = incoming?.Trim() ?? string.Empty;
+        if (IsConnectionStringEndpointKind(kind))
+        {
+            return MergeConnectionString(existing, value);
+        }
+
         if (IsSecretEndpointKind(kind) &&
             (value == RedactedPlaceholder || value.EndsWith("/" + RedactedPlaceholder, StringComparison.Ordinal)))
         {
