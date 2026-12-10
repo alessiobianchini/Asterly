@@ -153,7 +153,7 @@ describe('Bot form validation errors (issue 408)', () => {
     const name = screen.getByLabelText('Bot Name')
     await waitFor(() => expect(name).toHaveAttribute('aria-invalid', 'true'))
     expect(name).toHaveAccessibleDescription(/already exists/)
-    expect(name).toHaveFocus()
+    await waitFor(() => expect(name).toHaveFocus())
     expect(createBot).not.toHaveBeenCalled()
   })
 })

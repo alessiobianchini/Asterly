@@ -121,7 +121,7 @@ describe('endpoint validation errors (issue 408)', () => {
     const baseUrl = screen.getByLabelText(/base url/i)
     await waitFor(() => expect(baseUrl).toHaveAttribute('aria-invalid', 'true'))
     expect(baseUrl).toHaveAccessibleDescription(/valid HTTP or HTTPS URL/)
-    expect(baseUrl).toHaveFocus()
+    await waitFor(() => expect(baseUrl).toHaveFocus())
   })
 })
 
