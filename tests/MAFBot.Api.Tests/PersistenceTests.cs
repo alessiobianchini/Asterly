@@ -27,6 +27,24 @@ public class PersistenceTests
     }
 
     [Fact]
+    public async Task SeedAsync_DefaultEndpointKeyIsNotItsName_SoErrorsKeepNamingTheEndpoint()
+    {
+        var (connection, options) = await CreateInMemorySqliteAsync();
+        await using var _ = connection;
+
+        await using (var db = new MafBotDbContext(options))
+        {
+            await DbSeeder.SeedAsync(db);
+        }
+
+        await using var verifyDb = new MafBotDbContext(options);
+        var endpoint = await verifyDb.LlmEndpoints.SingleAsync();
+        // A key equal to the name is registered as a known secret, so every error message masks the endpoint's name (#412).
+        // (Not asserted through SecretRedactor: its known-secret list is process-wide and other tests fill it.)
+        Assert.NotEqual(endpoint.Name, endpoint.ApiKey);
+    }
+
+    [Fact]
     public async Task SeedAsync_CreatesDefaultEndpointRoomAndStarterBots()
     {
         var (connection, options) = await CreateInMemorySqliteAsync();
