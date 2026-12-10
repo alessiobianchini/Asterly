@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import {
   Archive,
   ChevronDown,
@@ -27,6 +27,38 @@ export interface RoomSidebarProps {
   runningRoomId?: string | null
   workspaceStatus?: 'loading' | 'ready' | 'error'
   onRetryWorkspace?: () => void
+}
+
+/** Lists longer than this get a filter field (issue 192). */
+const FILTER_THRESHOLD = 8
+
+/** Arrow keys, Home and End move focus between the items of a list (the elements marked data-nav-item). */
+function handleListKeyDown(event: KeyboardEvent<HTMLElement>) {
+  const keys = ['ArrowDown', 'ArrowUp', 'Home', 'End']
+  if (!keys.includes(event.key)) return
+  const items = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[data-nav-item]'))
+  const index = items.findIndex((item) => item === document.activeElement)
+  if (index < 0) return
+  event.preventDefault()
+  const target =
+    event.key === 'Home' ? 0
+    : event.key === 'End' ? items.length - 1
+    : event.key === 'ArrowDown' ? Math.min(index + 1, items.length - 1)
+    : Math.max(index - 1, 0)
+  items[target]?.focus()
+}
+
+function ListFilter({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
+  return (
+    <input
+      type="search"
+      aria-label={label}
+      placeholder={label}
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+      className="mb-1 w-full rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 placeholder:text-slate-500 focus-visible:outline-2 focus-visible:outline-indigo-600"
+    />
+  )
 }
 
 function WorkspaceStatusNote({ status, what, onRetry }: { status: 'loading' | 'error'; what: string; onRetry?: () => void }) {
@@ -165,6 +197,7 @@ function RoomNavigationItem({
       <div className="flex items-center gap-1">
         <button
           type="button"
+          data-nav-item
           aria-current={active ? 'page' : undefined}
           onClick={() => { closeMenu(); onSelect(room.id) }}
           className={`flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-sm transition ${
@@ -269,6 +302,11 @@ export function RoomSidebar({
   const archivedRooms = groupRooms.filter((r) => r.isArchived)
   const activeRoom = rooms.find((r) => r.id === activeRoomId) ?? null
   const enabledBots = allBots.filter((b) => b.isEnabled)
+  const [roomFilter, setRoomFilter] = useState('')
+  const [botFilter, setBotFilter] = useState('')
+  const matches = (name: string, filter: string) => name.toLowerCase().includes(filter.trim().toLowerCase())
+  const shownRooms = activeRooms.filter((r) => matches(r.name, roomFilter))
+  const shownBots = enabledBots.filter((b) => matches(b.name, botFilter))
 
   function closeNavigation() {
     setIsOpen(false)
@@ -318,7 +356,8 @@ export function RoomSidebar({
         )}
 
         <CollapsibleSection id="rooms" label="Rooms" count={activeRooms.length}>
-          <nav className="space-y-0.5" aria-label="Chat rooms">
+          {activeRooms.length > FILTER_THRESHOLD && <ListFilter label="Filter rooms" value={roomFilter} onChange={setRoomFilter} />}
+          <nav className="space-y-0.5" aria-label="Chat rooms" onKeyDown={handleListKeyDown}>
             {workspaceStatus !== 'ready' && activeRooms.length === 0 ? (
               <WorkspaceStatusNote status={workspaceStatus} what="rooms" onRetry={onRetryWorkspace} />
             ) : activeRooms.length === 0 ? (
@@ -327,8 +366,10 @@ export function RoomSidebar({
                   ? 'No active rooms. Check Archived below or add a room in Settings.'
                   : 'No rooms configured.'}
               </p>
+            ) : shownRooms.length === 0 ? (
+              <p className="px-2 py-1.5 text-xs text-slate-500">No rooms match.</p>
             ) : (
-              activeRooms.map((room) => (
+              shownRooms.map((room) => (
                 <RoomNavigationItem
                   key={room.id}
                   room={room}
@@ -347,7 +388,7 @@ export function RoomSidebar({
 
         {archivedRooms.length > 0 && (
           <CollapsibleSection id="archived" label="Archived" count={archivedRooms.length} defaultOpen={false}>
-            <nav className="space-y-0.5" aria-label="Archived chat rooms">
+            <nav className="space-y-0.5" aria-label="Archived chat rooms" onKeyDown={handleListKeyDown}>
               {archivedRooms.map((room) => (
                 <RoomNavigationItem
                   key={room.id}
@@ -366,20 +407,25 @@ export function RoomSidebar({
         )}
 
         <CollapsibleSection id="bots" label="Bots" count={enabledBots.length}>
-          <nav className="space-y-0.5" aria-label="Direct bot chats">
+          {enabledBots.length > FILTER_THRESHOLD && <ListFilter label="Filter bots" value={botFilter} onChange={setBotFilter} />}
+          <nav className="space-y-0.5" aria-label="Direct bot chats" onKeyDown={handleListKeyDown}>
             {workspaceStatus !== 'ready' && enabledBots.length === 0 ? (
               <WorkspaceStatusNote status={workspaceStatus} what="bots" onRetry={onRetryWorkspace} />
             ) : enabledBots.length === 0 ? (
               <p className="px-2 py-1.5 text-xs text-slate-400">
                 No enabled bots.
               </p>
+            ) : shownBots.length === 0 ? (
+              <p className="px-2 py-1.5 text-xs text-slate-500">No bots match.</p>
             ) : (
-              enabledBots.map((bot) => {
+              shownBots.map((bot) => {
                 const isActive = Boolean(activeRoom?.isDirect && activeRoom.directBotId === bot.id)
                 return (
                   <button
                     key={bot.id}
                     type="button"
+                    data-nav-item
+                    title={bot.roleDescription || undefined}
                     aria-current={isActive ? 'page' : undefined}
                     onClick={() => { onSelectBot(bot.id); closeNavigation() }}
                     className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition ${
@@ -398,11 +444,6 @@ export function RoomSidebar({
                       <div className={`truncate text-sm ${isActive ? 'font-semibold' : 'font-medium'}`}>
                         {bot.name}
                       </div>
-                      {bot.roleDescription && (
-                        <div className="truncate text-caption text-slate-400">
-                          {bot.roleDescription}
-                        </div>
-                      )}
                     </div>
                   </button>
                 )
@@ -415,10 +456,11 @@ export function RoomSidebar({
       <div className="border-t border-slate-200 p-3">
         <Link
           to="/settings"
+          title="Manage rooms, bots, endpoints and plugins"
           className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
         >
-          <Settings className="h-3.5 w-3.5" />
-          Manage Rooms &amp; Bots in Settings
+          <Settings className="h-3.5 w-3.5" aria-hidden="true" />
+          Workspace settings
         </Link>
       </div>
     </aside>
