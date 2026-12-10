@@ -411,6 +411,53 @@ public sealed class WatchdogTaskTests
         Assert.Empty(lines);
     }
 
+    // ---- #240: re-registering while an instance of the task is already running --------------------------------------
+    // Observed on a real Windows 11 machine (supervisor, recorded in #240): a forced /create over a *running* task
+    // exits 0, and the running instance is neither restarted nor killed. So the behaviour this product relies on is
+    // "an overlap is an ordinary registration": no launch-time warning, and no extra probe whose answer would have to
+    // be interpreted. These two cases pin both halves, so a future change to the register path cannot quietly put the
+    // noise back (the #235 bug class, on the opposite side of the coin).
+
+    [Fact]
+    public void ReRegisteringWhileAnInstanceOfTheTaskIsRunningIsNotAWarning()
+    {
+        var lines = new List<string>();
+
+        // Exactly what schtasks answers for a forced create over a running task, per the observation above.
+        Assert.True(WatchdogTask.Register(Exe, lines.Add, run: _ => (0, "SUCCESS: The task was successfully created.")));
+
+        Assert.Single(lines);
+        Assert.Contains("registered", lines[0], StringComparison.OrdinalIgnoreCase);
+        // The line a healthy install must never write: support reads it as "no watchdog on this machine".
+        Assert.DoesNotContain("Could not register", lines[0], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheOverlapIsSettledByTheTaskDefinitionInsteadOfByAnExtraQuery()
+    {
+        var commands = new List<string>();
+        var lines = new List<string>();
+        string? xml = null;
+
+        Assert.True(WatchdogTask.KeepRegistered(
+            Exe,
+            autoRestartEnabled: true,
+            log: lines.Add,
+            run: args =>
+            {
+                commands.Add(args[0]);
+                xml = File.ReadAllText(ValueAfter(args, "/xml"));
+                return (0, "SUCCESS: The task was successfully created.");
+            }));
+
+        // A /query before the create is exactly where a per-launch warning would come back from: its answer changes with
+        // language and with whether an instance is running, which is what made #235 silent. The overlap is instead
+        // declared in the definition - IgnoreNew - so the second instance never starts even if a launch races the watch.
+        Assert.Equal(["/create"], commands);
+        Assert.Contains("<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>", xml, StringComparison.Ordinal);
+        Assert.Single(lines);
+    }
+
     /// <summary>The argument that follows a switch, so the test states the pair instead of a position.</summary>
     private static string ValueAfter(string[] arguments, string switchName)
     {
