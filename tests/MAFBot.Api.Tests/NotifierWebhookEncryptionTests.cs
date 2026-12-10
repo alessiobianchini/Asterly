@@ -73,6 +73,41 @@ public sealed class NotifierWebhookEncryptionTests : IDisposable
     }
 
     [Fact]
+    public async Task SqlReadOnlyConnectionString_IsEncryptedAtRest_ExportedWithSecrets_AndMigratedFromPlaintext()
+    {
+        const string conn = "Data Source=orders.db;Password=Sentinel-at-rest";
+        await using (var factory = CreateHost())
+        {
+            using var client = factory.CreateAuthenticatedClient();
+            await CreateAsync(client, "sql", "builtin:sql-readonly", conn);
+            await CreateAsync(client, "sql-legacy", "builtin:sql-readonly", "Data Source=x.db");
+            Assert.Contains(conn, await client.GetStringAsync("/api/settings/export?includeSecrets=true"));
+            Assert.DoesNotContain("Sentinel-at-rest", await client.GetStringAsync("/api/plugins"));
+        }
+
+        Assert.StartsWith(SecretProtector.Prefix, await RawEndpointAsync("sql"));
+        Assert.DoesNotContain("Sentinel-at-rest", await RawEndpointAsync("sql"));
+
+        // A plaintext row written by an older version is encrypted at the next start.
+        await using (var db = new SqliteConnection($"Data Source={DbPath};Pooling=False"))
+        {
+            await db.OpenAsync();
+            await using var cmd = db.CreateCommand();
+            cmd.CommandText = "UPDATE PluginRegistryEntries SET EndpointOrCommand = $v WHERE Name = 'sql-legacy'";
+            cmd.Parameters.AddWithValue("$v", conn);
+            await cmd.ExecuteNonQueryAsync();
+        }
+
+        await using (var factory = CreateHost())
+        {
+            using var client = factory.CreateAuthenticatedClient();
+            Assert.Contains(conn, await client.GetStringAsync("/api/settings/export?includeSecrets=true"));
+        }
+
+        Assert.StartsWith(SecretProtector.Prefix, await RawEndpointAsync("sql-legacy"));
+    }
+
+    [Fact]
     public async Task Startup_EncryptsAPlaintextWebhookFromAnOlderVersion()
     {
         await using (var factory = CreateHost())

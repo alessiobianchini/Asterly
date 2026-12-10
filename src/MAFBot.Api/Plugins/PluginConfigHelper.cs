@@ -56,12 +56,17 @@ public static partial class PluginConfigHelper
     }
 
     /// <summary>
-    /// Plugin kinds whose <c>EndpointOrCommand</c> is encrypted at rest: the webhook URL of a notifier is the
-    /// credential that lets whoever holds it post into the channel (#283). A connection string is masked too (#379)
-    /// but stays a plain column, so it is deliberately not listed here.
+    /// Plugin kinds whose <c>EndpointOrCommand</c> is a webhook URL that is itself the credential (#283): it is masked
+    /// down to scheme and host wherever it leaves the API. See <see cref="IsEncryptedEndpointKind"/> for encryption.
     /// </summary>
     internal static bool IsSecretEndpointKind(string? kind) =>
         string.Equals(kind?.Trim(), "builtin:notifier", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Kinds whose <c>EndpointOrCommand</c> is encrypted at rest: a notifier webhook URL (#283) and the connection
+    /// string of a read-only SQL plugin (#383). Everything else keeps a plain column.
+    /// </summary>
+    internal static bool IsEncryptedEndpointKind(string? kind) => IsSecretEndpointKind(kind) || IsConnectionStringEndpointKind(kind);
 
     /// <summary>The kind whose <c>EndpointOrCommand</c> is a connection string rather than a URL.</summary>
     private static bool IsConnectionStringEndpointKind(string? kind) =>
