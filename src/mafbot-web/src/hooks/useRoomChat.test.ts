@@ -6,6 +6,7 @@ import {
   fetchRoomMessages,
   fetchRoomRunStatus,
   openRoomChatStream,
+  queueRoomMessage,
   stopRoomRun,
 } from '../api/client'
 import type { PendingApprovalResponse } from '../types/api'
@@ -18,6 +19,7 @@ vi.mock('../api/client', async (importOriginal) => ({
   fetchRoomMessages: vi.fn(),
   fetchRoomRunStatus: vi.fn(),
   openRoomChatStream: vi.fn(),
+  queueRoomMessage: vi.fn(),
   resolveApproval: vi.fn(),
   stopRoomRun: vi.fn(),
 }))
@@ -283,6 +285,117 @@ describe('useRoomChat stop', () => {
     expect(stopRoomRun).toHaveBeenCalledWith('room-1')
     expect(result.current.messages.some((m) => m.isStreaming)).toBe(false)
     expect(result.current.messages.map((m) => m.content)).toEqual(['deploy please'])
+  })
+})
+
+describe('useRoomChat queued messages', () => {
+  it('queues a message sent while a run streams instead of opening a second stream', async () => {
+    vi.mocked(openRoomChatStream).mockImplementation(async (_roomId, _message, signal) => {
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          signal?.addEventListener('abort', () =>
+            controller.error(new DOMException('The operation was aborted.', 'AbortError')),
+          )
+        },
+      })
+      return new Response(body)
+    })
+    vi.mocked(queueRoomMessage).mockResolvedValue({ queued: true, messageId: 'server-msg-2' })
+
+    const { result } = renderHook(() => useRoomChat('room-1'))
+    await waitFor(() => expect(fetchRoomMessages).toHaveBeenCalled())
+    act(() => {
+      void result.current.sendMessage('first')
+    })
+    await waitFor(() => expect(result.current.isStreaming).toBe(true))
+
+    let accepted = false
+    await act(async () => {
+      accepted = await result.current.sendMessage('steer left')
+    })
+
+    expect(accepted).toBe(true)
+    expect(openRoomChatStream).toHaveBeenCalledTimes(1)
+    expect(queueRoomMessage).toHaveBeenCalledWith('room-1', 'steer left')
+    expect(result.current.messages.find((m) => m.content === 'steer left')).toMatchObject({
+      id: 'server-msg-2',
+      queued: true,
+    })
+
+    await act(async () => {
+      await result.current.stopRun()
+    })
+  })
+})
+
+describe('useRoomChat deferred messages', () => {
+  it('holds a "queue for later" message until the run ends, then sends it as a new run', async () => {
+    const streams: Array<(frame: object) => void> = []
+    const closers: Array<() => void> = []
+    vi.mocked(openRoomChatStream).mockImplementation(async () => {
+      const encoder = new TextEncoder()
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          streams.push((frame) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(frame)}\n\n`)))
+          closers.push(() => controller.close())
+        },
+      })
+      return new Response(body)
+    })
+
+    const { result } = renderHook(() => useRoomChat('room-1'))
+    await waitFor(() => expect(fetchRoomMessages).toHaveBeenCalled())
+    act(() => {
+      void result.current.sendMessage('first')
+    })
+    await waitFor(() => expect(result.current.isStreaming).toBe(true))
+
+    act(() => {
+      result.current.queueForLater('and then this')
+    })
+    expect(result.current.deferredMessages.map((m) => m.content)).toEqual(['and then this'])
+    expect(openRoomChatStream).toHaveBeenCalledTimes(1)
+    expect(queueRoomMessage).not.toHaveBeenCalled()
+
+    await act(async () => {
+      streams[0]({ type: 'RUN_FINISHED', threadId: 'room-1', runId: 'r1', reason: 'done', turnsCompleted: 1 })
+      closers[0]()
+    })
+
+    await waitFor(() => expect(openRoomChatStream).toHaveBeenCalledTimes(2))
+    expect(vi.mocked(openRoomChatStream).mock.calls[1][1]).toBe('and then this')
+    expect(result.current.deferredMessages).toEqual([])
+
+    await act(async () => {
+      await result.current.stopRun()
+    })
+  })
+
+  it('drops a deferred message when it is cancelled', async () => {
+    vi.mocked(openRoomChatStream).mockImplementation(async (_r, _m, signal) => {
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          signal?.addEventListener('abort', () => controller.error(new DOMException('aborted', 'AbortError')))
+        },
+      })
+      return new Response(body)
+    })
+    const { result } = renderHook(() => useRoomChat('room-1'))
+    await waitFor(() => expect(fetchRoomMessages).toHaveBeenCalled())
+    act(() => {
+      void result.current.sendMessage('first')
+    })
+    await waitFor(() => expect(result.current.isStreaming).toBe(true))
+    act(() => {
+      result.current.queueForLater('never mind')
+    })
+    act(() => {
+      result.current.cancelDeferred(result.current.deferredMessages[0].id)
+    })
+    expect(result.current.deferredMessages).toEqual([])
+    await act(async () => {
+      await result.current.stopRun()
+    })
   })
 })
 

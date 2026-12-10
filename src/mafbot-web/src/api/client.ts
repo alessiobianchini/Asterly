@@ -534,6 +534,24 @@ export async function openRoomChatStream(
   return response
 }
 
+/** Stores a message for the run already active in the room; the server hands it to the bots at the next turn. */
+export async function queueRoomMessage(roomId: string, message: string): Promise<{ queued: boolean; messageId: string }> {
+  const response = await fetchOrUnreachable(`${API_BASE}/api/rooms/${roomId}/chat`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message }),
+  })
+  if (!response.ok) {
+    throw await toApiError(response)
+  }
+  if (response.status !== 202) {
+    // The run ended before the message arrived and the server started a new one: let it finish in the background.
+    void response.body?.cancel().catch(() => {})
+    return { queued: false, messageId: '' }
+  }
+  return (await response.json()) as { queued: boolean; messageId: string }
+}
 
 export function fetchAppSettings(): Promise<AppSettings> {
   return requestJson<AppSettings>('/api/app-settings')

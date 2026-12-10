@@ -646,7 +646,7 @@ public class ChatAguiEndpointsTests
     }
 
     [Fact]
-    public async Task PostChat_WhileRunIsActive_Returns409UnlessReplaceIsRequested()
+    public async Task PostChat_WhileRunIsActive_QueuesTheMessageUnlessReplaceIsRequested()
     {
         var streamingStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var fixture = new AguiTestFixture(new SlowStreamingChatClient(streamingStarted));
@@ -661,10 +661,14 @@ public class ChatAguiEndpointsTests
         Assert.Equal(HttpStatusCode.OK, first.StatusCode);
         await streamingStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
-        // A second tab: refused with a clear message, the running run is untouched.
-        using var busy = await client.PostAsJsonAsync($"/api/rooms/{room.Id}/chat", new { message = "@Researcher from tab 2" });
-        Assert.Equal(HttpStatusCode.Conflict, busy.StatusCode);
-        Assert.Contains("Room is busy", (await busy.Content.ReadFromJsonAsync<JsonElement>(JsonOptions)).GetProperty("error").GetString());
+        // A second message while the run is active is stored and queued, the running run is untouched (issue 375).
+        using var queued = await client.PostAsJsonAsync($"/api/rooms/{room.Id}/chat", new { message = "@Researcher from tab 2" });
+        Assert.Equal(HttpStatusCode.Accepted, queued.StatusCode);
+        var queuedBody = await queued.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+        Assert.True(queuedBody.GetProperty("queued").GetBoolean());
+        var queuedId = queuedBody.GetProperty("messageId").GetGuid();
+        var history = await client.GetFromJsonAsync<JsonElement>($"/api/rooms/{room.Id}/messages", JsonOptions);
+        Assert.Contains(history.EnumerateArray(), m => m.GetProperty("id").GetGuid() == queuedId);
         Assert.True((await client.GetFromJsonAsync<JsonElement>($"/api/rooms/{room.Id}/status", JsonOptions)).GetProperty("isRunning").GetBoolean());
 
         // Explicit replace: the old run ends as Cancelled and the new one starts.
@@ -678,6 +682,32 @@ public class ChatAguiEndpointsTests
         Assert.Equal("Cancelled", Assert.Single(firstEvents, e => e.GetProperty("type").GetString() == "RUN_FINISHED").GetProperty("reason").GetString());
 
         await client.PostAsync($"/api/rooms/{room.Id}/stop", content: null);
+    }
+
+    [Fact]
+    public async Task PostChat_WhileRunIsActive_QueuedMessageReachesTheNextTurn()
+    {
+        var client0 = new GatedChatClient();
+        await using var fixture = new AguiTestFixture(client0);
+        using var client = fixture.CreateClient();
+        var room = Assert.Single((await client.GetFromJsonAsync<List<RoomDto>>("/api/rooms", JsonOptions))!);
+
+        using var firstRequest = new HttpRequestMessage(HttpMethod.Post, $"/api/rooms/{room.Id}/chat")
+        {
+            Content = JsonContent.Create(new { message = "@Researcher start" })
+        };
+        using var first = await client.SendAsync(firstRequest, HttpCompletionOption.ResponseHeadersRead);
+        await client0.FirstTurnStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        using var queued = await client.PostAsJsonAsync($"/api/rooms/{room.Id}/chat", new { message = "steer-me-to-the-left" });
+        Assert.Equal(HttpStatusCode.Accepted, queued.StatusCode);
+
+        client0.ReleaseFirstTurn.TrySetResult();
+        await ReadAllSseEventsAsync(first);
+
+        Assert.True(client0.StreamingCalls.Count >= 2, "the queued message should trigger another turn");
+        Assert.Contains("steer-me-to-the-left", string.Join("\n", client0.StreamingCalls[1]));
+        Assert.DoesNotContain("steer-me-to-the-left", string.Join("\n", client0.StreamingCalls[0]));
     }
 
     [Fact]
@@ -837,6 +867,49 @@ public class ChatAguiEndpointsTests
             streamingStarted.TrySetResult();
             await Task.Delay(TimeSpan.FromSeconds(30), cancellationToken);
             yield return new ChatResponseUpdate(ChatRole.Assistant, "never reached");
+        }
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+        public void Dispose() { }
+    }
+
+    private sealed class GatedChatClient : IChatClient
+    {
+        private int _selectorCalls;
+        public TaskCompletionSource FirstTurnStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource ReleaseFirstTurn { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public List<List<string>> StreamingCalls { get; } = [];
+
+        public Task<ChatResponse> GetResponseAsync(
+            IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages,
+            ChatOptions? options = null,
+            CancellationToken cancellationToken = default)
+        {
+            // The first selection (after the first turn) picks the bot again, later ones end the run.
+            var next = Interlocked.Increment(ref _selectorCalls) == 1 ? "Researcher" : "DONE";
+            return Task.FromResult(new ChatResponse(new Microsoft.Extensions.AI.ChatMessage(ChatRole.Assistant, next)));
+        }
+
+        public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages,
+            ChatOptions? options = null,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            var call = messages.Select(m => m.Text).ToList();
+            bool isFirst;
+            lock (StreamingCalls)
+            {
+                StreamingCalls.Add(call);
+                isFirst = StreamingCalls.Count == 1;
+            }
+
+            if (isFirst)
+            {
+                FirstTurnStarted.TrySetResult();
+                await ReleaseFirstTurn.Task.WaitAsync(cancellationToken);
+            }
+
+            yield return new ChatResponseUpdate(ChatRole.Assistant, "ok");
         }
 
         public object? GetService(Type serviceType, object? serviceKey = null) => null;
