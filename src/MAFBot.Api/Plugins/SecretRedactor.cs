@@ -29,6 +29,25 @@ public static class SecretRedactor
         (new Regex(@"\b(sk-)[A-Za-z0-9\-_]{16,}", Options), "$1" + Mask),
         // Slack tokens
         (new Regex(@"\b(xox[bpasr]-)[A-Za-z0-9\-]{10,}", Options), "$1" + Mask),
+        // JSON Web Tokens: three base64url segments, the first starting with the encoded "{" header.
+        (new Regex(@"\b(eyJ)[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}", Options), "$1" + Mask),
+        // PEM private key blocks: keep the markers, drop the body.
+        (new Regex(@"(-----BEGIN [A-Z ]*PRIVATE KEY-----)[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----)", Options), "$1\n" + Mask + "\n$2"),
+        // AWS access key ids (long-term AKIA, temporary ASIA).
+        (new Regex(@"\b(AKIA|ASIA)[0-9A-Z]{16}\b", RegexOptions.CultureInvariant | RegexOptions.Compiled), "$1" + Mask),
+        // Incoming-webhook URLs carry the secret in the path.
+        (new Regex(@"(\bhooks\.slack\.com/services/)[A-Za-z0-9/_\-]+", Options), "$1" + Mask),
+        (new Regex(@"(\b[a-z0-9\-]+\.webhook\.office\.com/)[^\s'"",]+", Options), "$1" + Mask),
+        (new Regex(@"(\bdiscord(?:app)?\.com/api/webhooks/)[^\s'"",]+", Options), "$1" + Mask),
+        // Quoted JSON keys: "apiKey": "value"
+        (new Regex(
+            @"(""(?:(?:access|refresh|auth|id)[_\-]?token|token|password|passwd|pwd|api[_\-]?key|client[_\-]?secret|secret)""\s*:\s*"")[^""]*("")",
+            Options), "$1" + Mask + "$2"),
+        // Environment-style names (AWS_SECRET_ACCESS_KEY=..., AZURE_OPENAI_KEY=...). Upper case only, so that ordinary
+        // identifiers such as primary_key or a prose "token:" are not caught.
+        (new Regex(
+            @"\b([A-Z][A-Z0-9_]*(?:_KEY|_SECRET|_TOKEN|_PASSWORD|_PWD)\s*[=:]\s*)(?:""[^""]*""|'[^']*'|[^\s;&'"",]+)",
+            RegexOptions.CultureInvariant | RegexOptions.Compiled), "$1" + Mask),
         // Credentials in URLs: scheme://user:password@host
         (new Regex(@"(\b[a-z][a-z0-9+.\-]*://[^\s/:@]+:)[^\s/@]+(@)", Options), "$1" + Mask + "$2"),
         // key=value / key: value pairs (query strings, connection strings, CLI flags)

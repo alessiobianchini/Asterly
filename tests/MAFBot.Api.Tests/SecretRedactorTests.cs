@@ -73,4 +73,47 @@ public class SecretRedactorTests
         Assert.Equal("***", parsed.RootElement.GetProperty("password").GetString());
         Assert.Equal("sk-***", parsed.RootElement.GetProperty("note").GetString());
     }
+
+    // ---- #397: common credential shapes -------------------------------------------------------------------------
+
+    [Theory]
+    [InlineData("AWS_SECRET_ACCESS_KEY=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "AWS_SECRET_ACCESS_KEY=***")]
+    [InlineData("AWS_ACCESS_KEY_ID=AKIAAAAAAAAAAAAAAAAA", "AWS_ACCESS_KEY_ID=AKIA***")]
+    [InlineData("export AZURE_OPENAI_KEY=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "export AZURE_OPENAI_KEY=***")]
+    [InlineData("SESSION_TOKEN: 'abc123def456'", "SESSION_TOKEN: ***")]
+    [InlineData("jwt: eyJaaaaaaaa.bbbbbbbbb.cccccccccc", "jwt: eyJ***")]
+    [InlineData("https://hooks.slack.com/services/T0/B0/xxxxxxxxxxxx", "https://hooks.slack.com/services/***")]
+    [InlineData("https://contoso.webhook.office.com/webhookb2/xxxx/IncomingWebhook/xxxx", "https://contoso.webhook.office.com/***")]
+    [InlineData("https://discord.com/api/webhooks/11111111/xxxxxxxx", "https://discord.com/api/webhooks/***")]
+    [InlineData("{\"apiKey\": \"fake-json-key-123456\"}", "{\"apiKey\": \"***\"}")]
+    [InlineData("{ \"client_secret\":\"s3cr3t-value\", \"name\": \"x\" }", "{ \"client_secret\":\"***\", \"name\": \"x\" }")]
+    public void CommonCredentialShapesAreMasked(string input, string expected) =>
+        Assert.Equal(expected, SecretRedactor.Redact(input));
+
+    [Fact]
+    public void PrivateKeyBlocksAreMaskedBetweenTheirMarkers()
+    {
+        var input = "before\n-----BEGIN OPENSSH PRIVATE KEY-----\nxxxxxxxxxxxxxxxxxxxxBODYONE\nxxxxxxxxxxxBODYTWO\n-----END OPENSSH PRIVATE KEY-----\nafter";
+
+        var output = SecretRedactor.Redact(input);
+
+        Assert.DoesNotContain("BODYONE", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("BODYTWO", output, StringComparison.Ordinal);
+        Assert.Contains("-----BEGIN OPENSSH PRIVATE KEY-----", output, StringComparison.Ordinal);
+        Assert.Contains("-----END OPENSSH PRIVATE KEY-----", output, StringComparison.Ordinal);
+        Assert.StartsWith("before\n", output, StringComparison.Ordinal);
+        Assert.EndsWith("\nafter", output, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("the token limit is reached after 8000 tokens")]
+    [InlineData("MaxTokens: 1000")]
+    [InlineData("var apiKeyField = document.getElementById('x');")]
+    [InlineData("PRIMARY_KEYBOARD=us")]
+    [InlineData("see AKIA documentation for the key id format")]
+    [InlineData("{\"name\": \"asterly\", \"keywords\": [\"a\"]}")]
+    [InlineData("a.b.c and eyJ alone are just text")]
+    [InlineData("https://hooks.example.com/services/docs")]
+    public void ProseAndIdentifiersAreLeftAlone(string input) =>
+        Assert.Equal(input, SecretRedactor.Redact(input));
 }
