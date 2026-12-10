@@ -199,8 +199,27 @@ public sealed class CliAgentPluginProvider : IBotPluginProvider
         }
 
         var tokens = args.Select(StripShellQuotes).ToList();
-        return tokens.Any(t => string.Equals(t, "merge", StringComparison.OrdinalIgnoreCase))
-            && tokens.Any(t => t.StartsWith("--admin", StringComparison.OrdinalIgnoreCase));
+        if (tokens.Any(t => string.Equals(t, "merge", StringComparison.OrdinalIgnoreCase))
+            && tokens.Any(t => t.StartsWith("--admin", StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        // gh api <endpoint> merges through the REST endpoint, which needs no --admin flag when the token is an admin:
+        // a bot never calls it (reads go through pr view / pr checks), so any merge-shaped endpoint is refused (455).
+        return tokens.Any(t => !t.StartsWith('-') && string.Equals(t, "api", StringComparison.OrdinalIgnoreCase))
+            && tokens.Any(t => !t.StartsWith('-') && IsMergeEndpoint(t));
+    }
+
+    /// <summary>
+    /// True when a gh api positional is a merge endpoint: its last path segment is "merge" or "merges".
+    /// </summary>
+    private static bool IsMergeEndpoint(string token)
+    {
+        var slash = token.LastIndexOf('/');
+        var lastSegment = slash < 0 ? token : token[(slash + 1)..];
+        return string.Equals(lastSegment, "merge", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(lastSegment, "merges", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>

@@ -23,6 +23,20 @@ public class GhMergeBypassTests
             $"455: 'gh {string.Join(' ', args)}' merges over red checks and must be refused.");
     }
 
+    // The REST merge endpoint needs no --admin flag: an admin token simply merges over red checks, so the endpoint
+    // itself is the bypass lane (455 review). A bot never needs it, reads go through pr view / pr checks.
+    [Theory]
+    [InlineData("api", "-X", "PUT", "repos/owner/repo/pulls/455/merge")]
+    [InlineData("api", "repos/owner/repo/pulls/455/merge", "-f", "sha=abc123")]
+    [InlineData("api", "-X", "PUT", "https://api.github.com/repos/owner/repo/pulls/455/merge")]
+    [InlineData("api", "-X", "POST", "repos/owner/repo/merges")]
+    [InlineData("--repo", "owner/repo", "api", "pulls/455/merge")]
+    public void MergeEndpointViaApi_IsRefused(params string[] args)
+    {
+        Assert.True(CliAgentPluginProvider.IsMergeBypass("gh", args),
+            $"455: 'gh {string.Join(' ', args)}' merges through the REST endpoint and must be refused.");
+    }
+
     [Theory]
     // The form AGENTS.md prescribes for a bot merge stays allowed.
     [InlineData("pr", "merge", "455", "--squash", "--delete-branch", "--match-head-commit", "abc123")]
@@ -30,6 +44,8 @@ public class GhMergeBypassTests
     [InlineData("pr", "view", "455")]
     [InlineData("issue", "list", "--state", "open")]
     [InlineData("api", "repos/owner/repo/pulls")]
+    [InlineData("api", "repos/owner/repo/pulls/455", "--jq", ".merge_commit_sha")]
+    [InlineData("api", "repos/owner/repo/commits/abc/status")]
     public void NormalGhCalls_StayAllowed(params string[] args)
     {
         Assert.False(CliAgentPluginProvider.IsMergeBypass("gh", args),
@@ -43,6 +59,7 @@ public class GhMergeBypassTests
     [InlineData("gh --repo owner/repo pr merge 455 --admin")]
     [InlineData("gh pr merge 455 --ad''min")]
     [InlineData("gh.exe pr merge 455 --admin")]
+    [InlineData("gh api -X PUT repos/owner/repo/pulls/455/merge")]
     public void TerminalMergeBypass_IsRefused(string command)
     {
         Assert.True(TerminalCommandClassifier.HasPrivilegeBypass(command),
