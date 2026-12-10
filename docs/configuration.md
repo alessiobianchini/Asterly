@@ -132,6 +132,27 @@ The GitHub plugin (`owner`, `repo`, `token`) gives bots these tools, all limited
 
 There is no tool to merge, push, approve, delete a branch or change repository content: merging stays with the owner. The new tools do not accept a `repo` override, so the token cannot be pointed at another repository through them. Note that a comment can carry any text the bot has seen; like a command run through the terminal, it is not covered by the outbound-data guard that applies to `web_fetch`/`web_search`.
 
+## CLI agent plugin
+
+The CLI-agent plugin (`builtin:cli-agent`, tool `cli_run_agent`) runs one allowlisted desktop CLI (`claude`, `agy`,
+`codex`, `gh`) inside a configured workspace. Settings in the plugin `configJson`:
+
+| Key | Default | Purpose |
+| --- | --- | --- |
+| `command` / `EndpointOrCommand` | `claude` | Which allowlisted executable to run. |
+| `allowedWorkspaces` | none (required) | `;`-separated roots; the working directory must be inside one. |
+| `timeoutSeconds` | `120` (max `600`) | Wall-clock limit; exceeding it fails the tool call. |
+| `skipPermissions` | `false` | Adds `--dangerously-skip-permissions` to an `agy` print call. Off by default and never settable by the model: without it `agy -p` keeps its own approval prompts. |
+
+Two protections always apply, whatever the settings: output (stdout, stderr and the detail of a non-zero exit) goes
+through `SecretRedactor` before it reaches the model or the transcript, and a `gh` call that prints a live credential
+(`auth token`, or `auth status` with `-t`/`--show-token`, at any position in the arguments) is refused.
+
+Behavior change in 1.17.23 (issue 458): `--dangerously-skip-permissions` used to be added automatically to every `agy`
+print call. It is now opt-in, so an existing `agy` plugin that relied on it starts showing `agy`'s own approval prompts
+and the tool call waits instead of running unattended. Set `skipPermissions` to `true` in that plugin's config to keep
+the previous behaviour, after deciding the bot may run `agy` without a human in the loop.
+
 ## Token budget
 
 The budget of a run is resolved from the most specific setting that is present:
