@@ -77,14 +77,14 @@ public class SecretRedactorTests
     // ---- #397: common credential shapes -------------------------------------------------------------------------
 
     [Theory]
-    [InlineData("AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMIK7MDENGbPxRfiCYFAKEFAKEKEY", "AWS_SECRET_ACCESS_KEY=***")]
-    [InlineData("AWS_ACCESS_KEY_ID=AKIAIOSFODNN7FAKEKEY", "AWS_ACCESS_KEY_ID=AKIA***")]
-    [InlineData("export AZURE_OPENAI_KEY=0123456789abcdef0123456789abcdef", "export AZURE_OPENAI_KEY=***")]
+    [InlineData("AWS_SECRET_ACCESS_KEY=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "AWS_SECRET_ACCESS_KEY=***")]
+    [InlineData("AWS_ACCESS_KEY_ID=AKIAAAAAAAAAAAAAAAAA", "AWS_ACCESS_KEY_ID=AKIA***")]
+    [InlineData("export AZURE_OPENAI_KEY=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "export AZURE_OPENAI_KEY=***")]
     [InlineData("SESSION_TOKEN: 'abc123def456'", "SESSION_TOKEN: ***")]
-    [InlineData("jwt: eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJmYWtlIn0.c2lnbmF0dXJlZmFrZQ", "jwt: eyJ***")]
-    [InlineData("https://hooks.slack.com/services/T000/B000/FAKEFAKEFAKEFAKE", "https://hooks.slack.com/services/***")]
-    [InlineData("https://contoso.webhook.office.com/webhookb2/abc-123@def/IncomingWebhook/xyz/456", "https://contoso.webhook.office.com/***")]
-    [InlineData("https://discord.com/api/webhooks/1234567890/FakeToken_abc-def", "https://discord.com/api/webhooks/***")]
+    [InlineData("jwt: eyJaaaaaaaa.bbbbbbbbb.cccccccccc", "jwt: eyJ***")]
+    [InlineData("https://hooks.slack.com/services/T0/B0/xxxxxxxxxxxx", "https://hooks.slack.com/services/***")]
+    [InlineData("https://contoso.webhook.office.com/webhookb2/xxxx/IncomingWebhook/xxxx", "https://contoso.webhook.office.com/***")]
+    [InlineData("https://discord.com/api/webhooks/11111111/xxxxxxxx", "https://discord.com/api/webhooks/***")]
     [InlineData("{\"apiKey\": \"fake-json-key-123456\"}", "{\"apiKey\": \"***\"}")]
     [InlineData("{ \"client_secret\":\"s3cr3t-value\", \"name\": \"x\" }", "{ \"client_secret\":\"***\", \"name\": \"x\" }")]
     public void CommonCredentialShapesAreMasked(string input, string expected) =>
@@ -93,12 +93,12 @@ public class SecretRedactorTests
     [Fact]
     public void PrivateKeyBlocksAreMaskedBetweenTheirMarkers()
     {
-        var input = "before\n-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAAFAKEFAKE\nZmFrZWZha2U=\n-----END OPENSSH PRIVATE KEY-----\nafter";
+        var input = "before\n-----BEGIN OPENSSH PRIVATE KEY-----\nxxxxxxxxxxxxxxxxxxxxBODYONE\nxxxxxxxxxxxBODYTWO\n-----END OPENSSH PRIVATE KEY-----\nafter";
 
         var output = SecretRedactor.Redact(input);
 
-        Assert.DoesNotContain("b3BlbnNzaC1rZXk", output, StringComparison.Ordinal);
-        Assert.DoesNotContain("ZmFrZWZha2U", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("BODYONE", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("BODYTWO", output, StringComparison.Ordinal);
         Assert.Contains("-----BEGIN OPENSSH PRIVATE KEY-----", output, StringComparison.Ordinal);
         Assert.Contains("-----END OPENSSH PRIVATE KEY-----", output, StringComparison.Ordinal);
         Assert.StartsWith("before\n", output, StringComparison.Ordinal);
