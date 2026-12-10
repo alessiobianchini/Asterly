@@ -93,6 +93,22 @@ public partial class GroupChatOrchestratorTests
     }
 
     [Fact]
+    public async Task Watchdog_ConnectionFailure_IsNotResumed_SoTheRunErrorsAfterTheRetries()
+    {
+        var client = new FlakyChatClient(
+            FlakyChatClient.Fail(TransientError("network")),
+            FlakyChatClient.Fail(TransientError("network")),
+            FlakyChatClient.Fail(TransientError("network")),
+            FlakyChatClient.Text("never"));
+
+        var (events, resumes, _) = await RunWatchdogAsync(client, WatchdogConfig());
+
+        Assert.Empty(resumes);
+        Assert.DoesNotContain(events.OfType<OrchestratorStatusEvent>(), e => e.Status == "watchdog_resume");
+        Assert.Single(events.OfType<RunErrorEvent>());
+    }
+
+    [Fact]
     public async Task Watchdog_EmptyResponse_ResumesTheSameBot()
     {
         var client = new FlakyChatClient(FlakyChatClient.Text("  "), FlakyChatClient.Text("Here is the answer."));

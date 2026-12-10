@@ -118,6 +118,12 @@ export interface DeferredMessage {
   content: string
 }
 
+/** Status pill text: a retry reads as a sentence for people; other statuses keep their `status: detail` form. */
+export function describeOrchestratorStatus(status: string, detail?: string | null): string {
+  if (status === 'retrying') return detail ? `Reconnecting: ${detail}` : 'Reconnecting'
+  return detail ? `${status}: ${detail}` : status
+}
+
 export function useRoomChat(roomId: string | null): UseRoomChatResult {
   const [messages, setMessages] = useState<ChatMessageResponse[]>([])
   const [hasOlder, setHasOlder] = useState(false)
@@ -484,7 +490,7 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
       case 'CUSTOM':
         if (event.name === 'ORCHESTRATOR_STATUS') {
           const detail = event.value.detail
-          setOrchestratorStatus(detail ? `${event.value.status}: ${detail}` : event.value.status)
+          setOrchestratorStatus(describeOrchestratorStatus(event.value.status, detail))
         } else if (event.name === 'REASONING_DELTA') {
           const val = event.value as { messageId?: string; delta?: string }
           if (val.messageId && val.delta) {

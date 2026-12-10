@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, renderHook, waitFor } from '@testing-library/react'
-import { useRoomChat } from './useRoomChat'
+import { describeOrchestratorStatus, useRoomChat } from './useRoomChat'
 import {
   fetchRoomApprovals,
   fetchRoomMessages,
@@ -693,5 +693,18 @@ describe('useRoomChat history paging', () => {
 
     await waitFor(() => expect(result.current.messages).toHaveLength(5))
     expect(result.current.hasOlder).toBe(false)
+  })
+})
+
+describe('describeOrchestratorStatus', () => {
+  it('words a retry for people, without the machine prefix', () => {
+    expect(describeOrchestratorStatus('retrying', "LLM endpoint 'gw' is unreachable (attempt 2 of 5)")).toBe(
+      "Reconnecting: LLM endpoint 'gw' is unreachable (attempt 2 of 5)",
+    )
+  })
+
+  it('keeps other statuses as status: detail, or just the status without detail', () => {
+    expect(describeOrchestratorStatus('watchdog_resume', 'resuming Dev')).toBe('watchdog_resume: resuming Dev')
+    expect(describeOrchestratorStatus('selecting', undefined)).toBe('selecting')
   })
 })
