@@ -1,5 +1,8 @@
 @import "tailwindcss";
 
+/* Short viewports, such as a 400% browser zoom of a phone-sized window (issue 410). */
+@custom-variant short (@media (max-height: 400px));
+
 /* ---------------------------------------------------------------------------
  * Asterly design tokens
  *

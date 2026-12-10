@@ -47,6 +47,7 @@ export function ChatPage() {
   const pendingApprovals = usePendingApprovals()
   const [inputValue, setInputValue] = useState('')
   const [isShortcutsOpen, setIsShortcutsOpen] = useState(false)
+  const [isMoreOpen, setIsMoreOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [mentionQuery, setMentionQuery] = useState<string | null>(null)
   const [highlightedMentionIndex, setHighlightedMentionIndex] = useState(0)
@@ -502,7 +503,7 @@ export function ChatPage() {
       />
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-slate-200 px-4 py-3 lg:px-6">
+        <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-slate-200 px-4 py-3 lg:px-6 short:py-1">
           <div className="flex min-w-0 flex-wrap items-center gap-3">
             <div>
               <h1 className="text-base font-semibold text-slate-900">
@@ -618,6 +619,19 @@ export function ChatPage() {
                 </span>
                 <button
                   type="button"
+                  onClick={() => setIsMoreOpen((open) => !open)}
+                  aria-expanded={isMoreOpen}
+                  aria-controls="chat-more-actions"
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 sm:hidden"
+                >
+                  More
+                </button>
+                <div
+                  id="chat-more-actions"
+                  className={`${isMoreOpen ? 'flex' : 'hidden'} w-full flex-wrap items-center gap-2 sm:contents`}
+                >
+                <button
+                  type="button"
                   onClick={() => void handleToggleTurboAudit()}
                   aria-expanded={isTurboAuditOpen && turboAuditRoomId === activeRoom.id}
                   title="Open Turbo Log"
@@ -646,18 +660,19 @@ export function ChatPage() {
                   <Eraser className="h-3.5 w-3.5" />
                   Clear
                 </button>
+                </div>
               </>
             )}
             <Link
               to="/wiki"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              className={`${activeRoom && !isMoreOpen ? 'hidden sm:inline-flex' : 'inline-flex'} items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50`}
             >
               <BookOpen className="h-3.5 w-3.5" />
               Wiki
             </Link>
             <Link
               to="/settings"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              className={`${activeRoom && !isMoreOpen ? 'hidden sm:inline-flex' : 'inline-flex'} items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50`}
             >
               <Settings className="h-3.5 w-3.5" />
               Settings
@@ -717,7 +732,7 @@ export function ChatPage() {
           {approvalAnnouncement.roomId === activeRoomId ? approvalAnnouncement.text : ''}
         </div>
 
-        <main id="conversation" aria-label="Conversation" tabIndex={-1} ref={viewportRef} onScroll={handleScroll} className="maf-conversation min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6">
+        <main id="conversation" aria-label="Conversation" tabIndex={0} ref={viewportRef} onScroll={handleScroll} className="maf-conversation min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6 short:py-1">
           <div ref={contentRef} className="space-y-4">
           {hasOlder && (
             <div className="flex justify-center">
@@ -1011,7 +1026,7 @@ export function ChatPage() {
           </div>
         </main>
 
-        <footer className="relative border-t border-slate-200 bg-white px-4 py-3 sm:px-6">
+        <footer className="relative border-t border-slate-200 bg-white px-4 py-3 sm:px-6 short:py-1">
           {!isFollowing && (
             <button type="button" onClick={scrollToBottom} className="mb-2 inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700 shadow-xs">
               <ArrowDown className="h-4 w-4" aria-hidden="true" />
@@ -1249,7 +1264,7 @@ export function ChatPage() {
                 : `${(MAX_MESSAGE_LENGTH - inputValue.length).toLocaleString('en-US')} characters left.`}
             </p>
           )}
-          <p className="mt-1.5 pl-12 text-caption text-slate-400">
+          <p className="mt-1.5 pl-12 text-caption text-slate-400 short:hidden">
             Tip: include <code className="font-mono text-slate-500">@wiki</code> and a topic to add matching wiki pages to the chat context.{' '}
             <button
               type="button"

@@ -119,6 +119,8 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await seed(page)
       await page.goto('/')
       await expect(page.getByRole('heading', { name: '#release' })).toBeVisible()
+      // Below 640 px the secondary actions live behind a More button (issue 410).
+      if (width < 640) await page.getByRole('button', { name: 'More', exact: true }).click()
       await expect(page.getByRole('button', { name: 'Export', exact: true })).toBeEnabled()
       await expect(page.getByRole('button', { name: 'Export', exact: true })).toHaveCSS('opacity', '1')
       await assertContained(page)
@@ -162,6 +164,20 @@ for (const colorScheme of ['light', 'dark'] as const) {
     })
   }
 }
+
+test('at 320x256 (400% zoom) the header takes two rows, the conversation is not squeezed to nothing and is keyboard scrollable', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 256 })
+  await seed(page)
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: '#release' })).toBeVisible()
+  const header = await page.locator('header').last().boundingBox()
+  const conversation = await page.locator('#conversation').boundingBox()
+  expect(header!.height).toBeLessThanOrEqual(80)
+  // Was 32 px (12%) under a 206 px header; the 50% goal is not reached yet (issue 410).
+  expect(conversation!.height / 256).toBeGreaterThanOrEqual(0.2)
+  await expect(page.locator('#conversation')).toHaveAttribute('tabindex', '0')
+  await assertAccessible(page)
+})
 
 test('keyboard focus, scroll pause/resume, and reduced motion', async ({ page }) => {
   await seed(page)
@@ -233,6 +249,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       const viewport = page.getByRole('main', { name: 'Conversation' })
       const distanceFromBottom = () => viewport.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)
       const composer = page.getByRole('textbox', { name: 'Message', exact: true })
+      if (width < 640) await page.getByRole('button', { name: 'More', exact: true }).click()
       await expect(page.getByRole('button', { name: 'Export', exact: true })).toBeEnabled()
       await composer.fill('Please continue')
       await page.getByRole('button', { name: 'Send', exact: true }).click()

@@ -346,9 +346,9 @@ describe('ChatPage', () => {
     expect(researcher).toHaveTextContent('Investigates topics and gathers evidence.')
     fireEvent.click(researcher)
 
-    const input = screen.getByPlaceholderText(/message #generale/i)
-    await waitFor(() => expect(input).toHaveValue('@Researcher '))
-    await waitFor(() => expect(input).toHaveFocus())
+    // Query again each time: the composer can be re-rendered while the room finishes loading.
+    await waitFor(() => expect(screen.getByPlaceholderText(/message #generale/i)).toHaveValue('@Researcher '))
+    await waitFor(() => expect(screen.getByPlaceholderText(/message #generale/i)).toHaveFocus())
   })
 
   it('opens a keyboard shortcuts dialog from the footer button and with ? outside text fields (issue 419)', async () => {
@@ -375,6 +375,19 @@ describe('ChatPage', () => {
     renderChatPage()
 
     expect(await screen.findByRole('button', { name: 'Turbo OFF' })).toHaveAttribute('aria-keyshortcuts', 'Control+Shift+T')
+  })
+
+  it('keeps the secondary header actions behind a More toggle on narrow screens (issue 410)', async () => {
+    setupDefaultFetchMock({ approvals: [] })
+    renderChatPage()
+
+    const more = await screen.findByRole('button', { name: 'More' })
+    expect(more).toHaveAttribute('aria-expanded', 'false')
+    expect(document.getElementById('chat-more-actions')).toHaveClass('hidden')
+    fireEvent.click(more)
+    expect(more).toHaveAttribute('aria-expanded', 'true')
+    expect(document.getElementById('chat-more-actions')).toHaveClass('flex')
+    expect(screen.getByRole('main', { name: 'Conversation' })).toHaveAttribute('tabindex', '0')
   })
 
   it('renders Turbo Mode toggle with a single label and clear visible on/off state text', async () => {
