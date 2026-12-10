@@ -167,6 +167,10 @@ internal static class RoomMemoryCompactor
             user.Append('[').Append(msg.SenderName).Append("]: ").AppendLine(content);
         }
 
-        return [new MeaiChatMessage(ChatRole.System, system), new MeaiChatMessage(ChatRole.User, user.ToString())];
+        // The summary produced here becomes the system text of every later run, so the room content it reads must
+        // arrive as content: truncated above, then wrapped, so a forged closing tag can never end the block early.
+        return [new MeaiChatMessage(ChatRole.System, system),
+                new MeaiChatMessage(ChatRole.User, UntrustedContent.Block(
+                    "compaction", "The room's previous memory and its new messages", user.ToString()))];
     }
 }
