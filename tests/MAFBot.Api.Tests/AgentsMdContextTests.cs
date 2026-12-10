@@ -1,4 +1,5 @@
 using MAFBot.Api.Orchestration;
+using MAFBot.Api.Plugins;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 
@@ -146,11 +147,12 @@ public class AgentsMdContextTests : IDisposable
     [Fact]
     public void Compose_TotalCap_IsRespectedAndStated()
     {
-        // Each file is just under the per-file cap, so the total cap is what stops the collection.
-        var chunk = new string('b', AgentsMdContext.MaxFileCharacters - 200);
+        // Each file is just under the per-file cap and states different rules, so the total cap is what stops
+        // the collection (identical files would be collected once, see Compose_IdenticalFilesInWorktrees).
+        var chunk = new string('b', AgentsMdContext.MaxFileCharacters - 400);
         for (var i = 0; i < AgentsMdContext.MaxFiles; i++)
         {
-            Write($"dir{i:D2}/AGENTS.md", chunk);
+            Write($"dir{i:D2}/AGENTS.md", $"{chunk} Rule {i} of the set.");
         }
 
         var composed = AgentsMdContext.Compose([_root])!;
@@ -235,6 +237,80 @@ public class AgentsMdContextTests : IDisposable
         var settings = AgentsMdSettings.Read(Config(("AgentsMd:GlobalPath", value)));
 
         Assert.Null(settings.GlobalFilePath);
+    }
+
+    // --- supervisor review of head 35842ef (#422) ---
+
+    [Fact]
+    public void Compose_SymlinkedFile_IsNotRead()
+    {
+        var outside = Write("outside/AGENTS.md", "Text that lives outside the room's folders.");
+        var workspace = Path.Combine(_root, "workspace");
+        Directory.CreateDirectory(workspace);
+        var link = Path.Combine(workspace, AgentsMdContext.FileName);
+        if (!TryCreateFileLink(link, outside))
+        {
+            return; // links need Developer Mode or elevation; there is nothing to prove without them
+        }
+
+        // Read the attributes instead of the target: Windows refuses to traverse a link it considers an
+        // untrusted mount point, so a content read would fail for reasons unrelated to the guard. Asserting on the
+        // guard itself is what makes the assertion below about our code and not about the OS.
+        Assert.True((new FileInfo(link).Attributes & FileAttributes.ReparsePoint) != 0, "the fixture made no real link");
+        Assert.True(AgentsMdContext.IsLinkOrTooBig(new FileInfo(link)),
+            "a reparse point must be rejected by the guard, otherwise this test passes only because the OS blocks it");
+        Assert.Null(AgentsMdContext.Compose([workspace]));
+    }
+
+    [Fact]
+    public void Compose_FileAboveTheByteCap_IsNotReadIntoMemory()
+    {
+        var path = Write("AGENTS.md", "placeholder");
+        using (var stream = File.Create(path))
+        {
+            stream.SetLength(AgentsMdContext.MaxFileBytes + 1); // sparse: no 256 MB is actually written
+        }
+
+        Assert.Null(AgentsMdContext.Compose([_root]));
+    }
+
+    [Fact]
+    public void Compose_SecretInsideAFile_DoesNotReachThePrompt()
+    {
+        Write("AGENTS.md", "Deploy with apiKey: sk-abcdefghijklmnopqrstuvwxyz123456 and nothing else.");
+
+        var composed = AgentsMdContext.Compose([_root])!;
+
+        Assert.DoesNotContain("sk-abcdefghijklmnopqrstuvwxyz123456", composed, StringComparison.Ordinal);
+        Assert.Contains(PluginConfigHelper.RedactedPlaceholder, composed, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Compose_IdenticalFilesInWorktrees_AreCollectedOnce()
+    {
+        // One room folder holding one worktree per issue: the same conventions must be paid for once.
+        foreach (var worktree in new[] { "wt-a", "wt-b", "wt-c" })
+        {
+            Write($"{worktree}/AGENTS.md", "Identical repository conventions.");
+        }
+
+        var composed = AgentsMdContext.Compose([_root])!;
+
+        Assert.Equal(1, composed.Split("Identical repository conventions.").Length - 1);
+        Assert.Equal(1, composed.Split("### ").Length - 1);
+    }
+
+    private static bool TryCreateFileLink(string linkPath, string targetPath)
+    {
+        try
+        {
+            File.CreateSymbolicLink(linkPath, targetPath);
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
     }
 
     // --- prompt composition ---

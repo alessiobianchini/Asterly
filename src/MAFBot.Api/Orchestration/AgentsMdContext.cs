@@ -1,5 +1,7 @@
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
+using MAFBot.Api.Plugins;
 
 namespace MAFBot.Api.Orchestration;
 
@@ -25,9 +27,10 @@ public sealed record AgentsMdSettings(string? GlobalFilePath, string DefaultGlob
 
 /// <summary>
 /// Reads the <c>AGENTS.md</c> convention files that live inside a room's allowed folders so bots get the
-/// repository conventions without anyone copying them into the room settings (#249).
-/// Filesystem-derived on purpose: nothing new is stored in the database, and no path outside the folders the
-/// room already exposes is ever opened.
+/// repository conventions without anyone copying them into the settings (#249).
+/// Filesystem-derived on purpose: nothing new is stored in the database, and only ordinary files inside the
+/// folders the room already exposes are opened - a link is never followed, the text is size-capped before it
+/// is read and redacted before it reaches the prompt (review of PR #422).
 /// </summary>
 public static class AgentsMdContext
 {
@@ -35,6 +38,9 @@ public static class AgentsMdContext
 
     /// <summary>Characters of a single file that reach the prompt; the rest is replaced by a visible notice.</summary>
     public const int MaxFileCharacters = 8_000;
+
+    /// <summary>Disk size of a file that is still worth opening; a bigger one is never read into memory.</summary>
+    public const long MaxFileBytes = 256 * 1024;
 
     /// <summary>Files collected across all the room's folders in one turn.</summary>
     public const int MaxFiles = 8;
@@ -57,9 +63,7 @@ public static class AgentsMdContext
     /// </summary>
     public static string? Compose(IReadOnlyList<string> allowedFolders, string? globalFilePath = null)
     {
-        var builder = new StringBuilder();
-        var filesRead = 0;
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var collected = new Collection();
 
         foreach (var root in allowedFolders)
         {
@@ -70,89 +74,153 @@ public static class AgentsMdContext
 
             foreach (var path in EnumerateCandidates(root))
             {
-                if (!TryAppend(builder, path, ref filesRead, seen, MakeRelative(root, path)))
+                if (!collected.TryAppend(path, MakeRelative(root, path)))
                 {
                     continue;
                 }
 
-                if (builder.Length > MaxTotalCharacters)
+                if (collected.IsOverTotalCap)
                 {
-                    return TruncateTotal(builder);
+                    return collected.TruncateTotal();
                 }
             }
         }
 
-        if (!string.IsNullOrWhiteSpace(globalFilePath) && File.Exists(globalFilePath))
+        if (!string.IsNullOrWhiteSpace(globalFilePath))
         {
-            TryAppend(builder, globalFilePath, ref filesRead, seen, globalFilePath);
+            collected.TryAppend(globalFilePath, globalFilePath);
         }
 
-        var composed = builder.ToString().TrimEnd();
-        return composed.Length == 0 ? null : composed;
+        return collected.ToPromptOrNothing();
     }
 
-    /// <summary>
-    /// Reads one candidate file and appends it under its label, unless it was already collected through another
-    /// root or one of the caps is reached. False means "nothing added", which is also how an unreadable file reads.
-    /// </summary>
-    private static bool TryAppend(
-        StringBuilder builder,
-        string path,
-        ref int filesRead,
-        HashSet<string> seen,
-        string label)
+    /// <summary>The files gathered in one turn, with the caps and the de-duplication stated in the constants.</summary>
+    private sealed class Collection
     {
-        if (filesRead >= MaxFiles || builder.Length >= MaxTotalCharacters)
+        private readonly StringBuilder _builder = new();
+        private readonly HashSet<string> _seenPaths = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _seenContent = new(StringComparer.Ordinal);
+        private int _filesRead;
+
+        public bool IsOverTotalCap => _builder.Length > MaxTotalCharacters;
+
+        /// <summary>
+        /// Reads one candidate file and appends it under its label, unless it was already collected through
+        /// another root, states the same conventions as a file already added, or breaks one of the caps. False
+        /// means "nothing added", which is also how an unreadable file reads.
+        /// </summary>
+        public bool TryAppend(string path, string label)
         {
-            return false;
+            if (_filesRead >= MaxFiles || _builder.Length >= MaxTotalCharacters)
+            {
+                return false;
+            }
+
+            if (!_seenPaths.Add(Normalize(path)) || !IsAnOrdinaryFileWithinTheSizeCap(path))
+            {
+                return false;
+            }
+
+            var text = Read(path);
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                return false;
+            }
+
+            // A workspace with one worktree per issue holds the same file several times, and two roots can reach
+            // it through different spellings; the prompt pays for those conventions once (#422 review).
+            if (!_seenContent.Add(ContentHash(text)))
+            {
+                return false;
+            }
+
+            _filesRead++;
+            _builder.Append("### ").Append(label).Append('\n');
+            AppendFileBody(_builder, text);
+            _builder.Append("\n\n");
+            return true;
         }
 
-        if (!seen.Add(Normalize(path)))
+        public string? ToPromptOrNothing()
         {
-            return false;
+            var composed = _builder.ToString().TrimEnd();
+            return composed.Length == 0 ? null : composed;
         }
 
-        var text = Read(path);
-        if (string.IsNullOrWhiteSpace(text))
+        public string TruncateTotal()
         {
-            return false;
+            _builder.Length = MaxTotalCharacters;
+            _builder.Append("\n... (truncated: the AGENTS.md limit for this room is ")
+                .Append(MaxTotalCharacters).Append(" characters)");
+            return _builder.ToString();
         }
 
-        filesRead++;
-        builder.Append("### ").Append(label).Append('\n');
-        if (text.Length > MaxFileCharacters)
+        private static void AppendFileBody(StringBuilder builder, string text)
         {
-            builder.Append(text, 0, MaxFileCharacters)
-                .Append("\n\n... (truncated: the file is ").Append(text.Length).Append(" characters)");
-        }
-        else
-        {
-            builder.Append(text);
+            // These files are authored by whoever owns the repository, with the same carelessness a shell command
+            // or a log line is written with, so they get the redaction every other free text gets.
+            var redacted = SecretRedactor.Redact(text);
+            if (redacted.Length > MaxFileCharacters)
+            {
+                builder.Append(redacted, 0, MaxFileCharacters)
+                    .Append("\n\n... (truncated: the file is ").Append(redacted.Length).Append(" characters)");
+            }
+            else
+            {
+                builder.Append(redacted);
+            }
         }
 
-        builder.Append("\n\n");
-        return true;
-    }
-
-    private static string TruncateTotal(StringBuilder builder)
-    {
-        builder.Length = MaxTotalCharacters;
-        builder.Append("\n... (truncated: the AGENTS.md limit for this room is ")
-            .Append(MaxTotalCharacters).Append(" characters)");
-        return builder.ToString();
-    }
-
-    // Two roots of the same workspace reach one file through different spellings; without a canonical path the
-    // same conventions would be paid for twice in the prompt.
-    private static string Normalize(string path)
-    {
-        try
+        // Two roots of the same workspace reach one file through different spellings; without a canonical path the
+        // same conventions would be paid for twice in the prompt.
+        private static string Normalize(string path)
         {
-            return Path.GetFullPath(path);
+            try
+            {
+                return Path.GetFullPath(path);
+            }
+            catch (Exception)
+            {
+                return path;
+            }
         }
-        catch (Exception)
+
+        private static string ContentHash(string text) =>
+            Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+
+        // A link is not the room's own file: following it reads whatever it points at, which is exactly what the
+        // folder allow-list forbids. The size is taken from the directory entry so an oversized file is never
+        // loaded before it is dropped.
+        private static bool IsAnOrdinaryFileWithinTheSizeCap(string path)
         {
-            return path;
+            try
+            {
+                return !IsLinkOrTooBig(new FileInfo(path));
+            }
+            catch (IOException)
+            {
+                return false;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return false;
+            }
+        }
+
+        private static string? Read(string path)
+        {
+            try
+            {
+                return File.ReadAllText(path).Trim();
+            }
+            catch (IOException)
+            {
+                return null;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return null;
+            }
         }
     }
 
@@ -188,7 +256,7 @@ public static class AgentsMdContext
                         continue;
                     }
 
-                    // A link could point the read outside the room's folders, which is exactly what the folder
+                    // A link could point the scan outside the room's folders, which is exactly what the folder
                     // allow-list forbids: only real directories are descended into.
                     if (!IsRealDirectory(child))
                     {
@@ -204,6 +272,14 @@ public static class AgentsMdContext
         }
     }
 
+    // Both answers come from the directory entry alone: a link is never traversed (Windows would refuse to cross
+    // an untrusted mount point, which would make a content read pass for the wrong reason) and an oversized file
+    // is never loaded into memory before the cap rejects it. Internal so a test pins the guard, not the OS.
+    internal static bool IsLinkOrTooBig(FileInfo file)
+    {
+        return (file.Attributes & FileAttributes.ReparsePoint) != 0 || file.Length > MaxFileBytes;
+    }
+
     private static bool IsRealDirectory(string path)
     {
         try
@@ -217,22 +293,6 @@ public static class AgentsMdContext
         catch (UnauthorizedAccessException)
         {
             return false;
-        }
-    }
-
-    private static string? Read(string path)
-    {
-        try
-        {
-            return File.Exists(path) ? File.ReadAllText(path).Trim() : null;
-        }
-        catch (IOException)
-        {
-            return null;
-        }
-        catch (UnauthorizedAccessException)
-        {
-            return null;
         }
     }
 
