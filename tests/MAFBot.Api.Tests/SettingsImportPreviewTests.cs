@@ -71,6 +71,51 @@ public class SettingsImportPreviewTests : IAsyncDisposable
         Assert.Equal(0, preview["rooms"]!["create"]!.GetValue<int>());
     }
 
+    private static JsonObject BundleWithCredentialItems(bool includesSecrets)
+    {
+        var bundle = Bundle();
+        bundle["includesSecrets"] = includesSecrets;
+        bundle["endpoints"] = new JsonArray(new JsonObject
+        {
+            ["name"] = "remote-llm", ["provider"] = "OpenAiCompatible", ["baseUrl"] = "https://llm.example.test/v1",
+            ["apiKey"] = null, ["modelId"] = "m", ["apiVersion"] = null, ["isDefault"] = false,
+        });
+        bundle["plugins"] = new JsonArray(
+            new JsonObject { ["name"] = "team-notifier", ["kind"] = "builtin:notifier", ["endpointOrCommand"] = "https://hooks.example.test/***", ["isEnabled"] = true, ["configJson"] = "{}" },
+            new JsonObject { ["name"] = "orders-db", ["kind"] = "builtin:sql-readonly", ["endpointOrCommand"] = "Data Source=db;Password=***", ["isEnabled"] = true, ["configJson"] = "{}" });
+        return bundle;
+    }
+
+    [Fact]
+    public async Task Preview_OfABundleWithoutSecrets_ListsTheCredentialsThatWillBeMissing()
+    {
+        using var client = _factory.CreateAuthenticatedClient();
+
+        using var response = await client.PostAsJsonAsync("/api/settings/import/preview", new { bundle = BundleWithCredentialItems(false), mode = "replace" });
+
+        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+        var preview = (await response.Content.ReadFromJsonAsync<JsonObject>())!;
+        var missing = preview["credentialsMissing"]!.AsArray().Select(n => n!.GetValue<string>()).ToList();
+        Assert.Contains("endpoint: remote-llm", missing);
+        Assert.Contains("plugin: team-notifier", missing);
+        Assert.Contains("plugin: orders-db", missing);
+    }
+
+    [Fact]
+    public async Task Preview_OfABundleWithSecrets_ListsNoMissingCredentials()
+    {
+        using var client = _factory.CreateAuthenticatedClient();
+        var bundle = BundleWithCredentialItems(true);
+        bundle["endpoints"]![0]!["apiKey"] = "real-key";
+        bundle["plugins"]![0]!["endpointOrCommand"] = "https://hooks.example.test/real";
+        bundle["plugins"]![1]!["endpointOrCommand"] = "Data Source=db;Password=real";
+
+        using var response = await client.PostAsJsonAsync("/api/settings/import/preview", new { bundle, mode = "replace" });
+
+        var preview = (await response.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Empty(preview["credentialsMissing"]!.AsArray());
+    }
+
     [Theory]
     [InlineData(2)]
     [InlineData(0)]

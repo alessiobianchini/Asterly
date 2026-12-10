@@ -400,6 +400,8 @@ export interface SettingsImportPreview {
   plugins: ImportChange
   bots: ImportChange
   rooms: ImportChange
+  /** Items left without a usable credential, such as 'endpoint: name' (issue 393). */
+  credentialsMissing?: string[]
 }
 
 export interface SettingsImportResult {
