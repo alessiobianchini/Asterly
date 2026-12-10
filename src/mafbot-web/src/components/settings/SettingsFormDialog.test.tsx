@@ -187,4 +187,30 @@ describe('serializeForm', () => {
   it('detects a real change', () => {
     expect(serializeForm({ a: 1 })).not.toBe(serializeForm({ a: 2 }))
   })
+
+  it('returns focus to the field that was focused when the discard prompt is dismissed with Escape', () => {
+    render(<Harness />)
+    const input = screen.getByLabelText('Thing Name')
+    input.focus()
+    fireEvent.change(input, { target: { value: 'Dirty-Name' } })
+
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    expect(screen.getByRole('button', { name: 'Keep editing' })).toHaveFocus()
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+
+    expect(screen.queryByRole('button', { name: 'Keep editing' })).not.toBeInTheDocument()
+    expect(input).toHaveFocus()
+  })
+
+  it('returns focus to the field when "Keep editing" is activated', () => {
+    render(<Harness />)
+    const input = screen.getByLabelText('Thing Name')
+    input.focus()
+    fireEvent.change(input, { target: { value: 'Dirty-Name' } })
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }))
+
+    expect(input).toHaveFocus()
+  })
 })

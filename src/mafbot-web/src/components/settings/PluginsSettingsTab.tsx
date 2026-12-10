@@ -227,6 +227,8 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
+    // aria-disabled keeps focus on the button while saving, so a second activation is ignored here (issue 409).
+    if (isSaving) return
     setError(null)
 
     const trimmedName = form.name.trim()
@@ -817,9 +819,10 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
               </button>
               <button
                 type="submit"
-                disabled={isSaving || (isCreating && !form.kind)}
+                disabled={isCreating && !form.kind}
+                aria-disabled={isSaving || undefined}
                 aria-describedby={isCreating && !form.kind ? 'plugin-type-hint' : undefined}
-                className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-60"
+                className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-60 aria-disabled:opacity-60"
               >
                 {isSaving ? 'Saving...' : editingId ? 'Save Plugin' : 'Create Plugin'}
               </button>
