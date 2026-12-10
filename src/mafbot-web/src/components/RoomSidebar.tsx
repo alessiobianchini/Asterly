@@ -9,6 +9,7 @@ import {
   Pencil,
   Settings,
   Trash2,
+  Zap,
 } from 'lucide-react'
 import type { BotResponse, PendingApprovalResponse, RoomResponse } from '../types/api'
 import { BotAvatar } from './BotAvatar'
@@ -211,6 +212,12 @@ function RoomNavigationItem({
           <span className="flex min-w-0 items-center gap-2">
             <Hash className="h-3.5 w-3.5 shrink-0 text-slate-400" />
             <span className="truncate">{room.name}</span>
+            {room.turboModeEnabled && (
+              <>
+                <Zap aria-hidden="true" className="h-3 w-3 shrink-0 text-amber-600" />
+                <span className="sr-only">Turbo Mode is on</span>
+              </>
+            )}
           </span>
           <span
             className="shrink-0 rounded-full border border-[var(--maf-line)] bg-slate-100 px-1.5 py-0.5 text-micro font-medium text-slate-700 dark:border-[var(--maf-line)] dark:bg-slate-800 dark:text-slate-200"
