@@ -797,8 +797,26 @@ export function ChatPage() {
           )}
 
           {!isLoading && messages.length === 0 && approvals.length === 0 && (
-            <div className="flex h-full items-center justify-center text-sm text-slate-400">
-              Start a conversation or @mention a bot to begin.
+            <div className="flex h-full flex-col items-center justify-center gap-3 text-sm text-slate-500">
+              <p>Start a conversation or @mention a bot to begin.</p>
+              {activeRoom && activeRoom.bots.length > 0 && (
+                <div role="group" aria-label="Bots in this room" className="grid w-full max-w-xl gap-2 sm:grid-cols-2">
+                  {activeRoom.bots.slice(0, 6).map((bot) => (
+                    <button
+                      key={bot.id}
+                      type="button"
+                      onClick={() => {
+                        setInputValue((current) => (current.trim() === '' ? `@${bot.name} ` : `${current.trimEnd()} @${bot.name} `))
+                        inputRef.current?.focus()
+                      }}
+                      className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-left hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-indigo-600"
+                    >
+                      <span className="block font-medium text-slate-800">@{bot.name}</span>
+                      {bot.roleDescription && <span className="block text-xs text-slate-500">{bot.roleDescription}</span>}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 

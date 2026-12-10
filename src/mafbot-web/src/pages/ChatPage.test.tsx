@@ -337,6 +337,20 @@ describe('ChatPage', () => {
     )
   })
 
+  it('lists the room bots in the empty state and inserts the mention into the focused composer (issue 418)', async () => {
+    setupDefaultFetchMock({ approvals: [] })
+    renderChatPage()
+
+    const group = await screen.findByRole('group', { name: 'Bots in this room' })
+    const researcher = within(group).getByRole('button', { name: /Researcher/ })
+    expect(researcher).toHaveTextContent('Investigates topics and gathers evidence.')
+    fireEvent.click(researcher)
+
+    const input = screen.getByPlaceholderText(/message #generale/i)
+    expect(input).toHaveValue('@Researcher ')
+    expect(input).toHaveFocus()
+  })
+
   it('renders Turbo Mode toggle with a single label and clear visible on/off state text', async () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     setupDefaultFetchMock({ approvals: [] })
