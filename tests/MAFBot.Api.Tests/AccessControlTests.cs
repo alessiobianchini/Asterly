@@ -204,7 +204,10 @@ public sealed class AccessControlTests : IDisposable
     [InlineData("http://*:5288", false, false)]
     [InlineData("http://+:5288", false, false)]
     [InlineData("http://192.168.1.10:5288", false, false)]
-    [InlineData("http://0.0.0.0:5288", true, true)]
+    [InlineData("http://0.0.0.0:5288", true, false)]
+    [InlineData("https://0.0.0.0:7000", true, true)]
+    [InlineData("http://127.0.0.1:5288;https://0.0.0.0:7000", true, true)]
+    [InlineData("http://127.0.0.1:5288", true, true)]
     [InlineData(null, false, true)]
     public void BindingValidation_AllowsOnlyLoopbackUnlessRemoteIsAllowed(string? urls, bool allowRemote, bool valid)
     {
@@ -214,6 +217,68 @@ public sealed class AccessControlTests : IDisposable
         {
             Assert.Contains("Access:AllowRemote", error);
         }
+    }
+
+    [Theory]
+    [InlineData("http://0.0.0.0:5288", true)]
+    [InlineData("http://192.168.1.10:5288;http://localhost:5288", true)]
+    public void BindingValidation_RemoteOverPlainHttpIsAllowedBehindATrustedProxy(string urls, bool hasTrustedProxy)
+    {
+        Assert.Null(AccessControl.ValidateBindings(urls, allowRemote: true, hasTrustedProxy: hasTrustedProxy));
+    }
+
+    [Fact]
+    public void BindingValidation_PlainHttpRemoteErrorPointsToTheDocs()
+    {
+        var error = AccessControl.ValidateBindings("http://0.0.0.0:5288", allowRemote: true);
+
+        Assert.Contains("HTTPS", error);
+        Assert.Contains("ForwardedHeaders", error);
+        Assert.Contains("configuration.md", error);
+    }
+
+    [Fact]
+    public async Task Login_PostOverPlainHttpFromANonLoopbackPeer_IsRejected()
+    {
+        await using var factory = CreateHost(
+            new Dictionary<string, string?> { ["Access:AllowRemote"] = "true" },
+            remoteIp: IPAddress.Parse("192.168.1.50"));
+        using var client = factory.CreateClient();
+        var token = factory.Services.GetRequiredService<AccessGate>().Token;
+
+        var response = await client.PostAsync("/auth/login", new FormUrlEncodedContent([new("token", token)]));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("HTTPS", await response.Content.ReadAsStringAsync());
+        Assert.False(response.Headers.Contains("Set-Cookie"));
+    }
+
+    [Fact]
+    public async Task Login_PostOverHttps_FromANonLoopbackPeer_SetsASecureCookieAndHsts()
+    {
+        await using var factory = CreateHost(
+            new Dictionary<string, string?> { ["Access:AllowRemote"] = "true" },
+            remoteIp: IPAddress.Parse("192.168.1.50"));
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false });
+        var token = factory.Services.GetRequiredService<AccessGate>().Token;
+
+        var response = await client.PostAsync("/auth/login", new FormUrlEncodedContent([new("token", token)]));
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Contains("secure", string.Join(';', response.Headers.GetValues("Set-Cookie")), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("max-age", string.Join(';', response.Headers.GetValues("Strict-Transport-Security")), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Login_PostOverPlainHttpFromLoopback_StillWorksWithRemoteAllowed()
+    {
+        await using var factory = CreateHost(new Dictionary<string, string?> { ["Access:AllowRemote"] = "true" });
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        var token = factory.Services.GetRequiredService<AccessGate>().Token;
+
+        var response = await client.PostAsync("/auth/login", new FormUrlEncodedContent([new("token", token)]));
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
     }
 
     [Fact]

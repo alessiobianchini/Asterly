@@ -24,10 +24,32 @@ public static class AccessControl
     /// Returns an error when <paramref name="urls"/> (';'-separated) binds a non-loopback address
     /// and remote access is not allowed; null when the bindings are acceptable.
     /// </summary>
-    public static string? ValidateBindings(string? urls, bool allowRemote)
+    public static string? ValidateBindings(string? urls, bool allowRemote, bool hasTrustedProxy = false)
     {
-        if (allowRemote || string.IsNullOrWhiteSpace(urls))
+        if (string.IsNullOrWhiteSpace(urls))
         {
+            return null;
+        }
+
+        if (allowRemote)
+        {
+            // Remote access carries the single full-access token: plain HTTP on a non-loopback address would send
+            // it in clear text, so it needs a TLS binding or a trusted TLS-terminating proxy (#428).
+            if (!hasTrustedProxy)
+            {
+                foreach (var url in urls.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    var isHttp = url.StartsWith("http://", StringComparison.OrdinalIgnoreCase);
+                    var isLoopback = Uri.TryCreate(url, UriKind.Absolute, out var parsed) && IsLoopbackHost(parsed.Host);
+                    if (isHttp && !isLoopback)
+                    {
+                        return $"Refusing to listen on '{url}': {AllowRemoteKey} requires HTTPS because the sign-in token would travel " +
+                               "in clear text. Bind an https:// address, or put a TLS-terminating reverse proxy in front and list it in " +
+                               "ForwardedHeaders:KnownProxies or ForwardedHeaders:KnownNetworks. See docs/configuration.md.";
+                    }
+                }
+            }
+
             return null;
         }
 
@@ -52,7 +74,10 @@ public static class AccessControl
         var urls = string.Join(';', new[] { builder.WebHost.GetSetting(WebHostDefaults.ServerUrlsKey), configuration["urls"] }
             .Concat(kestrelUrls)
             .Where(u => !string.IsNullOrWhiteSpace(u)));
-        if (ValidateBindings(urls, allowRemote) is { } bindingError)
+        var hasTrustedProxy =
+            (configuration.GetSection("ForwardedHeaders:KnownProxies").Get<string[]>() ?? []).Length > 0 ||
+            (configuration.GetSection("ForwardedHeaders:KnownNetworks").Get<string[]>() ?? []).Length > 0;
+        if (ValidateBindings(urls, allowRemote, hasTrustedProxy) is { } bindingError)
         {
             throw new InvalidOperationException(bindingError);
         }
@@ -94,6 +119,10 @@ public static class AccessControl
                 headers["Referrer-Policy"] = "no-referrer";
                 headers.ContentSecurityPolicy = ContentSecurityPolicy;
                 headers["Cross-Origin-Opener-Policy"] = "same-origin";
+                if (allowRemote && context.Request.IsHttps)
+                {
+                    headers.StrictTransportSecurity = "max-age=31536000";
+                }
                 if (context.Request.Path.StartsWithSegments("/api") || context.Request.Path.StartsWithSegments("/auth"))
                 {
                     headers.CacheControl = "no-store";
@@ -208,6 +237,14 @@ public static class AccessControl
 
         app.MapPost("/auth/login", async (AccessGate gate, HttpContext context) =>
         {
+            // The token must not be posted in clear text from another machine (#428).
+            var peer = context.Connection.RemoteIpAddress;
+            if (!context.Request.IsHttps && peer is not null &&
+                !IPAddress.IsLoopback(peer.IsIPv4MappedToIPv6 ? peer.MapToIPv4() : peer))
+            {
+                return LoginPage("Sign-in from another machine requires HTTPS. See docs/configuration.md (remote access).", StatusCodes.Status400BadRequest);
+            }
+
             var form = await context.Request.ReadFormAsync(context.RequestAborted);
             if (gate.IsValid(form["token"].ToString().Trim()))
             {

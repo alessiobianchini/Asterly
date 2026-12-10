@@ -19,7 +19,8 @@ MAFBot is designed for one trusted local user; it does not have user roles or pe
 
 - **Network boundary:** The API binds to and accepts connections only from loopback by default. It checks both the
   socket peer and the `Host` header. Set `Access:AllowRemote` to `true` to permit remote access; this disables those
-  loopback checks, so only do so on a network you control. Forwarded headers are ignored unless their proxy or
+  loopback checks, so only do so on a network you control, and only over HTTPS (startup refuses a non-loopback
+  `http://` binding without a trusted proxy, see "Remote access" in `configuration.md`). Forwarded headers are ignored unless their proxy or
   network is explicitly listed in `ForwardedHeaders:KnownProxies` or `ForwardedHeaders:KnownNetworks`.
 - **Authentication:** Each installation creates a random access token in the keys folder beside the database. Protected
   `/api` routes require that token as a bearer token or the `mafbot_access` cookie; health endpoints are exempt. The
