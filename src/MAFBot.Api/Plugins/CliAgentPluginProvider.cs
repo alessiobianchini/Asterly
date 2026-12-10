@@ -72,6 +72,12 @@ public sealed class CliAgentPluginProvider : IBotPluginProvider
                         + "Run it from the terminal plugin instead.";
                 }
 
+                if (IsMergeBypass(command, args))
+                {
+                    return $"Refused: '{command} {string.Join(' ', args)}' merges despite failing checks. "
+                        + "Only the supervisor may do that (decision 0006).";
+                }
+
                 return await ExecuteProcessAsync(
                     command, BuildProcessArguments(command, args, skipPermissions), targetDir, timeoutSeconds, ct);
             },
@@ -178,6 +184,29 @@ public sealed class CliAgentPluginProvider : IBotPluginProvider
         return subcommands.Contains("auth", StringComparer.OrdinalIgnoreCase)
             && args.Any(a => a is "-t" or "--show-token");
     }
+
+    /// <summary>
+    /// gh invocations that ask GitHub to merge despite failing checks. Decision 0006 states "red PRs cannot merge",
+    /// but branch protection does not enforce admins, so the flag never reaches gh from a bot (455). The merge
+    /// subcommand is matched among the non-flag tokens because gh accepts global flags before it.
+    /// </summary>
+    public static bool IsMergeBypass(string command, IReadOnlyList<string> args)
+    {
+        if (!string.Equals(Path.GetFileNameWithoutExtension(command), "gh", StringComparison.OrdinalIgnoreCase)
+            || args.Count == 0)
+        {
+            return false;
+        }
+
+        var tokens = args.Select(StripShellQuotes).ToList();
+        return tokens.Any(t => string.Equals(t, "merge", StringComparison.OrdinalIgnoreCase))
+            && tokens.Any(t => t.StartsWith("--admin", StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// Removes the quotes the shell itself would remove inside a word, so "--ad''min" cannot hide a flag (455).
+    /// </summary>
+    internal static string StripShellQuotes(string token) => token.Replace("'", string.Empty).Replace("\"", string.Empty);
 
     /// <summary>
     /// True when <paramref name="second"/> follows <paramref name="first"/>, not necessarily adjacently: a flag value such as
