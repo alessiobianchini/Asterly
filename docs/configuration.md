@@ -37,7 +37,7 @@ environment variables using double underscores, for example `Limits__MaxTokensPe
 | `Resilience:AutoRestart:MaxRestarts` | `3` | Restarts allowed inside the window before the app stays stopped; `0` turns them off, keeps the exit logging and removes the `AsterlyWatchdog` scheduled task. |
 | `Resilience:AutoRestart:WindowMinutes` | `10` | Sliding window that counts those restarts, so a crash loop stops spinning without blocking a later run. |
 | `Support:LogsDirectory` | `<database folder>/logs` | Folder whose `*.log` files the support bundle includes. |
-| `Access:AllowRemote` | `false` | Allow non-loopback API access. See the [security model](architecture-security.md#security-model) before enabling. |
+| `Access:AllowRemote` | `false` | Allow non-loopback API access. Requires HTTPS, see "Remote access" below, and the [security model](architecture-security.md#security-model) before enabling. |
 | `RateLimiting:ChatPermitsPerMinute` | `60` | Chat requests per client IP per minute. |
 | `RateLimiting:ApiPermitsPerMinute` | `300` | Protected API requests per client IP per minute. |
 | `Cors:AllowedOrigins` | `http://localhost:5173` | Browser origins allowed by the API. |
@@ -148,3 +148,16 @@ the budget of its **own** endpoint is reached ("Token limit reached on endpoint 
 memory compaction and supervisor calls count towards the endpoint they use. When the room sets a value it caps the
 **whole run** (all endpoints together). The turn limit (`Limits:MaxTurnsPerRun`) and loop supervision are not affected
 by an unlimited token budget.
+
+## Remote access
+
+`Access:AllowRemote=true` lets other machines reach the API, and the single access token gives full control of every
+room and tool (there are no roles: do not share it). So it is only accepted over HTTPS:
+
+- Startup refuses a non-loopback `http://` binding unless a trusted TLS-terminating proxy is listed in
+  `ForwardedHeaders:KnownProxies` or `ForwardedHeaders:KnownNetworks` (the proxy must send `X-Forwarded-Proto: https`).
+  Loopback HTTP stays allowed.
+- Use an `https://` binding with a Kestrel certificate (`Kestrel:Endpoints:Https:Url` and `...:Certificate`), or a reverse
+  proxy such as Caddy or nginx that terminates TLS and forwards to `http://127.0.0.1:5288`.
+- A sign-in POST that reaches `/auth/login` over plain HTTP from another machine is rejected, the cookie is `Secure`
+  on HTTPS, and HTTPS responses carry `Strict-Transport-Security`.
