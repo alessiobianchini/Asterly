@@ -39,6 +39,23 @@ describe('RoomsSettingsTab run limits', () => {
     expect(createRoom).toHaveBeenCalledWith(expect.objectContaining({ maxTokensPerRun: 4000 }))
   })
 
+  it('inherits by default (sends -1) and sends 0 for unlimited', async () => {
+    const created = { id: 'room-9', name: 'budgeted', maxConsecutiveTurns: 6, createdAt: '2026-11-30T10:00:00Z', bots: [], turboModeEnabled: false } as RoomResponse
+    vi.mocked(createRoom).mockResolvedValue(created)
+    openNewRoomForm()
+    const field = screen.getByLabelText(/max tokens per run/i)
+    expect(field).toHaveAccessibleDescription(/0 = unlimited, empty = use the endpoint or global default/i)
+
+    fireEvent.click(screen.getByRole('button', { name: /create room/i }))
+    await waitFor(() => expect(createRoom).toHaveBeenCalledWith(expect.objectContaining({ maxTokensPerRun: -1 })))
+
+    fireEvent.click(screen.getByRole('button', { name: /new room/i }))
+    fireEvent.change(screen.getByLabelText(/room name/i), { target: { value: 'unlimited' } })
+    fireEvent.change(screen.getByLabelText(/max tokens per run/i), { target: { value: '0' } })
+    fireEvent.click(screen.getByRole('button', { name: /create room/i }))
+    await waitFor(() => expect(createRoom).toHaveBeenLastCalledWith(expect.objectContaining({ maxTokensPerRun: 0 })))
+  })
+
   it('sends the room rules', async () => {
     const created: RoomResponse = {
       id: 'room-2', name: 'budgeted', maxConsecutiveTurns: 6, createdAt: '2026-11-30T10:00:00Z', bots: [], rules: 'Answer in Italian.', turboModeEnabled: false,

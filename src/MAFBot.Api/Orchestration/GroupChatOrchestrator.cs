@@ -244,8 +244,22 @@ public sealed class GroupChatOrchestrator(
             // 0 never means unlimited: it means "use the global cap" (loop supervision stays on for those rooms).
             var isUnlimited = room.MaxConsecutiveTurns == 0;
             var maxTurns = runLimits.EffectiveTurns(room.MaxConsecutiveTurns);
-            var maxTokens = runLimits.EffectiveTokens(room.MaxTokensPerRun);
-            var isTokenUnlimited = maxTokens <= 0;
+            // Budget: room value if set, else the endpoint of the bot that speaks, else the global cap (0 = unlimited).
+            // A room value caps the whole run; otherwise each endpoint is metered on its own tokens.
+            var maxTokens = 0L;
+            var isTokenUnlimited = true;
+            string? budgetEndpoint = null;
+            void ResolveBudget(LlmEndpoint endpoint)
+            {
+                maxTokens = runLimits.ResolveTokenBudget(room.MaxTokensPerRun, endpoint.MaxTokensPerRun);
+                isTokenUnlimited = maxTokens <= 0;
+                budgetEndpoint = room.MaxTokensPerRun is null ? endpoint.Name : null;
+            }
+            long BudgetUsed() => budgetEndpoint is null ? tokenMeter.Total : tokenMeter.TotalFor(budgetEndpoint);
+            string TokenLimitReason() =>
+                $"Token limit reached{(budgetEndpoint is null ? string.Empty : $" on endpoint '{budgetEndpoint}'")} " +
+                $"({BudgetUsed()}/{maxTokens}{(tokenMeter.Estimated ? ", estimated" : string.Empty)})";
+            ResolveBudget(defaultEndpoint);
 
             async Task FinishOnLimitAsync(string limitKind, string reason, long used, long limit)
             {
@@ -461,6 +475,7 @@ public sealed class GroupChatOrchestrator(
                 pendingMentionQueue.RemoveAll(b => b.Id == nextBot.Id);
 
                 var botEndpoint = nextBot.LlmEndpoint ?? defaultEndpoint;
+                ResolveBudget(botEndpoint);
                 IReadOnlyList<string> roomAllowedFolders = string.IsNullOrWhiteSpace(room.AllowedFoldersJson)
                     ? []
                     : JsonSerializer.Deserialize<List<string>>(room.AllowedFoldersJson) ?? [];
@@ -555,7 +570,7 @@ public sealed class GroupChatOrchestrator(
                                 (details.TotalTokenCount ?? (details.InputTokenCount ?? 0) + (details.OutputTokenCount ?? 0));
 
                             // Enforce token budget mid-stream: stop streaming as soon as usage reaches the run limit.
-                            if (!isTokenUnlimited && tokenMeter.Total + turnUsageTokens.Value >= maxTokens)
+                            if (!isTokenUnlimited && BudgetUsed() + turnUsageTokens.Value >= maxTokens)
                             {
                                 tokenLimitHitMidStream = true;
                                 break;
@@ -913,11 +928,11 @@ public sealed class GroupChatOrchestrator(
 
                     if (tokenLimitHitMidStream)
                     {
-                        tokenMeter.Add(turnUsageTokens, turnInputChars + contentBuilder.Length);
+                        tokenMeter.Add(turnUsageTokens, turnInputChars + contentBuilder.Length, botEndpoint.Name);
                         await FinishOnLimitAsync(
                             "tokens",
-                            $"Token limit reached ({tokenMeter.Total}/{maxTokens}{(tokenMeter.Estimated ? ", estimated" : string.Empty)})",
-                            tokenMeter.Total,
+                            TokenLimitReason(),
+                            BudgetUsed(),
                             maxTokens);
                         return;
                     }
@@ -985,7 +1000,7 @@ public sealed class GroupChatOrchestrator(
                 secondLastSpeakerBotId = lastSpeakerBotId;
                 lastSpeakerBotId = nextBot.Id;
 
-                var tokenCount = tokenMeter.Add(turnUsageTokens, turnInputChars + contentBuilder.Length);
+                var tokenCount = tokenMeter.Add(turnUsageTokens, turnInputChars + contentBuilder.Length, botEndpoint.Name);
                 await writer.WriteAsync(
                     new BotMessageEndEvent(
                         roomId,
@@ -1014,12 +1029,12 @@ public sealed class GroupChatOrchestrator(
                     nextBot.Name, roomId, tokenCount, turnUsageTokens is null ? "estimated" : "provider",
                     tokenMeter.Total, maxTokens, tokenMeter.Estimated ? "estimated" : "provider");
 
-                if (!isTokenUnlimited && tokenMeter.Total >= maxTokens)
+                if (!isTokenUnlimited && BudgetUsed() >= maxTokens)
                 {
                     await FinishOnLimitAsync(
                         "tokens",
-                        $"Token limit reached ({tokenMeter.Total}/{maxTokens}{(tokenMeter.Estimated ? ", estimated" : string.Empty)})",
-                        tokenMeter.Total,
+                        TokenLimitReason(),
+                        BudgetUsed(),
                         maxTokens);
                     return;
                 }

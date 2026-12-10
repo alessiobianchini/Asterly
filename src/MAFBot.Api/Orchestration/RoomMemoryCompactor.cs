@@ -112,7 +112,7 @@ internal static class RoomMemoryCompactor
             if (tokenMeter is not null)
             {
                 var providerTokens = RunTokenMeter.ProviderTokens(response.Usage);
-                var tokens = tokenMeter.Add(providerTokens, prompt.Sum(m => (long)(m.Text?.Length ?? 0)) + (response.Text?.Length ?? 0));
+                var tokens = tokenMeter.Add(providerTokens, prompt.Sum(m => (long)(m.Text?.Length ?? 0)) + (response.Text?.Length ?? 0), endpointName);
                 logger.LogInformation(
                     "Room memory compaction for room {RoomId} used {Tokens} tokens ({Source}).",
                     room.Id, tokens, providerTokens is null ? "estimated" : "provider");

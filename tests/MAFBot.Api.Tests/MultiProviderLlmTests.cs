@@ -688,11 +688,10 @@ public class MultiProviderLlmTests
     }
 
     [Theory]
-    [InlineData(6, -1, "MaxTokensPerRun")]
-    [InlineData(6, 6000, "5000")]
+    [InlineData(6, -2, "MaxTokensPerRun")]
     [InlineData(15, null, "10")]
     [InlineData(-1, null, "MaxConsecutiveTurns")]
-    public async Task RoomsApi_RejectsLimitsThatAreNegativeOrAboveTheGlobalCap(int turns, int? tokens, string expectedInError)
+    public async Task RoomsApi_RejectsTurnLimitsAboveTheGlobalCapAndTokenLimitsBelowMinusOne(int turns, int? tokens, string expectedInError)
     {
         var handler = new RecordingHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
         await using var fixture = new TestApiFixture(handler, new Dictionary<string, string?>
@@ -715,8 +714,12 @@ public class MultiProviderLlmTests
         var updateResp = await client.PutAsJsonAsync($"/api/rooms/{roomId}", new { name = "ok-room", maxConsecutiveTurns = turns, maxTokensPerRun = tokens });
         Assert.Equal(HttpStatusCode.BadRequest, updateResp.StatusCode);
 
-        // 0 resets the room token limit to the global cap (stored as null).
-        var resetResp = await client.PutAsJsonAsync($"/api/rooms/{roomId}", new { name = "ok-room", maxTokensPerRun = 0 });
+        // A room may raise the budget above the global cap, 0 means unlimited, -1 resets it to inherit (stored as null).
+        var raised = await client.PutAsJsonAsync($"/api/rooms/{roomId}", new { name = "ok-room", maxTokensPerRun = 9000 });
+        Assert.Equal(9000, (await raised.Content.ReadFromJsonAsync<JsonElement>(JsonOptions)).GetProperty("maxTokensPerRun").GetInt32());
+        var unlimited = await client.PutAsJsonAsync($"/api/rooms/{roomId}", new { name = "ok-room", maxTokensPerRun = 0 });
+        Assert.Equal(0, (await unlimited.Content.ReadFromJsonAsync<JsonElement>(JsonOptions)).GetProperty("maxTokensPerRun").GetInt32());
+        var resetResp = await client.PutAsJsonAsync($"/api/rooms/{roomId}", new { name = "ok-room", maxTokensPerRun = -1 });
         Assert.Equal(JsonValueKind.Null, (await resetResp.Content.ReadFromJsonAsync<JsonElement>(JsonOptions)).GetProperty("maxTokensPerRun").ValueKind);
     }
 
@@ -737,8 +740,8 @@ public class MultiProviderLlmTests
         var exportedRoom = export.GetProperty("rooms").EnumerateArray().First(r => r.GetProperty("name").GetString() == "budgeted");
         Assert.Equal(4000, exportedRoom.GetProperty("maxTokensPerRun").GetInt32());
 
-        // Old bundles have no maxTokensPerRun: new rooms get the global cap (null), existing rooms keep their value.
-        // Values above the global cap are clamped to it, like maxConsecutiveTurns.
+        // Old bundles have no maxTokensPerRun: new rooms inherit (null), existing rooms keep their value.
+        // A room value is an override and is not clamped to the global cap; 0 is unlimited.
         var importResp = await client.PostAsJsonAsync("/api/settings/import", new
         {
             mode = "merge",
@@ -763,7 +766,60 @@ public class MultiProviderLlmTests
         Assert.Equal(JsonValueKind.Null, Budget("old-file-room").ValueKind);
         Assert.Equal(3000, Budget("kept").GetInt32());
         Assert.Equal(2500, Budget("new-budget").GetInt32());
-        Assert.Equal(5000, Budget("over-cap").GetInt32());
+        Assert.Equal(9000, Budget("over-cap").GetInt32());
+    }
+
+    [Fact]
+    public async Task EndpointsApi_TokenBudget_IsValidatedPersistedAndRoundTripsThroughSettingsTransfer()
+    {
+        var handler = new RecordingHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
+        await using var fixture = new TestApiFixture(handler);
+        using var client = fixture.CreateClient();
+
+        var bad = await client.PostAsJsonAsync("/api/endpoints", new { name = "bad", baseUrl = "http://localhost:8000/v1", maxTokensPerRun = -2 });
+        Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
+        Assert.Contains("MaxTokensPerRun", await bad.Content.ReadAsStringAsync());
+
+        var created = await (await client.PostAsJsonAsync("/api/endpoints", new { name = "local-vllm", baseUrl = "http://localhost:8000/v1", maxTokensPerRun = 0 }))
+            .Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+        Assert.Equal(0, created.GetProperty("maxTokensPerRun").GetInt64());
+        var id = created.GetProperty("id").GetGuid();
+
+        var inherit = await (await client.PostAsJsonAsync("/api/endpoints", new { name = "plain", baseUrl = "http://localhost:8001/v1" }))
+            .Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+        Assert.Equal(JsonValueKind.Null, inherit.GetProperty("maxTokensPerRun").ValueKind);
+
+        // Omitted on update: kept. A positive value replaces it. -1 resets to inherit.
+        var kept = await (await client.PutAsJsonAsync($"/api/endpoints/{id}", new { name = "local-vllm", baseUrl = "http://localhost:8000/v1" }))
+            .Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+        Assert.Equal(0, kept.GetProperty("maxTokensPerRun").GetInt64());
+        var set = await (await client.PutAsJsonAsync($"/api/endpoints/{id}", new { name = "local-vllm", baseUrl = "http://localhost:8000/v1", maxTokensPerRun = 500000 }))
+            .Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+        Assert.Equal(500000, set.GetProperty("maxTokensPerRun").GetInt64());
+
+        var export = await client.GetFromJsonAsync<JsonElement>("/api/settings/export", JsonOptions);
+        var exported = export.GetProperty("endpoints").EnumerateArray().First(e => e.GetProperty("name").GetString() == "local-vllm");
+        Assert.Equal(500000, exported.GetProperty("maxTokensPerRun").GetInt64());
+
+        // Bundles from before the field existed leave the stored value alone.
+        var importResp = await client.PostAsJsonAsync("/api/settings/import", new
+        {
+            mode = "merge",
+            bundle = new
+            {
+                schemaVersion = 1,
+                exportedAt = DateTimeOffset.UtcNow,
+                includesSecrets = false,
+                endpoints = new object[] { new { name = "local-vllm", provider = "OpenAiCompatible", baseUrl = "http://localhost:8000/v1", modelId = "m", isDefault = false } }
+            }
+        });
+        Assert.Equal(HttpStatusCode.OK, importResp.StatusCode);
+        var after = await client.GetFromJsonAsync<JsonElement>($"/api/endpoints/{id}", JsonOptions);
+        Assert.Equal(500000, after.GetProperty("maxTokensPerRun").GetInt64());
+
+        var reset = await (await client.PutAsJsonAsync($"/api/endpoints/{id}", new { name = "local-vllm", baseUrl = "http://localhost:8000/v1", maxTokensPerRun = -1 }))
+            .Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+        Assert.Equal(JsonValueKind.Null, reset.GetProperty("maxTokensPerRun").ValueKind);
     }
 
     [Fact]

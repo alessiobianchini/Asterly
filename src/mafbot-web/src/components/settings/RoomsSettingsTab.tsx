@@ -36,7 +36,8 @@ function parsePluginBindings(raw?: string): string[] {
 interface RoomFormState {
   name: string
   maxConsecutiveTurns: number
-  maxTokensPerRun: number
+  /** Empty = inherit the endpoint or global budget, 0 = unlimited. */
+  maxTokensPerRun: string
   mentionOnly: boolean
   rules: string
   projectContext: string
@@ -51,7 +52,7 @@ function emptyRoomForm(defaultBots: BotResponse[]): RoomFormState {
   return {
     name: '',
     maxConsecutiveTurns: 50,
-    maxTokensPerRun: 0,
+    maxTokensPerRun: '',
     mentionOnly: false,
     rules: '',
     projectContext: '',
@@ -67,7 +68,7 @@ function roomToForm(room: RoomResponse): RoomFormState {
   return {
     name: room.name,
     maxConsecutiveTurns: room.maxConsecutiveTurns,
-    maxTokensPerRun: room.maxTokensPerRun ?? 0,
+    maxTokensPerRun: room.maxTokensPerRun === null || room.maxTokensPerRun === undefined ? '' : String(room.maxTokensPerRun),
     mentionOnly: room.mentionOnly ?? false,
     rules: room.rules ?? '',
     projectContext: room.projectContext ?? '',
@@ -227,8 +228,8 @@ export function RoomsSettingsTab({
     setIsSaving(true)
     const parsedTurns = Number(form.maxConsecutiveTurns)
     const maxTurns = Number.isNaN(parsedTurns) ? 50 : Math.min(100, Math.max(0, parsedTurns))
-    // 0 = use the global cap; the server rejects values above it with a clear message.
-    const maxTokensPerRun = Math.max(0, Math.floor(Number(form.maxTokensPerRun) || 0))
+    // Empty = inherit (-1), 0 = unlimited, otherwise an override of the endpoint and global budgets.
+    const maxTokensPerRun = form.maxTokensPerRun.trim() === '' ? -1 : Math.max(0, Math.floor(Number(form.maxTokensPerRun) || 0))
     const pluginBindingsJson = JSON.stringify(form.pluginIds)
     const allowedFoldersJson = JSON.stringify(
       form.allowedFoldersText
@@ -401,20 +402,19 @@ export function RoomsSettingsTab({
             </div>
             <div>
               <label htmlFor="room-max-tokens" className="block text-sm font-medium text-slate-700">
-                Max Tokens per Run (0 = global limit)
+                Max Tokens per Run
               </label>
               <input
                 id="room-max-tokens"
                 type="number"
                 min={0}
                 value={form.maxTokensPerRun}
-                onChange={(e) => {
-                  const raw = Number(e.target.value)
-                  setForm((f) => ({ ...f, maxTokensPerRun: Number.isNaN(raw) ? 0 : raw }))
-                }}
+                placeholder="Endpoint or global default"
+                aria-describedby="room-max-tokens-help"
+                onChange={(e) => setForm((f) => ({ ...f, maxTokensPerRun: e.target.value }))}
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
               />
-              <p className="mt-1 text-xs text-slate-500">Can only lower the global token limit (Limits:MaxTokensPerRun).</p>
+              <p id="room-max-tokens-help" className="mt-1 text-xs text-slate-500">0 = unlimited, empty = use the endpoint or global default. Overrides both, up or down.</p>
             </div>
             <div className="flex items-end">
               <label className="inline-flex items-center gap-2 text-sm text-slate-700">
@@ -761,7 +761,7 @@ export function RoomsSettingsTab({
                       {room.maxConsecutiveTurns === 0
                         ? 'Max turns: global limit (loop-supervised)'
                         : `Max turns: ${room.maxConsecutiveTurns}`}
-                      {room.maxTokensPerRun ? ` · Max tokens: ${room.maxTokensPerRun}` : ''}
+                      {room.maxTokensPerRun === 0 ? ' · Max tokens: unlimited' : room.maxTokensPerRun ? ` · Max tokens: ${room.maxTokensPerRun}` : ''}
                     </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-600">

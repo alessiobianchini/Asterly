@@ -35,6 +35,8 @@ public class LlmEndpoint
     public string ModelId { get; set; } = string.Empty;
     public string? ApiVersion { get; set; }
     public bool IsDefault { get; set; }
+    /// <summary>Per-run token budget for runs on this endpoint: null = inherit the global cap, 0 = unlimited.</summary>
+    public long? MaxTokensPerRun { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 
     public ICollection<BotDefinition> Bots { get; set; } = new List<BotDefinition>();
@@ -88,7 +90,7 @@ public class ChatRoom
     /// <summary>When true the room replies only to explicit @mentions; no autonomous speaker selection.</summary>
     public bool MentionOnly { get; set; }
 
-    /// <summary>Per-run token budget for this room; null/0 = global cap. Can only lower "Limits:MaxTokensPerRun".</summary>
+    /// <summary>Per-run token budget for this room: null = inherit the endpoint or global cap, 0 = unlimited, otherwise it overrides both (up or down).</summary>
     public int? MaxTokensPerRun { get; set; }
 
     /// <summary>
