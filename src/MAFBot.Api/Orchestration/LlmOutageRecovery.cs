@@ -48,6 +48,10 @@ public sealed class LlmOutageRegistry(TimeProvider? timeProvider = null, bool en
 
     public bool Remove(Guid roomId) => _pending.TryRemove(roomId, out _);
 
+    /// <summary>A resume that produced no turn did not move the room forward, so it does not use up MaxResumes.</summary>
+    internal void RefundResume(Guid roomId) =>
+        _pending.AddOrUpdate(roomId, _ => new Pending(roomId, _time.GetUtcNow(), 0, 0), (_, c) => c with { Resumes = Math.Max(0, c.Resumes - 1) });
+
     internal void MarkResumed(Guid roomId) =>
         _pending.AddOrUpdate(roomId, _ => new Pending(roomId, _time.GetUtcNow(), 0, 1), (_, c) => c with { Resumes = c.Resumes + 1 });
 
@@ -57,6 +61,9 @@ public sealed class LlmOutageRegistry(TimeProvider? timeProvider = null, bool en
 /// <summary>The probe-and-resume loop; <see cref="TickAsync"/> holds the logic so it can be tested without timers.</summary>
 public static class LlmOutageRecovery
 {
+    /// <summary>Sender stored with the resume prompt, so the transcript does not show it as something the user typed.</summary>
+    public const string ResumeSender = "Asterly (automatic resume)";
+
     public const string ResumeMessage =
         "The LLM endpoint is available again after an outage. Continue the work that was interrupted, from where you stopped.";
 
@@ -191,8 +198,18 @@ public sealed class LlmOutageRecoveryService(
         var message = registry.TryGet(roomId, out var pending) && !string.IsNullOrWhiteSpace(pending.BotName)
             ? $"@{pending.BotName} {LlmOutageRecovery.ResumeMessage}"
             : LlmOutageRecovery.ResumeMessage;
-        await foreach (var _ in orchestrator.RunRoomTurnAsync(roomId, message, ct))
+        var turns = 0;
+        await foreach (var ev in orchestrator.RunRoomTurnAsync(roomId, message, ct, senderName: LlmOutageRecovery.ResumeSender))
         {
+            if (ev is RunFinishedEvent finished)
+            {
+                turns = finished.TurnsCompleted;
+            }
+        }
+
+        if (turns == 0)
+        {
+            registry.RefundResume(roomId);
         }
     }
 }
