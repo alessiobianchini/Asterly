@@ -141,7 +141,8 @@ public static partial class SettingsTransferEndpoints
                 Diff(bundle.Endpoints?.Select(e => e.Name), await db.LlmEndpoints.AsNoTracking().Select(e => e.Name).ToListAsync(ct), isReplace),
                 Diff(bundle.Plugins?.Select(p => p.Name), await db.PluginRegistryEntries.AsNoTracking().Select(p => p.Name).ToListAsync(ct), isReplace),
                 Diff(bundle.Bots?.Select(b => b.Name), await db.Bots.AsNoTracking().Select(b => b.Name).ToListAsync(ct), isReplace),
-                Diff(bundle.Rooms?.Select(r => r.Name), rooms, isReplace)));
+                Diff(bundle.Rooms?.Select(r => r.Name), rooms, isReplace),
+                await FindMissingCredentialsAsync(bundle, db, ct)));
         });
 
         group.MapPost("/import", async (
@@ -419,6 +420,37 @@ public static partial class SettingsTransferEndpoints
         return routes;
     }
 
+    /// <summary>
+    /// Items that will have no usable credential after the import (issue 393): a bundle exported without secrets carries
+    /// no endpoint key and a masked webhook URL or connection string, and only a stored item of the same name can fill them.
+    /// </summary>
+    private static async Task<IReadOnlyList<string>> FindMissingCredentialsAsync(SettingsExportBundle bundle, MafBotDbContext db, CancellationToken ct)
+    {
+        var missing = new List<string>();
+        var storedKeys = (await db.LlmEndpoints.AsNoTracking().Where(e => e.ApiKey != "").Select(e => e.Name).ToListAsync(ct)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var storedPlugins = (await db.PluginRegistryEntries.AsNoTracking().Where(p => p.EndpointOrCommand != "").Select(p => p.Name).ToListAsync(ct)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var endpoint in bundle.Endpoints ?? [])
+        {
+            if (string.IsNullOrEmpty(endpoint.ApiKey) && !storedKeys.Contains(endpoint.Name))
+            {
+                missing.Add($"endpoint: {endpoint.Name}");
+            }
+        }
+
+        foreach (var plugin in bundle.Plugins ?? [])
+        {
+            if (PluginConfigHelper.IsEncryptedEndpointKind(plugin.Kind)
+                && (string.IsNullOrEmpty(plugin.EndpointOrCommand) || plugin.EndpointOrCommand.Contains(PluginConfigHelper.RedactedPlaceholder, StringComparison.Ordinal))
+                && !storedPlugins.Contains(plugin.Name))
+            {
+                missing.Add($"plugin: {plugin.Name}");
+            }
+        }
+
+        return missing;
+    }
+
     private static ImportChange Diff(IEnumerable<string>? incoming, IReadOnlyCollection<string> existing, bool replace)
     {
         var existingNames = existing.Select(n => n.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -687,7 +719,8 @@ public static partial class SettingsTransferEndpoints
         ImportChange Endpoints,
         ImportChange Plugins,
         ImportChange Bots,
-        ImportChange Rooms);
+        ImportChange Rooms,
+        IReadOnlyList<string> CredentialsMissing);
 
     public sealed record SettingsImportResult(
         int EndpointsImported,

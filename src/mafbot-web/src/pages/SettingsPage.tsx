@@ -469,6 +469,16 @@ export function SettingsPage() {
                               ))}
                             </tbody>
                           </table>
+                          {(pendingImport.preview.credentialsMissing?.length ?? 0) > 0 && (
+                            <div className="mt-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                              <p>This bundle has no secrets for the items below: re-enter them after the import, or those items will fail to connect.</p>
+                              <ul aria-label="Credentials that will be missing" className="mt-1 list-disc pl-5">
+                                {pendingImport.preview.credentialsMissing!.map((item) => (
+                                  <li key={item}>{item}</li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
                           {pendingImport.mode === 'replace' && (
                             <p role="alert" className="mt-2 text-sm text-red-700">
                               Replace mode deletes all existing bots, rooms, endpoints and plugins first, including their message history.

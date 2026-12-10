@@ -777,3 +777,27 @@ describe('SettingsPage', () => {
     expect(screen.getByLabelText(/endpoint or command/i)).toHaveValue('https://api.github.com')
   })
 })
+
+it('lists the credentials an import will leave missing before it can be applied (issue 393)', async () => {
+  const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const url = String(input)
+    if (url.endsWith('/api/settings/import/preview')) {
+      const none = { create: 0, update: 0, remove: 0 }
+      return new Response(JSON.stringify({
+        mode: 'replace', endpoints: none, plugins: none, bots: none, rooms: none,
+        credentialsMissing: ['endpoint: remote-llm', 'plugin: orders-db'],
+      }))
+    }
+    return new Response('[]')
+  })
+  const view = render(<MemoryRouter initialEntries={['/settings?tab=transfer']}><SettingsPage /></MemoryRouter>)
+  const input = await screen.findByLabelText('Import settings file')
+  const file = new File([JSON.stringify({ schemaVersion: 1, includesSecrets: false })], 'backup.json', { type: 'application/json' })
+  fireEvent.change(input, { target: { files: [file] } })
+
+  const list = await screen.findByRole('list', { name: 'Credentials that will be missing' })
+  expect(within(list).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['endpoint: remote-llm', 'plugin: orders-db'])
+  expect(screen.getByText(/re-enter them after the import/i)).toBeInTheDocument()
+  view.unmount()
+  fetchMock.mockRestore()
+})
