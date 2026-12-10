@@ -26,6 +26,25 @@ public class LlmOutageResumeTests
         Assert.True(orchestrator.Drained);
     }
 
+    [Fact]
+    public async Task ResumeRoom_AddressesTheBotThatWasSpeaking_SoMentionOnlyRoomsContinue()
+    {
+        var orchestrator = new RecordingOrchestrator();
+        var services = new ServiceCollection().AddScoped<IGroupChatOrchestrator>(_ => orchestrator).BuildServiceProvider();
+        var registry = new LlmOutageRegistry();
+        var service = new LlmOutageRecoveryService(
+            services.GetRequiredService<IServiceScopeFactory>(),
+            registry,
+            new ConfigurationBuilder().Build(),
+            NullLogger<LlmOutageRecoveryService>.Instance);
+        var room = Guid.NewGuid();
+        registry.RecordFailure(room, "Developer");
+
+        await service.ResumeRoomAsync(room, CancellationToken.None);
+
+        Assert.Equal((room, "@Developer " + LlmOutageRecovery.ResumeMessage), Assert.Single(orchestrator.Runs));
+    }
+
     private sealed class RecordingOrchestrator : IGroupChatOrchestrator
     {
         public List<(Guid RoomId, string Message)> Runs { get; } = [];
