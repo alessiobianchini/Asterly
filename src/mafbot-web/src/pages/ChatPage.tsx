@@ -871,7 +871,7 @@ export function ChatPage() {
                     </div>
                   </div>
                   {msg.queued && (
-                    <p role="status" className="mt-1 text-caption text-indigo-100">
+                    <p role="status" className="mt-1 text-caption text-white">
                       Queued: the bots read it at the start of their next turn.
                     </p>
                   )}
@@ -1060,10 +1060,10 @@ export function ChatPage() {
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="flex items-end gap-2">
+          <form onSubmit={handleSubmit} className="flex flex-wrap items-end gap-2 sm:flex-nowrap">
             <label
               title="Attach text or code file"
-              className={`relative inline-flex h-11 cursor-pointer items-center justify-center rounded-xl border border-slate-300 px-3 text-slate-600 hover:bg-slate-50 ${
+              className={`relative inline-flex h-11 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-slate-300 px-3 text-slate-600 hover:bg-slate-50 ${
                 !activeRoom ? 'pointer-events-none opacity-50' : ''
               }`}
             >
@@ -1118,14 +1118,14 @@ export function ChatPage() {
                   : 'Select a room or bot...'
               }
               disabled={!activeRoom}
-              className="max-h-32 min-h-11 min-w-0 flex-1 resize-none rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none disabled:bg-slate-50"
+              className="order-first max-h-32 min-h-11 min-w-0 basis-full resize-none rounded-xl sm:order-none sm:basis-0 sm:flex-1 border border-slate-300 px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none disabled:bg-slate-50"
             />
 
             {isStreaming && (
               <button
                 type="button"
                 onClick={stopRun}
-                className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-rose-600 px-4 text-sm font-medium text-white hover:bg-rose-700"
+                className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-rose-600 px-4 text-sm font-medium text-white hover:bg-rose-700"
               >
                 <Square className="h-3.5 w-3.5 fill-current" />
                 Stop
@@ -1135,7 +1135,7 @@ export function ChatPage() {
               type="submit"
               disabled={!activeRoom || !inputValue.trim() || inputValue.length > MAX_MESSAGE_LENGTH}
               title={isStreaming ? 'Send now: the bots read it at the start of their next turn (Enter)' : undefined}
-              className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+              className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
             >
               <Send className="h-3.5 w-3.5" />
               Send
@@ -1146,7 +1146,7 @@ export function ChatPage() {
                 disabled={!activeRoom || !inputValue.trim() || inputValue.length > MAX_MESSAGE_LENGTH}
                 title="Hold this message and send it when the run ends (Ctrl+Enter)"
                 onClick={() => void handleSubmit(undefined, true)}
-                className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-300 px-3 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-300 px-3 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
               >
                 Queue for later
               </button>
