@@ -328,6 +328,47 @@ describe('useRoomChat queued messages', () => {
   })
 })
 
+describe('useRoomChat message sent just as the run ends', () => {
+  it('keeps the message and renders the run the server started instead of dropping it (issue 398)', async () => {
+    vi.mocked(openRoomChatStream).mockImplementation(async (_roomId, _message, signal) => {
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          signal?.addEventListener('abort', () =>
+            controller.error(new DOMException('The operation was aborted.', 'AbortError')),
+          )
+        },
+      })
+      return new Response(body)
+    })
+    // The run closed after the client's check: the server did not queue, it opened a new run and streams it.
+    vi.mocked(queueRoomMessage).mockResolvedValue({
+      queued: false,
+      messageId: '',
+      response: sseResponse([
+        { type: 'RUN_STARTED', threadId: 'room-1', runId: 'run-2', userMessageId: 'server-user-2' },
+        { type: 'TEXT_MESSAGE_START', messageId: 'bot-msg-2', botId: 'bot-1', botName: 'Architect', avatarIcon: 'bot', avatarColor: '#0af', startedAt: '2026-12-10T10:00:00Z' },
+        { type: 'TEXT_MESSAGE_END', messageId: 'bot-msg-2', botId: 'bot-1', botName: 'Architect', content: 'Second run reply', modelName: 'm', tokenCount: 1, endedAt: '2026-12-10T10:00:01Z' },
+        { type: 'RUN_FINISHED', threadId: 'room-1', runId: 'run-2', reason: 'Orchestrator finished', turnsCompleted: 1 },
+      ]),
+    })
+
+    const { result } = renderHook(() => useRoomChat('room-1'))
+    await waitFor(() => expect(fetchRoomMessages).toHaveBeenCalled())
+    act(() => {
+      void result.current.sendMessage('first')
+    })
+    await waitFor(() => expect(result.current.isStreaming).toBe(true))
+
+    await act(async () => {
+      await result.current.sendMessage('just in time')
+    })
+
+    expect(openRoomChatStream).toHaveBeenCalledTimes(1)
+    expect(result.current.messages.filter((m) => m.content === 'just in time')).toHaveLength(1)
+    expect(result.current.messages.some((m) => m.content === 'Second run reply')).toBe(true)
+  })
+})
+
 describe('useRoomChat undelivered queued messages', () => {
   async function startRunWithTwoQueuedMessages() {
     const streams: Array<(frame: object) => void> = []
