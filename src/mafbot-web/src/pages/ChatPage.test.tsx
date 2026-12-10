@@ -365,6 +365,18 @@ describe('ChatPage', () => {
     expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining('/messages'), expect.objectContaining({ method: 'DELETE' }))
   })
 
+  it('lets the composer row wrap on a narrow screen so the message field never collapses (issue 395)', async () => {
+    setupDefaultFetchMock({ approvals: [] })
+    renderChatPage()
+
+    const field = await screen.findByRole('textbox', { name: 'Message' })
+    // jsdom has no layout: pin the classes that give the field its own row below the sm breakpoint.
+    expect(field.closest('form')).toHaveClass('flex-wrap')
+    expect(field).toHaveClass('basis-full')
+    const send = screen.getByRole('button', { name: /^send$/i })
+    expect(send).toHaveClass('shrink-0', 'whitespace-nowrap')
+  })
+
   it('asks for confirmation before enabling Turbo Mode and does nothing when it is declined', async () => {
     const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
     const fetchMock = setupDefaultFetchMock({ approvals: [] })
