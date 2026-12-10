@@ -72,6 +72,38 @@ public class LlmOutageResumeTests
     }
 
     [Fact]
+    public async Task ResumeRoom_ThatFailedAgain_StaysCounted_SoTheLoopIsBounded()
+    {
+        var registry = new LlmOutageRegistry();
+        var room = Guid.NewGuid();
+        registry.RecordFailure(room, "Developer");
+        registry.MarkResumed(room);
+        var service = ServiceFor(new RecordingOrchestrator { FailWithRunError = true }, registry);
+
+        await service.ResumeRoomAsync(room, CancellationToken.None);
+
+        Assert.Equal(1, Assert.Single(registry.Snapshot()).Resumes);
+    }
+
+    [Fact]
+    public async Task ResumeRoom_ThatKeepsProducingNoTurn_IsRefundedOnlyOnce()
+    {
+        var registry = new LlmOutageRegistry();
+        var room = Guid.NewGuid();
+        registry.RecordFailure(room, "Developer");
+        var service = ServiceFor(new RecordingOrchestrator { TurnsToReport = 0 }, registry);
+
+        for (var i = 0; i < 5; i++)
+        {
+            registry.MarkResumed(room);
+            await service.ResumeRoomAsync(room, CancellationToken.None);
+        }
+
+        // One refund, then every further empty resume counts: the room reaches MaxResumes and is given up.
+        Assert.Equal(4, Assert.Single(registry.Snapshot()).Resumes);
+    }
+
+    [Fact]
     public async Task ResumeRoom_ThatProducedATurn_KeepsTheResumeCounted()
     {
         var registry = new LlmOutageRegistry();
@@ -101,6 +133,7 @@ public class LlmOutageResumeTests
         public bool Drained { get; private set; }
 
         public int TurnsToReport { get; init; } = 1;
+        public bool FailWithRunError { get; init; }
         public List<string> Senders { get; } = [];
 
         public async IAsyncEnumerable<OrchestratorEvent> RunRoomTurnAsync(
@@ -110,6 +143,13 @@ public class LlmOutageResumeTests
             Runs.Add((roomId, userMessage));
             Senders.Add(senderName);
             await Task.Yield();
+            if (FailWithRunError)
+            {
+                yield return new RunErrorEvent(roomId, "LLM endpoint 'x' is unreachable", DateTimeOffset.UtcNow);
+                Drained = true;
+                yield break;
+            }
+
             yield return new RunFinishedEvent(roomId, "done", TurnsToReport, DateTimeOffset.UtcNow);
             Drained = true;
         }

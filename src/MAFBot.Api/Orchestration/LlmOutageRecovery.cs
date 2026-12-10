@@ -31,7 +31,7 @@ public sealed class LlmOutageRegistry(TimeProvider? timeProvider = null, bool en
 {
     public bool Enabled { get; } = enabled;
 
-    public sealed record Pending(Guid RoomId, DateTimeOffset FirstFailureAt, int Failures, int Resumes, string? BotName = null);
+    public sealed record Pending(Guid RoomId, DateTimeOffset FirstFailureAt, int Failures, int Resumes, string? BotName = null, bool Refunded = false);
 
     private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
     private readonly ConcurrentDictionary<Guid, Pending> _pending = new();
@@ -48,9 +48,15 @@ public sealed class LlmOutageRegistry(TimeProvider? timeProvider = null, bool en
 
     public bool Remove(Guid roomId) => _pending.TryRemove(roomId, out _);
 
-    /// <summary>A resume that produced no turn did not move the room forward, so it does not use up MaxResumes.</summary>
+    /// <summary>
+    /// A resume that finished cleanly without a turn (a stale mention, say) does not use up MaxResumes, but only once per
+    /// outage: a room that keeps finishing empty must still reach the bound (issue 463).
+    /// </summary>
     internal void RefundResume(Guid roomId) =>
-        _pending.AddOrUpdate(roomId, _ => new Pending(roomId, _time.GetUtcNow(), 0, 0), (_, c) => c with { Resumes = Math.Max(0, c.Resumes - 1) });
+        _pending.AddOrUpdate(
+            roomId,
+            _ => new Pending(roomId, _time.GetUtcNow(), 0, 0, Refunded: true),
+            (_, c) => c.Refunded ? c : c with { Resumes = Math.Max(0, c.Resumes - 1), Refunded = true });
 
     internal void MarkResumed(Guid roomId) =>
         _pending.AddOrUpdate(roomId, _ => new Pending(roomId, _time.GetUtcNow(), 0, 1), (_, c) => c with { Resumes = c.Resumes + 1 });
@@ -199,15 +205,18 @@ public sealed class LlmOutageRecoveryService(
             ? $"@{pending.BotName} {LlmOutageRecovery.ResumeMessage}"
             : LlmOutageRecovery.ResumeMessage;
         var turns = 0;
+        var finished = false;
         await foreach (var ev in orchestrator.RunRoomTurnAsync(roomId, message, ct, senderName: LlmOutageRecovery.ResumeSender))
         {
-            if (ev is RunFinishedEvent finished)
+            if (ev is RunFinishedEvent runFinished)
             {
-                turns = finished.TurnsCompleted;
+                turns = runFinished.TurnsCompleted;
+                finished = true;
             }
         }
 
-        if (turns == 0)
+        // Only a clean finish with no turn is refunded: a run that errored again (no RunFinishedEvent) keeps its count.
+        if (finished && turns == 0)
         {
             registry.RefundResume(roomId);
         }
