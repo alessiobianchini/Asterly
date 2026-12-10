@@ -328,6 +328,86 @@ describe('useRoomChat queued messages', () => {
   })
 })
 
+describe('useRoomChat undelivered queued messages', () => {
+  async function startRunWithTwoQueuedMessages() {
+    const streams: Array<(frame: object) => void> = []
+    const closers: Array<() => void> = []
+    vi.mocked(openRoomChatStream).mockImplementation(async () => {
+      const encoder = new TextEncoder()
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          streams.push((frame) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(frame)}\n\n`)))
+          closers.push(() => controller.close())
+        },
+      })
+      return new Response(body)
+    })
+    vi.mocked(queueRoomMessage)
+      .mockResolvedValueOnce({ queued: true, messageId: 'q-1' })
+      .mockResolvedValueOnce({ queued: true, messageId: 'q-2' })
+
+    const hook = renderHook(() => useRoomChat('room-1'))
+    await waitFor(() => expect(fetchRoomMessages).toHaveBeenCalled())
+    act(() => {
+      void hook.result.current.sendMessage('first')
+    })
+    await waitFor(() => expect(hook.result.current.isStreaming).toBe(true))
+    await act(async () => {
+      await hook.result.current.sendMessage('read one')
+      await hook.result.current.sendMessage('lost one')
+    })
+    return { ...hook, streams, closers }
+  }
+
+  it('marks only the queued messages the run never read as undelivered', async () => {
+    const { result, streams, closers } = await startRunWithTwoQueuedMessages()
+
+    await act(async () => {
+      streams[0]({
+        type: 'RUN_FINISHED',
+        threadId: 'room-1',
+        runId: 'r1',
+        reason: 'Approval rejected',
+        turnsCompleted: 1,
+        unreadQueuedMessageIds: ['q-2'],
+      })
+      closers[0]()
+    })
+
+    const read = result.current.messages.find((m) => m.id === 'q-1')
+    const lost = result.current.messages.find((m) => m.id === 'q-2')
+    expect(read).toMatchObject({ queued: false })
+    expect(read?.undelivered).toBeFalsy()
+    expect(lost).toMatchObject({ queued: false, undelivered: true })
+  })
+
+  it('sends an undelivered message again as a new message and clears its warning', async () => {
+    const { result, streams, closers } = await startRunWithTwoQueuedMessages()
+    await act(async () => {
+      streams[0]({
+        type: 'RUN_ERROR',
+        message: 'boom',
+        threadId: 'room-1',
+        unreadQueuedMessageIds: ['q-2'],
+      })
+      closers[0]()
+    })
+    await waitFor(() => expect(result.current.isStreaming).toBe(false))
+
+    act(() => {
+      void result.current.resendUndelivered('q-2')
+    })
+
+    await waitFor(() => expect(openRoomChatStream).toHaveBeenCalledTimes(2))
+    expect(vi.mocked(openRoomChatStream).mock.calls[1][1]).toBe('lost one')
+    expect(result.current.messages.find((m) => m.id === 'q-2')?.undelivered).toBeFalsy()
+
+    await act(async () => {
+      await result.current.stopRun()
+    })
+  })
+})
+
 describe('useRoomChat deferred messages', () => {
   it('holds a "queue for later" message until the run ends, then sends it as a new run', async () => {
     const streams: Array<(frame: object) => void> = []

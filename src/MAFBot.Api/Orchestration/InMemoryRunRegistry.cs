@@ -16,6 +16,8 @@ public sealed class InMemoryRunRegistry
     private readonly Dictionary<Guid, CancellationTokenSource> _activeRuns = new();
     private readonly Dictionary<Guid, Guid> _activeRunIds = new();
     private readonly Dictionary<Guid, List<MAFBot.Api.Data.ChatMessage>> _queuedMessages = new();
+    // Queued messages whose run ended (or was replaced) without reading them, until its final event reports them.
+    private readonly Dictionary<Guid, (Guid RunId, List<Guid> MessageIds)> _unreadAfterEnd = new();
     // Runs that took their last queued message and are about to end: they accept no more messages.
     private readonly HashSet<Guid> _closingRuns = new();
     private readonly ConcurrentDictionary<Guid, TaskCompletionSource<ApprovalResolution>> _pendingApprovals = new();
@@ -41,6 +43,14 @@ public sealed class InMemoryRunRegistry
             else if (found && !replace)
             {
                 return null;
+            }
+
+            // What a replaced run had not read stays reportable in its final event; a finished run's leftovers do not.
+            _unreadAfterEnd.Remove(roomId);
+            if (found && _activeRunIds.TryGetValue(roomId, out var replacedRunId) &&
+                _queuedMessages.Remove(roomId, out var orphaned) && orphaned.Count > 0)
+            {
+                _unreadAfterEnd[roomId] = (replacedRunId, [.. orphaned.Select(m => m.Id)]);
             }
 
             _queuedMessages.Remove(roomId);
@@ -105,6 +115,37 @@ public sealed class InMemoryRunRegistry
             }
 
             return [];
+        }
+    }
+
+    /// <summary>
+    /// Ids of the queued messages the run of <paramref name="roomId"/> ended without reading (stop, rejection, limit,
+    /// error) of the run <paramref name="runId"/>, reported once in that run's final event so the client can say they were not delivered (issue 392).
+    /// </summary>
+    public IReadOnlyList<Guid> TakeUnreadQueuedMessageIds(Guid roomId, Guid runId)
+    {
+        lock (_runLock)
+        {
+            var ids = new List<Guid>();
+            if (_unreadAfterEnd.TryGetValue(roomId, out var ended) && ended.RunId == runId)
+            {
+                _unreadAfterEnd.Remove(roomId);
+                ids.AddRange(ended.MessageIds);
+            }
+
+            // The run is still registered but is writing its final event: take what is queued and accept no more.
+            // Only for that run: a run that took over from a closing one must keep its own queue.
+            if (_activeRuns.ContainsKey(roomId) && _activeRunIds.TryGetValue(roomId, out var activeId) && activeId == runId)
+            {
+                if (_queuedMessages.Remove(roomId, out var queued))
+                {
+                    ids.AddRange(queued.Select(m => m.Id));
+                }
+
+                _closingRuns.Add(roomId);
+            }
+
+            return ids;
         }
     }
 
@@ -197,8 +238,12 @@ public sealed class InMemoryRunRegistry
             if (_activeRuns.TryGetValue(roomId, out var current) && ReferenceEquals(current, cts))
             {
                 _activeRuns.Remove(roomId);
-                _activeRunIds.Remove(roomId);
-                _queuedMessages.Remove(roomId);
+                Guid? endedRunId = _activeRunIds.Remove(roomId, out var endedId) ? endedId : null;
+                if (_queuedMessages.Remove(roomId, out var unread) && unread.Count > 0 && endedRunId is { } runId)
+                {
+                    _unreadAfterEnd[roomId] = (runId, [.. unread.Select(m => m.Id)]);
+                }
+
                 _closingRuns.Remove(roomId);
             }
 

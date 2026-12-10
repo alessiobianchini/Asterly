@@ -51,6 +51,15 @@ function mergeLatestPage(
   return [...previous.filter((m) => Date.parse(m.createdAt) < oldest), ...latest]
 }
 
+/**
+ * When a run ends, its queued messages stop waiting. The server lists the ones it never read: those are shown as not
+ * delivered (issue 392) instead of looking answered.
+ */
+function settleQueued(messages: ChatMessageResponse[], unreadIds: string[] = []): ChatMessageResponse[] {
+  if (!messages.some((m) => m.queued)) return messages
+  return messages.map((m) => (m.queued ? { ...m, queued: false, undelivered: unreadIds.includes(m.id) } : m))
+}
+
 function toViewMessages(list: ChatMessageResponse[]): ChatMessageResponse[] {
   return list.map((m) => ({ ...m, toolCalls: m.toolCalls ?? parseToolCallsJson(m.toolCallsJson) }))
 }
@@ -90,6 +99,8 @@ export interface UseRoomChatResult {
   deferredMessages: DeferredMessage[]
   queueForLater: (content: string) => void
   cancelDeferred: (id: string) => void
+  /** Sends a message the run ended without reading again, as a new message, and clears its warning. */
+  resendUndelivered: (id: string) => Promise<void>
   /** Re-sends the message refused as "room busy", explicitly replacing (cancelling) the active run. */
   replaceRun: () => Promise<void>
   stopRun: () => Promise<void>
@@ -520,7 +531,7 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
         break
 
       case 'RUN_FINISHED':
-        setMessages((prev) => (prev.some((m) => m.queued) ? prev.map((m) => (m.queued ? { ...m, queued: false } : m)) : prev))
+        setMessages((prev) => settleQueued(prev, event.unreadQueuedMessageIds))
         if (event.limitReached) {
           setRunNotice(event.reason)
         } else if (event.reason === 'Approval rejected' || event.reason === 'Approval expired') {
@@ -535,7 +546,7 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
         break
 
       case 'RUN_ERROR':
-        setMessages((prev) => (prev.some((m) => m.queued) ? prev.map((m) => (m.queued ? { ...m, queued: false } : m)) : prev))
+        setMessages((prev) => settleQueued(prev, event.unreadQueuedMessageIds))
         setError(event.message)
         setOrchestratorStatus(null)
         setAgentActivities([])
@@ -745,6 +756,16 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
     }
   }, [runIsActive, flushDeferred, deferredMessages, streamEnds])
 
+  const resendUndelivered = useCallback(
+    async (id: string) => {
+      const target = messages.find((m) => m.id === id && m.undelivered)
+      if (!target) return
+      setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, undelivered: false } : m)))
+      await sendMessage(target.content)
+    },
+    [messages, sendMessage],
+  )
+
   const replaceRun = useCallback(async () => {
     const content = busyContentRef.current
     if (!content) return
@@ -906,6 +927,7 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
     deferredMessages: deferredMessages.filter((m) => m.roomId === roomId),
     queueForLater,
     cancelDeferred,
+    resendUndelivered,
     replaceRun,
     stopRun,
     resolveApprovalItem,

@@ -711,6 +711,20 @@ public class ChatAguiEndpointsTests
     }
 
     [Fact]
+    public void MapToAguiPayload_RunEnd_CarriesTheQueuedMessagesItNeverRead()
+    {
+        var id = Guid.NewGuid();
+        var finished = new RunFinishedEvent(Guid.NewGuid(), "Approval rejected", 1, DateTimeOffset.UtcNow);
+        var failed = new RunErrorEvent(Guid.NewGuid(), "boom", DateTimeOffset.UtcNow);
+
+        var finishedJson = JsonSerializer.Serialize(MAFBot.Api.Endpoints.ChatAguiEndpoints.MapToAguiPayload(finished, Guid.NewGuid(), [id]), JsonOptions);
+        var errorJson = JsonSerializer.Serialize(MAFBot.Api.Endpoints.ChatAguiEndpoints.MapToAguiPayload(failed, Guid.NewGuid(), [id]), JsonOptions);
+
+        Assert.Contains($"\"unreadQueuedMessageIds\":[\"{id}\"]", finishedJson, StringComparison.Ordinal);
+        Assert.Contains($"\"unreadQueuedMessageIds\":[\"{id}\"]", errorJson, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task PostChat_QueuedDuringADirectChat_GetsAnotherTurn()
     {
         var gated = new GatedChatClient();
