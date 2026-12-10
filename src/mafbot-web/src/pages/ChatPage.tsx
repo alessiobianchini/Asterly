@@ -543,7 +543,7 @@ export function ChatPage() {
                 <button
                   type="button"
                   aria-pressed={activeRoom.turboModeEnabled}
-                  aria-label={`Turbo Mode ${activeRoom.turboModeEnabled ? 'on' : 'off'}, runs every tool call without approval`}
+                  aria-describedby="turbo-mode-description"
                   onClick={() => void handleToggleTurboMode()}
                   title="Turbo Mode: every tool call runs without approval, no supervisor (Ctrl+Shift+T)"
                   className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium focus-visible:outline-2 focus-visible:outline-indigo-600 ${
@@ -555,7 +555,6 @@ export function ChatPage() {
                   <Zap className="h-3.5 w-3.5" />
                   Turbo{' '}
                   <span
-                    aria-hidden="true"
                     className={`rounded px-1.5 py-0.5 text-micro font-bold tracking-wide ${
                       activeRoom.turboModeEnabled
                         ? 'bg-amber-200 text-amber-900'
@@ -565,6 +564,9 @@ export function ChatPage() {
                     {activeRoom.turboModeEnabled ? 'ON' : 'OFF'}
                   </span>
                 </button>
+                <span id="turbo-mode-description" className="sr-only">
+                  Turbo Mode runs every tool call without approval.
+                </span>
                 <button
                   type="button"
                   onClick={() => void handleToggleTurboAudit()}
