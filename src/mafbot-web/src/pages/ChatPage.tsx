@@ -859,11 +859,11 @@ export function ChatPage() {
                 <div
                   className={`min-w-0 max-w-2xl rounded-2xl px-4 py-2.5 text-sm shadow-xs ${
                     isUser
-                      ? 'bg-indigo-600 text-white'
+                      ? 'relative bg-indigo-600 text-white'
                       : 'border border-slate-200 bg-slate-50 text-slate-900'
                   }`}
                 >
-                  <div className="flex items-start justify-between gap-2">
+                  <div className={isUser ? 'absolute -top-3 right-2 rounded-lg bg-indigo-700 shadow-xs opacity-0 transition-opacity group-hover/msg:opacity-100 group-focus-within/msg:opacity-100' : 'flex items-start justify-between gap-2'}>
                     {!isUser ? (
                       <div className="flex items-baseline gap-2 mb-1">
                         <span className="text-xs font-semibold text-slate-700">{msg.senderName}</span>
@@ -879,10 +879,8 @@ export function ChatPage() {
                           </span>
                         )}
                       </div>
-                    ) : (
-                      <span />
-                    )}
-                    <div className="flex items-center gap-1 opacity-0 transition-opacity group-hover/msg:opacity-100 group-focus-within/msg:opacity-100">
+                    ) : null}
+                    <div className={`flex items-center gap-1 ${isUser ? '' : 'opacity-0 transition-opacity group-hover/msg:opacity-100 group-focus-within/msg:opacity-100'}`}>
                       <button
                         type="button"
                         title="Copy message"

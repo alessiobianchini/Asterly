@@ -527,6 +527,18 @@ describe('ChatPage', () => {
     expect(await screen.findByText(/No bot replied/)).toBeInTheDocument()
   })
 
+  it('overlays the actions of a user bubble instead of reserving an empty header row (issue 417)', async () => {
+    setupDefaultFetchMock({ approvals: [] })
+    renderChatPage()
+
+    const text = await screen.findByText('Hello team, please review our release plan.')
+    const bubble = text.closest('div.rounded-2xl') as HTMLElement
+    const copy = within(bubble).getByRole('button', { name: 'Copy message' })
+    // Absolutely positioned: it takes no height, so a one-line bubble fits its text.
+    expect(copy.closest('.absolute')).not.toBeNull()
+    expect(bubble.querySelector(':scope > div.flex.items-start')).toBeNull()
+  })
+
   it('confirms a copy and reports a clipboard failure without an unhandled rejection', async () => {
     setupDefaultFetchMock({ approvals: [] })
     const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('denied'))
