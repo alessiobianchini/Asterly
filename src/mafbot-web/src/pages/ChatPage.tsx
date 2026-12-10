@@ -255,12 +255,25 @@ export function ChatPage() {
     }
   }
 
+  const [turboAnnouncement, setTurboAnnouncement] = useState('')
+
   const handleToggleTurboMode = useCallback(async () => {
     if (!activeRoom) return
+    const enabling = !activeRoom.turboModeEnabled
+    // Turbo removes every approval gate (decision 0008): turning it on takes a deliberate yes, turning it off does not.
+    if (
+      enabling &&
+      !window.confirm(
+        `Turn on Turbo Mode in ${activeRoom.name}?\n\nEvery tool call (terminal commands, file edits, GitHub actions) will run without approval.`,
+      )
+    ) {
+      return
+    }
     setPageError(null)
     try {
-      const updated = await updateRoomTurboMode(activeRoom.id, !activeRoom.turboModeEnabled)
+      const updated = await updateRoomTurboMode(activeRoom.id, enabling)
       setRooms((prev) => prev.map((room) => room.id === updated.id ? updated : room))
+      setTurboAnnouncement(updated.turboModeEnabled ? 'Turbo Mode is on: tools run without approval.' : 'Turbo Mode is off.')
     } catch (err: unknown) {
       setPageError(err instanceof Error ? err.message : 'Failed to update Turbo Mode.')
     }
@@ -271,6 +284,14 @@ export function ChatPage() {
   useLayoutEffect(() => {
     function handleTurboShortcut(event: globalThis.KeyboardEvent) {
       if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 't' && activeRoom) {
+        // Never flip a permission switch from a keystroke meant for a text field.
+        const target = event.target
+        if (
+          target instanceof HTMLElement &&
+          (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
+        ) {
+          return
+        }
         event.preventDefault()
         void handleToggleTurboMode()
       }
@@ -565,6 +586,9 @@ export function ChatPage() {
                     {activeRoom.turboModeEnabled ? 'ON' : 'OFF'}
                   </span>
                 </button>
+                <span role="status" className="sr-only">
+                  {turboAnnouncement}
+                </span>
                 <span id="turbo-mode-description" className="sr-only">
                   Turbo Mode runs every tool call without approval.
                 </span>
