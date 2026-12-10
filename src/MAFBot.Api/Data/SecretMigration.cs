@@ -52,6 +52,27 @@ internal static class SecretMigration
                 }
             }
 
+            // Webhook URLs of notifier plugins are credentials too (issue 283).
+            await using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = "SELECT \"Id\", \"EndpointOrCommand\" FROM \"PluginRegistryEntries\" WHERE lower(trim(\"Kind\")) = 'builtin:notifier' AND \"EndpointOrCommand\" <> '';";
+                await using var reader = await cmd.ExecuteReaderAsync(ct);
+                while (await reader.ReadAsync(ct))
+                {
+                    var stored = reader.GetString(1);
+                    var protectedValue = protector.Protect(stored)!;
+                    if (!string.Equals(protectedValue, stored, StringComparison.Ordinal))
+                    {
+                        updates.Add(("PluginRegistryEntries", "EndpointOrCommand", reader.GetValue(0), protectedValue));
+                    }
+
+                    if (SecretProtector.IsUnreadable(protector.Unprotect(protectedValue)))
+                    {
+                        unreadable++;
+                    }
+                }
+            }
+
             if (unreadable > 0)
             {
                 logger.LogWarning(

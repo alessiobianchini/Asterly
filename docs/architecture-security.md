@@ -29,7 +29,7 @@ MAFBot is designed for one trusted local user; it does not have user roles or pe
 - **Browser and request protections:** The API applies a restrictive Content Security Policy and other security
   headers, same-origin checks for cookie-authenticated writes, and per-client-IP rate limits. These controls do not
   make an intentionally remote deployment a multi-user service.
-- **Secrets at rest:** LLM keys and secret-valued plugin settings are protected with ASP.NET Core Data Protection.
+- **Secrets at rest:** LLM keys and secret-valued plugin settings are protected with ASP.NET Core Data Protection, including the webhook URL of `builtin:notifier` plugins (the URL is the credential). Other plugin kinds keep their endpoint in plain text, so do not put a password in an endpoint or connection string (`builtin:sql-readonly` is tracked separately).
   The key ring is stored in the restricted keys folder; on Windows, the key ring is protected with DPAPI. Keep that
   folder with the database when backing up or moving an installation, or saved secrets may become unreadable.
 
