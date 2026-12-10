@@ -346,9 +346,9 @@ describe('ChatPage', () => {
     expect(researcher).toHaveTextContent('Investigates topics and gathers evidence.')
     fireEvent.click(researcher)
 
-    const input = screen.getByPlaceholderText(/message #generale/i)
-    await waitFor(() => expect(input).toHaveValue('@Researcher '))
-    await waitFor(() => expect(input).toHaveFocus())
+    // Query again each time: the composer can be re-rendered while the room finishes loading.
+    await waitFor(() => expect(screen.getByPlaceholderText(/message #generale/i)).toHaveValue('@Researcher '))
+    await waitFor(() => expect(screen.getByPlaceholderText(/message #generale/i)).toHaveFocus())
   })
 
   it('opens a keyboard shortcuts dialog from the footer button and with ? outside text fields (issue 419)', async () => {
