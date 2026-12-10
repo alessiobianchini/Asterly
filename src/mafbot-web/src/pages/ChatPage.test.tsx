@@ -347,8 +347,34 @@ describe('ChatPage', () => {
     fireEvent.click(researcher)
 
     const input = screen.getByPlaceholderText(/message #generale/i)
-    expect(input).toHaveValue('@Researcher ')
-    expect(input).toHaveFocus()
+    await waitFor(() => expect(input).toHaveValue('@Researcher '))
+    await waitFor(() => expect(input).toHaveFocus())
+  })
+
+  it('opens a keyboard shortcuts dialog from the footer button and with ? outside text fields (issue 419)', async () => {
+    setupDefaultFetchMock({ approvals: [] })
+    renderChatPage()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Keyboard shortcuts' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Keyboard shortcuts' })
+    for (const text of ['Send the message', 'New line', 'Queue the message for later', 'Turn Turbo Mode on or off', 'Quick open a wiki page (Wiki)', 'Close the mention list', 'Move between Settings sections']) {
+      expect(within(dialog).getByText(text)).toBeInTheDocument()
+    }
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Keyboard shortcuts' })).not.toBeInTheDocument())
+
+    const input = screen.getByPlaceholderText(/message #generale/i)
+    fireEvent.keyDown(input, { key: '?' })
+    expect(screen.queryByRole('dialog', { name: 'Keyboard shortcuts' })).not.toBeInTheDocument()
+    fireEvent.keyDown(document.body, { key: '?' })
+    expect(await screen.findByRole('dialog', { name: 'Keyboard shortcuts' })).toBeInTheDocument()
+  })
+
+  it('exposes the shortcuts of the Turbo and Queue controls with aria-keyshortcuts (issue 419)', async () => {
+    setupDefaultFetchMock({ approvals: [] })
+    renderChatPage()
+
+    expect(await screen.findByRole('button', { name: 'Turbo OFF' })).toHaveAttribute('aria-keyshortcuts', 'Control+Shift+T')
   })
 
   it('renders Turbo Mode toggle with a single label and clear visible on/off state text', async () => {
