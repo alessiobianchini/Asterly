@@ -163,6 +163,31 @@ public static partial class SettingsTransferEndpoints
 
             await using var tx = await db.Database.BeginTransactionAsync(ct);
 
+            // Replace recreates every row, so the stored credentials are remembered by name first and put back on the
+            // rows of the same name: a bundle exported without secrets must not wipe them (#393). Values stay as
+            // stored (encrypted), so nothing is decrypted here.
+            var keptEndpointKeys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var keptBotKeys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var keptPlugins = new Dictionary<string, (string Endpoint, string Config)>(StringComparer.OrdinalIgnoreCase);
+            if (isReplace)
+            {
+                foreach (var e in await db.LlmEndpoints.AsNoTracking().ToListAsync(ct))
+                {
+                    keptEndpointKeys[e.Name] = e.ApiKey;
+                }
+                foreach (var b in await db.Bots.AsNoTracking().ToListAsync(ct))
+                {
+                    if (!string.IsNullOrEmpty(b.ApiKeyOverride))
+                    {
+                        keptBotKeys[b.Name] = b.ApiKeyOverride;
+                    }
+                }
+                foreach (var p in await db.PluginRegistryEntries.AsNoTracking().ToListAsync(ct))
+                {
+                    keptPlugins[p.Name] = (p.EndpointOrCommand, p.ConfigJson);
+                }
+            }
+
             if (isReplace)
             {
                 // Replace deletes every room: end their active runs first, as deleting a room does, so an
@@ -199,7 +224,8 @@ public static partial class SettingsTransferEndpoints
                     entity = new LlmEndpoint
                     {
                         Id = Guid.NewGuid(),
-                        Name = name
+                        Name = name,
+                        ApiKey = keptEndpointKeys.GetValueOrDefault(name) ?? string.Empty
                     };
                     db.LlmEndpoints.Add(entity);
                     endpointsByName[name] = entity;
@@ -238,11 +264,13 @@ public static partial class SettingsTransferEndpoints
                 var name = item.Name.Trim();
                 if (!pluginsByName.TryGetValue(name, out var entity))
                 {
+                    keptPlugins.TryGetValue(name, out var keptPlugin);
                     entity = new PluginRegistryEntry
                     {
                         Id = Guid.NewGuid(),
                         Name = name,
-                        ConfigJson = "{}"
+                        EndpointOrCommand = keptPlugin.Endpoint ?? string.Empty,
+                        ConfigJson = keptPlugin.Config ?? "{}"
                     };
                     db.PluginRegistryEntries.Add(entity);
                     pluginsByName[name] = entity;
@@ -269,7 +297,8 @@ public static partial class SettingsTransferEndpoints
                     entity = new BotDefinition
                     {
                         Id = Guid.NewGuid(),
-                        Name = name
+                        Name = name,
+                        ApiKeyOverride = keptBotKeys.GetValueOrDefault(name)
                     };
                     db.Bots.Add(entity);
                     botsByName[name] = entity;

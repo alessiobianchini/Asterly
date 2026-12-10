@@ -92,7 +92,11 @@ public static partial class PluginConfigHelper
         var stored = ConnectionStringCredentialRegex().Matches(existing ?? string.Empty);
         if (stored.Count == 0)
         {
-            return incoming;
+            // Nothing stored to take the credential from: the placeholder must not become the password (#393).
+            return ConnectionStringCredentialRegex().Replace(incoming, match =>
+                string.Equals(match.Groups[3].Value, RedactedPlaceholder, StringComparison.Ordinal)
+                    ? $"{match.Groups[1].Value}{match.Groups[2].Value}="
+                    : match.Value);
         }
 
         var next = 0;

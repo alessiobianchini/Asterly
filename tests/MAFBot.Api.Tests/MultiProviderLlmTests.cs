@@ -823,6 +823,55 @@ public class MultiProviderLlmTests
     }
 
     [Fact]
+    public async Task SettingsImport_ReplaceWithANoSecretsBundle_KeepsStoredCredentialsAndNeverStoresThePlaceholder()
+    {
+        var handler = new RecordingHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
+        await using var fixture = new TestApiFixture(handler);
+        using var client = fixture.CreateClient();
+        const string hook = "https://hooks.example.test/services/neutral-value";
+        const string conn = "Data Source=db.example.test;User Id=reader;Password=neutral-pass";
+
+        Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/endpoints", new { name = "keyed", baseUrl = "http://localhost:8000/v1", apiKey = "neutral-key" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/plugins", new { name = "hook", kind = "builtin:notifier", endpointOrCommand = hook, isEnabled = true, configJson = "{}" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/plugins", new { name = "sql", kind = "builtin:sql-readonly", endpointOrCommand = conn, isEnabled = true, configJson = "{}" })).StatusCode);
+
+        var bundle = await client.GetFromJsonAsync<JsonElement>("/api/settings/export", JsonOptions);
+        var import = await client.PostAsJsonAsync("/api/settings/import", new { mode = "replace", bundle });
+        Assert.Equal(HttpStatusCode.OK, import.StatusCode);
+
+        var full = await client.GetFromJsonAsync<JsonElement>("/api/settings/export?includeSecrets=true", JsonOptions);
+        string Plugin(string name) => full.GetProperty("plugins").EnumerateArray().First(p => p.GetProperty("name").GetString() == name).GetProperty("endpointOrCommand").GetString()!;
+        Assert.Equal(hook, Plugin("hook"));
+        Assert.Equal(conn, Plugin("sql"));
+        Assert.Equal("neutral-key", full.GetProperty("endpoints").EnumerateArray().First(e => e.GetProperty("name").GetString() == "keyed").GetProperty("apiKey").GetString());
+    }
+
+    [Fact]
+    public async Task SettingsImport_ReplaceOfANameThatDidNotExist_StoresNoPlaceholderCredential()
+    {
+        var handler = new RecordingHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
+        await using var fixture = new TestApiFixture(handler);
+        using var client = fixture.CreateClient();
+
+        var import = await client.PostAsJsonAsync("/api/settings/import", new
+        {
+            mode = "replace",
+            bundle = new
+            {
+                schemaVersion = 1,
+                exportedAt = DateTimeOffset.UtcNow,
+                includesSecrets = false,
+                plugins = new object[] { new { name = "sql", kind = "builtin:sql-readonly", endpointOrCommand = "Data Source=db.example.test;Password=***", isEnabled = true, configJson = "{}" } }
+            }
+        });
+        Assert.Equal(HttpStatusCode.OK, import.StatusCode);
+
+        var full = await client.GetFromJsonAsync<JsonElement>("/api/settings/export?includeSecrets=true", JsonOptions);
+        var stored = full.GetProperty("plugins").EnumerateArray().First().GetProperty("endpointOrCommand").GetString()!;
+        Assert.DoesNotContain("***", stored);
+    }
+
+    [Fact]
     public async Task RoomsApi_Rules_PersistKeepClearAndAreValidated()
     {
         var handler = new RecordingHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
