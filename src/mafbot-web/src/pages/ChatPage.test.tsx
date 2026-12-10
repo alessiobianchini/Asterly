@@ -299,9 +299,9 @@ describe('ChatPage', () => {
     const fetchMock = setupDefaultFetchMock({ approvals: [] })
     renderChatPage()
 
-    fireEvent.click(await screen.findByRole('button', { name: /Turbo Mode (off|disabled)/i }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Turbo OFF' }))
 
-    expect(await screen.findByRole('button', { name: /Turbo Mode (on|enabled)/i })).toHaveAttribute('aria-pressed', 'true')
+    expect(await screen.findByRole('button', { name: 'Turbo ON' })).toHaveAttribute('aria-pressed', 'true')
     expect(fetchMock).toHaveBeenCalledWith(
       `/api/rooms/${ROOM_ID}/turbo-mode`,
       expect.objectContaining({
@@ -315,17 +315,28 @@ describe('ChatPage', () => {
     setupDefaultFetchMock({ approvals: [] })
     renderChatPage()
 
-    const toggleOff = await screen.findByRole('button', { name: /Turbo Mode (off|disabled)/i })
+    const toggleOff = await screen.findByRole('button', { name: 'Turbo OFF' })
     expect(toggleOff).toHaveAttribute('aria-pressed', 'false')
     expect(toggleOff.textContent).toMatch(/\b(OFF|Off)\b/)
     expect(toggleOff.textContent).not.toMatch(/Turbo.*Turbo/i)
 
     fireEvent.click(toggleOff)
 
-    const toggleOn = await screen.findByRole('button', { name: /Turbo Mode (on|enabled)/i })
+    const toggleOn = await screen.findByRole('button', { name: 'Turbo ON' })
     expect(toggleOn).toHaveAttribute('aria-pressed', 'true')
     expect(toggleOn.textContent).toMatch(/\b(ON|On)\b/)
     expect(toggleOn.textContent).not.toMatch(/Turbo.*Turbo/i)
+  })
+
+  it('names the Turbo toggle with its visible text and describes what it does', async () => {
+    setupDefaultFetchMock({ approvals: [] })
+    renderChatPage()
+
+    const toggle = await screen.findByRole('button', { name: 'Turbo OFF' })
+
+    // WCAG 2.5.3: the accessible name is the visible label, not a longer sentence that merely mentions it.
+    expect(toggle).not.toHaveAttribute('aria-label')
+    expect(toggle).toHaveAccessibleDescription(/runs every tool call without approval/i)
   })
 
   it('toggles Turbo Mode with Ctrl+Shift+T', async () => {
@@ -335,7 +346,7 @@ describe('ChatPage', () => {
     // Press the shortcut the instant the toggle renders (as a slow CI runner can): it must already work.
     await new Promise<void>((resolve) => {
       const observer = new MutationObserver(() => {
-        if (!screen.queryByRole('button', { name: /^Turbo Mode off\b/ })) return
+        if (!screen.queryByRole('button', { name: 'Turbo OFF' })) return
         observer.disconnect()
         fireEvent.keyDown(window, { key: 't', ctrlKey: true, shiftKey: true })
         resolve()
@@ -343,7 +354,7 @@ describe('ChatPage', () => {
       observer.observe(document.body, { childList: true, subtree: true, attributes: true })
     })
 
-    expect(await screen.findByRole('button', { name: /^Turbo Mode on\b/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(await screen.findByRole('button', { name: 'Turbo ON' })).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('exposes the Turbo Log toggle state with aria-expanded', async () => {
