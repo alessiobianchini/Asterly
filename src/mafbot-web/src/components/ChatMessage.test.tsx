@@ -57,3 +57,25 @@ describe('ChatMessage tool call detail', () => {
     expect(screen.queryByText(/details:/i)).not.toBeInTheDocument()
   })
 })
+
+describe('ChatMessage answer layer', () => {
+  it('strips leaked tool markup from the visible answer', () => {
+    renderMessage({ ...botMessage([]), content: 'All good.</tool_call>\n<tool_call>' })
+
+    expect(screen.getByText('All good.')).toBeInTheDocument()
+    expect(screen.queryByText(/tool_call/)).not.toBeInTheDocument()
+  })
+
+  it('replaces the stored placeholder with a count of the steps', () => {
+    renderMessage({
+      ...botMessage([
+        { id: 'c1', name: 'terminal_exec', status: 'done' },
+        { id: 'c2', name: 'read_file', status: 'done' },
+      ]),
+      content: '(tools executed, no text response)',
+    })
+
+    expect(screen.getByText('Worked on it: 2 steps')).toBeInTheDocument()
+    expect(screen.queryByText(/no text response/)).not.toBeInTheDocument()
+  })
+})

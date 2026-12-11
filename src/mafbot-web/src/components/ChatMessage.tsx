@@ -20,6 +20,12 @@ interface ChatMessageProps {
   onResend: (id: string) => Promise<void> | void
 }
 
+/** The text the server stores for a turn that ran tools and wrote no answer. */
+const TOOLS_ONLY_PLACEHOLDER = '(tools executed, no text response)'
+
+/** Leaked tool-call markup some models write into the answer text. */
+const LEAKED_TOOL_MARKUP = /<\/?(?:tool_call|tool_calls|tool_response)>/gi
+
 function formatDuration(ms: number): string {
   return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`
 }
@@ -52,6 +58,9 @@ export function ChatMessage({ msg, meta, lastUserMessage, isLastUserMessage, isS
       )
     }
     const isUser = msg.role === 'user'
+  const answer = isUser ? msg.content : msg.content.replace(LEAKED_TOOL_MARKUP, '').trim()
+  const workedOnly = !isUser && !msg.isStreaming && msg.content.trim() === TOOLS_ONLY_PLACEHOLDER
+  const stepCount = msg.toolCalls?.length ?? 0
         const avatarIcon = msg.avatarIcon ?? meta?.avatarIcon
     const avatarColor = msg.avatarColor ?? meta?.avatarColor
 
@@ -186,12 +195,17 @@ export function ChatMessage({ msg, meta, lastUserMessage, isLastUserMessage, isS
             <CollapsibleMessage text={msg.content}>
               <div className="whitespace-pre-wrap leading-relaxed">{msg.content}</div>
             </CollapsibleMessage>
-          ) : msg.content ? (
+          ) : workedOnly ? (
+            <p className="leading-relaxed text-slate-500">
+              Worked on it
+              {stepCount > 0 ? `: ${stepCount} ${stepCount === 1 ? 'step' : 'steps'}` : ''}
+            </p>
+          ) : answer ? (
             msg.isStreaming ? (
-              <MarkdownContent content={msg.content} />
+              <MarkdownContent content={answer} />
             ) : (
-              <CollapsibleMessage text={msg.content}>
-                <MarkdownContent content={msg.content} />
+              <CollapsibleMessage text={answer}>
+                <MarkdownContent content={answer} />
               </CollapsibleMessage>
             )
           ) : (
