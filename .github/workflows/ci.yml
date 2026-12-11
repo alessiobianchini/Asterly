@@ -96,7 +96,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -111,7 +111,7 @@ jobs:
 
       - name: Setup .NET 11
         if: steps.suites.outputs.desktop == 'true'
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '11.0.x'
 
@@ -153,7 +153,7 @@ jobs:
 
       - name: Setup Node.js
         if: steps.suites.outputs.web == 'true' || steps.suites.outputs.e2e == 'true'
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version: '24'
           cache: 'pnpm'
@@ -231,7 +231,7 @@ jobs:
 
       - name: Setup Node.js
         if: steps.suites.outputs.ui_audit == 'true'
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version: '24'
           cache: 'pnpm'
