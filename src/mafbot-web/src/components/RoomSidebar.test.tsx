@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { RoomSidebar } from './RoomSidebar'
 import type { BotResponse, PendingApprovalResponse, RoomResponse } from '../types/api'
@@ -76,6 +76,19 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks()
+})
+
+describe('RoomSidebar bot count', () => {
+  it('shows the number of bots next to the room name, as an explained attribute and not a notification pill', () => {
+    renderSidebar({ roomList: [{ ...rooms[0], bots: [] }, rooms[1]] })
+
+    const row = screen.getByRole('button', { name: /^release/ })
+    const count = within(row).getByTitle(/^\d+ bots?$/)
+    expect(count).toHaveTextContent(/^\d+ bots?$/)
+    expect(count.className).not.toContain('rounded-full')
+    // Same row, before the room actions button: the count belongs to the name, the menu stays on the edge.
+    expect(row.querySelector('[data-room-name]')?.contains(count)).toBe(true)
+  })
 })
 
 describe('RoomSidebar Turbo Mode marker (issue 415)', () => {
