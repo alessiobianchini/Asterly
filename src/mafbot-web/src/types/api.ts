@@ -123,6 +123,8 @@ export interface PluginResponse {
   createdAt: string
   /** At least one stored secret in configJson cannot be decrypted on this machine. */
   secretUnreadable?: boolean
+  /** The webhook URL or connection-string password this plugin needs is empty (for example after a restore without secrets). */
+  secretMissing?: boolean
 }
 
 export interface PluginUpsertRequest {
