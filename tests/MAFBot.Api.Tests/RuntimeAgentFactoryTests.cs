@@ -61,6 +61,10 @@ public class RuntimeAgentFactoryTests
         Assert.Contains("Co-Authored-By", conventions);
         Assert.Contains("head SHA", conventions);
         Assert.Contains("#113", conventions);
+        // Issue 456: decision 0006 lets a non-author bot merge docs-only and test-only PRs; the skill said "never merge".
+        Assert.DoesNotContain("Only the owner merges", conventions);
+        Assert.Contains("Merging by bots", conventions);
+        Assert.Contains("never merge your own PR", conventions);
 
         var memory = DefaultSkillCatalog.Skills.Single(s => s.Id == "memory-first").Instructions;
         Assert.Contains("memory_search", memory);
