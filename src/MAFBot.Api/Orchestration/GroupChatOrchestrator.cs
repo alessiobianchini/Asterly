@@ -497,7 +497,8 @@ public sealed class GroupChatOrchestrator(
                     allowedFolders: roomAllowedFolders,
                     roomId: roomId,
                     roomBotModelIdOverride: roomBotModelIdOverride,
-                    roomModelIdOverride: room.ModelIdOverride);
+                    roomModelIdOverride: room.ModelIdOverride,
+                    tokenMeter: tokenMeter);
                 var modelName = ResolveModelName(RuntimeAgentFactory.ResolveModelId(
                     roomBotModelIdOverride, room.ModelIdOverride, nextBot.ModelIdOverride, botEndpoint.ModelId));
                 var messageId = Guid.NewGuid();

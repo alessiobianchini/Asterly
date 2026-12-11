@@ -25,5 +25,6 @@ public interface IRuntimeAgentFactory
         IReadOnlyList<string>? allowedFolders = null,
         Guid? roomId = null,
         string? roomBotModelIdOverride = null,
-        string? roomModelIdOverride = null);
+        string? roomModelIdOverride = null,
+        MAFBot.Api.Orchestration.RunTokenMeter? tokenMeter = null);
 }

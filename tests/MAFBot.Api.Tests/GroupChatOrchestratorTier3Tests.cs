@@ -224,7 +224,8 @@ public partial class GroupChatOrchestratorTests
             IReadOnlyList<string>? allowedFolders = null,
             Guid? roomId = null,
             string? roomBotModelIdOverride = null,
-            string? roomModelIdOverride = null) =>
+            string? roomModelIdOverride = null,
+            MAFBot.Api.Orchestration.RunTokenMeter? tokenMeter = null) =>
             new Microsoft.Agents.AI.ChatClientAgent(client, new Microsoft.Agents.AI.ChatClientAgentOptions
             {
                 Name = bot.Name,

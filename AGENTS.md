@@ -72,6 +72,8 @@ Each tool call is a slow LLM round trip.
 - Combine related shell commands in one call.
 - Read a file once, with `startLine` / `endLine` for large files.
 - Call `memory_search` before re-reading files or re-deriving a decision.
+- Hand a big or open-ended lookup to `research_subtask`: it runs in its own context and returns a short answer, so the
+  files it reads never enter yours. Its tokens count against the run budget, so one lookup per question, not a loop.
 - Do not re-run a passing build or test without a code change.
 - Never commit scratch notes such as `.story-*.md`.
 

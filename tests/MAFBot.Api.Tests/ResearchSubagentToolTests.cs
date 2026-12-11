@@ -43,6 +43,44 @@ public sealed class ResearchSubagentToolTests
     }
 
     [Fact]
+    public async Task HelperUsageWithProviderTokens_LandsInTheRunMeterUnderItsEndpoint()
+    {
+        var meter = new MAFBot.Api.Orchestration.RunTokenMeter();
+        var client = new RecordingClient("the answer", new UsageDetails { InputTokenCount = 3, OutputTokenCount = 7 });
+        var research = ResearchSubagent.Create(client, [Tool("room_read_file")], tokenMeter: meter, endpointName: "ep-a");
+
+        await research.InvokeAsync(new AIFunctionArguments { ["question"] = "q" });
+
+        Assert.Equal(10, meter.Total);
+        Assert.Equal(10, meter.TotalFor("ep-a"));
+        Assert.False(meter.Estimated);
+    }
+
+    [Fact]
+    public async Task HelperUsageWithoutProviderTokens_IsEstimatedIntoTheRunMeter()
+    {
+        var meter = new MAFBot.Api.Orchestration.RunTokenMeter();
+        var research = ResearchSubagent.Create(new RecordingClient("the answer"), [Tool("room_read_file")], tokenMeter: meter, endpointName: "ep-a");
+
+        var before = meter.Total;
+        var result = (await research.InvokeAsync(new AIFunctionArguments { ["question"] = "how do I set X?" }))?.ToString();
+
+        Assert.Equal("the answer", result);
+        Assert.True(meter.Total > before, $"the helper added no tokens to the run meter (total still {before})");
+        Assert.True(meter.Estimated);
+    }
+
+    [Fact]
+    public async Task HelperCallsWithoutAMeter_StillAnswer()
+    {
+        var research = ResearchSubagent.Create(new RecordingClient("the answer"), [Tool("room_read_file")]);
+
+        var result = (await research.InvokeAsync(new AIFunctionArguments { ["question"] = "q" }))?.ToString();
+
+        Assert.Equal("the answer", result);
+    }
+
+    [Fact]
     public void ABotWithRoomFilesystemTools_GetsTheHelper_AndABotWithoutReadToolsDoesNot()
     {
         var endpoint = new MAFBot.Api.Data.LlmEndpoint { Id = Guid.NewGuid(), Name = "e", BaseUrl = "http://localhost:8000/v1", ApiKey = "k", ModelId = "m" };
@@ -56,7 +94,7 @@ public sealed class ResearchSubagentToolTests
         Assert.DoesNotContain("research_subtask", without);
     }
 
-    private sealed class RecordingClient(string answer) : IChatClient
+    private sealed class RecordingClient(string answer, UsageDetails? usage = null) : IChatClient
     {
         public List<string> Messages { get; } = [];
         public List<string> ToolNames { get; } = [];
@@ -65,7 +103,12 @@ public sealed class ResearchSubagentToolTests
         {
             Messages.AddRange(messages.Select(m => m.Text));
             ToolNames.AddRange(options?.Tools?.Select(t => t.Name) ?? []);
-            return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, answer)));
+            var response = new ChatResponse(new ChatMessage(ChatRole.Assistant, answer));
+            if (usage is not null)
+            {
+                response.Usage = usage;
+            }
+            return Task.FromResult(response);
         }
 
         public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>
