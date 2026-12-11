@@ -254,6 +254,22 @@ public sealed class AccessControlTests : IDisposable
     }
 
     [Fact]
+    public async Task AuthInfo_NamesTheKeysFolderToALoopbackPeerOnly()
+    {
+        await using var local = CreateHost();
+        using var localClient = local.CreateClient();
+        var info = await localClient.GetFromJsonAsync<JsonElement>("/auth/info");
+        Assert.Equal(Path.GetDirectoryName(local.Services.GetRequiredService<AccessGate>().TokenPath), info.GetProperty("keysFolder").GetString());
+
+        await using var remote = CreateHost(
+            new Dictionary<string, string?> { ["Access:AllowRemote"] = "true" },
+            remoteIp: IPAddress.Parse("192.168.1.50"));
+        using var remoteClient = remote.CreateClient();
+        var remoteInfo = await remoteClient.GetFromJsonAsync<JsonElement>("/auth/info");
+        Assert.Equal(JsonValueKind.Null, remoteInfo.GetProperty("keysFolder").ValueKind);
+    }
+
+    [Fact]
     public async Task Login_PostOverHttps_FromANonLoopbackPeer_SetsASecureCookieAndHsts()
     {
         await using var factory = CreateHost(
