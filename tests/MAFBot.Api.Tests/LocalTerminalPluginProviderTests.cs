@@ -284,6 +284,31 @@ public class LocalTerminalPluginProviderTests
     [InlineData("git log --oneline -5", true)]
     [InlineData("ls src", true)]
     [InlineData("cat README.md", true)]
+    // #457: the read-only commands AGENTS.md prescribes for worktree inspection.
+    [InlineData(@"git -C C:\Git\Ale\asterly-work status --porcelain", true)]
+    [InlineData(@"git -C C:\Git\Ale\asterly-work log --oneline -3", true)]
+    [InlineData(@"git --no-pager -C . worktree list", true)]
+    [InlineData("git worktree list", true)]
+    [InlineData("git worktree list --porcelain", true)]
+    [InlineData("git branch -r", true)]
+    [InlineData("git branch --list", true)]
+    [InlineData("git branch --show-current", true)]
+    [InlineData("git branch --list feature*", true)]
+    // The same verbs in their writing forms stay behind the approval channel.
+    [InlineData(@"git worktree add C:\Git\Ale\asterly-work\x branch", false)]
+    [InlineData(@"git worktree remove --force C:\Git\Ale\asterly-work\x", false)]
+    [InlineData("git worktree prune", false)]
+    [InlineData("git worktree lock x", false)]
+    [InlineData("git branch feature/new-one", false)]
+    [InlineData("git branch -D feature", false)]
+    [InlineData("git branch -d feature", false)]
+    [InlineData("git branch -m a b", false)]
+    [InlineData("git branch -rd origin/feature", false)]
+    [InlineData("git branch --set-upstream-to=origin/main", false)]
+    [InlineData("git branch --edit-description", false)]
+    [InlineData("git -C C:\\Git\\Ale\\asterly-work commit -m x", false)]
+    [InlineData("git -C", false)]
+    [InlineData(@"git -C C:\Git\Ale\asterly-work push", false)]
     public void TerminalCommandClassifier_IsConservative(string command, bool expected)
     {
         Assert.Equal(expected, TerminalCommandClassifier.IsReadOnly(command));
@@ -351,6 +376,14 @@ public class LocalTerminalPluginProviderTests
     [InlineData("cat *.md .gitignore", "bash", false)]
     [InlineData("grep -rn foo src", "bash", false)]
     [InlineData("Get-ChildItem -Recurse -Filter *.cs", "powershell", false)]
+    // #457: "-C <path>" chooses the repository, so its path is checked like any other argument.
+    [InlineData("git -C src status", "powershell", false)]
+    [InlineData("git -C . worktree list", "powershell", false)]
+    [InlineData(@"git -C C:\Windows status", "powershell", true)]
+    [InlineData(@"git -C ..\..\outside log", "powershell", true)]
+    [InlineData(@"git -C:../../outside status", "powershell", true)]
+    [InlineData("git -C.. log", "powershell", true)]
+    [InlineData("git -Csrc status", "powershell", false)]
     public void TerminalCommandClassifier_ReferencesOutsideWorkspace(string command, string shell, bool expected)
     {
         Assert.Equal(expected, TerminalCommandClassifier.ReferencesOutsideWorkspace(command, Workspace, [Workspace], shell));

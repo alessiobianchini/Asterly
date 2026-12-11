@@ -149,8 +149,15 @@ Say only what a command in this session showed.
 
 Facts that cost the team time before. Check the source of truth if one looks outdated, and fix this file in the same PR.
 
-- **Read-only terminal channel.** It rejects `git show`, `git grep`, `pwsh` scripts, `&` and combined commands. Use
+- **Read-only terminal channel.** It accepts `git status`, `log`, `diff`, `show`, `blame`, `remote`, `config --get`,
+  `worktree list`, `branch -a|-r|--list|--show-current` and `gh <resource> list|view|status|checks`, with `-C <path>`
+  honoured (the path must stay inside an allowed workspace). It rejects every write form (`worktree add|remove|prune`,
+  `branch -d|-D|-m`, `commit`, `push`, `gh api`, `gh pr merge`), plus `git grep`, `pwsh` scripts, `&` and combined
+  commands, and text containing `>` (a redirection) or a `<placeholder>` token, which cannot be resolved to a path and
+  fails closed. Use
   `room_read_file`, `room_list_directory` and `room_search_code` for reading, and one simple command per call.
+- **GitHub reads without `gh api`.** Use `github_list_issues`, `github_get_checks` or `gh issue view` / `gh pr view`;
+  `gh api` takes an arbitrary URL and stays in the approval channel on purpose (457).
 - **Stale index and stale checkout.** The search index and the supervisor's checkout `C:\Git\Ale\Asterly` can lag
   behind `origin/main`. Fetch in your worktree and read there; disk on `origin/main` is the truth.
 - **CI.** A green PR lists five checks: `.NET 11 Build & Test`, `Desktop Build`, `React Lint, Test & Build`,
