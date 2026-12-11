@@ -9,26 +9,34 @@ namespace MAFBot.Api.Tests;
 /// </summary>
 public sealed class RunTokenMeterConcurrencyTests
 {
-    private const int Calls = 512;
+    // Mirrors ResearchSubagent.MaxConcurrent: the product never has more than 2 writers, so the test stresses exactly
+    // that shape instead of hundreds of tasks (which would depend on thread-pool injection and could stall).
+    private const int Writers = 2;
+    private const int AddsPerWriter = 256;
 
     [Fact]
     public async Task ConcurrentAdds_AccountEveryToken_InTotalAndPerEndpoint()
     {
         var meter = new RunTokenMeter();
-        using var release = new ManualResetEventSlim(false);
+        using var barrier = new Barrier(Writers);
 
-        var adds = Enumerable.Range(0, Calls).Select(i => Task.Run(() =>
+        var adds = Enumerable.Range(0, Writers).Select(w => Task.Run(() =>
         {
-            release.Wait();
-            // Alternate endpoints so both dictionary slots are contended, and mix provider/estimated calls.
-            meter.Add(i % 2 == 0 ? 1L : null, 4, i % 3 == 0 ? "ep-a" : "ep-b");
+            for (var i = 0; i < AddsPerWriter; i++)
+            {
+                // Release the writers together and keep them in lockstep, so the increments genuinely overlap.
+                barrier.SignalAndWait(TimeSpan.FromSeconds(10));
+                var isProviderReported = (i + w) % 2 == 0;
+                // Alternate endpoints so both dictionary slots are contended by both writers.
+                meter.Add(isProviderReported ? 1L : null, 4, (i + w) % 4 < 2 ? "ep-a" : "ep-b");
+            }
         })).ToArray();
 
-        release.Set();
         await Task.WhenAll(adds);
 
         var expectedEstimate = RunLimits.EstimateTokens(4);
-        var expected = Calls / 2 * 1L + (Calls - Calls / 2) * expectedEstimate;
+        var providerAdds = Writers * AddsPerWriter / 2;
+        var expected = providerAdds * 1L + (Writers * AddsPerWriter - providerAdds) * expectedEstimate;
 
         Assert.Equal(expected, meter.Total);
         Assert.Equal(expected, meter.TotalFor("ep-a") + meter.TotalFor("ep-b"));
