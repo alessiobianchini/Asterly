@@ -79,3 +79,25 @@ describe('ChatMessage answer layer', () => {
     expect(screen.queryByText(/no text response/)).not.toBeInTheDocument()
   })
 })
+
+describe('ChatMessage automation row', () => {
+  it.each([
+    ['[heartbeat] Check the open issues.', /automation: heartbeat/i],
+    ['[watchdog] The run looks stuck.', /automation: watchdog/i],
+  ])('collapses %s into one labelled row', (content, label) => {
+    renderMessage({ ...botMessage([]), role: 'user', senderName: 'You', content })
+
+    const summary = screen.getByText(label)
+    const details = summary.closest('details')!
+    expect(details).not.toHaveAttribute('open')
+    expect(details).toHaveTextContent(content.replace(/^\[\w+\]\s*/, ''))
+    expect(screen.queryByRole('button', { name: /copy message/i })).not.toBeInTheDocument()
+  })
+
+  it('leaves an ordinary user message alone', () => {
+    renderMessage({ ...botMessage([]), role: 'user', content: 'hello' })
+
+    expect(screen.queryByText(/automation:/i)).not.toBeInTheDocument()
+    expect(screen.getByText('hello')).toBeInTheDocument()
+  })
+})
