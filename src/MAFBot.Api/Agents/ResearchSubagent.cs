@@ -34,7 +34,9 @@ public static class ResearchSubagent
         IChatClient chatClient,
         IReadOnlyList<AITool> tools,
         TimeSpan? timeout = null,
-        int maxAnswerChars = 4000)
+        int maxAnswerChars = 4000,
+        RunTokenMeter? tokenMeter = null,
+        string? endpointName = null)
     {
         var readOnly = tools.Where(t => IsReadOnlyTool(t.Name)).ToList();
         var limit = timeout ?? DefaultTimeout;
@@ -62,6 +64,16 @@ public static class ResearchSubagent
                     });
                     var response = await agent.RunAsync(question, cancellationToken: cts.Token);
                     var text = response.Text ?? string.Empty;
+                    if (tokenMeter is not null)
+                    {
+                        // The helper runs on the caller's endpoint, so its tokens belong to the run budget. When the
+                        // provider reports none, the estimate covers the question and the answer only: the helper's
+                        // own intermediate tool rounds are invisible here, so the run total is a lower bound.
+                        tokenMeter.Add(
+                            RunTokenMeter.ProviderTokens(response.Usage),
+                            question.Length + text.Length,
+                            endpointName);
+                    }
                     return text.Length <= maxAnswerChars
                         ? text
                         : text[..maxAnswerChars] + $"\n[answer truncated at {maxAnswerChars} characters]";

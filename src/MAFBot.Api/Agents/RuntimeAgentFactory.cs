@@ -85,7 +85,8 @@ public sealed class RuntimeAgentFactory(
         IReadOnlyList<string>? allowedFolders = null,
         Guid? roomId = null,
         string? roomBotModelIdOverride = null,
-        string? roomModelIdOverride = null)
+        string? roomModelIdOverride = null,
+        RunTokenMeter? tokenMeter = null)
     {
         ArgumentNullException.ThrowIfNull(bot);
         ArgumentNullException.ThrowIfNull(endpoint);
@@ -126,7 +127,7 @@ public sealed class RuntimeAgentFactory(
         // A lookup the bot hands to a helper with its own context (read-only tools only, see ResearchSubagent).
         if (tools.Any(t => ResearchSubagent.IsReadOnlyTool(t.Name)))
         {
-            tools.Add(ResearchSubagent.Create(chatClient, tools.ToList()));
+            tools.Add(ResearchSubagent.Create(chatClient, tools.ToList(), tokenMeter: tokenMeter, endpointName: endpoint.Name));
         }
 
         foreach (var (plugin, provider) in SelectBoundPlugins(bot, enabledPlugins, additionalPluginBindings))
