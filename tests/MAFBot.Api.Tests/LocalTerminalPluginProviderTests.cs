@@ -308,6 +308,14 @@ public class LocalTerminalPluginProviderTests
     [InlineData("git branch --edit-description", false)]
     [InlineData("git -C C:\\Git\\Ale\\asterly-work commit -m x", false)]
     [InlineData("git -C", false)]
+    // Git global options are case-sensitive, so only "-P" (--no-pager) is safe; "-p"/"--paginate" force output
+    // through the pager, which can exec programs, and stay behind the approval channel.
+    [InlineData("git -P log --oneline -1", true)]
+    [InlineData("git -p log --oneline -1", false)]
+    [InlineData("git --paginate log", false)]
+    // A "-C" whose path slot holds an option names no repository we can validate, so it is not read-only.
+    [InlineData("git -C --no-pager status", false)]
+    [InlineData("git -C -x log", false)]
     [InlineData(@"git -C C:\Git\Ale\asterly-work push", false)]
     public void TerminalCommandClassifier_IsConservative(string command, bool expected)
     {
