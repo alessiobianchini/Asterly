@@ -14,19 +14,32 @@ public sealed class AgentsMdCommandDocTests
 {
     private const string ChannelMarker = "Read-only terminal channel.";
 
+    /// <summary>
+    /// The repo root is the ancestor that holds both AGENTS.md and MAFBot.sln, so a stray AGENTS.md in a parent
+    /// folder cannot make this pin a foreign file.
+    /// </summary>
     private static string RepoFile(params string[] parts)
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "AGENTS.md")))
+        while (dir is not null && !(File.Exists(Path.Combine(dir.FullName, "AGENTS.md")) && File.Exists(Path.Combine(dir.FullName, "MAFBot.sln"))))
         {
             dir = dir.Parent;
         }
 
-        return Path.Combine([dir?.FullName ?? throw new FileNotFoundException("AGENTS.md was not found above the test binaries."), .. parts]);
+        return Path.Combine([dir?.FullName ?? throw new FileNotFoundException("AGENTS.md (next to MAFBot.sln) was not found above the test binaries."), .. parts]);
     }
 
     /// <summary>The accepted-commands sentence of the read-only-channel bullet, up to "It rejects".</summary>
     private static string DocumentedAcceptsClause()
+    {
+        var bullet = DocumentedChannelBullet();
+        var rejects = bullet.IndexOf("It rejects", StringComparison.Ordinal);
+        Assert.True(rejects > 0, $"The read-only-channel bullet in {RepoFile("AGENTS.md")} no longer separates accepts from rejects.");
+        return bullet[..rejects];
+    }
+
+    /// <summary>The whole "Read-only terminal channel." bullet, continuation lines joined.</summary>
+    private static string DocumentedChannelBullet()
     {
         var path = RepoFile("AGENTS.md");
         var lines = File.ReadAllLines(path);
@@ -40,9 +53,7 @@ public sealed class AgentsMdCommandDocTests
             text = text + " " + lines[i].Trim();
         }
 
-        var rejects = text.IndexOf("It rejects", StringComparison.Ordinal);
-        Assert.True(rejects > 0, $"The read-only-channel bullet in {path} no longer separates accepts from rejects.");
-        return text[..rejects];
+        return text;
     }
 
     /// <summary>Every backticked token of the accepts clause, e.g. "git status", "branch -a|-r", "gh &lt;resource&gt; list|view".</summary>
@@ -98,6 +109,67 @@ public sealed class AgentsMdCommandDocTests
 
         return options;
     }
+
+    /// <summary>
+    /// The forms promised in the "It rejects" half of the bullet. A form is either prefixed with its program
+    /// (`git grep`, `gh api`) or a bare git form (`worktree add|remove|prune`, `branch -d|-D|-m`), whose alternatives
+    /// are the last word. Shell constructs the sentence names (`>`, `&`, `pwsh`) and `<placeholder>` tokens are
+    /// skipped: they are gated by the workspace/forbidden checks rather than by the allowlists.
+    /// A bare word is checked both as a git form and as a program, so no vocabulary is needed to tell them apart.
+    /// </summary>
+    public static IEnumerable<object[]> DocumentedRejectedForms()
+    {
+        var bullet = DocumentedChannelBullet();
+        var rejects = bullet.IndexOf("It rejects", StringComparison.Ordinal);
+        Assert.True(rejects >= 0, $"The read-only-channel bullet in {RepoFile("AGENTS.md")} no longer has an \"It rejects\" clause to parse.");
+
+        var tokens = bullet[rejects..].Split('`')
+            .Where((t, i) => i % 2 == 1)
+            .Select(t => t.Trim())
+            .Where(t => t.Length > 0 && !t.Contains('<') && !t.Contains('>') && !t.Contains('&'))
+            .ToList();
+
+        var forms = new List<string>();
+        foreach (var token in tokens)
+        {
+            if (token.StartsWith("git ", StringComparison.OrdinalIgnoreCase) || token.StartsWith("gh ", StringComparison.OrdinalIgnoreCase))
+            {
+                forms.Add(token);
+                continue;
+            }
+
+            if (!token.All(c => char.IsLetter(c) || c == '-' || c == ' ' || c == '|'))
+            {
+                continue;
+            }
+
+            var space = token.LastIndexOf(' ');
+            var prefix = space < 0 ? token : token[..(space + 1)];
+            var last = space < 0 ? "" : token[(space + 1)..];
+            var alternatives = last.Length == 0 ? [""] : last.Split('|', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            forms.AddRange(alternatives.Select(a => $"git {prefix}{a}".Trim()));
+            forms.AddRange(alternatives.Select(a => $"{prefix}{a}".Trim()));
+        }
+
+        forms = forms.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        Assert.True(forms.Count >= 8, $"Only {forms.Count} rejected forms were parsed out of the \"It rejects\" clause: {string.Join(", ", forms)}");
+        return forms.Select(f => new object[] { f });
+    }
+
+    [Theory]
+    [MemberData(nameof(DocumentedRejectedForms))]
+    public void EveryDocumentedRejectedFormIsGated(string command) =>
+        Assert.False(TerminalCommandClassifier.IsReadOnly(command),
+            $"AGENTS.md promises the read-only channel rejects this, but the classifier accepts it: {command}");
+
+    // Criterion 2 of #505: the claims of the same sentence that are not word lists, so an allowlist edit that
+    // contradicts them is reported by name. "-p" = --paginate is pinned by #504's own test (503-paginate-option).
+    [Theory]
+    [InlineData("git -P status", true)]
+    [InlineData("git --paginate status", false)]
+    [InlineData("git -C . status", true)]
+    public void DocumentedChannelBehaviourMatchesTheSentence(string command, bool expected) =>
+        Assert.Equal(expected, TerminalCommandClassifier.IsReadOnly(command));
 
     private static HashSet<string> Allowlist(string fieldName)
     {
