@@ -192,16 +192,7 @@ public sealed class AgentsMdCommandDocTests
             $"AGENTS.md tells the team to run git subcommands the read-only channel does not allow: {string.Join(", ", undocumented)}");
 
         // "gh <resource> list|view|status|checks": the actions after the placeholder resource.
-        var ghActions = DocumentedTokens(clause)
-            .Where(t => t.StartsWith("gh ", StringComparison.OrdinalIgnoreCase))
-            .SelectMany(t => t.Split(' ', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
-            .Skip(1)
-            .SkipWhile(p => p.StartsWith('<', StringComparison.Ordinal))
-            .SelectMany(p => p.Split('|', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
-            .Where(p => p.All(char.IsLetter))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToArray();
-        var notAllowed = ghActions.Except(Allowlist("ReadOnlyGhActions"), StringComparer.OrdinalIgnoreCase).ToArray();
+        var notAllowed = GhActions(clause).Except(Allowlist("ReadOnlyGhActions"), StringComparer.OrdinalIgnoreCase).ToArray();
         Assert.True(notAllowed.Length == 0,
             $"AGENTS.md documents gh actions the channel does not allow: {string.Join(", ", notAllowed)}");
     }
@@ -224,6 +215,62 @@ public sealed class AgentsMdCommandDocTests
         Assert.True(undocumentedOptions.Length == 0,
             "git branch listing options are allowed but undocumented: " + string.Join(", ", undocumentedOptions));
     }
+
+    /// <summary>The action words of the documented "gh &lt;resource&gt; list|view|..." token.</summary>
+    private static string[] GhActions(string clause) =>
+        DocumentedTokens(clause)
+            .Where(t => t.StartsWith("gh ", StringComparison.OrdinalIgnoreCase))
+            .SelectMany(t => t.Split(' ', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+            .Skip(1)
+            .SkipWhile(p => p.StartsWith('<', StringComparison.Ordinal))
+            .SelectMany(p => p.Split('|', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+            .Where(p => p.All(char.IsLetter))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+    // The doc writes the gh resources as a placeholder ("gh <resource> list|view|status|checks"), so no assertion can
+    // read that half of the surface from prose. This is the list the placeholder stands for: which GitHub reads need
+    // no approval. Adding a resource is a security-relevant decision, so it has to change here, in the allowlist and
+    // in the AGENTS.md sentence in the same PR (507).
+    private static readonly string[] GhResourcesTheDocPlaceholderCovers = ["run", "issue", "pr", "release", "repo", "workflow", "auth"];
+
+    [Fact]
+    public void GhResourceSurfaceIsExactlyWhatThePlaceholderCovers()
+    {
+        var allowed = Allowlist("ReadOnlyGhResources");
+        var unexpected = allowed.Except(GhResourcesTheDocPlaceholderCovers, StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray();
+        Assert.True(unexpected.Length == 0,
+            "The read-only channel approves gh resources AGENTS.md's \"gh <resource>\" placeholder was never reviewed for: "
+            + string.Join(", ", unexpected) + ". Document them in that sentence and in GhResourcesTheDocPlaceholderCovers in the same PR.");
+
+        var uncovered = GhResourcesTheDocPlaceholderCovers.Except(allowed, StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray();
+        Assert.True(uncovered.Length == 0,
+            "AGENTS.md tells the team these gh reads need no approval but the classifier gates them: " + string.Join(", ", uncovered));
+    }
+
+    [Fact]
+    public void GhActionSurfaceIsExactlyWhatTheDocLists()
+    {
+        var documented = GhActions(DocumentedAcceptsClause());
+        Assert.True(documented.Length >= 3, $"Only {documented.Length} gh actions were parsed out of the accepts clause: {string.Join(", ", documented)}");
+        var unexpected = Allowlist("ReadOnlyGhActions").Except(documented, StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray();
+        Assert.True(unexpected.Length == 0,
+            "gh actions are allowed without approval but AGENTS.md does not document them: " + string.Join(", ", unexpected));
+    }
+
+    /// <summary>One case per documented "branch" option, so a doc claim the classifier does not honour is red (507).</summary>
+    public static IEnumerable<object[]> DocumentedBranchOptionForms()
+    {
+        var options = DocumentedBranchOptions(DocumentedAcceptsClause());
+        Assert.True(options.Count >= 5, $"Only {options.Count} branch options were parsed out of the accepts clause: {string.Join(", ", options)}");
+        return options.OrderBy(o => o, StringComparer.Ordinal).Select(o => new object[] { "git branch " + o });
+    }
+
+    [Theory]
+    [MemberData(nameof(DocumentedBranchOptionForms))]
+    public void EveryDocumentedBranchOptionIsReadOnly(string command) =>
+        Assert.True(TerminalCommandClassifier.IsReadOnly(command),
+            $"AGENTS.md tells the team to run this through the read-only channel, but the classifier gates it: {command}");
 
     // Criterion 3: one case per documented branch listing option, so a documented command that stops working is
     // reported by name rather than as a set comparison.
