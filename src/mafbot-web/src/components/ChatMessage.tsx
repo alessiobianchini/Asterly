@@ -57,10 +57,22 @@ export function ChatMessage({ msg, meta, lastUserMessage, isLastUserMessage, isS
         </div>
       )
     }
+    const automation = msg.role === 'user' ? /^\[(heartbeat|watchdog)\]\s*/i.exec(msg.content) : null
+    if (automation) {
+      // Messages the platform wrote itself (issue 207): one muted, collapsed row instead of a user bubble.
+      return (
+        <details className="rounded-lg border border-slate-200/80 bg-slate-50/80 px-3 py-1.5 text-xs text-slate-600">
+          <summary className="cursor-pointer select-none font-medium text-slate-500">
+            Automation: {automation[1].toLowerCase()}
+          </summary>
+          <p className="mt-1.5 whitespace-pre-wrap">{msg.content.slice(automation[0].length)}</p>
+        </details>
+      )
+    }
     const isUser = msg.role === 'user'
-  const answer = isUser ? msg.content : msg.content.replace(LEAKED_TOOL_MARKUP, '').trim()
-  const workedOnly = !isUser && !msg.isStreaming && msg.content.trim() === TOOLS_ONLY_PLACEHOLDER
-  const stepCount = msg.toolCalls?.length ?? 0
+    const answer = isUser ? msg.content : msg.content.replace(LEAKED_TOOL_MARKUP, '').trim()
+    const workedOnly = !isUser && !msg.isStreaming && msg.content.trim() === TOOLS_ONLY_PLACEHOLDER
+    const stepCount = msg.toolCalls?.length ?? 0
         const avatarIcon = msg.avatarIcon ?? meta?.avatarIcon
     const avatarColor = msg.avatarColor ?? meta?.avatarColor
 
