@@ -255,6 +255,15 @@ public static class AccessControl
             return LoginPage("Invalid access token.", StatusCodes.Status401Unauthorized);
         }).DisableAntiforgery().RequireRateLimiting(ChatRateLimitPolicy);
 
+        // Names the folder that holds the access-token file, for the sign-in screen. Local peers only: the path is
+        // not shown to another machine.
+        app.MapGet("/auth/info", (AccessGate gate, HttpContext context) =>
+        {
+            var peer = context.Connection.RemoteIpAddress;
+            var isLocal = peer is null || IPAddress.IsLoopback(peer.IsIPv4MappedToIPv6 ? peer.MapToIPv4() : peer);
+            return Results.Ok(new { keysFolder = isLocal ? Path.GetDirectoryName(gate.TokenPath) : null });
+        });
+
         app.MapPost("/auth/logout", (HttpContext context) =>
         {
             context.Response.Cookies.Delete(AccessGate.CookieName, new CookieOptions { Path = "/" });
