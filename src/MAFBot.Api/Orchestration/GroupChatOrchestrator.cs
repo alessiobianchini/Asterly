@@ -1099,6 +1099,7 @@ public sealed class GroupChatOrchestrator(
                 message += " Asterly will resume this room automatically when the endpoint is back.";
             }
 
+            await PersistRunErrorAsync(roomId, message, logger);
             await writer.WriteAsync(
                 new RunErrorEvent(roomId, message, DateTimeOffset.UtcNow),
                 CancellationToken.None);
@@ -1116,6 +1117,35 @@ public sealed class GroupChatOrchestrator(
             }
 
             writer.TryComplete();
+        }
+    }
+
+    /// <summary>
+    /// Keeps the reason of a failed run in the room (issue 413): after a reload the transcript would otherwise show
+    /// unanswered user messages with no trace of why. Role "system" entries are shown to the user but never fed to
+    /// the model or the compactor (see RoomMemoryCompactor.QueryUncompacted). Best effort: a failure here must not
+    /// hide the error itself.
+    /// </summary>
+    private async Task PersistRunErrorAsync(Guid roomId, string message, ILogger logger)
+    {
+        try
+        {
+            await using var errorScope = scopeFactory.CreateAsyncScope();
+            var db = errorScope.ServiceProvider.GetRequiredService<MafBotDbContext>();
+            db.ChatMessages.Add(new DataChatMessage
+            {
+                Id = Guid.NewGuid(),
+                ChatRoomId = roomId,
+                Role = "system",
+                SenderName = "Asterly",
+                Content = message,
+                CreatedAt = DateTimeOffset.UtcNow
+            });
+            await db.SaveChangesAsync(CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not persist the error of a failed run for room {RoomId}.", roomId);
         }
     }
 

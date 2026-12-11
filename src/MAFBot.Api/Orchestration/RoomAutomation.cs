@@ -211,7 +211,7 @@ public sealed class RoomAutomationService(
 
             roomId = room.Id;
             var rows = await db.ChatMessages.AsNoTracking()
-                .Where(m => m.ChatRoomId == roomId)
+                .Where(m => m.ChatRoomId == roomId && m.Role != "system")
                 .OrderByDescending(m => m.CreatedAt)
                 .Take(HistoryWindow)
                 .Select(m => new { m.Id, m.Role, m.Content, m.CreatedAt })

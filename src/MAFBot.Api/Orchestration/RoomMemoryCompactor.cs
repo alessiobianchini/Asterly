@@ -56,8 +56,8 @@ internal static class RoomMemoryCompactor
     /// </summary>
     internal static IQueryable<DataChatMessage> QueryUncompacted(MafBotDbContext db, ChatRoom room) =>
         room.CompactedThroughCreatedAt is { } watermark
-            ? db.ChatMessages.Where(m => m.ChatRoomId == room.Id && m.CreatedAt > watermark)
-            : db.ChatMessages.Where(m => m.ChatRoomId == room.Id);
+            ? db.ChatMessages.Where(m => m.ChatRoomId == room.Id && m.Role != "system" && m.CreatedAt > watermark)
+            : db.ChatMessages.Where(m => m.ChatRoomId == room.Id && m.Role != "system");
 
     /// <summary>
     /// Returns the oldest slice to compact, or an empty list when the backlog is under threshold.
