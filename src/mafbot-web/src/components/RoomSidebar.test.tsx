@@ -86,8 +86,9 @@ describe('RoomSidebar bot count', () => {
     const count = within(row).getByTitle(/^\d+ bots?$/)
     expect(count).toHaveTextContent(/^\d+ bots?$/)
     expect(count.className).not.toContain('rounded-full')
-    // Same row, before the room actions button: the count belongs to the name, the menu stays on the edge.
-    expect(row.querySelector('[data-room-name]')?.contains(count)).toBe(true)
+    // A right-aligned column of its own, after the name group and before the room actions button.
+    expect(row.querySelector('[data-room-name]')?.contains(count)).toBe(false)
+    expect(count.className).toContain('justify-end')
   })
 })
 

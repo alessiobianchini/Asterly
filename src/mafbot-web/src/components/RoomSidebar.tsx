@@ -219,15 +219,15 @@ function RoomNavigationItem({
                 <span className="sr-only">Turbo Mode is on</span>
               </>
             )}
-            {/* Bots in the room: a quiet attribute of the name, so it is not read as an unread-messages pill (issue 415 family). */}
-            <span
-              title={`${room.bots.length} ${room.bots.length === 1 ? 'bot' : 'bots'}`}
-              className="flex shrink-0 items-center gap-0.5 text-micro font-normal text-slate-500"
-            >
-              <Users aria-hidden="true" className="h-3 w-3" />
-              {room.bots.length}
-              <span className="sr-only"> {room.bots.length === 1 ? 'bot' : 'bots'}</span>
-            </span>
+          </span>
+          {/* Bots in the room: a muted right-aligned column, not a pill, so it is not read as an unread-messages badge. */}
+          <span
+            title={`${room.bots.length} ${room.bots.length === 1 ? 'bot' : 'bots'}`}
+            className="flex min-w-8 shrink-0 items-center justify-end gap-0.5 text-micro font-normal tabular-nums text-slate-500"
+          >
+            <Users aria-hidden="true" className="h-3 w-3" />
+            {room.bots.length}
+            <span className="sr-only"> {room.bots.length === 1 ? 'bot' : 'bots'}</span>
           </span>
         </button>
         <button
