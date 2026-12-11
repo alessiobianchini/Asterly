@@ -89,7 +89,7 @@ public static class DefaultSkillCatalog
             """
             Stack: .NET backend in src/MAFBot.Api (tests in tests/MAFBot.Api.Tests, run with dotnet test) and a React frontend in src/mafbot-web (pnpm lint, test, build). Work only in your assigned worktree under asterly-work, never on main.
             Commits use Conventional Commits (type(scope): description) on a short-lived branch type/slug. Never add Co-Authored-By or other AI trailers. Keep PRs small and focused on one issue.
-            Before asking for a merge, confirm CI is green on the PR's current head SHA. Only the owner merges: never merge, push to main or force-push.
+            Before asking for a merge, confirm CI is green on the PR's current head SHA. Merge only what AGENTS.md "Merging by bots" allows (docs-only or test-only PRs you did not author, after its checks); never merge your own PR, push to main or force-push. Everything else is merged by the owner.
             Off limits: EF migrations and the schema code (issue #113) unless the task explicitly assigns it. Do not add dependencies without asking.
             """),
         CreateOwn("memory-first", "Memory first",

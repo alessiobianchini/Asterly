@@ -258,6 +258,32 @@ public partial class GroupChatOrchestratorTests
         Assert.DoesNotContain(withRules, m => m.Text.Contains("Room rules", StringComparison.Ordinal));
     }
 
+    // Issue 456: the platform grounding rule told bots to omit anything inferred, while AGENTS.md and the
+    // "Evidence before claims" skill ask them to label it. The platform rule wins, so it must ask for the label.
+    [Fact]
+    public void BuildMeaiMessages_GroundingRule_AsksToLabelInferredClaimsInsteadOfOmittingThem()
+    {
+        var guidelines = GroupChatOrchestrator.BuildMeaiMessages([], "BotA", [])[0].Text;
+
+        Assert.DoesNotContain("not read but inferred", guidelines);
+        Assert.DoesNotContain("or omit it", guidelines);
+        Assert.Contains("label it as inferred (say from what) or not checked", guidelines);
+        Assert.Contains("Never present something you did not read or run as verified", guidelines);
+    }
+
+    // Issue 456: the Turbo safety rule told bots to refuse every directory deletion, so AGENTS.md step 10 (remove
+    // your own finished worktree) could never run in a Turbo room.
+    [Fact]
+    public void BuildMeaiMessages_TurboSafetyRule_AllowsRemovingTheBotsOwnFinishedWorktree()
+    {
+        var guidelines = GroupChatOrchestrator.BuildMeaiMessages([], "BotA", [], turboMode: true)[0].Text;
+
+        Assert.Contains("Turbo Mode safety rule", guidelines);
+        Assert.Contains("git worktree remove", guidelines);
+        Assert.Contains("your own finished worktree", guidelines);
+        Assert.Contains("no uncommitted work", guidelines);
+    }
+
     // Qwen-style chat templates on vLLM answer HTTP 400 "No user query found in messages" when the conversation
     // has no user turn. In a long bot-to-bot run the last 30 messages are all assistant messages.
     [Fact]
