@@ -281,6 +281,65 @@ public class AgentsMdContextTests : IDisposable
         Assert.Contains(PluginConfigHelper.RedactedPlaceholder, composed, StringComparison.Ordinal);
     }
 
+    // --- worktrees and over-cap files (issue 453) ---
+
+    [Fact]
+    public void Compose_NestedWorktreeAndNestedClone_AreNotScanned()
+    {
+        // The bots' workspace holds one git worktree per issue, so it is full of AGENTS.md files cut at older
+        // commits than main. Those superseded rules were reaching every prompt while the current file never did.
+        Write("AGENTS.md", "Current repository conventions.");
+        var linkedFile = Write("wt-linked/AGENTS.md", "Conventions from a linked worktree.");
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(linkedFile)!, ".git"), "gitdir: ../.git/worktrees/wt-linked");
+        var clonedFile = Write("wt-clone/AGENTS.md", "Conventions from a nested clone.");
+        Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(clonedFile)!, ".git"));
+
+        var composed = AgentsMdContext.Compose([_root])!;
+
+        Assert.Contains("Current repository conventions.", composed);
+        Assert.DoesNotContain("Conventions from a linked worktree.", composed);
+        Assert.DoesNotContain("Conventions from a nested clone.", composed);
+        Assert.Equal(1, composed.Split("### ").Length - 1);
+    }
+
+    [Fact]
+    public void Compose_FileAboveTheCharacterCap_NamesTheMissingSectionsAndPointsAtTheFile()
+    {
+        // The tail of the real AGENTS.md - the reporting and security rules - is what the old mid-line cut lost,
+        // silently: the bot followed a half sentence and believed it had read the file.
+        var body = string.Join("\n", Enumerable.Range(0, 500).Select(i => $"Rule {i} ends here."));
+        Write("AGENTS.md", $"## Kept section\n{body}\n## Reporting realistically\nmore text\n## Known pitfalls\nmore text");
+
+        var composed = AgentsMdContext.Compose([_root])!;
+
+        Assert.Contains("## Kept section", composed);
+        Assert.Contains("Rule 0 ends here.", composed);
+        Assert.DoesNotContain("Rule 499 ends here.", composed);
+        Assert.Contains("... (truncated: the file is ", composed, StringComparison.Ordinal);
+        // The sections that did not fit are named, and the way to read them is stated.
+        Assert.Contains("Reporting realistically", composed);
+        Assert.Contains("Known pitfalls", composed);
+        Assert.Contains("room_read_file", composed, StringComparison.Ordinal);
+        // And the cut lands on a whole line, never inside a sentence.
+        var kept = composed[..composed.IndexOf("... (truncated", StringComparison.Ordinal)].TrimEnd();
+        Assert.EndsWith("here.", kept, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Compose_FileWithVeryManySections_KeepsTheOutlineOfTheMissingOnesBounded()
+    {
+        var body = string.Join("\n", Enumerable.Range(0, 400).Select(i => $"Rule {i} ends here."));
+        var headings = string.Join("\n", Enumerable.Range(0, 400).Select(i => $"## Section {i}"));
+        Write("AGENTS.md", $"{body}\n{headings}");
+
+        var composed = AgentsMdContext.Compose([_root])!;
+
+        Assert.Contains("... (truncated: the file is ", composed, StringComparison.Ordinal);
+        Assert.True(
+            composed.Length < AgentsMdContext.MaxFileCharacters + AgentsMdContext.MaxOutlineCharacters + 400,
+            $"composed prompt reached {composed.Length} characters against a {AgentsMdContext.MaxFileCharacters}+outline budget");
+    }
+
     [Fact]
     public void Compose_IdenticalFilesInWorktrees_AreCollectedOnce()
     {
