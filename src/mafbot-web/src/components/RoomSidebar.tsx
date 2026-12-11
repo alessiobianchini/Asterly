@@ -9,6 +9,7 @@ import {
   Pencil,
   Settings,
   Trash2,
+  Users,
   Zap,
 } from 'lucide-react'
 import type { BotResponse, PendingApprovalResponse, RoomResponse } from '../types/api'
@@ -209,7 +210,7 @@ function RoomNavigationItem({
                 : 'text-slate-700 hover:bg-slate-100'
           }`}
         >
-          <span className="flex min-w-0 items-center gap-2">
+          <span data-room-name className="flex min-w-0 items-center gap-2">
             <Hash className="h-3.5 w-3.5 shrink-0 text-slate-400" />
             <span className="truncate">{room.name}</span>
             {room.turboModeEnabled && (
@@ -218,12 +219,15 @@ function RoomNavigationItem({
                 <span className="sr-only">Turbo Mode is on</span>
               </>
             )}
-          </span>
-          <span
-            className="shrink-0 rounded-full border border-[var(--maf-line)] bg-slate-100 px-1.5 py-0.5 text-micro font-medium text-slate-700 dark:border-[var(--maf-line)] dark:bg-slate-800 dark:text-slate-200"
-          >
-            {room.bots.length}
-            <span className="sr-only"> {room.bots.length === 1 ? 'bot' : 'bots'}</span>
+            {/* Bots in the room: a quiet attribute of the name, so it is not read as an unread-messages pill (issue 415 family). */}
+            <span
+              title={`${room.bots.length} ${room.bots.length === 1 ? 'bot' : 'bots'}`}
+              className="flex shrink-0 items-center gap-0.5 text-micro font-normal text-slate-500"
+            >
+              <Users aria-hidden="true" className="h-3 w-3" />
+              {room.bots.length}
+              <span className="sr-only"> {room.bots.length === 1 ? 'bot' : 'bots'}</span>
+            </span>
           </span>
         </button>
         <button
