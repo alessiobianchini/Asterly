@@ -121,4 +121,21 @@ public sealed record ToolCallEndEvent(
     string ToolCallName,
     DateTimeOffset Timestamp,
     string Status = "done",
-    string? Error = null) : OrchestratorEvent(RoomId, Timestamp);
+    string? Error = null,
+    string? Arguments = null,
+    bool ArgumentsTruncated = false,
+    long? DurationMs = null) : OrchestratorEvent(RoomId, Timestamp);
+
+/// <summary>Arguments of a tool call as sent to the client: secrets masked, length capped.</summary>
+public static class ToolCallArguments
+{
+    public const int MaxLength = 4000;
+
+    public readonly record struct Result(string Json, bool Truncated);
+
+    public static Result Format(IDictionary<string, object?>? arguments)
+    {
+        var json = Plugins.SecretRedactor.RedactArguments(arguments);
+        return json.Length <= MaxLength ? new Result(json, false) : new Result(json[..MaxLength], true);
+    }
+}
