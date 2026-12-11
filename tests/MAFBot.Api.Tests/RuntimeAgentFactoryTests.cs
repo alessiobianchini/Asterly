@@ -41,8 +41,8 @@ public class RuntimeAgentFactoryTests
     [InlineData("Architect", true)]
     [InlineData("Critic", true)]
     [InlineData("Researcher", false)]
-    [InlineData("UxUiDesigner", false)]
-    public void RuntimeAgentFactory_AddsConventionsAndMemoryFirstToTechnicalRolesOnly(string name, bool expected)
+    [InlineData("UxUiDesigner", true)]
+    public void RuntimeAgentFactory_AddsConventionsAndMemoryFirstToTechnicalAndDesignRoles(string name, bool expected)
     {
         var bot = CreateBot();
         bot.Name = name;
