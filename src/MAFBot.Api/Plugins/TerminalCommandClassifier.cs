@@ -44,8 +44,13 @@ public static class TerminalCommandClassifier
     // Git global options that cannot change what a read-only subcommand does.
     private static readonly HashSet<string> SafeGitGlobalOptions = new(StringComparer.OrdinalIgnoreCase)
     {
-        "--no-pager", "-P", "--no-optional-locks"
+        "--no-pager", "--no-optional-locks"
     };
+
+    // Short options are matched with their exact case: "-P" is --no-pager, while "-p" is --paginate and sends
+    // the output through the pager, which can exec programs (git-less "!..."). See IsSafeGitGlobalOption.
+    private static bool IsSafeGitGlobalOption(string token) =>
+        token.Equals("-P", StringComparison.Ordinal) || SafeGitGlobalOptions.Contains(token);
 
     // Per-command options that make an otherwise read-only command write files, run other programs or print
     // secrets. Single-letter options also match inside bundles ("-uo"); long options also match their GNU
@@ -374,7 +379,7 @@ public static class TerminalCommandClassifier
                 while (subIndex < tokens.Length)
                 {
                     var token = tokens[subIndex];
-                    if (SafeGitGlobalOptions.Contains(token))
+                    if (IsSafeGitGlobalOption(token))
                     {
                         subIndex++;
                         continue;
@@ -388,7 +393,10 @@ public static class TerminalCommandClassifier
                         continue;
                     }
 
-                    if (token.Equals("-C", StringComparison.Ordinal) && subIndex + 1 < tokens.Length)
+                    // A "-" in the path slot means git consumed the next option as the repository path (or errored),
+                    // so no repository is named and we cannot check containment: fail closed.
+                    if (token.Equals("-C", StringComparison.Ordinal) && subIndex + 1 < tokens.Length &&
+                        !tokens[subIndex + 1].StartsWith('-'))
                     {
                         subIndex += 2;
                         continue;
