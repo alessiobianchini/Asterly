@@ -1,0 +1,202 @@
+import { Check, Copy, Loader2, RotateCcw, Wrench } from 'lucide-react'
+import { BotAvatar } from './BotAvatar'
+import { CollapsibleMessage } from './CollapsibleMessage'
+import { MarkdownContent } from './MarkdownContent'
+import type { ChatMessageResponse as ChatMessageModel } from '../types/api'
+
+type BotMeta = { avatarIcon?: string; avatarColor?: string }
+
+interface ChatMessageProps {
+  msg: ChatMessageModel
+  /** Avatar fallback from the bot definition, used when the stored message carries none. */
+  meta?: BotMeta
+  /** Last user message of the room, for the Retry button of a stored run failure. */
+  lastUserMessage?: ChatMessageModel
+  isLastUserMessage: boolean
+  isStreaming: boolean
+  copied: boolean
+  onCopy: (id: string, content: string) => Promise<void> | void
+  onSend: (content: string) => Promise<unknown> | void
+  onResend: (id: string) => Promise<void> | void
+}
+
+/** One transcript entry: a stored run failure, a user message, or a bot message (tool pills, reasoning, answer). */
+export function ChatMessage({ msg, meta, lastUserMessage, isLastUserMessage, isStreaming, copied, onCopy, onSend, onResend }: ChatMessageProps) {
+        if (msg.role === 'system') {
+      // A stored run failure (issue 413): still visible after a reload, with a way to try again.
+      return (
+        <div
+         
+          role="group"
+          aria-label="Run failed"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2 text-xs text-rose-700"
+        >
+          <span>
+            <span className="font-semibold">No reply: </span>
+            {msg.content}
+          </span>
+          {lastUserMessage && (
+            <button
+              type="button"
+              onClick={() => void onSend(lastUserMessage.content)}
+              className="shrink-0 rounded border border-rose-300 px-2 py-0.5 font-semibold hover:bg-rose-100 focus-visible:outline-2 focus-visible:outline-rose-600"
+            >
+              Retry
+            </button>
+          )}
+        </div>
+      )
+    }
+    const isUser = msg.role === 'user'
+        const avatarIcon = msg.avatarIcon ?? meta?.avatarIcon
+    const avatarColor = msg.avatarColor ?? meta?.avatarColor
+
+    return (
+      <div
+       
+        className={`group/msg flex gap-3 ${isUser ? 'justify-end' : 'justify-start'}`}
+      >
+        {!isUser && (
+          <BotAvatar
+            name={msg.senderName}
+            avatarIcon={avatarIcon}
+            avatarColor={avatarColor}
+            size="md"
+          />
+        )}
+        <div
+          className={`min-w-0 max-w-2xl rounded-2xl px-4 py-2.5 text-sm shadow-xs ${
+            isUser
+              ? 'relative bg-indigo-600 text-white'
+              : 'border border-slate-200 bg-slate-50 text-slate-900'
+          }`}
+        >
+          <div className={isUser ? 'absolute -top-3 right-2 rounded-lg bg-indigo-700 shadow-xs opacity-0 transition-opacity group-hover/msg:opacity-100 group-focus-within/msg:opacity-100' : 'flex items-start justify-between gap-2'}>
+            {!isUser ? (
+              <div className="flex items-baseline gap-2 mb-1">
+                <span className="text-xs font-semibold text-slate-700">{msg.senderName}</span>
+                {msg.modelName && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-indigo-100 px-1.5 py-0.5 text-micro font-medium text-indigo-700">
+                    {msg.modelName}
+                  </span>
+                )}
+                {msg.tokenCount != null && msg.tokenCount > 0 && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-1.5 py-0.5 text-micro font-medium text-slate-600">
+                    <span className="h-1.5 w-1.5 rounded-full bg-slate-400" aria-hidden="true" />
+                    {msg.tokenCount.toLocaleString()}
+                  </span>
+                )}
+              </div>
+            ) : null}
+            <div className={`flex items-center gap-1 ${isUser ? '' : 'opacity-0 transition-opacity group-hover/msg:opacity-100 group-focus-within/msg:opacity-100'}`}>
+              <button
+                type="button"
+                title="Copy message"
+                aria-label="Copy message"
+                onClick={() => void onCopy(msg.id, msg.content)}
+                className={`relative rounded p-1 ${
+                  isUser ? 'text-indigo-200 hover:bg-indigo-500 hover:text-white' : 'text-slate-400 hover:bg-slate-200 hover:text-slate-700'
+                }`}
+              >
+                {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                <span className="sr-only" role="status">{copied ? 'Copied' : ''}</span>
+              </button>
+              {isUser && !isStreaming && isLastUserMessage && (
+                <button
+                  type="button"
+                  title="Re-run prompt"
+                  aria-label="Re-run prompt"
+                  onClick={() => void onSend(msg.content)}
+                  className="rounded p-1 text-indigo-200 hover:bg-indigo-500 hover:text-white"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+          </div>
+          {msg.queued && (
+            <p role="status" className="mt-1 text-caption text-white">
+              Queued: the bots read it at the start of their next turn.
+            </p>
+          )}
+          {msg.undelivered && (
+            <p role="status" className="mt-1 flex flex-wrap items-center gap-2 text-caption text-amber-100">
+              <span>Not delivered: the run ended before the bots read it.</span>
+              <button
+                type="button"
+                onClick={() => void onResend(msg.id)}
+                className="rounded border border-amber-200 px-1.5 py-0.5 font-medium hover:bg-indigo-500"
+              >
+                Send again
+              </button>
+            </p>
+          )}
+          {msg.toolCalls && msg.toolCalls.length > 0 && (
+            <div className="mb-2 flex flex-wrap gap-1.5">
+              {msg.toolCalls.map((tc) => (
+                <span
+                  key={tc.id}
+                  title={tc.error}
+                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-caption font-medium ${
+                    tc.status === 'running'
+                      ? 'bg-indigo-100 text-indigo-700'
+                      : tc.status === 'failed'
+                        ? 'bg-rose-100 text-rose-700'
+                        : 'bg-slate-200 text-slate-700'
+                  }`}
+                >
+                  <Wrench className="h-3 w-3" />
+                  {tc.status === 'running'
+                    ? `Using ${tc.name}...`
+                    : tc.status === 'failed'
+                      ? `Failed: ${tc.name}${tc.error ? ` (${tc.error})` : ''}`
+                      : `Used ${tc.name}`}
+                </span>
+              ))}
+            </div>
+          )}
+          {!isUser && msg.reasoning && (
+            <details
+              open={msg.isStreaming && !msg.content}
+              className="mb-2 rounded-lg border border-slate-200/80 bg-slate-50/80 px-3 py-2 text-xs text-slate-600"
+            >
+              <summary className="cursor-pointer select-none font-medium text-slate-500">
+                Thinking
+              </summary>
+              <div className="mt-1.5 whitespace-pre-wrap font-mono text-xs leading-relaxed text-slate-500">
+                {msg.reasoning}
+              </div>
+            </details>
+          )}
+          {isUser ? (
+            <CollapsibleMessage text={msg.content}>
+              <div className="whitespace-pre-wrap leading-relaxed">{msg.content}</div>
+            </CollapsibleMessage>
+          ) : msg.content ? (
+            msg.isStreaming ? (
+              <MarkdownContent content={msg.content} />
+            ) : (
+              <CollapsibleMessage text={msg.content}>
+                <MarkdownContent content={msg.content} />
+              </CollapsibleMessage>
+            )
+          ) : (
+            <div className="inline-flex items-center gap-1.5 leading-relaxed text-slate-500">
+              {msg.isStreaming ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-500" />
+                  <span>
+                    {msg.toolCalls?.some((tc) => tc.status === 'running')
+                      ? `Running ${msg.toolCalls.find((tc) => tc.status === 'running')?.name}...`
+                      : 'Thinking...'}
+                  </span>
+                </>
+              ) : (
+                ''
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    )
+}
