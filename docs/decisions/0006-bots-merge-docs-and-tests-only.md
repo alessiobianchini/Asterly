@@ -7,3 +7,18 @@ Decision: a bot that is not the author may merge a PR whose files are all docs o
 bots" (`AGENTS.md`). Everything else, and every release, stays with the supervisor (0004, 0005).
 Consequences: low blast radius: red PRs cannot merge, and only docs and tests are delegated. Review after two weeks
 without a wrong merge before widening.
+
+## What is and is not enforced (455)
+
+- Enforced by code: `gh pr merge ... --admin` (any position of the flag, also behind global flags or with quotes) and
+  the REST merge endpoints (`gh api .../pulls/<n>/merge`, `.../merges`, any method) are refused by both channels that
+  reach `gh` with free arguments — `terminal_exec` / `terminal_exec_critical` / Turbo
+  (`TerminalCommandClassifier.HasPrivilegeBypass`) and `cli_run_agent` (`CliAgentPluginProvider.IsMergeBypass`).
+  `gh pr merge <n> --squash --delete-branch --match-head-commit <sha>` stays allowed.
+- Not enforced by code: the docs/tests-only file limit, and `enforce_admins` on `main` (repository settings are
+  human-only). A non-admin bypass is now impossible from a bot; an admin who types `--admin` by hand is still
+  stopped only by branch protection settings.
+- Out of reach: `claude` / `agy` / `codex` launched through `cli_run_agent` run their own tool loop, so a merge
+  issued by such a nested agent is not seen by our classifiers. The limit there is that CLI's permission system, not
+  this code.
+

@@ -1,0 +1,192 @@
+using MAFBot.Api.Data;
+using MAFBot.Api.Plugins;
+using Microsoft.Extensions.AI;
+
+namespace MAFBot.Api.Tests;
+
+/// <summary>
+/// Issue 455: the "red PRs cannot merge" limit of decision 0006 must be code, not only an instruction. A gh
+/// invocation that asks GitHub to merge despite failing checks (--admin) is refused in both channels that reach
+/// gh with free arguments: terminal_exec_critical / Turbo terminal and cli_run_agent.
+/// </summary>
+public class GhMergeBypassTests
+{
+    [Theory]
+    [InlineData("pr", "merge", "455", "--admin")]
+    [InlineData("pr", "merge", "--admin=true")]
+    [InlineData("pr", "merge", "-R", "owner/repo", "--admin")]
+    [InlineData("--repo", "owner/repo", "pr", "merge", "455", "--admin")]
+    [InlineData("pr", "merge", "455", "--squash", "--admin")]
+    public void MergeBypass_IsRefused(params string[] args)
+    {
+        Assert.True(CliAgentPluginProvider.IsMergeBypass("gh", args),
+            $"455: 'gh {string.Join(' ', args)}' merges over red checks and must be refused.");
+    }
+
+    // The REST merge endpoint needs no --admin flag: an admin token simply merges over red checks, so the endpoint
+    // itself is the bypass lane (455 review). A bot never needs it, reads go through pr view / pr checks.
+    [Theory]
+    [InlineData("api", "-X", "PUT", "repos/owner/repo/pulls/455/merge")]
+    [InlineData("api", "repos/owner/repo/pulls/455/merge", "-f", "sha=abc123")]
+    [InlineData("api", "-X", "PUT", "https://api.github.com/repos/owner/repo/pulls/455/merge")]
+    [InlineData("api", "-X", "POST", "repos/owner/repo/merges")]
+    [InlineData("--repo", "owner/repo", "api", "pulls/455/merge")]
+    public void MergeEndpointViaApi_IsRefused(params string[] args)
+    {
+        Assert.True(CliAgentPluginProvider.IsMergeBypass("gh", args),
+            $"455: 'gh {string.Join(' ', args)}' merges through the REST endpoint and must be refused.");
+    }
+
+    [Theory]
+    // The form AGENTS.md prescribes for a bot merge stays allowed.
+    [InlineData("pr", "merge", "455", "--squash", "--delete-branch", "--match-head-commit", "abc123")]
+    [InlineData("pr", "merge", "455", "--auto")]
+    [InlineData("pr", "view", "455")]
+    [InlineData("issue", "list", "--state", "open")]
+    [InlineData("api", "repos/owner/repo/pulls")]
+    [InlineData("api", "repos/owner/repo/pulls/455", "--jq", ".merge_commit_sha")]
+    [InlineData("api", "repos/owner/repo/commits/abc/status")]
+    public void NormalGhCalls_StayAllowed(params string[] args)
+    {
+        Assert.False(CliAgentPluginProvider.IsMergeBypass("gh", args),
+            $"455: 'gh {string.Join(' ', args)}' must stay allowed.");
+    }
+
+    [Theory]
+    [InlineData("gh pr merge 455 --admin")]
+    [InlineData("gh pr merge 455 --admin=false")]
+    [InlineData("git status; gh pr merge 455 --admin")]
+    [InlineData("gh --repo owner/repo pr merge 455 --admin")]
+    [InlineData("gh pr merge 455 --ad''min")]
+    [InlineData("gh.exe pr merge 455 --admin")]
+    [InlineData("gh api -X PUT repos/owner/repo/pulls/455/merge")]
+    public void TerminalMergeBypass_IsRefused(string command)
+    {
+        Assert.True(TerminalCommandClassifier.HasPrivilegeBypass(command),
+            $"455: '{command}' merges over red checks and must be refused in the terminal channel.");
+    }
+
+    [Theory]
+    [InlineData("gh pr merge 455 --squash --delete-branch --match-head-commit abc123")]
+    [InlineData("gh pr view 455")]
+    [InlineData("git push -u origin fix/455-admin-bypass")]
+    [InlineData("Select-String -Path src\\a.cs -Pattern admin")]
+    public void TerminalNormalCommands_StayAllowed(string command)
+    {
+        Assert.False(TerminalCommandClassifier.HasPrivilegeBypass(command),
+            $"455: '{command}' must stay allowed.");
+    }
+
+    [Fact]
+    public async Task CliRunAgent_RefusesMergeBypassThroughTheToolItself()
+    {
+        // The refusal has to live in the tool, not only in the helper: a refactor that moves the check away from
+        // cli_run_agent must turn this red.
+        var tempDir = Directory.CreateTempSubdirectory("mafbot-cli-455-");
+        try
+        {
+            var provider = new CliAgentPluginProvider();
+            var entry = new PluginRegistryEntry
+            {
+                Id = Guid.NewGuid(),
+                Name = "CliAgent",
+                Kind = CliAgentPluginProvider.PluginKind,
+                EndpointOrCommand = "gh",
+                IsEnabled = true,
+                ConfigJson = System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    allowedWorkspaces = tempDir.FullName,
+                    timeoutSeconds = "30"
+                })
+            };
+            var bot = new BotDefinition { Id = Guid.NewGuid(), Name = "Dev", ApprovalPolicy = ApprovalPolicy.None };
+            var fn = Assert.IsAssignableFrom<AIFunction>(Assert.Single(provider.CreateTools(entry, bot)));
+
+            var result = await fn.InvokeAsync(new AIFunctionArguments(new Dictionary<string, object?>
+            {
+                ["promptOrArgs"] = "pr merge 455 --admin",
+                ["workingDirectory"] = tempDir.FullName
+            }));
+
+            var text = result?.ToString() ?? string.Empty;
+            Assert.True(text.Contains("Refused", StringComparison.Ordinal),
+                "455: cli_run_agent must refuse a red-check merge bypass before starting the process.");
+        }
+        finally
+        {
+            tempDir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task TerminalCritical_RefusesMergeBypassThroughTheToolItself()
+    {
+        // terminal_exec_critical (and the Turbo variant) get a single human approval for anything state-changing;
+        // the bypass must be refused before the process starts, so gh is never reached.
+        var tempDir = Directory.CreateTempSubdirectory("mafbot-term-455-");
+        try
+        {
+            var provider = new LocalTerminalPluginProvider();
+            var entry = new PluginRegistryEntry
+            {
+                Id = Guid.NewGuid(),
+                Name = "term",
+                Kind = LocalTerminalPluginProvider.PluginKind,
+                EndpointOrCommand = OperatingSystem.IsWindows() ? "cmd" : "sh",
+                ConfigJson = System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    allowedWorkspaces = tempDir.FullName,
+                    timeoutSeconds = "30"
+                })
+            };
+            var bot = new BotDefinition { Id = Guid.NewGuid(), Name = "Dev", ApprovalPolicy = ApprovalPolicy.None };
+            var fn = Assert.IsAssignableFrom<AIFunction>(Assert.Single(provider.CreateTools(entry, bot)));
+
+            var result = await fn.InvokeAsync(new AIFunctionArguments(new Dictionary<string, object?>
+            {
+                ["command"] = "gh pr merge 455 --admin",
+                ["workingDirectory"] = tempDir.FullName
+            }));
+
+            var text = result?.ToString() ?? string.Empty;
+            Assert.True(text.Contains("Refused", StringComparison.Ordinal),
+                "455: the terminal channel must refuse a red-check merge bypass before starting the process.");
+        }
+        finally
+        {
+            tempDir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task TerminalTurboMode_RefusesMergeBypass()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("mafbot-turbo-455-");
+        try
+        {
+            var provider = new LocalTerminalPluginProvider();
+            var entry = new PluginRegistryEntry
+            {
+                Id = Guid.NewGuid(),
+                Name = "term",
+                Kind = LocalTerminalPluginProvider.PluginKind,
+                EndpointOrCommand = OperatingSystem.IsWindows() ? "cmd" : "sh",
+                ConfigJson = System.Text.Json.JsonSerializer.Serialize(new { allowedWorkspaces = tempDir.FullName })
+            };
+            var bot = new BotDefinition { Id = Guid.NewGuid(), Name = "Dev", ApprovalPolicy = ApprovalPolicy.None };
+            var fn = Assert.IsAssignableFrom<AIFunction>(Assert.Single(provider.CreateTurboModeTools(entry, bot)));
+
+            var result = await fn.InvokeAsync(new AIFunctionArguments(new Dictionary<string, object?>
+            {
+                ["command"] = "gh pr merge 455 --admin",
+                ["workingDirectory"] = tempDir.FullName
+            }));
+
+            Assert.Contains("Refused", result?.ToString() ?? string.Empty, StringComparison.Ordinal);
+        }
+        finally
+        {
+            tempDir.Delete(recursive: true);
+        }
+    }
+}

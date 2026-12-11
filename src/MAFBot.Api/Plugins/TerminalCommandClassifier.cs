@@ -72,6 +72,39 @@ public static class TerminalCommandClassifier
     private static readonly Regex CmdSwitch = new(@"^/[A-Za-z?][A-Za-z0-9:]*$", RegexOptions.Compiled);
 
     /// <summary>
+    /// True when any segment of the command asks gh to merge despite failing checks (--admin). Branch protection
+    /// runs here as the owner's admin login and does not enforce admins, so decision 0006's "red PRs cannot merge"
+    /// needs code, not only instructions (455). Checked in every channel, including the approved/Turbo ones.
+    /// </summary>
+    public static bool HasPrivilegeBypass(string command)
+    {
+        if (string.IsNullOrWhiteSpace(command))
+        {
+            return false;
+        }
+
+        foreach (var segment in Separators.Split(command))
+        {
+            var tokens = segment.Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            if (tokens.Length < 2)
+            {
+                continue;
+            }
+
+            // "gh", "gh.exe" and "C:\tools\gh.exe" all name the same trusted program, as in IsReadOnly.
+            var name = Path.GetFileNameWithoutExtension(tokens[0].Trim('"', '\''));
+
+            if (string.Equals(name, "gh", StringComparison.OrdinalIgnoreCase) &&
+                CliAgentPluginProvider.IsMergeBypass("gh", tokens[1..]))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// True when the command references something outside <paramref name="allowedRoots"/>: an absolute path
     /// outside them, a ".." that climbs out, the home directory ("~"), an environment variable, or a
     /// PowerShell provider drive. Relative paths are resolved against <paramref name="workingDirectory"/>.

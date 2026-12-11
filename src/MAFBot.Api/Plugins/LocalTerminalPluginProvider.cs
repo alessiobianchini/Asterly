@@ -51,6 +51,14 @@ public sealed class LocalTerminalPluginProvider : IBotPluginProvider, ITurboMode
                 return "Terminal command cannot be empty.";
             }
 
+            // 455: refused in every channel, so a single generic approval (or Turbo Mode) cannot land a merge
+            // that bypasses the required checks.
+            if (TerminalCommandClassifier.HasPrivilegeBypass(command))
+            {
+                return "Refused: this command asks gh to merge despite failing checks (--admin). "
+                    + "Only the supervisor may do that (decision 0006).";
+            }
+
             if (readOnlyOnly && !TerminalCommandClassifier.IsReadOnly(command))
             {
                 return "This command is not read-only, so it cannot run through 'terminal_exec'. " +
