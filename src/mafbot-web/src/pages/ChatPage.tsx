@@ -868,6 +868,31 @@ export function ChatPage() {
             }
 
             const { msg } = item
+            if (msg.role === 'system') {
+              // A stored run failure (issue 413): still visible after a reload, with a way to try again.
+              return (
+                <div
+                  key={item.key}
+                  role="group"
+                  aria-label="Run failed"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2 text-xs text-rose-700"
+                >
+                  <span>
+                    <span className="font-semibold">No reply: </span>
+                    {msg.content}
+                  </span>
+                  {lastUserMessage && (
+                    <button
+                      type="button"
+                      onClick={() => void sendMessage(lastUserMessage.content)}
+                      className="shrink-0 rounded border border-rose-300 px-2 py-0.5 font-semibold hover:bg-rose-100 focus-visible:outline-2 focus-visible:outline-rose-600"
+                    >
+                      Retry
+                    </button>
+                  )}
+                </div>
+              )
+            }
             const isUser = msg.role === 'user'
             const meta = msg.botDefinitionId ? botLookup.get(msg.botDefinitionId) : undefined
             const avatarIcon = msg.avatarIcon ?? meta?.avatarIcon

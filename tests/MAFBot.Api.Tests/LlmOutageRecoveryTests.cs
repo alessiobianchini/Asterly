@@ -19,6 +19,24 @@ public partial class GroupChatOrchestratorTests
     }
 
     [Fact]
+    public async Task RunRoomTurnAsync_FailedRun_LeavesASystemEntryThatNeverReachesTheModelHistory()
+    {
+        var client = new FlakyChatClient(Enumerable.Repeat(FlakyChatClient.Fail(TransientError("503")), 5).ToArray());
+        var persisted = new List<string>();
+        var uncompacted = new List<string>();
+
+        await RunFlakyAsync(client, ResilienceConfig(maxAttempts: 3), afterRun: db =>
+        {
+            persisted.AddRange(db.ChatMessages.Where(m => m.Role == "system").Select(m => m.Content));
+            var room = db.ChatRooms.First();
+            uncompacted.AddRange(RoomMemoryCompactor.QueryUncompacted(db, room).Select(m => m.Role));
+        });
+
+        Assert.Contains("LLM endpoint", Assert.Single(persisted));
+        Assert.DoesNotContain("system", uncompacted);
+    }
+
+    [Fact]
     public async Task RunRoomTurnAsync_PersistentTransientError_RemembersTheBotThatWasSpeaking()
     {
         var registry = new LlmOutageRegistry();

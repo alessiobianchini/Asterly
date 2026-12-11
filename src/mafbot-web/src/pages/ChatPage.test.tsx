@@ -390,6 +390,31 @@ describe('ChatPage', () => {
     expect(screen.getByRole('main', { name: 'Conversation' })).toHaveAttribute('tabindex', '0')
   })
 
+  it('shows a stored run failure after a reload, with the reason and a Retry that resends the last message (issue 413)', async () => {
+    let chats = 0
+    setupDefaultFetchMock({
+      approvals: [],
+      messages: [
+        seededMessages[0],
+        {
+          id: 'aaaa3333-3333-3333-3333-333333333333', chatRoomId: ROOM_ID, role: 'system', botDefinitionId: null,
+          senderName: 'Asterly', content: "LLM endpoint 'default-llm' is unreachable (network error)", createdAt: '2026-11-27T10:06:00Z',
+        },
+      ],
+      onChat: () => {
+        chats += 1
+        return sseResponse([{ type: 'RUN_FINISHED', threadId: ROOM_ID, runId: 'run-9', reason: 'ok', turnsCompleted: 1, timestamp: '2026-11-27T10:07:00Z' }])
+      },
+    })
+    renderChatPage()
+
+    const failure = await screen.findByRole('group', { name: 'Run failed' })
+    expect(failure).toHaveTextContent('No reply')
+    expect(failure).toHaveTextContent("LLM endpoint 'default-llm' is unreachable")
+    fireEvent.click(within(failure).getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(chats).toBe(1))
+  })
+
   it('renders Turbo Mode toggle with a single label and clear visible on/off state text', async () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     setupDefaultFetchMock({ approvals: [] })
