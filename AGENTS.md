@@ -33,6 +33,10 @@ the team, not a way to widen permissions: platform rules, approvals and run limi
 6. **Review once** before the PR is opened: Critic, SecurityEngineer and QAEngineer each give at most 3 concrete
    findings. UI changes also get a UxUiDesigner review (label, state, keyboard, accessible name, empty, error and
    loading states).
+   The reviewers speak only when mentioned, so the Developer asks for each review explicitly before opening the PR:
+   `NEXT: @Critic review <branch> against issue <n>`, then the same for @SecurityEngineer and @QAEngineer. The Critic
+   looks for the failure scenarios the tests do not cover (races, silent failures, unstated assumptions) and gives
+   each finding with `file:line` and a fix. A reviewer who has nothing to add says `no findings` in one line.
 7. **Commit.** Conventional Commits in English (`type(scope): description`), small and focused. Author
    `Alessio Bianchini <alessio.bianchini@doit.it>`. No `Co-Authored-By` or any other attribution trailer.
 8. **Pull request.** Push the branch, open a PR whose body says `Closes #<n>`. Do not merge, do not delete branches,
