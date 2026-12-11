@@ -416,6 +416,35 @@ public class ChatAguiEndpointsTests
     }
 
     [Fact]
+    public void MapToAguiPayload_ToolCallEnd_CarriesRedactedArgumentsAndDuration()
+    {
+        var args = MAFBot.Api.Orchestration.ToolCallArguments.Format(
+            new Dictionary<string, object?> { ["command"] = "dir", ["token"] = "sk-secret-value" });
+        var evt = new MAFBot.Api.Orchestration.ToolCallEndEvent(
+            Guid.NewGuid(), Guid.NewGuid(), "call-1", "terminal_exec", DateTimeOffset.UtcNow, "done", null,
+            args.Json, args.Truncated, 1234);
+
+        var payload = MAFBot.Api.Endpoints.ChatAguiEndpoints.MapToAguiPayload(evt, Guid.NewGuid());
+        using var json = JsonDocument.Parse(JsonSerializer.Serialize(payload));
+
+        var text = json.RootElement.GetProperty("arguments").GetString()!;
+        Assert.Contains("dir", text);
+        Assert.DoesNotContain("sk-secret-value", text);
+        Assert.False(json.RootElement.GetProperty("argumentsTruncated").GetBoolean());
+        Assert.Equal(1234, json.RootElement.GetProperty("durationMs").GetInt64());
+    }
+
+    [Fact]
+    public void ToolCallArguments_CapsLongValuesAndMarksThemTruncated()
+    {
+        var args = MAFBot.Api.Orchestration.ToolCallArguments.Format(
+            new Dictionary<string, object?> { ["content"] = new string('x', 50_000) });
+
+        Assert.True(args.Truncated);
+        Assert.True(args.Json.Length <= MAFBot.Api.Orchestration.ToolCallArguments.MaxLength);
+    }
+
+    [Fact]
     public async Task DeleteMessages_AlsoResetsRoomMemory()
     {
         await using var fixture = new AguiTestFixture(new ScriptedChatClient(selectorResponses: []));

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -539,6 +540,7 @@ public sealed class GroupChatOrchestrator(
                 var approvalExpired = false;
                 var deniedCallIds = new HashSet<string>();
                 var toolCallArgs = new Dictionary<string, IDictionary<string, object?>?>();
+                var toolCallStarts = new Dictionary<string, long>();
                 var prefixStripped = false;
                 var speakerNames = enabledBots.Select(b => b.Name).Append(nextBot.Name).ToList();
                 long? turnUsageTokens = null;
@@ -648,6 +650,7 @@ public sealed class GroupChatOrchestrator(
                                 runTaint.Mark(fnCall.Name);
                                 turnToolCalls.Add(new TurnToolCall(fnCall.CallId, fnCall.Name, "pending", null));
                                 toolCallArgs[fnCall.CallId] = fnCall.Arguments;
+                                toolCallStarts[fnCall.CallId] = Stopwatch.GetTimestamp();
                                 await writer.WriteAsync(
                                     new ToolCallStartEvent(
                                         roomId,
@@ -672,6 +675,10 @@ public sealed class GroupChatOrchestrator(
                                 }
 
                                 toolCallArgs.TryGetValue(fnResult.CallId, out var callArgs);
+                                long? durationMs = toolCallStarts.TryGetValue(fnResult.CallId, out var startedAt)
+                                    ? (long)Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds
+                                    : null;
+                                var sentArgs = ToolCallArguments.Format(callArgs);
                                 db.AuditEntries.Add(AuditLog.Create(
                                     "tool.call",
                                     roomId,
@@ -690,7 +697,10 @@ public sealed class GroupChatOrchestrator(
                                         callIdx >= 0 ? turnToolCalls[callIdx].Name : string.Empty,
                                         DateTimeOffset.UtcNow,
                                         status,
-                                        error),
+                                        error,
+                                        sentArgs.Json,
+                                        sentArgs.Truncated,
+                                        durationMs),
                                     runCt);
                             }
                         }

@@ -302,6 +302,9 @@ public static class ChatAguiEndpoints
             parentMessageId = e.ParentMessageId,
             status = e.Status,
             error = e.Error,
+            arguments = e.Arguments,
+            argumentsTruncated = e.ArgumentsTruncated,
+            durationMs = e.DurationMs,
             timestamp = e.Timestamp
         },
         _ => null
