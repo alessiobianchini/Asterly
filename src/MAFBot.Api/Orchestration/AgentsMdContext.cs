@@ -51,6 +51,14 @@ public static class AgentsMdContext
     /// <summary>Directory levels below a root that are scanned; deeper files are conventions nobody will hit.</summary>
     public const int MaxDepth = 3;
 
+    /// <summary>
+    /// Characters the "sections not shown" outline of an over-cap file may add on top of the per-file cap, so
+    /// naming every heading of a pathological file cannot itself blow the room's token budget (#453).
+    /// </summary>
+    public const int MaxOutlineCharacters = 1_000;
+
+    private static readonly char[] HeadingTrimCharacters = ['#', ' ', '\t', '\r'];
+
     private static readonly string[] IgnoredDirectories =
     [
         "node_modules", "bin", "obj", "dist", "build", "target", "vendor", "packages", ".git", "__pycache__"
@@ -136,7 +144,7 @@ public static class AgentsMdContext
 
             _filesRead++;
             _builder.Append("### ").Append(label).Append('\n');
-            AppendFileBody(_builder, text);
+            AppendFileBody(_builder, text, label);
             _builder.Append("\n\n");
             return true;
         }
@@ -155,20 +163,73 @@ public static class AgentsMdContext
             return _builder.ToString();
         }
 
-        private static void AppendFileBody(StringBuilder builder, string text)
+        // A cut in the middle of a sentence is the failure mode this method exists to avoid: the bot follows a
+        // half rule and believes it read the whole file, and what fell off was always the tail - the reporting
+        // and security sections. So the cut lands on a line boundary and the sections that did not fit are named,
+        // with the way to read them (#453).
+        private static void AppendFileBody(StringBuilder builder, string text, string label)
         {
             // These files are authored by whoever owns the repository, with the same carelessness a shell command
             // or a log line is written with, so they get the redaction every other free text gets.
             var redacted = SecretRedactor.Redact(text);
-            if (redacted.Length > MaxFileCharacters)
-            {
-                builder.Append(redacted, 0, MaxFileCharacters)
-                    .Append("\n\n... (truncated: the file is ").Append(redacted.Length).Append(" characters)");
-            }
-            else
+            if (redacted.Length <= MaxFileCharacters)
             {
                 builder.Append(redacted);
+                return;
             }
+
+            var cut = LastLineBoundary(redacted, MaxFileCharacters);
+            builder.Append(redacted, 0, cut);
+            builder.Append("\n\n... (truncated: the file is ").Append(redacted.Length)
+                .Append(" characters; the rest of the file is not shown)");
+            AppendMissingSections(builder, redacted, cut, label);
+        }
+
+        // The end of the last complete line at or before the limit, so a cut never splits a sentence in two.
+        private static int LastLineBoundary(string text, int limit)
+        {
+            var boundary = text.LastIndexOf('\n', Math.Min(limit - 1, text.Length - 1));
+            return boundary <= 0 ? limit : boundary;
+        }
+
+        // Headings that start at or after the cut are the sections the bot cannot see, so it is told their titles
+        // and how to read them. A heading is any line starting with '#', because a conventions file may use any
+        // level of them.
+        private static void AppendMissingSections(StringBuilder builder, string text, int cut, string label)
+        {
+            var lines = text[cut..].Split('\n');
+            var listed = 0;
+            var outline = new StringBuilder();
+
+            foreach (var raw in lines)
+            {
+                var heading = raw.Trim();
+                if (heading.Length > 2 && heading[0] == '#')
+                {
+                    var title = heading.Trim(HeadingTrimCharacters);
+                    if (title.Length > 0)
+                    {
+                        var entry = $"\n- {title}";
+                        if (listed + entry.Length > MaxOutlineCharacters)
+                        {
+                            outline.Append("\n- ... (more sections in the same file)");
+                            break;
+                        }
+
+                        outline.Append(entry);
+                        listed += entry.Length;
+                    }
+                }
+            }
+
+            if (listed == 0)
+            {
+                return;
+            }
+
+            builder.Append("\n\nSections after this point, not shown here:\n").Append(outline);
+            builder.Append("\n\nRead the full file with room_read_file ").Append(label);
+            builder.Append(" before acting on anything in them.");
         }
 
         // Two roots of the same workspace reach one file through different spellings; without a canonical path the
@@ -263,6 +324,15 @@ public static class AgentsMdContext
                         continue;
                     }
 
+                    // A directory holding a .git entry is a different checkout - a linked worktree or a nested
+                    // clone - and its AGENTS.md is the file as of whatever commit that branch was cut at. In the
+                    // bots' workspace (one worktree per issue) those stale copies crowd out the current file and
+                    // teach superseded rules, so the scan stops at the repository that owns the root (#453).
+                    if (IsSeparateRepository(child))
+                    {
+                        continue;
+                    }
+
                     yield return Path.Combine(child, FileName);
                     next.Add(child);
                 }
@@ -278,6 +348,24 @@ public static class AgentsMdContext
     internal static bool IsLinkOrTooBig(FileInfo file)
     {
         return (file.Attributes & FileAttributes.ReparsePoint) != 0 || file.Length > MaxFileBytes;
+    }
+
+    // Checked on the directory entry only: a file or a folder named .git is what a checkout leaves behind, and
+    // it must never be opened, only tested for existing.
+    internal static bool IsSeparateRepository(string directory)
+    {
+        try
+        {
+            return File.Exists(Path.Combine(directory, ".git")) || Directory.Exists(Path.Combine(directory, ".git"));
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     private static bool IsRealDirectory(string path)
