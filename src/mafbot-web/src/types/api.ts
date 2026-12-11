@@ -211,6 +211,10 @@ export interface ChatMessageToolCall {
   name: string
   status: 'running' | 'pending' | 'done' | 'failed'
   error?: string
+  /** Redacted arguments (JSON text) and run time, sent live with TOOL_CALL_END; not stored with the message. */
+  arguments?: string
+  argumentsTruncated?: boolean
+  durationMs?: number
 }
 
 export interface ChatMessageResponse {
@@ -362,6 +366,9 @@ export type AguiEvent =
       parentMessageId: string
       status?: 'done' | 'failed'
       error?: string | null
+      arguments?: string | null
+      argumentsTruncated?: boolean
+      durationMs?: number | null
       timestamp: string
     }
 
