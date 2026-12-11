@@ -4,6 +4,8 @@ namespace MAFBot.Api.Orchestration;
 /// Global per-run caps from configuration ("Limits:MaxTurnsPerRun", "Limits:MaxTokensPerRun").
 /// The token budget of a run is the room value if set, else the value of the endpoint it runs on, else the global cap;
 /// 0 means unlimited at every level, null means inherit. Turn limits are never unlimited.
+/// The token budget is a soft guard, not an exact cap: it bounds when a run starts its next turn or stream round, so a
+/// token count booked by a research helper still in flight can leave the total above it (see docs/decisions/0011, issue 492).
 /// </summary>
 public sealed record RunLimits(int MaxTurnsPerRun, long MaxTokensPerRun)
 {
