@@ -107,7 +107,7 @@ public static class DefaultSkillCatalog
         new("developer", "Developer", ["Developer"], ["test-driven-development", "systematic-debugging", "asterly-conventions", "memory-first"]),
         new("reviewer", "Critic / security reviewer", ["Critic", "SecurityEngineer"], ["receiving-code-review", "asterly-conventions", "memory-first"]),
         new("planner", "Architect / product owner", ["Architect", "ProductOwner"], ["brainstorming", "writing-plans", "asterly-conventions", "memory-first"]),
-        new("designer", "UX/UI designer", ["UxUiDesigner"], ["brainstorming"]),
+        new("designer", "UX/UI designer", ["UxUiDesigner"], ["brainstorming", "asterly-conventions", "memory-first"]),
         new("tester", "QA / tester", ["QAEngineer", "Tester"], ["test-driven-development", "systematic-debugging", "writing-plans", "asterly-conventions", "memory-first"]),
         new("devops", "DevOps / SRE", ["DevOpsEngineer"], ["systematic-debugging", "writing-plans", "asterly-conventions", "memory-first"])
     ];

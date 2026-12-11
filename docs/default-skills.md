@@ -62,13 +62,17 @@ the repository's MIT licence (`LICENSE`).
 | Asterly conventions | Stack and test commands, Conventional Commits without AI trailers, small PRs, CI green on the head SHA before asking for a merge, only the owner merges, off-limits areas (#113), work only in the assigned `asterly-work` worktree. |
 | Memory first | Call `memory_search` before re-reading files or re-deriving decisions, read a file once, record durable facts in room messages, never write or commit scratch notes such as `.story-*.md` (also ignored by `.gitignore`). |
 
-They are included in the developer, reviewer, planner, tester and devops profiles, not in `general` or `designer`.
+They are included in every profile except `general`, which stays the name-agnostic baseline for unrecognized and
+custom bots. The designer profile gets them because AGENTS.md step 6 makes UxUiDesigner review every UI PR and the
+backlog protocol asks it to file issues, so it needs the commit/PR rules and the off-limits areas; issue 461 added
+them for that reason.
 Like the other skills they are advisory and can be edited or disabled per bot. They cut repeated reads that an audit
 of 997 tool calls found (one file read 37 times in a worktree, `memory_search` called 4 times).
 
 ## Role mapping
 
-Every profile includes **Evidence before claims**. Other guidance is selected as follows (technical profiles also get *Asterly conventions* and *Memory first*, see above):
+Every profile includes **Evidence before claims**. Other guidance is selected as follows (every profile except
+`general` also gets *Asterly conventions* and *Memory first*, see above):
 
 | Profile ID | Starter bot names recognized in auto mode | Additional skills |
 | --- | --- | --- |
