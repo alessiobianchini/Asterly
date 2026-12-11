@@ -338,7 +338,8 @@ describe('ChatPage', () => {
   })
 
   it('lists the room bots in the empty state and inserts the mention into the focused composer (issue 418)', async () => {
-    setupDefaultFetchMock({ approvals: [] })
+    // An empty room: with the default seeded messages the empty state only shows until the history arrives (issue 488).
+    setupDefaultFetchMock({ approvals: [], messages: [] })
     renderChatPage()
 
     const group = await screen.findByRole('group', { name: 'Bots in this room' })
@@ -346,7 +347,6 @@ describe('ChatPage', () => {
     expect(researcher).toHaveTextContent('Investigates topics and gathers evidence.')
     fireEvent.click(researcher)
 
-    // Query again each time: the composer can be re-rendered while the room finishes loading.
     await waitFor(() => expect(screen.getByPlaceholderText(/message #generale/i)).toHaveValue('@Researcher '))
     await waitFor(() => expect(screen.getByPlaceholderText(/message #generale/i)).toHaveFocus())
   })
