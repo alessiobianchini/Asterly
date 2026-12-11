@@ -382,6 +382,8 @@ public class LocalTerminalPluginProviderTests
     [InlineData(@"git -C C:\Windows status", "powershell", true)]
     [InlineData(@"git -C ..\..\outside log", "powershell", true)]
     [InlineData(@"git -C:../../outside status", "powershell", true)]
+    [InlineData("git -C.. log", "powershell", true)]
+    [InlineData("git -Csrc status", "powershell", false)]
     public void TerminalCommandClassifier_ReferencesOutsideWorkspace(string command, string shell, bool expected)
     {
         Assert.Equal(expected, TerminalCommandClassifier.ReferencesOutsideWorkspace(command, Workspace, [Workspace], shell));

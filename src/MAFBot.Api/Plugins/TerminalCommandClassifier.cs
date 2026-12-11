@@ -259,6 +259,34 @@ public static class TerminalCommandClassifier
         return info.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? string.Empty;
     }
 
+    // "git branch" without a listing option creates a branch, so one is required. A bare word after it is a
+    // pattern to filter by ("--list feature*"); before it, it is the name of the branch to create (457).
+    private static bool IsListingBranch(IEnumerable<string> arguments)
+    {
+        var hasListingOption = false;
+        foreach (var token in arguments)
+        {
+            if (!token.StartsWith('-'))
+            {
+                if (!hasListingOption)
+                {
+                    return false;
+                }
+
+                continue;
+            }
+
+            if (!ListingBranchOptions.Contains(token))
+            {
+                return false;
+            }
+
+            hasListingOption = true;
+        }
+
+        return hasListingOption;
+    }
+
     private static bool IsDeniedOption(string token, string denied)    {
         // "-t" also matches bundled short options such as "-at" or "-uo".
         if (denied.Length == 2 && denied[0] == '-' && char.IsLetter(denied[1]))
