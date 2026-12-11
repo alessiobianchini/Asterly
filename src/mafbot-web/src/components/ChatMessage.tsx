@@ -20,6 +20,10 @@ interface ChatMessageProps {
   onResend: (id: string) => Promise<void> | void
 }
 
+function formatDuration(ms: number): string {
+  return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`
+}
+
 /** One transcript entry: a stored run failure, a user message, or a bot message (tool pills, reasoning, answer). */
 export function ChatMessage({ msg, meta, lastUserMessage, isLastUserMessage, isStreaming, copied, onCopy, onSend, onResend }: ChatMessageProps) {
         if (msg.role === 'system') {
@@ -155,6 +159,16 @@ export function ChatMessage({ msg, meta, lastUserMessage, isLastUserMessage, isS
               ))}
             </div>
           )}
+          {msg.toolCalls?.filter((tc) => tc.arguments).map((tc) => (
+            <details key={tc.id} className="mb-2 rounded-lg border border-slate-200/80 bg-slate-50/80 px-3 py-1.5 text-xs text-slate-600">
+              <summary className="cursor-pointer select-none font-medium text-slate-500">
+                Details: {tc.name}
+                {tc.durationMs != null ? ` (${formatDuration(tc.durationMs)})` : ''}
+              </summary>
+              <pre className="mt-1.5 overflow-x-auto whitespace-pre-wrap break-all font-mono text-xs text-slate-500">{tc.arguments}</pre>
+              {tc.argumentsTruncated && <p className="mt-1 text-caption text-slate-500">Arguments truncated.</p>}
+            </details>
+          ))}
           {!isUser && msg.reasoning && (
             <details
               open={msg.isStreaming && !msg.content}

@@ -478,6 +478,9 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
                           ...tc,
                           status: event.status === 'failed' ? 'failed' : 'done',
                           error: event.error ?? undefined,
+                          arguments: event.arguments ?? undefined,
+                          argumentsTruncated: event.argumentsTruncated || undefined,
+                          durationMs: event.durationMs ?? undefined,
                         }
                       : tc,
                   ),

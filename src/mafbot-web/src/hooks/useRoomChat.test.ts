@@ -154,6 +154,31 @@ describe('useRoomChat tool call status', () => {
   })
 })
 
+describe('useRoomChat tool call detail', () => {
+  it('keeps the arguments and the duration sent with TOOL_CALL_END', async () => {
+    const ts = '2026-11-30T10:00:00Z'
+    vi.mocked(openRoomChatStream).mockResolvedValue(
+      sseResponse([
+        { type: 'TEXT_MESSAGE_START', messageId: 'm1', role: 'assistant', botId: 'b1', botName: 'Dev', timestamp: ts },
+        { type: 'TOOL_CALL_START', toolCallId: 'c1', toolCallName: 'terminal_exec', parentMessageId: 'm1', timestamp: ts },
+        {
+          type: 'TOOL_CALL_END', toolCallId: 'c1', toolCallName: 'terminal_exec', parentMessageId: 'm1', status: 'done', error: null,
+          arguments: '{"command":"dir"}', argumentsTruncated: true, durationMs: 1234, timestamp: ts,
+        },
+      ]),
+    )
+
+    const { result } = renderHook(() => useRoomChat('room-1'))
+    await waitFor(() => expect(fetchRoomMessages).toHaveBeenCalled())
+    await act(async () => {
+      await result.current.sendMessage('run it')
+    })
+
+    const [call] = result.current.messages.find((m) => m.id === 'm1')?.toolCalls ?? []
+    expect(call).toMatchObject({ arguments: '{"command":"dir"}', argumentsTruncated: true, durationMs: 1234 })
+  })
+})
+
 describe('useRoomChat final message content', () => {
   it('replaces the streamed text with the final content of TEXT_MESSAGE_END', async () => {
     const ts = '2026-11-30T10:00:00Z'
