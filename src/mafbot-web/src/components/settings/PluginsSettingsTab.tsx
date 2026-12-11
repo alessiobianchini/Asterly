@@ -857,6 +857,12 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
                     </span>
                   )}
                   {plugin.secretUnreadable && <SecretUnreadableBadge label="Unreadable secret: re-enter token" />}
+                  {!plugin.secretUnreadable && plugin.secretMissing && (
+                    <SecretUnreadableBadge
+                      label="Missing secret: enter it again"
+                      title="This plugin has no webhook URL or password stored, as after restoring a settings bundle exported without secrets."
+                    />
+                  )}
                   <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
                     {plugin.kind}
                   </span>

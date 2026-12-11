@@ -40,6 +40,25 @@ public partial class SettingsApiTests
         return (await db.PluginRegistryEntries.AsNoTracking().SingleAsync(p => p.Id == id)).EndpointOrCommand;
     }
 
+    [Theory]
+    [InlineData("builtin:sql-readonly", "Data Source=C:\\data\\orders.db;Password=", true)]
+    [InlineData("builtin:sql-readonly", "Data Source=C:\\data\\orders.db;Password=Sentinel", false)]
+    [InlineData("builtin:sql-readonly", "Data Source=C:\\data\\orders.db", false)]
+    [InlineData("builtin:notifier", "", true)]
+    [InlineData("builtin:notifier", "https://hooks.example.test/services/TOKEN", false)]
+    public async Task PluginResponses_FlagAnEmptySecret_SoARestoredBundleShowsWhatToReEnter(string kind, string endpoint, bool expectedMissing)
+    {
+        // After a no-secrets replace-import the credential is empty (issue 393): the plugin must say so instead of looking healthy.
+        await using var fixture = CreateFixture();
+        using var client = fixture.CreateClient();
+        var created = await client.PostAsJsonAsync("/api/plugins", new { name = "p1", kind, endpointOrCommand = endpoint, isEnabled = false, configJson = "{}" });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+
+        var list = await client.GetFromJsonAsync<JsonElement>("/api/plugins", JsonOptions);
+
+        Assert.Equal(expectedMissing, list.EnumerateArray().Single().GetProperty("secretMissing").GetBoolean());
+    }
+
     [Fact]
     public async Task PluginResponses_MaskTheConnectionStringPassword()
     {

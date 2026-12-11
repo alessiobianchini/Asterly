@@ -79,6 +79,11 @@ describe('unreadable secrets', () => {
     expect(screen.getByText(/re-enter/i)).toBeInTheDocument()
   })
 
+  it('flags a plugin whose webhook or password is empty, as after a restore without secrets (issue 393)', () => {
+    render(<PluginsSettingsTab plugins={[{ ...plugin, secretUnreadable: false, kind: 'builtin:notifier', endpointOrCommand: '', secretMissing: true }]} onPluginsChange={vi.fn()} />)
+    expect(screen.getByText('Missing secret: enter it again')).toBeInTheDocument()
+  })
+
   it('shows nothing when secrets are readable', () => {
     render(<EndpointsSettingsTab endpoints={[{ ...endpoint, secretUnreadable: false, hasApiKey: true }]} onEndpointsChange={vi.fn()} />)
     expect(screen.queryByText(/re-enter api key/i)).not.toBeInTheDocument()

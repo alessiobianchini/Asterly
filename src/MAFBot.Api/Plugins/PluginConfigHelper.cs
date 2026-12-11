@@ -68,6 +68,27 @@ public static partial class PluginConfigHelper
     /// </summary>
     internal static bool IsEncryptedEndpointKind(string? kind) => IsSecretEndpointKind(kind) || IsConnectionStringEndpointKind(kind);
 
+    /// <summary>
+    /// True when a plugin that needs a secret has none stored: an empty notifier webhook, or a connection string whose
+    /// password keyword has no value. That is what a replace-import of a no-secrets bundle leaves behind (issue 393).
+    /// A connection string with no password keyword (a file path, integrated security) is complete as it is.
+    /// </summary>
+    internal static bool IsSecretMissing(string? kind, string? storedEndpoint)
+    {
+        if (IsSecretEndpointKind(kind))
+        {
+            return string.IsNullOrWhiteSpace(storedEndpoint);
+        }
+
+        if (IsConnectionStringEndpointKind(kind))
+        {
+            return ConnectionStringCredentialRegex().Matches(storedEndpoint ?? string.Empty)
+                .Any(match => string.IsNullOrWhiteSpace(match.Groups[3].Value));
+        }
+
+        return false;
+    }
+
     /// <summary>The kind whose <c>EndpointOrCommand</c> is a connection string rather than a URL.</summary>
     private static bool IsConnectionStringEndpointKind(string? kind) =>
         string.Equals(kind?.Trim(), "builtin:sql-readonly", StringComparison.OrdinalIgnoreCase);
