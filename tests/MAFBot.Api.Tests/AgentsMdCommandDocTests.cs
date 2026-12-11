@@ -1,0 +1,186 @@
+using System.Reflection;
+using MAFBot.Api.Plugins;
+
+namespace MAFBot.Api.Tests;
+
+/// <summary>
+/// Issue 505: AGENTS.md documents which commands the read-only terminal channel accepts, and the team types those
+/// commands from the doc. Nothing checked the document against TerminalCommandClassifier's real allowlists, so a
+/// classifier edit could silently make our own instructions wrong - the drift class #496 fixed for docs/default-skills.md.
+/// Reads the private allowlists by reflection on purpose: production code stays untouched, so the doc cannot be
+/// changed to a fake accessor to make this green.
+/// </summary>
+public sealed class AgentsMdCommandDocTests
+{
+    private const string ChannelMarker = "Read-only terminal channel.";
+
+    private static string RepoFile(params string[] parts)
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "AGENTS.md")))
+        {
+            dir = dir.Parent;
+        }
+
+        return Path.Combine([dir?.FullName ?? throw new FileNotFoundException("AGENTS.md was not found above the test binaries."), .. parts]);
+    }
+
+    /// <summary>The accepted-commands sentence of the read-only-channel bullet, up to "It rejects".</summary>
+    private static string DocumentedAcceptsClause()
+    {
+        var path = RepoFile("AGENTS.md");
+        var lines = File.ReadAllLines(path);
+        var start = Array.FindIndex(lines, l => l.Contains(ChannelMarker, StringComparison.Ordinal));
+        Assert.True(start >= 0, $"AGENTS.md ({path}) no longer has a \"{ChannelMarker}\" bullet to parse.");
+
+        var marker = lines[start].IndexOf(ChannelMarker, StringComparison.Ordinal);
+        var text = lines[start].Substring(marker + ChannelMarker.Length);
+        for (var i = start + 1; i < lines.Length && !lines[i].StartsWith("- ", StringComparison.Ordinal) && !lines[i].StartsWith("## ", StringComparison.Ordinal); i++)
+        {
+            text = text + " " + lines[i].Trim();
+        }
+
+        var rejects = text.IndexOf("It rejects", StringComparison.Ordinal);
+        Assert.True(rejects > 0, $"The read-only-channel bullet in {path} no longer separates accepts from rejects.");
+        return text[..rejects];
+    }
+
+    /// <summary>Every backticked token of the accepts clause, e.g. "git status", "branch -a|-r", "gh &lt;resource&gt; list|view".</summary>
+    private static List<string> DocumentedTokens(string clause) =>
+        clause.Split('`')
+            .Where((t, i) => i % 2 == 1)
+            .Select(t => t.Trim())
+            .Where(t => t.Length > 0)
+            .ToList();
+
+    private static HashSet<string> DocumentedGitSubcommands(string clause)
+    {
+        var subcommands = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var token in DocumentedTokens(clause))
+        {
+            var name = token.StartsWith("git ", StringComparison.OrdinalIgnoreCase) ? token[4..] : token;
+            // Skip the global-option and gh tokens; a subcommand is the first word, options start with '-'.
+            if (name.StartsWith('-') || name.StartsWith("gh ", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var word = name.Split([' ', '|'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+            if (word is not null && !word.StartsWith('<') && word.All(c => char.IsLetter(c) || c == '-'))
+            {
+                subcommands.Add(word);
+            }
+        }
+
+        // "status" comes from "git status"; the remaining bare words (log, diff, show, ...) are listed without a prefix.
+        return subcommands;
+    }
+
+    /// <summary>The option tokens documented for "branch", e.g. -a, -r, --list, --show-current.</summary>
+    private static HashSet<string> DocumentedBranchOptions(string clause)
+    {
+        var options = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var token in DocumentedTokens(clause))
+        {
+            if (!token.StartsWith("branch ", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            foreach (var part in token[7..].Split('|', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (part.StartsWith('-'))
+                {
+                    options.Add(part);
+                }
+            }
+        }
+
+        return options;
+    }
+
+    private static HashSet<string> Allowlist(string fieldName)
+    {
+        var field = typeof(TerminalCommandClassifier).GetField(fieldName, BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.NotNull(field);
+        return (HashSet<string>)field!.GetValue(null)!;
+    }
+
+    [Fact]
+    public void EveryDocumentedReadOnlyCommandIsInTheClassifierAllowlists()
+    {
+        var clause = DocumentedAcceptsClause();
+
+        var documented = DocumentedGitSubcommands(clause);
+        Assert.True(documented.Count > 0, $"No git subcommand was parsed out of: {clause}");
+        var undocumented = documented.Except(Allowlist("ReadOnlyGitSubcommands"), StringComparer.OrdinalIgnoreCase)
+            .Order(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        Assert.True(undocumented.Length == 0,
+            $"AGENTS.md tells the team to run git subcommands the read-only channel does not allow: {string.Join(", ", undocumented)}");
+
+        // "gh <resource> list|view|status|checks": the actions after the placeholder resource.
+        var ghActions = DocumentedTokens(clause)
+            .Where(t => t.StartsWith("gh ", StringComparison.OrdinalIgnoreCase))
+            .SelectMany(t => t.Split(' ', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+            .Skip(1)
+            .SkipWhile(p => p.StartsWith('<', StringComparison.Ordinal))
+            .SelectMany(p => p.Split('|', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+            .Where(p => p.All(char.IsLetter))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        var notAllowed = ghActions.Except(Allowlist("ReadOnlyGhActions"), StringComparer.OrdinalIgnoreCase).ToArray();
+        Assert.True(notAllowed.Length == 0,
+            $"AGENTS.md documents gh actions the channel does not allow: {string.Join(", ", notAllowed)}");
+    }
+
+    [Fact]
+    public void EveryClassifierAllowlistEntryIsDocumented()
+    {
+        var clause = DocumentedAcceptsClause();
+        var documented = DocumentedGitSubcommands(clause);
+        var allowed = Allowlist("ReadOnlyGitSubcommands");
+
+        var missing = allowed.Except(documented, StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray();
+        Assert.True(missing.Length == 0,
+            "The read-only channel allows git subcommands AGENTS.md never names, so the team's instructions are now wrong: "
+            + string.Join(", ", missing));
+
+        var documentedBranchOptions = DocumentedBranchOptions(clause);
+        var listingOptions = Allowlist("ListingBranchOptions");
+        var undocumentedOptions = listingOptions.Except(documentedBranchOptions, StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+        Assert.True(undocumentedOptions.Length == 0,
+            "git branch listing options are allowed but undocumented: " + string.Join(", ", undocumentedOptions));
+    }
+
+    // Criterion 3: one case per documented branch listing option, so a documented command that stops working is
+    // reported by name rather than as a set comparison.
+    [Theory]
+    [InlineData("git branch -a")]
+    [InlineData("git branch -r")]
+    [InlineData("git branch -l")]
+    [InlineData("git branch -v")]
+    [InlineData("git branch --all")]
+    [InlineData("git branch --remotes")]
+    [InlineData("git branch --list")]
+    [InlineData("git branch --verbose")]
+    [InlineData("git branch --show-current")]
+    [InlineData("git worktree list")]
+    [InlineData("git config --get user.name")]
+    [InlineData("git ls-files")]
+    [InlineData("git rev-parse --short HEAD")]
+    [InlineData("git shortlog -s -n")]
+    [InlineData("git describe --tags")]
+    public void DocumentedReadOnlyCommandsPassTheClassifier(string command) =>
+        Assert.True(TerminalCommandClassifier.IsReadOnly(command),
+            $"AGENTS.md tells the team to run this through the read-only channel, but the classifier gates it: {command}");
+
+    [Theory]
+    [InlineData("git worktree add ../x main")]
+    [InlineData("git worktree prune")]
+    [InlineData("git branch -d feature")]
+    [InlineData("git branch feature")]
+    public void DocumentedWriteFormsStayGated(string command) =>
+        Assert.False(TerminalCommandClassifier.IsReadOnly(command),
+            $"AGENTS.md lists this as a write form needing approval, but the classifier accepts it: {command}");
+}
