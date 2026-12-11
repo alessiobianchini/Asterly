@@ -94,6 +94,29 @@ public sealed class ResearchSubagentToolTests
         Assert.DoesNotContain("research_subtask", without);
     }
 
+    [Fact]
+    public async Task TwoHelpersAtOnce_AccountBothSums_InTheRunMeter()
+    {
+        // ResearchSubagent.MaxConcurrent is 2, so two calls really do overlap; the barrier proves the overlap instead
+        // of hoping for it - each helper answers only once both have arrived.
+        var meter = new MAFBot.Api.Orchestration.RunTokenMeter();
+        using var bothArrived = new Barrier(2);
+        var client = new BarrierClient(bothArrived, new UsageDetails { TotalTokenCount = 40 });
+        var research = ResearchSubagent.Create(client, [Tool("room_read_file")], timeout: TimeSpan.FromSeconds(30), tokenMeter: meter, endpointName: "ep-a");
+
+        var calls = Enumerable.Range(0, 2).Select(_ => Task.Run(async () =>
+        {
+            var answer = await research.InvokeAsync(new AIFunctionArguments { ["question"] = "q" });
+            Assert.Equal("the answer", answer?.ToString());
+        })).ToArray();
+
+        await Task.WhenAll(calls);
+
+        Assert.Equal(80, meter.Total);
+        Assert.Equal(80, meter.TotalFor("ep-a"));
+        Assert.False(meter.Estimated);
+    }
+
     private sealed class RecordingClient(string answer, UsageDetails? usage = null) : IChatClient
     {
         public List<string> Messages { get; } = [];
@@ -109,6 +132,21 @@ public sealed class ResearchSubagentToolTests
                 response.Usage = usage;
             }
             return Task.FromResult(response);
+        }
+
+        public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+        public void Dispose() { }
+    }
+
+    private sealed class BarrierClient(Barrier bothArrived, UsageDetails usage) : IChatClient
+    {
+        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
+        {
+            bothArrived.SignalAndWait(cancellationToken);
+            return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "the answer")) { Usage = usage });
         }
 
         public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>

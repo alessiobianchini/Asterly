@@ -35,10 +35,21 @@ public sealed class RunTokenMeter(MafBotMetrics? metrics = null)
 {
     private readonly Dictionary<string, long> perEndpoint = new(StringComparer.Ordinal);
 
+    // A run can hold this meter from several threads at once (a bot may call up to ResearchSubagent.MaxConcurrent
+    // helpers), so every field below is written under one gate: Total and perEndpoint must move together or the run
+    // budget reads a torn total, and a concurrent Dictionary write throws and takes the turn down with it.
+    private readonly object gate = new();
+
     public long Total { get; private set; }
 
     /// <summary>Tokens spent on one endpoint in this run (calls added without an endpoint are not attributed).</summary>
-    public long TotalFor(string endpointName) => perEndpoint.GetValueOrDefault(endpointName);
+    public long TotalFor(string endpointName)
+    {
+        lock (gate)
+        {
+            return perEndpoint.GetValueOrDefault(endpointName);
+        }
+    }
 
     public bool Estimated { get; private set; }
 
@@ -46,11 +57,14 @@ public sealed class RunTokenMeter(MafBotMetrics? metrics = null)
     public long Add(long? providerTokens, long fallbackCharacters, string? endpointName = null)
     {
         var tokens = providerTokens ?? RunLimits.EstimateTokens(fallbackCharacters);
-        Estimated |= providerTokens is null;
-        Total += tokens;
-        if (endpointName is not null)
+        lock (gate)
         {
-            perEndpoint[endpointName] = perEndpoint.GetValueOrDefault(endpointName) + tokens;
+            Estimated |= providerTokens is null;
+            Total += tokens;
+            if (endpointName is not null)
+            {
+                perEndpoint[endpointName] = perEndpoint.GetValueOrDefault(endpointName) + tokens;
+            }
         }
         metrics?.Tokens(tokens, estimated: providerTokens is null);
         return tokens;
