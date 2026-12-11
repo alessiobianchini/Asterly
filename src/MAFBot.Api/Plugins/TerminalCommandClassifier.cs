@@ -19,7 +19,16 @@ public static class TerminalCommandClassifier
 
     private static readonly HashSet<string> ReadOnlyGitSubcommands = new(StringComparer.OrdinalIgnoreCase)
     {
-        "status", "log", "diff", "show", "ls-files", "rev-parse", "blame", "shortlog", "describe", "remote", "config"
+        "status", "log", "diff", "show", "ls-files", "rev-parse", "blame", "shortlog", "describe", "remote", "config",
+        "worktree", "branch"
+    };
+
+    // "git worktree" and "git branch" inspect state only in these forms: "worktree add/remove/prune/lock" and
+    // "branch <name>|-d|-D|-m|-M|-c|-C|--delete|--move|--track" change it (457). Matched exactly, so an option
+    // bundle such as "-rd" is not read as the safe "-r".
+    private static readonly HashSet<string> ListingBranchOptions = new(StringComparer.Ordinal)
+    {
+        "-a", "-r", "-l", "-v", "--all", "--remotes", "--list", "--verbose", "--show-current"
     };
 
     private static readonly HashSet<string> ReadOnlyGhResources = new(StringComparer.OrdinalIgnoreCase)
@@ -250,8 +259,7 @@ public static class TerminalCommandClassifier
         return info.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? string.Empty;
     }
 
-    private static bool IsDeniedOption(string token, string denied)
-    {
+    private static bool IsDeniedOption(string token, string denied)    {
         // "-t" also matches bundled short options such as "-at" or "-uo".
         if (denied.Length == 2 && denied[0] == '-' && char.IsLetter(denied[1]))
         {
@@ -335,9 +343,30 @@ public static class TerminalCommandClassifier
             {
                 // Only allowlisted global options may precede the subcommand ("-c"/"--config-env" can run programs).
                 var subIndex = 1;
-                while (subIndex < tokens.Length && SafeGitGlobalOptions.Contains(tokens[subIndex]))
+                while (subIndex < tokens.Length)
                 {
-                    subIndex++;
+                    var token = tokens[subIndex];
+                    if (SafeGitGlobalOptions.Contains(token))
+                    {
+                        subIndex++;
+                        continue;
+                    }
+
+                    // "-C <path>" / "-C<path>" only picks which repository to inspect; the path itself is checked
+                    // against the allowed workspaces by ReferencesOutsideWorkspace, so it cannot escape them (457).
+                    if (token.Length > 2 && token.StartsWith("-C", StringComparison.Ordinal))
+                    {
+                        subIndex++;
+                        continue;
+                    }
+
+                    if (token.Equals("-C", StringComparison.Ordinal) && subIndex + 1 < tokens.Length)
+                    {
+                        subIndex += 2;
+                        continue;
+                    }
+
+                    break;
                 }
 
                 var sub = subIndex < tokens.Length ? tokens[subIndex] : null;
@@ -355,6 +384,18 @@ public static class TerminalCommandClassifier
 
                 if (sub.Equals("config", StringComparison.OrdinalIgnoreCase) &&
                     !tokens.Any(t => t is "--get" or "--list" or "-l" or "--get-all"))
+                {
+                    return false;
+                }
+
+                // "git worktree" inspects state only as "list"; "add", "remove", "prune", "lock" and "unlock" write.
+                if (sub.Equals("worktree", StringComparison.OrdinalIgnoreCase) &&
+                    tokens.Skip(subIndex + 1).Any(t => !t.StartsWith('-') && !t.Equals("list", StringComparison.OrdinalIgnoreCase)))
+                {
+                    return false;
+                }
+
+                if (sub.Equals("branch", StringComparison.OrdinalIgnoreCase) && !IsListingBranch(tokens.Skip(subIndex + 1)))
                 {
                     return false;
                 }
