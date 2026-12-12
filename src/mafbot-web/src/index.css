@@ -192,6 +192,14 @@ label:has(input[type="file"]:focus-visible) {
   outline-offset: var(--maf-focus-offset);
 }
 
+/* Very short viewports (400% zoom, landscape phones): 32 px targets still clear WCAG 2.2 AA (24 px) and leave the
+   transcript room (issue 410). */
+@media (max-height: 400px) {
+  :root {
+    --maf-target: 2rem;
+  }
+}
+
 :where(button, select, textarea, input:not([type="checkbox"], [type="radio"], [type="file"]), a.inline-flex, a.flex, summary, label:has(input[type="checkbox"])) {
   min-height: var(--maf-target);
 }
