@@ -185,6 +185,29 @@ public sealed class SkillsEndpointsTests : IDisposable
         Assert.EndsWith("SKILL.md", invalid.GetProperty("path").GetString());
     }
 
+    // A room allowed a drive or UNC root must keep it in a form Path.Combine can still resolve: trimming the trailing
+    // separator turns "C:\" into the drive-relative "C:", which resolves against the process working directory and
+    // makes the room silently list no skills. Duplicated spellings of that root are still one folder (#545).
+    [Fact]
+    public void RoomFolders_KeepsARootFolderRootableAndListsItOnce()
+    {
+        var root = Path.GetPathRoot(Path.GetFullPath(_root))!;
+        var sibling = Path.Combine(_root, "extra");
+        var json = JsonSerializer.Serialize(new[] { root, root, root + Path.DirectorySeparatorChar, sibling });
+
+        var folders = SkillsEndpoints.RoomFolders(json);
+
+        var probe = Path.Combine(".claude", "skills");
+        var rootFolder = Assert.Single(folders, f =>
+            Path.TrimEndingDirectorySeparator(f).Equals(Path.TrimEndingDirectorySeparator(root), StringComparison.OrdinalIgnoreCase));
+
+        // The drive-relative form would combine to "C:.claude\skills" and resolve against the process working directory.
+        Assert.StartsWith(root, Path.Combine(rootFolder, probe), StringComparison.OrdinalIgnoreCase);
+        Assert.StartsWith(root, Path.GetFullPath(Path.Combine(rootFolder, probe)), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(sibling, folders, StringComparer.Ordinal);
+        Assert.Equal(2, folders.Count);
+    }
+
     [Fact]
     public async Task GetSkills_IgnoresAnUnusableAllowedFolderInsteadOfFailingTheWholeList()
     {

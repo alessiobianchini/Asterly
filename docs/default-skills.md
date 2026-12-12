@@ -155,4 +155,4 @@ read-only `skill_load` tool (`SKILL.md`, or a file inside that skill folder). Ru
 - A path outside the skill folder, an absolute path or a link is refused. Invalid skills are skipped with a reason.
 - Skills are instructions only: they never run scripts, add tools or change approvals. `skill_load` is Tier 0 (read-only).
 
-Not done yet: a Settings page that lists these skills and their source path, and assigning them to single bots.
+Settings shows what is loaded: **Settings → Skills** lists every skill with its source (global or a named room), its folder path, whether it is active and, for an overridden global skill, the rooms that override it; skills that failed to load are listed under "Not loaded" with the reason. Assigning skills to a single bot is done in **Settings → Bots** with the skills editor, described in the profiles section above.

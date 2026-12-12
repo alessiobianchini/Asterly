@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { SkillsSettingsTab } from './SkillsSettingsTab'
 import { fetchAgentSkills } from '../../api/client'
 import type { AgentSkillsResponse } from '../../types/api'
@@ -73,5 +73,44 @@ describe('SkillsSettingsTab', () => {
     expect(screen.getAllByText(/Frontmatter needs a description\./)).toHaveLength(2)
     expect(error).not.toHaveBeenCalled()
     error.mockRestore()
+  })
+
+  it('marks the panel busy and says so while the list is loading', async () => {
+    vi.mocked(fetchAgentSkills).mockReturnValue(new Promise(() => {}))
+    render(<SkillsSettingsTab />)
+
+    const status = await screen.findByRole('status')
+    expect(status).toHaveTextContent(/loading skills/i)
+    expect(screen.getByRole('region', { name: 'Skills' })).toHaveAttribute('aria-busy', 'true')
+    expect(screen.queryAllByRole('listitem')).toHaveLength(0)
+  })
+
+  it('announces how many skills loaded once the list arrives', async () => {
+    vi.mocked(fetchAgentSkills).mockResolvedValue(response)
+    render(<SkillsSettingsTab />)
+
+    expect(await screen.findByRole('status')).toHaveTextContent(/3 skills/i)
+    expect(screen.getByRole('region', { name: 'Skills' })).toHaveAttribute('aria-busy', 'false')
+  })
+
+  it('repeats the global folder when there are no skills', async () => {
+    vi.mocked(fetchAgentSkills).mockResolvedValue({ globalFolder: 'C:\\skills', skills: [], invalid: [] })
+    render(<SkillsSettingsTab />)
+
+    const empty = await screen.findByText(/no skills found/i)
+    expect(empty).toHaveTextContent('C:\\skills')
+  })
+
+  it('retries the load from the error state', async () => {
+    vi.mocked(fetchAgentSkills)
+      .mockRejectedValueOnce(new Error('Server down'))
+      .mockResolvedValue(response)
+    render(<SkillsSettingsTab />)
+
+    await screen.findByRole('alert')
+    fireEvent.click(screen.getByRole('button', { name: /try again/i }))
+
+    expect(await screen.findByText('pdf-tools')).toBeInTheDocument()
+    expect(fetchAgentSkills).toHaveBeenCalledTimes(2)
   })
 })

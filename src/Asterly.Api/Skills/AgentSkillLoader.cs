@@ -40,7 +40,7 @@ public static partial class AgentSkillLoader
 
         // Rank decides precedence: room skills (in scan order) beat global ones.
         var rank = 0;
-        foreach (var workspace in workspaceRoots)
+        foreach (var workspace in DistinctWorkspaceRoots(workspaceRoots))
         {
             foreach (var relative in WorkspaceSkillFolders)
             {
@@ -62,6 +62,24 @@ public static partial class AgentSkillLoader
             .ThenByDescending(s => s.Active)
             .ToList();
         return new AgentSkillScan(skills, invalid);
+    }
+
+    /// <summary>
+    /// Skips room folders that name a folder already scanned, so one folder is never scanned twice: Settings lists a
+    /// skill once, and the same instructions are not published to the agent twice. Only the trailing separator is
+    /// normalised, and only for the comparison - the original string is what gets scanned, so a drive or UNC root
+    /// ("C:\") can never be weakened into the drive-relative form ("C:") that Path.Combine would treat as relative.
+    /// </summary>
+    private static IEnumerable<string> DistinctWorkspaceRoots(IEnumerable<string> workspaceRoots)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var workspace in workspaceRoots)
+        {
+            if (seen.Add(Path.TrimEndingDirectorySeparator(workspace)))
+            {
+                yield return workspace;
+            }
+        }
     }
 
     /// <summary>Reads SKILL.md (null path) or a file inside the skill folder; throws when the path escapes it or is missing.</summary>
