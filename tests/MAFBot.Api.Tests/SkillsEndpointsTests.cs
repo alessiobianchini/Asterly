@@ -102,4 +102,33 @@ public sealed class SkillsEndpointsTests : IDisposable
         var untouched = Assert.Single(skills, s => s.GetProperty("name").GetString() == "pdf-tools");
         Assert.True(untouched.GetProperty("active").GetBoolean());
     }
+
+    [Fact]
+    public async Task GetSkills_IgnoresAnUnusableAllowedFolderInsteadOfFailingTheWholeList()
+    {
+        WriteSkill("global", "pdf-tools", "Work with PDFs.");
+        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("ConnectionStrings:DefaultConnection", $"Data Source={Path.Combine(Path.GetTempPath(), $"asterly-skills-api-{Guid.NewGuid():N}.db")}");
+            builder.UseSetting("Skills:GlobalFolder", Path.Combine(_root, "global"));
+        });
+        using var client = factory.CreateAuthenticatedClient();
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<MafBotDbContext>();
+            db.ChatRooms.Add(new ChatRoom
+            {
+                Id = Guid.NewGuid(),
+                Name = "odd-room",
+                AllowedFoldersJson = JsonSerializer.Serialize(new[] { "", "   ", "bad\0path" })
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var response = await client.GetAsync("/api/skills");
+
+        Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Single(body.GetProperty("skills").EnumerateArray(), s => s.GetProperty("name").GetString() == "pdf-tools");
+    }
 }
