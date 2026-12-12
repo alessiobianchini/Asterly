@@ -173,8 +173,8 @@ test('at 320x256 (400% zoom) the header takes two rows, the conversation is not 
   const header = await page.locator('header').last().boundingBox()
   const conversation = await page.locator('#conversation').boundingBox()
   expect(header!.height).toBeLessThanOrEqual(80)
-  // Was 32 px (12%) under a 206 px header; the 50% goal is not reached yet (issue 410).
-  expect(conversation!.height / 256).toBeGreaterThanOrEqual(0.2)
+  // Was 32 px (12%) under a 206 px header; issue 410 asks for at least half of the viewport.
+  expect(conversation!.height / 256).toBeGreaterThanOrEqual(0.5)
   await expect(page.locator('#conversation')).toHaveAttribute('tabindex', '0')
   await assertAccessible(page)
 })
@@ -301,6 +301,8 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await page.setViewportSize({ width: 375, height: 900 })
     await seed(page)
     await page.route('**/api/rooms', (route) => route.fulfill({ status: 401, json: { error: 'Session expired' } }))
+    // A running local instance would answer with its real keys folder and change the snapshot.
+    await page.route('**/auth/info', (route) => route.fulfill({ json: { keysFolder: null } }))
     await page.goto('/')
     await expect(page.getByRole('heading', { name: 'Sign-in required' })).toBeVisible()
     await assertAccessible(page)
