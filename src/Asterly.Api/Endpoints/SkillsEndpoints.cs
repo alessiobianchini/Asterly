@@ -62,12 +62,13 @@ public static class SkillsEndpoints
     /// <summary>
     /// The room's usable allowed folders, each once. A blank or malformed entry must not take the whole listing down,
     /// and a folder listed twice must not be scanned twice: the same SKILL.md would be reported twice under one name,
-    /// which shows up in the settings list as two identical rows (and as duplicate React keys).
+    /// which shows up in the settings list as two identical rows (and as duplicate React keys). The trailing separator
+    /// is dropped because "C:\ws" and "C:\ws\" are the same folder but differ as strings.
     /// </summary>
     private static List<string> RoomFolders(string json) =>
         ParseFolders(json)
             .Where(f => TryFullPath(f, out _))
-            .Select(f => Path.GetFullPath(f))
+            .Select(f => Path.TrimEndingDirectorySeparator(Path.GetFullPath(f)))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 

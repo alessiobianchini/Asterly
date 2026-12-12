@@ -169,7 +169,8 @@ public sealed class SkillsEndpointsTests : IDisposable
             {
                 Id = Guid.NewGuid(),
                 Name = "odd-room",
-                AllowedFoldersJson = JsonSerializer.Serialize(new[] { folder, folder })
+                // Same string twice, and the same folder written with a trailing separator: all three are one folder.
+                AllowedFoldersJson = JsonSerializer.Serialize(new[] { folder, folder, folder + Path.DirectorySeparatorChar })
             });
             await db.SaveChangesAsync();
         }
