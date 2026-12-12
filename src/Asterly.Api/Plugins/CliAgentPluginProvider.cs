@@ -1,0 +1,372 @@
+using System.Diagnostics;
+using System.Text;
+using Asterly.Api.Data;
+using Microsoft.Extensions.AI;
+
+namespace Asterly.Api.Plugins;
+
+/// <summary>
+/// Desktop CLI agent plugin (claude, agy, codex, gh) with executable allowlist, workspace sandboxing, and HITL gating.
+/// </summary>
+public sealed class CliAgentPluginProvider : IBotPluginProvider
+{
+    public const string PluginKind = "builtin:cli-agent";
+    private const int MaxOutputChars = 16_000;
+    private const int MaxErrorChars = 2_000;
+
+    private static readonly HashSet<string> AllowedCommands = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "claude",
+        "agy",
+        "codex",
+        "gh"
+    };
+
+    public string Kind => PluginKind;
+
+    public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, BotDefinition bot)
+    {
+        var config = PluginConfigHelper.ReadStringMap(entry.ConfigJson);
+        var command = string.IsNullOrWhiteSpace(entry.EndpointOrCommand)
+            ? config.GetValueOrDefault("command", "claude")
+            : entry.EndpointOrCommand.Trim();
+        var allowedWorkspacesRaw = config.GetValueOrDefault("allowedWorkspaces", string.Empty);
+        var timeoutSeconds = int.TryParse(config.GetValueOrDefault("timeoutSeconds", "120"), out var parsedTimeout) && parsedTimeout > 0
+            ? Math.Min(parsedTimeout, 600)
+            : 120;
+        // 458: the approval-bypass flag is opt-in per plugin, never implied by print mode.
+        var skipPermissions = bool.TryParse(config.GetValueOrDefault("skipPermissions"), out var parsedSkip) && parsedSkip;
+
+        var runCliCore = AIFunctionFactory.Create(
+            async (string promptOrArgs, string? workingDirectory = null, CancellationToken ct = default) =>
+            {
+                if (!IsAllowedCommand(command))
+                {
+                    return $"CLI command '{command}' is not in the allowed list ({string.Join(", ", AllowedCommands)}).";
+                }
+
+                var allowedRoots = ParseAllowedWorkspaces(allowedWorkspacesRaw);
+                if (allowedRoots.Count == 0)
+                {
+                    return "CLI plugin has no 'allowedWorkspaces' configured.";
+                }
+
+                var targetDir = string.IsNullOrWhiteSpace(workingDirectory)
+                    ? allowedRoots[0]
+                    : Path.GetFullPath(workingDirectory.Trim());
+
+                if (!IsPathWithinAllowedRoots(targetDir, allowedRoots))
+                {
+                    return $"Working directory '{targetDir}' is outside configured allowedWorkspaces.";
+                }
+
+                if (!Directory.Exists(targetDir))
+                {
+                    return $"Working directory '{targetDir}' does not exist.";
+                }
+
+                var args = BuildArguments(command, promptOrArgs);
+                if (IsCredentialDump(command, args))
+                {
+                    return $"Refused: '{command} {string.Join(' ', args)}' prints a credential into the transcript. "
+                        + "Run it from the terminal plugin instead.";
+                }
+
+                if (IsMergeBypass(command, args))
+                {
+                    return $"Refused: '{command} {string.Join(' ', args)}' merges despite failing checks. "
+                        + "Only the supervisor may do that (decision 0006).";
+                }
+
+                return await ExecuteProcessAsync(
+                    command, BuildProcessArguments(command, args, skipPermissions), targetDir, timeoutSeconds, ct);
+            },
+            name: "cli_run_agent",
+            description: $"Runs the configured desktop CLI tool ({command}) inside an allowed workspace directory.");
+
+        AITool tool = bot.ApprovalPolicy != ApprovalPolicy.None
+            ? new ApprovalRequiredAIFunction(runCliCore)
+            : runCliCore;
+
+        return [tool];
+    }
+
+    public async Task<PluginTestResult> TestConnectionAsync(PluginRegistryEntry entry, CancellationToken ct)
+    {
+        var config = PluginConfigHelper.ReadStringMap(entry.ConfigJson);
+        var command = string.IsNullOrWhiteSpace(entry.EndpointOrCommand)
+            ? config.GetValueOrDefault("command", "claude")
+            : entry.EndpointOrCommand.Trim();
+
+        if (!IsAllowedCommand(command))
+        {
+            return new PluginTestResult(false, $"Command '{command}' is not in the allowed list ({string.Join(", ", AllowedCommands)}).");
+        }
+
+        try
+        {
+            var output = await ExecuteProcessAsync(command, ["--version"], Environment.CurrentDirectory, 10, ct);
+            return new PluginTestResult(true, $"CLI '{command}' is available: {output.Split('\n')[0].Trim()}");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return new PluginTestResult(false, $"CLI '{command}' check failed: {ex.Message}");
+        }
+    }
+
+    public static bool IsAllowedCommand(string command)
+        => !string.IsNullOrWhiteSpace(command) && AllowedCommands.Contains(command.Trim());
+
+    public static List<string> ParseAllowedWorkspaces(string raw)
+        => raw.Split([';', ',', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(Path.GetFullPath)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+    public static bool IsPathWithinAllowedRoots(string targetPath, IReadOnlyList<string> allowedRoots)
+    {
+        var fullTarget = Path.GetFullPath(targetPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        foreach (var root in allowedRoots)
+        {
+            var fullRoot = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (string.Equals(fullTarget, fullRoot, StringComparison.OrdinalIgnoreCase) ||
+                fullTarget.StartsWith(fullRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    internal static IReadOnlyList<string> BuildArguments(string command, string promptOrArgs)
+    {
+        var trimmed = promptOrArgs?.Trim() ?? string.Empty;
+        if (string.Equals(command, "claude", StringComparison.OrdinalIgnoreCase))
+        {
+            return ["-p", trimmed];
+        }
+
+        // agy reads prompts only from -p/--print, so free text (no leading flag) is sent as a single -p value.
+        if (string.Equals(command, "agy", StringComparison.OrdinalIgnoreCase)
+            && trimmed.Length > 0
+            && !trimmed.StartsWith('-'))
+        {
+            return ["-p", trimmed];
+        }
+
+        // Split whitespace-delimited arguments for agy/codex/gh without invoking a shell.
+        // Single or double quotes group words into one argument (e.g. -p "fix the bug").
+        return TokenizeArguments(trimmed);
+    }
+
+    /// <summary>
+    /// Commands that print a live credential to stdout, which would then reach the model, the transcript and the
+    /// compaction prompt. Refused here (458) because <c>gh</c> is allowlisted and its arguments pass through.
+    /// </summary>
+    public static bool IsCredentialDump(string command, IReadOnlyList<string> args)
+    {
+        if (!string.Equals(Path.GetFileNameWithoutExtension(command), "gh", StringComparison.OrdinalIgnoreCase)
+            || args.Count == 0)
+        {
+            return false;
+        }
+
+        // gh accepts global flags before the subcommand ("gh -R owner/repo auth token"), so the subcommand is
+        // looked for among the non-flag tokens instead of args[0]; a flag never hides a credential dump (458 review).
+        var subcommands = args.Where(a => !a.StartsWith('-')).ToList();
+
+        if (Adjacent(subcommands, "auth", "token"))
+        {
+            return true;
+        }
+
+        // gh auth status -t / --show-token prints the token; plain "gh auth status" only says whether one exists.
+        return subcommands.Contains("auth", StringComparer.OrdinalIgnoreCase)
+            && args.Any(a => a is "-t" or "--show-token");
+    }
+
+    /// <summary>
+    /// gh invocations that ask GitHub to merge despite failing checks. Decision 0006 states "red PRs cannot merge",
+    /// but branch protection does not enforce admins, so the flag never reaches gh from a bot (455). The merge
+    /// subcommand is matched among the non-flag tokens because gh accepts global flags before it.
+    /// </summary>
+    public static bool IsMergeBypass(string command, IReadOnlyList<string> args)
+    {
+        if (!string.Equals(Path.GetFileNameWithoutExtension(command), "gh", StringComparison.OrdinalIgnoreCase)
+            || args.Count == 0)
+        {
+            return false;
+        }
+
+        var tokens = args.Select(StripShellQuotes).ToList();
+        if (tokens.Any(t => string.Equals(t, "merge", StringComparison.OrdinalIgnoreCase))
+            && tokens.Any(t => t.StartsWith("--admin", StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        // gh api <endpoint> merges through the REST endpoint, which needs no --admin flag when the token is an admin:
+        // a bot never calls it (reads go through pr view / pr checks), so any merge-shaped endpoint is refused (455).
+        return tokens.Any(t => !t.StartsWith('-') && string.Equals(t, "api", StringComparison.OrdinalIgnoreCase))
+            && tokens.Any(t => !t.StartsWith('-') && IsMergeEndpoint(t));
+    }
+
+    /// <summary>
+    /// True when a gh api positional is a merge endpoint: its last path segment is "merge" or "merges".
+    /// </summary>
+    private static bool IsMergeEndpoint(string token)
+    {
+        var slash = token.LastIndexOf('/');
+        var lastSegment = slash < 0 ? token : token[(slash + 1)..];
+        return string.Equals(lastSegment, "merge", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(lastSegment, "merges", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Removes the quotes the shell itself would remove inside a word, so "--ad''min" cannot hide a flag (455).
+    /// </summary>
+    internal static string StripShellQuotes(string token) => token.Replace("'", string.Empty).Replace("\"", string.Empty);
+
+    /// <summary>
+    /// True when <paramref name="second"/> follows <paramref name="first"/>, not necessarily adjacently: a flag value such as
+    /// <c>--hostname github.com</c> may sit between them ("gh auth --hostname github.com token").
+    /// </summary>
+    private static bool Adjacent(IReadOnlyList<string> tokens, string first, string second)
+    {
+        var firstIndex = tokens.ToList().FindIndex(t => string.Equals(t, first, StringComparison.OrdinalIgnoreCase));
+        return firstIndex >= 0
+            && tokens.Skip(firstIndex + 1).Any(t => string.Equals(t, second, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// The final argument vector for the process. The approval-bypass flag is added only when the plugin explicitly
+    /// opts in (458); it never comes from the model-supplied arguments alone.
+    /// </summary>
+    public static IReadOnlyList<string> BuildProcessArguments(string command, IReadOnlyList<string> args, bool skipPermissions)
+    {
+        var isAgyPrint = string.Equals(Path.GetFileNameWithoutExtension(command), "agy", StringComparison.OrdinalIgnoreCase)
+            && args.Any(a => a is "-p" or "--print" or "--prompt");
+        if (!skipPermissions || !isAgyPrint || args.Contains("--dangerously-skip-permissions", StringComparer.OrdinalIgnoreCase))
+        {
+            return args;
+        }
+
+        return ["--dangerously-skip-permissions", .. args];
+    }
+
+    internal static IReadOnlyList<string> TokenizeArguments(string input)
+    {
+        var tokens = new List<string>();
+        var current = new System.Text.StringBuilder();
+        var hasToken = false;
+        char quote = '\0';
+        foreach (var ch in input)
+        {
+            if (quote != '\0')
+            {
+                if (ch == quote)
+                {
+                    quote = '\0';
+                }
+                else
+                {
+                    current.Append(ch);
+                }
+            }
+            else if (ch == '"' || ch == '\'')
+            {
+                quote = ch;
+                hasToken = true;
+            }
+            else if (char.IsWhiteSpace(ch))
+            {
+                if (hasToken)
+                {
+                    tokens.Add(current.ToString());
+                    current.Clear();
+                    hasToken = false;
+                }
+            }
+            else
+            {
+                current.Append(ch);
+                hasToken = true;
+            }
+        }
+
+        if (hasToken)
+        {
+            tokens.Add(current.ToString());
+        }
+
+        return tokens;
+    }
+
+    internal static async Task<string> ExecuteProcessAsync(
+        string command,
+        IReadOnlyList<string> args,
+        string workingDirectory,
+        int timeoutSeconds,
+        CancellationToken ct)
+    {
+        var psi = new ProcessStartInfo
+        {
+            FileName = command,
+            WorkingDirectory = workingDirectory,
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true
+        };
+        // 458: the bypass flag is decided by BuildProcessArguments from plugin config, never implied here.
+        foreach (var arg in args)
+        {
+            psi.ArgumentList.Add(arg);
+        }
+
+        using var process = Process.Start(psi)
+            ?? throw new InvalidOperationException($"Failed to start process '{command}'.");
+        process.StandardInput.Close();
+
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
+
+        var stdoutTask = process.StandardOutput.ReadToEndAsync(timeoutCts.Token);
+        var stderrTask = process.StandardError.ReadToEndAsync(timeoutCts.Token);
+
+        try
+        {
+            await process.WaitForExitAsync(timeoutCts.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            try { process.Kill(entireProcessTree: true); } catch { /* ignore */ }
+            // Throwing (not returning text) makes the tool call end as "failed" in the UI and audit log.
+            throw new TimeoutException($"CLI '{command}' timed out after {timeoutSeconds}s.");
+        }
+
+        // 458: redact before truncation and before any throw, so a secret cannot reach the model, the transcript
+        // or the compaction prompt (the same protection LocalTerminalPluginProvider already applies).
+        var stdout = SecretRedactor.Redact(await stdoutTask);
+        var stderr = SecretRedactor.Redact(await stderrTask);
+        var combined = new StringBuilder();
+        if (!string.IsNullOrWhiteSpace(stdout)) combined.AppendLine(stdout.Trim());
+        if (!string.IsNullOrWhiteSpace(stderr)) combined.AppendLine($"[stderr] {stderr.Trim()}");
+
+        var text = combined.ToString().Trim();
+        if (text.Length > MaxOutputChars)
+        {
+            text = text[..MaxOutputChars] + "\n...[truncated]";
+        }
+
+        if (process.ExitCode != 0)
+        {
+            // A non-zero exit is a failed tool call (UI status and audit outcome), not a normal result.
+            var detail = string.IsNullOrEmpty(text) ? "no output" : text.Length > MaxErrorChars ? text[..MaxErrorChars] + "\n...[truncated]" : text;
+            throw new InvalidOperationException($"CLI '{command}' exited with code {process.ExitCode}: {detail}");
+        }
+
+        return string.IsNullOrEmpty(text) ? "Process exited with code 0." : text;
+    }
+}

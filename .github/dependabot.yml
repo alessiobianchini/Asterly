@@ -9,7 +9,7 @@ updates:
         patterns: ['*']
 
   - package-ecosystem: npm
-    directory: /src/mafbot-web
+    directory: /src/asterly-web
     schedule:
       interval: weekly
     groups:

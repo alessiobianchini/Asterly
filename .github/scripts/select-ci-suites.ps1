@@ -33,22 +33,22 @@ function Get-CiSuiteSelection {
 
         if ($path -match '^\.github/' -or
             $path -match '^eng/' -or
-            $path -match '^(?:Directory\.(?:Build|Packages)\.(?:props|targets)|global\.json|MAFBot\.sln|NuGet\.Config|\.editorconfig)$' -or
+            $path -match '^(?:Directory\.(?:Build|Packages)\.(?:props|targets)|global\.json|Asterly\.sln|NuGet\.Config|\.editorconfig)$' -or
             $path -match '^\.config/dotnet-tools\.json$' -or
             $path -match '^src/[^/]+/[^/]+\.csproj$' -or
-            $path -match '^src/mafbot-web/(?:package\.json|pnpm-lock\.yaml|vite\.config\.[^/]+|tsconfig\.[^/]+)$') {
+            $path -match '^src/asterly-web/(?:package\.json|pnpm-lock\.yaml|vite\.config\.[^/]+|tsconfig\.[^/]+)$') {
             $runAll = $true
             $reasons.Add("Shared configuration or workflow path '$path'; running every CI suite.")
             continue
         }
 
-        if ($path -match '^installer/' -or $path -match '^src/MAFBot\.Desktop/') {
+        if ($path -match '^installer/' -or $path -match '^src/Asterly\.Desktop/') {
             $runAll = $true
             $reasons.Add("Desktop or installer path '$path'; running every CI suite, including the Desktop build.")
             continue
         }
 
-        if ($path -match '^src/(?:MAFBot\.Api|MAFBot\.ServiceDefaults|MAFBot\.AppHost)/') {
+        if ($path -match '^src/(?:Asterly\.Api|Asterly\.ServiceDefaults|Asterly\.AppHost)/') {
             $backend = $true
             $e2e = $true
             $desktop = $true
@@ -56,25 +56,25 @@ function Get-CiSuiteSelection {
             continue
         }
 
-        if ($path -match '^tests/MAFBot\.Desktop\.Tests/') {
+        if ($path -match '^tests/Asterly\.Desktop\.Tests/') {
             $desktop = $true
             $reasons.Add("Desktop test path '$path'; running the Desktop build and tests.")
             continue
         }
 
-        if ($path -match '^tests/MAFBot\.Api\.Tests/') {
+        if ($path -match '^tests/Asterly\.Api\.Tests/') {
             $backend = $true
             $reasons.Add("Backend test path '$path'; running backend tests.")
             continue
         }
 
-        if ($path -match '^src/mafbot-web/src/.+\.(?:test|spec)\.[cm]?[jt]sx?$') {
+        if ($path -match '^src/asterly-web/src/.+\.(?:test|spec)\.[cm]?[jt]sx?$') {
             $web = $true
             $reasons.Add("Frontend unit-test path '$path'; running the web suite.")
             continue
         }
 
-        if ($path -match '^src/mafbot-web/src/') {
+        if ($path -match '^src/asterly-web/src/') {
             $web = $true
             $e2e = $true
             $uiAudit = $true
@@ -82,20 +82,20 @@ function Get-CiSuiteSelection {
             continue
         }
 
-        if ($path -match '^src/mafbot-web/(?:e2e/)?snapshots/' -or
-            $path -match '^src/mafbot-web/playwright\.audit\.config\.[^/]+$') {
+        if ($path -match '^src/asterly-web/(?:e2e/)?snapshots/' -or
+            $path -match '^src/asterly-web/playwright\.audit\.config\.[^/]+$') {
             $uiAudit = $true
             $reasons.Add("Accessibility or visual-regression path '$path'; running the UI audit suite.")
             continue
         }
 
-        if ($path -match '^src/mafbot-web/e2e/' -or $path -match '^src/mafbot-web/playwright\.config\.[^/]+$') {
+        if ($path -match '^src/asterly-web/e2e/' -or $path -match '^src/asterly-web/playwright\.config\.[^/]+$') {
             $e2e = $true
             $reasons.Add("End-to-end test path '$path'; running the end-to-end suite.")
             continue
         }
 
-        if ($path -match '^src/mafbot-web/') {
+        if ($path -match '^src/asterly-web/') {
             $web = $true
             $e2e = $true
             $uiAudit = $true

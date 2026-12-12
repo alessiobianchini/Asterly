@@ -5,7 +5,7 @@ Each entry gives the message, the cause and the fix. The source of the message i
 ## "Authentication required" (HTTP 401) or the "Sign-in required" screen
 
 Cause: the browser has no valid access cookie (it expired, or you opened the address from another browser).
-Source: `src/MAFBot.Api/Security/AccessControl.cs`.
+Source: `src/Asterly.Api/Security/AccessControl.cs`.
 
 Fix: open Asterly from the tray icon, which signs you in automatically. Or paste the access token on the sign-in
 screen: it is the `access-token` file in the keys folder, and the screen names that folder.
@@ -19,7 +19,7 @@ Fix: reach Asterly through HTTPS, see [Remote access](configuration.md#remote-ac
 ## "Room is busy: a run is already in progress" (HTTP 409)
 
 Cause: a room runs one turn sequence at a time, and one is already active, possibly in another tab.
-Source: `src/MAFBot.Api/Endpoints/ChatAguiEndpoints.cs`.
+Source: `src/Asterly.Api/Endpoints/ChatAguiEndpoints.cs`.
 Fix: wait, or stop the run. Sending with replace cancels the active run and starts the new one.
 
 ## HTTP 400 "System message must be at the beginning"

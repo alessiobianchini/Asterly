@@ -1,6 +1,6 @@
 # Asterly
 
-![Asterly logo](src/mafbot-web/public/brand-mark.svg)
+![Asterly logo](src/asterly-web/public/brand-mark.svg)
 
 Asterly is a multi-agent chat platform and Windows desktop tray application built on .NET 11, Microsoft Agents AI, AG-UI Server-Sent Events (SSE) streaming, SQLite, and React 19.
 
@@ -10,13 +10,13 @@ It supports multi-bot rooms with `@mention` routing, inter-bot delegation, multi
 
 | Component | Path | Responsibility |
 | --- | --- | --- |
-| Backend API | `src/MAFBot.Api` | Minimal API endpoints (`/api/rooms`, `/api/bots`, `/api/plugins`, `/api/endpoints`, `/api/wiki`, `/api/settings/export`, `/api/settings/import`, `/api/health/ready`), AG-UI SSE streaming, EF Core SQLite persistence, and plugin execution. |
-| Desktop Host | `src/MAFBot.Desktop` | Windows system-tray host that embeds the API and static frontend assets into a self-contained single-file executable (`MAFBot.exe`). |
-| Web Client | `src/mafbot-web` | React 19 + TypeScript + Vite + Tailwind CSS v4 frontend with Markdown rendering, live per-agent activity status, tool-call trace inspection, chat search/export, and Bots/Rooms/Endpoints/Plugins settings. |
-| Orchestration | `src/MAFBot.AppHost` | .NET Aspire host wiring `mafbot-api` and `mafbot-web` for local development. |
-| Service Defaults | `src/MAFBot.ServiceDefaults` | Shared OpenTelemetry, health check, and resilience defaults. |
-| Test Suite | `tests/MAFBot.Api.Tests` | Backend integration and unit tests covering AG-UI streaming, room/bot persistence, plugin providers, and cancellation. |
-| Packaging | `installer/` | PowerShell build script (`build-standalone.ps1`) and Inno Setup script (`MAFBot.iss`) for Windows distribution. |
+| Backend API | `src/Asterly.Api` | Minimal API endpoints (`/api/rooms`, `/api/bots`, `/api/plugins`, `/api/endpoints`, `/api/wiki`, `/api/settings/export`, `/api/settings/import`, `/api/health/ready`), AG-UI SSE streaming, EF Core SQLite persistence, and plugin execution. |
+| Desktop Host | `src/Asterly.Desktop` | Windows system-tray host that embeds the API and static frontend assets into a self-contained single-file executable (`MAFBot.exe`). |
+| Web Client | `src/asterly-web` | React 19 + TypeScript + Vite + Tailwind CSS v4 frontend with Markdown rendering, live per-agent activity status, tool-call trace inspection, chat search/export, and Bots/Rooms/Endpoints/Plugins settings. |
+| Orchestration | `src/Asterly.AppHost` | .NET Aspire host wiring `asterly-api` and `asterly-web` for local development. |
+| Service Defaults | `src/Asterly.ServiceDefaults` | Shared OpenTelemetry, health check, and resilience defaults. |
+| Test Suite | `tests/Asterly.Api.Tests` | Backend integration and unit tests covering AG-UI streaming, room/bot persistence, plugin providers, and cancellation. |
+| Packaging | `installer/` | PowerShell build script (`build-standalone.ps1`) and Inno Setup script (`Asterly.iss`) for Windows distribution. |
 
 See [Architecture and security](docs/architecture-security.md) for the application flow, approval behavior,
 terminal safety checks, and audit log.
@@ -43,7 +43,7 @@ Every request receives an `X-Correlation-Id` response header and a matching stru
 
 ### Built-in Plugin Providers
 
-Plugin providers live under `src/MAFBot.Api/Plugins`:
+Plugin providers live under `src/Asterly.Api/Plugins`:
 
 - `AzureDevOpsPluginProvider`
 - `CliAgentPluginProvider`
@@ -83,7 +83,7 @@ Approval risk tiers and supported tools are listed in [`APPROVAL_CLASSIFICATION.
 - [.NET 11 SDK](https://dotnet.microsoft.com/)
 - [Node.js 24+](https://nodejs.org/)
 - [pnpm 11+](https://pnpm.io/)
-- [Inno Setup 6](https://jrsoftware.org/isinfo.php) (optional, only required to compile `installer/MAFBot.iss`)
+- [Inno Setup 6](https://jrsoftware.org/isinfo.php) (optional, only required to compile `installer/Asterly.iss`)
 
 ## Getting Started
 
@@ -92,7 +92,7 @@ Approval risk tiers and supported tools are listed in [`APPROVAL_CLASSIFICATION.
 Run the distributed application host to start both the API and the Vite development server:
 
 ```powershell
-dotnet run --project src/MAFBot.AppHost
+dotnet run --project src/Asterly.AppHost
 ```
 
 Rooms can be renamed, archived, restored, and deleted from the sidebar's room-actions menu or **Settings > Rooms**.
@@ -101,7 +101,7 @@ are included in settings exports. Room names are case-insensitively unique.
 
 ### Standalone Windows Build
 
-Build the frontend, sync static assets into `src/MAFBot.Desktop/wwwroot`, and publish a self-contained `Asterly.exe` under `publish/MAFBot-win-x64/`:
+Build the frontend, sync static assets into `src/Asterly.Desktop/wwwroot`, and publish a self-contained `Asterly.exe` under `publish/Asterly-win-x64/`:
 
 ```powershell
 .\installer\build-standalone.ps1
@@ -114,19 +114,19 @@ The installed app is branded Asterly; legacy executable and installer artifact f
 Run the backend and frontend checks from the repository root:
 
 ```powershell
-dotnet build MAFBot.sln
-dotnet test MAFBot.sln --no-build
-# MAFBot.sln does not include the Desktop projects; run their tests explicitly (Windows)
-dotnet test tests/MAFBot.Desktop.Tests/MAFBot.Desktop.Tests.csproj
+dotnet build Asterly.sln
+dotnet test Asterly.sln --no-build
+# Asterly.sln does not include the Desktop projects; run their tests explicitly (Windows)
+dotnet test tests/Asterly.Desktop.Tests/Asterly.Desktop.Tests.csproj
 
-pnpm --dir src/mafbot-web install --frozen-lockfile
-pnpm --dir src/mafbot-web lint
-pnpm --dir src/mafbot-web test
-pnpm --dir src/mafbot-web build
+pnpm --dir src/asterly-web install --frozen-lockfile
+pnpm --dir src/asterly-web lint
+pnpm --dir src/asterly-web test
+pnpm --dir src/asterly-web build
 
-dotnet build src/MAFBot.Api/MAFBot.Api.csproj --configuration Release
-pnpm --dir src/mafbot-web exec playwright install chromium
-pnpm --dir src/mafbot-web test:e2e
+dotnet build src/Asterly.Api/Asterly.Api.csproj --configuration Release
+pnpm --dir src/asterly-web exec playwright install chromium
+pnpm --dir src/asterly-web test:e2e
 ```
 
 The browser tests start an isolated API, SQLite database, frontend, and deterministic local LLM stub; they do not require a live model.
@@ -136,10 +136,10 @@ The browser tests start an isolated API, SQLite database, frontend, and determin
 - **CI (`.github/workflows/ci.yml`)**: Runs on pushes to `main`, `feat/**`, `fix/**`, `test/**` and `chore/**`, and on pull requests targeting `main`, so every PR head gets its checks from two independent events. Before merge, read the checks of the pull request's current head SHA, not of the branch or of `main`: at least 4 completed checks must be listed, including `.NET 11 Build & Test` (plus `Desktop Build` when the change touches desktop or installer paths), every one reporting `success`, and the pull request must be `mergeable` with `mergeStateStatus: clean`. A check still pending or in progress is not a pass, and a run that shows only GitGuardian means CI never started and proves nothing. It selects backend, web, end-to-end, and UI accessibility/visual suites from changed paths; shared configuration, lockfiles, workflow changes, packaging changes, and unknown paths run every CI suite. Existing required jobs remain active and report skipped suites as successful, with the selection and skip reasons in the job summary. The path-selection rules and the push-trigger branch list have PowerShell regression tests in `.github/scripts/Test-CiSuiteSelection.ps1` and `.github/scripts/Test-CiWorkflowTriggers.ps1`. The backend job fails on High or Critical NuGet advisories (`.github/scripts/Assert-NoVulnerablePackages.ps1`, direct and transitive) and the frontend job on High or Critical `pnpm audit` findings; a weekly scheduled run catches new advisories on `main`, and `.github/dependabot.yml` opens weekly grouped updates for NuGet, npm and GitHub Actions.
 - **Desktop Release (`.github/workflows/release-desktop.yml`)**: Runs on `v*.*.*` tag pushes or `workflow_dispatch`. Builds the Windows setup installer and standalone ZIP, uploads both as workflow artifacts, and publishes a GitHub Release with generated notes on tag pushes. Manual dispatch builds artifacts but does not publish a release. Release tags must point to `main`; their version overrides the shared version in `Directory.Build.props`, which is used for manual and local builds.
 
-CI path mapping: API, service-defaults, and AppHost source changes run backend, end-to-end, and Desktop build checks; API test changes run backend checks; Desktop test changes run the Desktop build and its updater-verification tests; web source changes run web, end-to-end, and UI audit checks; web unit tests, Playwright flows, and visual baselines run their corresponding suites. Installer and desktop changes run all CI suites (including the `Desktop Build` job, which compiles `src/MAFBot.Desktop`) and are additionally validated by the full Windows packaging workflow on every manual or tag-triggered release.
+CI path mapping: API, service-defaults, and AppHost source changes run backend, end-to-end, and Desktop build checks; API test changes run backend checks; Desktop test changes run the Desktop build and its updater-verification tests; web source changes run web, end-to-end, and UI audit checks; web unit tests, Playwright flows, and visual baselines run their corresponding suites. Installer and desktop changes run all CI suites (including the `Desktop Build` job, which compiles `src/Asterly.Desktop`) and are additionally validated by the full Windows packaging workflow on every manual or tag-triggered release.
 
 To build locally, use a Windows machine with the prerequisites above. The script builds the web client, publishes
-the self-contained executable under `publish/MAFBot-win-x64/`, and compiles `publish/Asterly-Setup.exe` (and a byte-identical `publish/MAFBot-Setup.exe` for builds from before the rename) when Inno
+the self-contained executable under `publish/Asterly-win-x64/`, and compiles `publish/Asterly-Setup.exe` (and a byte-identical `publish/MAFBot-Setup.exe` for builds from before the rename) when Inno
 Setup 6 is installed:
 
 ```powershell

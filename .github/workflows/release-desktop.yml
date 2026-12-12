@@ -37,7 +37,7 @@ jobs:
         with:
           node-version: '24'
           cache: 'pnpm'
-          cache-dependency-path: 'src/mafbot-web/pnpm-lock.yaml'
+          cache-dependency-path: 'src/asterly-web/pnpm-lock.yaml'
 
       - name: Ensure Inno Setup 6
         shell: pwsh
@@ -89,7 +89,7 @@ jobs:
 
       - name: Archive standalone package
         shell: pwsh
-        run: Compress-Archive -Path publish\MAFBot-win-x64\* -DestinationPath publish\MAFBot-win-x64.zip -Force
+        run: Compress-Archive -Path publish\Asterly-win-x64\* -DestinationPath publish\Asterly-win-x64.zip -Force
 
       - name: Remove signing certificate
         if: always()
@@ -100,7 +100,7 @@ jobs:
         shell: pwsh
         run: |
           # sha256sum format; the updater refuses an installer whose hash is not listed here.
-          $lines = foreach ($name in 'Asterly-Setup.exe', 'MAFBot-Setup.exe', 'MAFBot-win-x64.zip') {
+          $lines = foreach ($name in 'Asterly-Setup.exe', 'MAFBot-Setup.exe', 'Asterly-win-x64.zip') {
             "$((Get-FileHash (Join-Path publish $name) -Algorithm SHA256).Hash.ToLowerInvariant())  $name"
           }
           [IO.File]::WriteAllText((Join-Path $PWD 'publish\SHA256SUMS'), ($lines -join "`n") + "`n")
@@ -109,11 +109,11 @@ jobs:
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: MAFBot-win-x64-setup
+          name: Asterly-win-x64-setup
           path: |
             publish\Asterly-Setup.exe
             publish\MAFBot-Setup.exe
-            publish\MAFBot-win-x64.zip
+            publish\Asterly-win-x64.zip
             publish\SHA256SUMS
 
       - name: Create GitHub Release
@@ -123,6 +123,6 @@ jobs:
           files: |
             publish\Asterly-Setup.exe
             publish\MAFBot-Setup.exe
-            publish\MAFBot-win-x64.zip
+            publish\Asterly-win-x64.zip
             publish\SHA256SUMS
           generate_release_notes: true

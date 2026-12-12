@@ -21,10 +21,10 @@ if ([string]::IsNullOrWhiteSpace($Version)) {
 if ($Version -notmatch "^\d+\.\d+\.\d+$") {
     throw "Version must use the semantic version format X.Y.Z."
 }
-$WebDir = Join-Path $RepoRoot "src\mafbot-web"
-$DesktopDir = Join-Path $RepoRoot "src\MAFBot.Desktop"
+$WebDir = Join-Path $RepoRoot "src\asterly-web"
+$DesktopDir = Join-Path $RepoRoot "src\Asterly.Desktop"
 $DesktopWwwRoot = Join-Path $DesktopDir "wwwroot"
-$PublishOut = Join-Path $RepoRoot "publish\MAFBot-$Runtime"
+$PublishOut = Join-Path $RepoRoot "publish\Asterly-$Runtime"
 
 function Invoke-CodeSigning([string]$FilePath) {
     if ([string]::IsNullOrWhiteSpace($SigningCertificatePath)) { return }
@@ -58,14 +58,14 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 pnpm --dir $WebDir build
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-Write-Host "==> 2. Syncing frontend dist to MAFBot.Desktop\wwwroot..." -ForegroundColor Cyan
+Write-Host "==> 2. Syncing frontend dist to Asterly.Desktop\wwwroot..." -ForegroundColor Cyan
 if (Test-Path $DesktopWwwRoot) { Remove-Item $DesktopWwwRoot -Recurse -Force }
 New-Item -ItemType Directory -Path $DesktopWwwRoot | Out-Null
 Copy-Item -Path (Join-Path $WebDir "dist\*") -Destination $DesktopWwwRoot -Recurse -Force
 
 Write-Host "==> 3. Publishing standalone single-file Asterly.exe ($Runtime)..." -ForegroundColor Cyan
 if (Test-Path $PublishOut) { Remove-Item $PublishOut -Recurse -Force }
-dotnet publish (Join-Path $DesktopDir "MAFBot.Desktop.csproj") `
+dotnet publish (Join-Path $DesktopDir "Asterly.Desktop.csproj") `
     -c $Configuration `
     -r $Runtime `
     --self-contained true `
@@ -95,7 +95,7 @@ if (-not $iscc) {
 
 if ($iscc) {
     Write-Host "==> 4. Compiling Inno Setup installer (v$Version)..." -ForegroundColor Cyan
-    & $iscc.Source "/DMyAppVersion=$Version" (Join-Path $PSScriptRoot "MAFBot.iss")
+    & $iscc.Source "/DMyAppVersion=$Version" (Join-Path $PSScriptRoot "Asterly.iss")
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     Invoke-CodeSigning (Join-Path $RepoRoot "publish\Asterly-Setup.exe")
     # Issue 433: builds from before the rename look for this asset name. Same bytes, copied after signing, so the
@@ -103,5 +103,5 @@ if ($iscc) {
     Copy-Item (Join-Path $RepoRoot "publish\Asterly-Setup.exe") (Join-Path $RepoRoot "publish\MAFBot-Setup.exe") -Force
     Write-Host "==> Installer ready in: $(Join-Path $RepoRoot 'publish')" -ForegroundColor Green
 } else {
-    Write-Host "==> Inno Setup (ISCC.exe) not found. Install Inno Setup 6 and run: iscc installer\MAFBot.iss" -ForegroundColor Yellow
+    Write-Host "==> Inno Setup (ISCC.exe) not found. Install Inno Setup 6 and run: iscc installer\Asterly.iss" -ForegroundColor Yellow
 }
