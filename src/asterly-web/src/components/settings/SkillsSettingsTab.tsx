@@ -54,7 +54,11 @@ export function SkillsSettingsTab() {
                   {skill.source === 'global' ? 'Global' : `Room: ${skill.room ?? ''}`}
                 </span>
                 {!skill.active && (
-                  <span className="rounded-full bg-amber-100 px-2 py-0.5 text-caption font-medium text-amber-800">Overridden</span>
+                  <span className="rounded-full bg-amber-100 px-2 py-0.5 text-caption font-medium text-amber-800">
+                    {skill.source === 'global' && skill.overriddenInRooms.length > 0
+                      ? `Overridden in ${skill.overriddenInRooms.join(', ')}`
+                      : 'Overridden'}
+                  </span>
                 )}
               </div>
               <p className="text-sm text-slate-600">{skill.description}</p>
