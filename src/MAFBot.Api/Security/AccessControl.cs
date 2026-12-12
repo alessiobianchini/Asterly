@@ -57,7 +57,7 @@ public static class AccessControl
         {
             if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || !IsLoopbackHost(uri.Host))
             {
-                return $"Refusing to listen on '{url}': MAFBot accepts only loopback addresses (127.0.0.1, ::1, localhost) " +
+                return $"Refusing to listen on '{url}': Asterly accepts only loopback addresses (127.0.0.1, ::1, localhost) " +
                        $"unless {AllowRemoteKey} is true.";
             }
         }
@@ -218,7 +218,7 @@ public static class AccessControl
             await WriteErrorAsync(
                 context,
                 StatusCodes.Status401Unauthorized,
-                "Authentication required. Open MAFBot from the tray icon, or sign in at /auth/login.");
+                "Authentication required. Open Asterly from the tray icon, or sign in at /auth/login.");
         });
     }
 
@@ -292,13 +292,13 @@ public static class AccessControl
         var html = $$"""
             <!doctype html>
             <html lang="en">
-            <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign in - MAFBot</title></head>
+            <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign in - Asterly</title></head>
             <body>
             <main>
-            <h1>Sign in to MAFBot</h1>
+            <h1>Sign in to Asterly</h1>
             {{errorHtml}}
-            <p>Open MAFBot from the tray icon to sign in automatically, or paste the access token stored in the
-            <code>access-token</code> file of the MAFBot keys folder (next to the database).</p>
+            <p>Open Asterly from the tray icon to sign in automatically, or paste the access token stored in the
+            <code>access-token</code> file of the Asterly keys folder (next to the database).</p>
             <form method="post" action="/auth/login">
             <label for="token">Access token</label>
             <input id="token" name="token" type="password" autocomplete="off" required autofocus>

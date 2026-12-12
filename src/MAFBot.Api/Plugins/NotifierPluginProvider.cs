@@ -29,7 +29,7 @@ public sealed class NotifierPluginProvider(IHttpClientFactory httpClientFactory)
 
                 var payload = new
                 {
-                    title = title ?? "MAFBot Notification",
+                    title = title ?? "Asterly Notification",
                     text = string.IsNullOrWhiteSpace(title) ? message : $"**{title}**\n{message}",
                     content = string.IsNullOrWhiteSpace(title) ? message : $"**{title}**\n{message}"
                 };

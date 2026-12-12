@@ -36,7 +36,7 @@ public sealed partial class WebSearchPluginProvider(IHttpClientFactory httpClien
                 }
 
                 using var client = SafeEndpointClient.Create(httpClientFactory);
-                client.DefaultRequestHeaders.UserAgent.ParseAdd("MAFBot/1.0");
+                client.DefaultRequestHeaders.UserAgent.ParseAdd("Asterly/1.0");
 
                 if (provider == "tavily" && !string.IsNullOrWhiteSpace(apiKey))
                 {
@@ -112,7 +112,7 @@ public sealed partial class WebSearchPluginProvider(IHttpClientFactory httpClien
         try
         {
             using var client = SafeEndpointClient.Create(httpClientFactory);
-            client.DefaultRequestHeaders.UserAgent.ParseAdd("MAFBot/1.0");
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("Asterly/1.0");
             using var resp = await SafeEndpointClient.GetAsync(client, $"{baseUrl}/?q=test&format=json", ct);
             return resp.IsSuccessStatusCode
                 ? new PluginTestResult(true, $"WebSearch endpoint reachable ({(int)resp.StatusCode}).")

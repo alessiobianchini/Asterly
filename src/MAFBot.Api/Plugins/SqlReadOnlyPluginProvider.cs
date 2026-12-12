@@ -42,7 +42,7 @@ public sealed partial class SqlReadOnlyPluginProvider : IBotPluginProvider
 
                 if (TargetsInternalDatabase(connString))
                 {
-                    return "Rejected query: Access to MAFBot's internal database is forbidden.";
+                    return "Rejected query: Access to Asterly's internal database is forbidden.";
                 }
 
                 if (!IsReadOnlySelect(sql, out var reason))
@@ -116,7 +116,7 @@ public sealed partial class SqlReadOnlyPluginProvider : IBotPluginProvider
 
         if (TargetsInternalDatabase(connString))
         {
-            return new PluginTestResult(false, "Access to MAFBot's internal database is forbidden.");
+            return new PluginTestResult(false, "Access to Asterly's internal database is forbidden.");
         }
 
         try

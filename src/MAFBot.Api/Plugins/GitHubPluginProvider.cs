@@ -318,7 +318,7 @@ public sealed class GitHubPluginProvider(IHttpClientFactory httpClientFactory) :
     private HttpClient CreateClient(string token)
     {
         var client = SafeEndpointClient.Create(httpClientFactory);
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("MAFBot/1.0");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("Asterly/1.0");
         client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
         if (!string.IsNullOrWhiteSpace(token))
         {

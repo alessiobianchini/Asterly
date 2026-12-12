@@ -347,7 +347,7 @@ internal static class GitHubUpdateService
             }
 
             using var request = new HttpRequestMessage(HttpMethod.Get, uri);
-            request.Headers.UserAgent.Add(new ProductInfoHeaderValue("MAFBot-Desktop", "1.0"));
+            request.Headers.UserAgent.Add(new ProductInfoHeaderValue("Asterly-Desktop", "1.0"));
             var isApiHost = string.Equals(uri.Host, "api.github.com", StringComparison.OrdinalIgnoreCase);
             if (isApiHost)
             {

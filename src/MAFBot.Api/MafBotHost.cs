@@ -368,7 +368,7 @@ public static class MafBotHost
         }
 
         app.Logger.LogInformation(
-            "API access token file: {TokenPath}. Open MAFBot from the tray icon, or sign in at /auth/login with that token.",
+            "API access token file: {TokenPath}. Open Asterly from the tray icon, or sign in at /auth/login with that token.",
             app.Services.GetRequiredService<AccessGate>().TokenPath);
 
         app.UseCors("ViteDev");
