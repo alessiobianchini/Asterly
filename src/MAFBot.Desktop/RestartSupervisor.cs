@@ -169,7 +169,7 @@ internal sealed class RestartSupervisor
         var journal = new SessionJournal(dataDir, Program.AppendLog);
         var options = ReadOptions(dataDir, Program.AppendLog);
         var exePath = Environment.ProcessPath
-            ?? Path.Combine(dataDir, "MAFBot.exe");
+            ?? Path.Combine(dataDir, "Asterly.exe");
         var supervisor = new RestartSupervisor(journal, options, exePath, Program.AppendLog);
         var until = DateTimeOffset.UtcNow + MaxWatchRun;
 

@@ -2,7 +2,7 @@ param(
     [string]$Runtime = "win-x64",
     [string]$Configuration = "Release",
     [string]$Version = "",
-    # Optional PFX used to Authenticode-sign MAFBot.exe and the setup; its password is read from ASTERLY_SIGNING_CERT_PASSWORD (the old name MAFBOT_SIGNING_CERT_PASSWORD still works).
+    # Optional PFX used to Authenticode-sign Asterly.exe and the setup; its password is read from ASTERLY_SIGNING_CERT_PASSWORD (the old name MAFBOT_SIGNING_CERT_PASSWORD still works).
     [string]$SigningCertificatePath = ""
 )
 
@@ -63,7 +63,7 @@ if (Test-Path $DesktopWwwRoot) { Remove-Item $DesktopWwwRoot -Recurse -Force }
 New-Item -ItemType Directory -Path $DesktopWwwRoot | Out-Null
 Copy-Item -Path (Join-Path $WebDir "dist\*") -Destination $DesktopWwwRoot -Recurse -Force
 
-Write-Host "==> 3. Publishing standalone single-file MAFBot.exe ($Runtime)..." -ForegroundColor Cyan
+Write-Host "==> 3. Publishing standalone single-file Asterly.exe ($Runtime)..." -ForegroundColor Cyan
 if (Test-Path $PublishOut) { Remove-Item $PublishOut -Recurse -Force }
 dotnet publish (Join-Path $DesktopDir "MAFBot.Desktop.csproj") `
     -c $Configuration `
@@ -75,8 +75,8 @@ dotnet publish (Join-Path $DesktopDir "MAFBot.Desktop.csproj") `
     -o $PublishOut
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-Invoke-CodeSigning (Join-Path $PublishOut "MAFBot.exe")
-Write-Host "==> Standalone build ready at: $PublishOut\MAFBot.exe" -ForegroundColor Green
+Invoke-CodeSigning (Join-Path $PublishOut "Asterly.exe")
+Write-Host "==> Standalone build ready at: $PublishOut\Asterly.exe" -ForegroundColor Green
 
 $iscc = Get-Command iscc -ErrorAction SilentlyContinue
 if (-not $iscc) {
@@ -97,7 +97,10 @@ if ($iscc) {
     Write-Host "==> 4. Compiling Inno Setup installer (v$Version)..." -ForegroundColor Cyan
     & $iscc.Source "/DMyAppVersion=$Version" (Join-Path $PSScriptRoot "MAFBot.iss")
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    Invoke-CodeSigning (Join-Path $RepoRoot "publish\MAFBot-Setup.exe")
+    Invoke-CodeSigning (Join-Path $RepoRoot "publish\Asterly-Setup.exe")
+    # Issue 433: builds from before the rename look for this asset name. Same bytes, copied after signing, so the
+    # signature and the SHA-256 are identical. Dropped after two releases (docs/decisions/0012).
+    Copy-Item (Join-Path $RepoRoot "publish\Asterly-Setup.exe") (Join-Path $RepoRoot "publish\MAFBot-Setup.exe") -Force
     Write-Host "==> Installer ready in: $(Join-Path $RepoRoot 'publish')" -ForegroundColor Green
 } else {
     Write-Host "==> Inno Setup (ISCC.exe) not found. Install Inno Setup 6 and run: iscc installer\MAFBot.iss" -ForegroundColor Yellow

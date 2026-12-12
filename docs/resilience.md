@@ -76,7 +76,7 @@ the `running` marker back, logs why, and tells the user the update was not insta
 restarted. If the setup does start and then the app is stopped, only the installer brings it back, because restarting
 automatically would resurrect the previous version over the files the installer is writing.
 
-The supervisor itself is the same executable run as `MAFBot.exe --watch`, from a per-user scheduled
+The supervisor itself is the same executable run as `Asterly.exe --watch`, from a per-user scheduled
 task (`AsterlyWatchdog`, every minute, registered from an XML definition so it also runs on battery) that the uninstaller removes. Three rules bound it: the task is
 created only for someone who turned on **Start with Windows**, and repaired at startup only when that
 registry entry already exists, so Asterly never adds sign-in persistence nobody asked for; switching

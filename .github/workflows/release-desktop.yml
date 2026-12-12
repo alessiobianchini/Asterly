@@ -14,7 +14,7 @@ env:
 
 jobs:
   build-standalone:
-    name: Build Standalone MAFBot.exe
+    name: Build Standalone Asterly.exe
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -64,7 +64,7 @@ jobs:
           $cert = [System.Security.Cryptography.X509Certificates.X509CertificateLoader]::LoadPkcs12FromFile($pfx, $env:SIGNING_CERT_PASSWORD)
           Write-Host "Signing with '$($cert.Subject)' (expires $($cert.NotAfter.ToString('yyyy-MM-dd')))."
           "SIGNING_CERT_PATH=$pfx" >> $env:GITHUB_ENV
-          # Pinned into MAFBot.exe: the updater only runs installers signed by this subject.
+          # Pinned into Asterly.exe: the updater only runs installers signed by this subject.
           "ASTERLY_UPDATE_SIGNER_SUBJECT=$($cert.Subject)" >> $env:GITHUB_ENV
 
       - name: Build standalone Windows binary and single-file setup
@@ -100,7 +100,7 @@ jobs:
         shell: pwsh
         run: |
           # sha256sum format; the updater refuses an installer whose hash is not listed here.
-          $lines = foreach ($name in 'MAFBot-Setup.exe', 'MAFBot-win-x64.zip') {
+          $lines = foreach ($name in 'Asterly-Setup.exe', 'MAFBot-Setup.exe', 'MAFBot-win-x64.zip') {
             "$((Get-FileHash (Join-Path publish $name) -Algorithm SHA256).Hash.ToLowerInvariant())  $name"
           }
           [IO.File]::WriteAllText((Join-Path $PWD 'publish\SHA256SUMS'), ($lines -join "`n") + "`n")
@@ -111,6 +111,7 @@ jobs:
         with:
           name: MAFBot-win-x64-setup
           path: |
+            publish\Asterly-Setup.exe
             publish\MAFBot-Setup.exe
             publish\MAFBot-win-x64.zip
             publish\SHA256SUMS
@@ -120,6 +121,7 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           files: |
+            publish\Asterly-Setup.exe
             publish\MAFBot-Setup.exe
             publish\MAFBot-win-x64.zip
             publish\SHA256SUMS
