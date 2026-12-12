@@ -3,6 +3,7 @@ import type {
   FolderBrowseResponse,
   RoomIndexStatus,
   BotResponse,
+  AgentSkillsResponse,
   BotSkillCatalog,
   BotUpsertRequest,
   AuditEntryResponse,
@@ -229,6 +230,10 @@ export function fetchRoomApprovals(
 export function fetchApprovals(status?: string, signal?: AbortSignal): Promise<PendingApprovalResponse[]> {
   const query = status ? `?status=${encodeURIComponent(status)}` : ''
   return requestJson<PendingApprovalResponse[]>(`/api/approvals${query}`, { signal })
+}
+
+export function fetchAgentSkills(): Promise<AgentSkillsResponse> {
+  return requestJson<AgentSkillsResponse>('/api/skills')
 }
 
 export function fetchBotSkills(): Promise<BotSkillCatalog> {

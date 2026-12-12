@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { Activity, ArrowLeft, ArrowLeftRight, Bot, Download, Hash, Plug, ScrollText, Search, Server, SlidersHorizontal, Stethoscope, Upload } from 'lucide-react'
+import { Activity, ArrowLeft, ArrowLeftRight, Bot, BookOpen, Download, Hash, Plug, ScrollText, Search, Server, SlidersHorizontal, Stethoscope, Upload } from 'lucide-react'
 import {
   exportSettingsBundle,
   fetchBots,
@@ -17,6 +17,7 @@ import { RoomsSettingsTab } from '../components/settings/RoomsSettingsTab'
 import { AuditSettingsTab } from '../components/settings/AuditSettingsTab'
 import { ObservabilitySettingsTab } from '../components/settings/ObservabilitySettingsTab'
 import { SettingsGeneralTab } from '../components/settings/SettingsGeneralTab'
+import { SkillsSettingsTab } from '../components/settings/SkillsSettingsTab'
 import { SystemDoctorPanel } from '../components/settings/SystemDoctorPanel'
 import { useDocumentTitle } from '../hooks/useDocumentTitle'
 import type {
@@ -28,8 +29,8 @@ import type {
   SettingsImportPreview,
 } from '../types/api'
 
-type SettingsTab = 'bots' | 'rooms' | 'endpoints' | 'plugins' | 'general' | 'diagnostics' | 'observability' | 'audit' | 'transfer'
-const SETTINGS_TABS: readonly string[] = ['bots', 'rooms', 'endpoints', 'plugins', 'general', 'diagnostics', 'observability', 'audit', 'transfer']
+type SettingsTab = 'bots' | 'rooms' | 'endpoints' | 'plugins' | 'skills' | 'general' | 'diagnostics' | 'observability' | 'audit' | 'transfer'
+const SETTINGS_TABS: readonly string[] = ['bots', 'rooms', 'endpoints', 'plugins', 'skills', 'general', 'diagnostics', 'observability', 'audit', 'transfer']
 
 export function SettingsPage() {
   const location = useLocation()
@@ -170,6 +171,7 @@ export function SettingsPage() {
     { id: 'rooms', label: 'Rooms', Icon: Hash, keywords: 'chat rooms turns turbo members', items: rooms.map((r) => r.name) },
     { id: 'endpoints', label: 'LLM Endpoints', Icon: Server, keywords: 'models providers api keys openai azure anthropic gemini ollama', items: endpoints.map((e) => e.name) },
     { id: 'plugins', label: 'Plugins & MCP', Icon: Plug, keywords: 'mcp servers tools native', items: plugins.map((p) => p.name) },
+    { id: 'skills', label: 'Skills', Icon: BookOpen, keywords: 'skill.md agent skills folder instructions skill_load', items: [] },
     { id: 'general', label: 'General', Icon: SlidersHorizontal, keywords: 'keep awake sleep power startup updates version', items: [] },
     { id: 'diagnostics', label: 'Diagnostics', Icon: Stethoscope, keywords: 'doctor health check database keyring endpoints plugins workspaces troubleshoot', items: [] },
     { id: 'observability', label: 'Observability', Icon: Activity, keywords: 'metrics traces logs requests tokens tool calls errors grafana dashboard monitoring', items: [] },
@@ -374,6 +376,7 @@ export function SettingsPage() {
                 {activeTab === 'general' && <SettingsGeneralTab />}
                 {activeTab === 'diagnostics' && <SystemDoctorPanel />}
                 {activeTab === 'observability' && <ObservabilitySettingsTab />}
+                {activeTab === 'skills' && <SkillsSettingsTab />}
                 {activeTab === 'audit' && <AuditSettingsTab />}
                 {activeTab === 'transfer' && (
                   <section aria-labelledby="settings-transfer-heading" className="space-y-4">
