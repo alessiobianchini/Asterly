@@ -58,23 +58,23 @@ jobs:
 
       - name: Restore
         if: steps.suites.outputs.backend == 'true'
-        run: dotnet restore MAFBot.sln
+        run: dotnet restore Asterly.sln
 
       - name: Fail on High or Critical NuGet advisories
         if: steps.suites.outputs.backend == 'true'
         shell: pwsh
         run: |
-          dotnet restore src/MAFBot.Desktop/MAFBot.Desktop.csproj
+          dotnet restore src/Asterly.Desktop/Asterly.Desktop.csproj
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & ./.github/scripts/Assert-NoVulnerablePackages.ps1 -Projects MAFBot.sln, src/MAFBot.Desktop/MAFBot.Desktop.csproj
+          & ./.github/scripts/Assert-NoVulnerablePackages.ps1 -Projects Asterly.sln, src/Asterly.Desktop/Asterly.Desktop.csproj
 
       - name: Build
         if: steps.suites.outputs.backend == 'true'
-        run: dotnet build MAFBot.sln --no-restore --configuration Release
+        run: dotnet build Asterly.sln --no-restore --configuration Release
 
       - name: Test and collect coverage
         if: steps.suites.outputs.backend == 'true'
-        run: dotnet test MAFBot.sln --no-build --configuration Release --verbosity normal --collect "XPlat Code Coverage" --results-directory TestResults/coverage
+        run: dotnet test Asterly.sln --no-build --configuration Release --verbosity normal --collect "XPlat Code Coverage" --results-directory TestResults/coverage
 
       - name: Enforce API line coverage
         if: steps.suites.outputs.backend == 'true'
@@ -83,13 +83,13 @@ jobs:
           $reports = @(Get-ChildItem TestResults/coverage -Recurse -Filter coverage.cobertura.xml)
           if ($reports.Count -ne 1) { throw "Expected one coverage report, found $($reports.Count)." }
           [xml]$coverage = Get-Content -Raw $reports[0].FullName
-          $packages = @($coverage.coverage.packages.package | Where-Object { $_.name -eq 'MAFBot.Api' })
-          if ($packages.Count -ne 1) { throw "Expected one MAFBot.Api coverage package, found $($packages.Count)." }
+          $packages = @($coverage.coverage.packages.package | Where-Object { $_.name -eq 'Asterly.Api' })
+          if ($packages.Count -ne 1) { throw "Expected one Asterly.Api coverage package, found $($packages.Count)." }
           $rate = 0.0
           if (-not [double]::TryParse($packages[0].'line-rate', [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$rate) -or [double]::IsNaN($rate) -or [double]::IsInfinity($rate) -or $rate -lt 0.80 -or $rate -gt 1) {
-            throw "MAFBot.Api line coverage must be at least 80%; got '$($packages[0].'line-rate')'."
+            throw "Asterly.Api line coverage must be at least 80%; got '$($packages[0].'line-rate')'."
           }
-          Write-Host "MAFBot.Api line coverage: $($rate * 100)% (minimum 80%)"
+          Write-Host "Asterly.Api line coverage: $($rate * 100)% (minimum 80%)"
 
   desktop:
     name: Desktop Build
@@ -117,11 +117,11 @@ jobs:
 
       - name: Build Desktop tray host
         if: steps.suites.outputs.desktop == 'true'
-        run: dotnet build src/MAFBot.Desktop/MAFBot.Desktop.csproj --configuration Release
+        run: dotnet build src/Asterly.Desktop/Asterly.Desktop.csproj --configuration Release
 
       - name: Test Desktop updater verification
         if: steps.suites.outputs.desktop == 'true'
-        run: dotnet test tests/MAFBot.Desktop.Tests/MAFBot.Desktop.Tests.csproj --configuration Release
+        run: dotnet test tests/Asterly.Desktop.Tests/Asterly.Desktop.Tests.csproj --configuration Release
 
       - name: Report Desktop build skipped
         if: steps.suites.outputs.desktop != 'true'
@@ -157,7 +157,7 @@ jobs:
         with:
           node-version: '24'
           cache: 'pnpm'
-          cache-dependency-path: 'src/mafbot-web/pnpm-lock.yaml'
+          cache-dependency-path: 'src/asterly-web/pnpm-lock.yaml'
 
       - name: Setup .NET 11 for browser tests
         if: steps.suites.outputs.e2e == 'true'
@@ -167,39 +167,39 @@ jobs:
 
       - name: Install dependencies
         if: steps.suites.outputs.web == 'true' || steps.suites.outputs.e2e == 'true'
-        run: pnpm --dir src/mafbot-web install --frozen-lockfile
+        run: pnpm --dir src/asterly-web install --frozen-lockfile
 
       - name: Fail on High or Critical npm advisories
         if: steps.suites.outputs.web == 'true' || steps.suites.outputs.e2e == 'true'
-        run: pnpm --dir src/mafbot-web audit --audit-level high
+        run: pnpm --dir src/asterly-web audit --audit-level high
 
       - name: Lint
         if: steps.suites.outputs.web == 'true'
-        run: pnpm --dir src/mafbot-web lint
+        run: pnpm --dir src/asterly-web lint
 
       - name: Audit design token usage
         if: steps.suites.outputs.web == 'true'
-        run: pnpm --dir src/mafbot-web audit:tokens
+        run: pnpm --dir src/asterly-web audit:tokens
 
       - name: Test
         if: steps.suites.outputs.web == 'true'
-        run: pnpm --dir src/mafbot-web test -- --run
+        run: pnpm --dir src/asterly-web test -- --run
 
       - name: Build
         if: steps.suites.outputs.web == 'true'
-        run: pnpm --dir src/mafbot-web build
+        run: pnpm --dir src/asterly-web build
 
       - name: Build API for browser tests
         if: steps.suites.outputs.e2e == 'true'
-        run: dotnet build src/MAFBot.Api/MAFBot.Api.csproj --configuration Release
+        run: dotnet build src/Asterly.Api/Asterly.Api.csproj --configuration Release
 
       - name: Install Chromium
         if: steps.suites.outputs.e2e == 'true'
-        run: pnpm --dir src/mafbot-web exec playwright install --with-deps chromium
+        run: pnpm --dir src/asterly-web exec playwright install --with-deps chromium
 
       - name: Browser end-to-end tests
         if: steps.suites.outputs.e2e == 'true'
-        run: pnpm --dir src/mafbot-web test:e2e
+        run: pnpm --dir src/asterly-web test:e2e
 
       - name: Report frontend suites skipped
         if: steps.suites.outputs.web != 'true' && steps.suites.outputs.e2e != 'true'
@@ -235,26 +235,26 @@ jobs:
         with:
           node-version: '24'
           cache: 'pnpm'
-          cache-dependency-path: 'src/mafbot-web/pnpm-lock.yaml'
+          cache-dependency-path: 'src/asterly-web/pnpm-lock.yaml'
 
       - name: Install dependencies
         if: steps.suites.outputs.ui_audit == 'true'
-        run: pnpm --dir src/mafbot-web install --frozen-lockfile
+        run: pnpm --dir src/asterly-web install --frozen-lockfile
 
       - name: Install Chromium
         if: steps.suites.outputs.ui_audit == 'true'
-        run: pnpm --dir src/mafbot-web exec playwright install chromium
+        run: pnpm --dir src/asterly-web exec playwright install chromium
 
       - name: Browser audit
         if: steps.suites.outputs.ui_audit == 'true'
-        run: pnpm --dir src/mafbot-web test:browser
+        run: pnpm --dir src/asterly-web test:browser
 
       - name: Upload browser failure evidence
         if: failure() && steps.suites.outputs.ui_audit == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: ui-audit-results
-          path: src/mafbot-web/test-results
+          path: src/asterly-web/test-results
           retention-days: 7
 
       - name: Report UI audit suite skipped

@@ -1,0 +1,926 @@
+using System.Text.Json;
+using Asterly.Api.Data;
+using Asterly.Api.Orchestration;
+using Asterly.Api.Plugins;
+using Microsoft.EntityFrameworkCore;
+
+namespace Asterly.Api.Endpoints;
+
+/// <summary>
+/// Minimal API endpoints for chat rooms, room bot assignments, message history, and pending approvals.
+/// </summary>
+public static class RoomsEndpoints
+{
+    private const int MaxMessagePageSize = 1000;
+
+    public static IEndpointRouteBuilder MapRoomsEndpoints(this IEndpointRouteBuilder routes)
+    {
+        var group = routes.MapGroup("/api/rooms");
+
+        group.MapGet("/browse-folders", (string? path) =>
+        {
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                var drives = DriveInfo.GetDrives()
+                    .Where(d => d.IsReady)
+                    .Select(d => new FolderEntry(d.RootDirectory.FullName, d.RootDirectory.FullName))
+                    .ToList();
+                return Results.Ok(new FolderBrowseResponse(string.Empty, null, drives));
+            }
+
+            string fullPath;
+            try
+            {
+                fullPath = Path.GetFullPath(path.Trim());
+            }
+            catch (Exception ex)
+            {
+                return Results.BadRequest(new { error = $"Invalid path: {ex.Message}" });
+            }
+
+            if (!Directory.Exists(fullPath))
+            {
+                return Results.NotFound(new { error = $"Directory not found: '{fullPath}'." });
+            }
+
+            var parent = Directory.GetParent(fullPath)?.FullName;
+            var entries = new List<FolderEntry>();
+            try
+            {
+                foreach (var dir in Directory.EnumerateDirectories(fullPath).OrderBy(d => d, StringComparer.OrdinalIgnoreCase))
+                {
+                    entries.Add(new FolderEntry(Path.GetFileName(dir), dir));
+                }
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return Results.BadRequest(new { error = $"Access denied to '{fullPath}'." });
+            }
+
+            return Results.Ok(new FolderBrowseResponse(fullPath, parent, entries));
+        });
+
+        group.MapGet("/", async (AsterlyDbContext db, CancellationToken ct) =>
+        {
+            var rooms = await db.ChatRooms
+                .AsNoTracking()
+                .Include(r => r.RoomBots)
+                .ThenInclude(rb => rb.BotDefinition)
+                .OrderBy(r => r.CreatedAt)
+                .ThenBy(r => r.Name)
+                .ToListAsync(ct);
+
+            return Results.Ok(rooms.Select(ToResponse).ToList());
+        });
+
+        group.MapGet("/{id:guid}", async (Guid id, AsterlyDbContext db, CancellationToken ct) =>
+        {
+            var room = await LoadRoomWithBotsAsync(db, id, asNoTracking: true, ct);
+            return room is null ? Results.NotFound() : Results.Ok(ToResponse(room));
+        });
+
+        group.MapPut("/{id:guid}/turbo-mode", async (
+            Guid id,
+            TurboModeRequest request,
+            AsterlyDbContext db,
+            HttpContext httpContext,
+            InMemoryRunRegistry runRegistry,
+            CancellationToken ct) =>
+        {
+            if (request.Enabled is not bool enabled)
+            {
+                return Results.BadRequest(new { error = "Enabled is required." });
+            }
+
+            var room = await db.ChatRooms.FirstOrDefaultAsync(r => r.Id == id, ct);
+            if (room is null)
+            {
+                return Results.NotFound();
+            }
+
+            if (room.TurboModeEnabled != enabled)
+            {
+                room.TurboModeEnabled = enabled;
+                db.AuditEntries.Add(AuditLog.Create(
+                    "turbo.mode_changed",
+                    room.Id,
+                    botName: null,
+                    target: "turbo-mode",
+                    outcome: enabled ? "enabled" : "disabled",
+                    detail: "Preference updated for this room.",
+                    clientIp: httpContext.Connection.RemoteIpAddress?.ToString(),
+                    runId: runRegistry.ActiveRunId(room.Id)));
+                await db.SaveChangesAsync(ct);
+            }
+
+            var updated = await LoadRoomWithBotsAsync(db, id, asNoTracking: true, ct);
+            return Results.Ok(ToResponse(updated!));
+        });
+
+        group.MapPut("/{id:guid}/archive", async (
+            Guid id,
+            ArchiveRoomRequest request,
+            AsterlyDbContext db,
+            CancellationToken ct) =>
+        {
+            if (request.IsArchived is not bool isArchived)
+            {
+                return Results.BadRequest(new { error = "IsArchived is required." });
+            }
+
+            var room = await LoadRoomWithBotsAsync(db, id, asNoTracking: false, ct);
+            if (room is null)
+            {
+                return Results.NotFound();
+            }
+
+            if (room.IsDirect)
+            {
+                return Results.BadRequest(new { error = "Direct chats cannot be archived." });
+            }
+
+            room.IsArchived = isArchived;
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(ToResponse(room));
+        });
+
+        group.MapPost("/", async (RoomUpsertRequest request, AsterlyDbContext db, IConfiguration configuration, HttpContext httpContext, CancellationToken ct) =>
+        {
+            var validationError = ValidateRoomRequest(request, RunLimits.Read(configuration));
+            if (validationError is not null)
+            {
+                return validationError;
+            }
+
+            var normalizedName = request.Name.Trim();
+            if (await HasDuplicateRoomNameAsync(db, normalizedName, excludedRoomId: null, ct))
+            {
+                return Results.Conflict(new { error = $"A room named '{normalizedName}' already exists." });
+            }
+
+            var distinctBotIds = request.BotIds?.Distinct().ToList() ?? [];
+            if (distinctBotIds.Count > 0)
+            {
+                var existingCount = await db.Bots.CountAsync(b => distinctBotIds.Contains(b.Id), ct);
+                if (existingCount != distinctBotIds.Count)
+                {
+                    return Results.BadRequest(new { error = "One or more specified bot IDs do not exist." });
+                }
+            }
+
+            if (!JsonBindingHelpers.TryNormalizeStringArrayJson(request.PluginBindingsJson, "PluginBindingsJson", out var normalizedPluginsJson, out var pluginError))
+            {
+                return Results.BadRequest(new { error = pluginError });
+            }
+
+            if (!JsonBindingHelpers.TryNormalizeStringArrayJson(request.AllowedFoldersJson, "AllowedFoldersJson", out var normalizedFoldersJson, out var folderError))
+            {
+                return Results.BadRequest(new { error = folderError });
+            }
+
+            var room = new ChatRoom
+            {
+                Id = Guid.NewGuid(),
+                Name = normalizedName,
+                MaxConsecutiveTurns = request.MaxConsecutiveTurns ?? 50,
+                MentionOnly = request.MentionOnly ?? false,
+                MaxTokensPerRun = request.MaxTokensPerRun is >= 0 ? request.MaxTokensPerRun : null,
+                Rules = request.Rules?.Trim() ?? string.Empty,
+                ProjectContext = request.ProjectContext?.Trim() ?? string.Empty,
+                ModelIdOverride = NormalizeModelId(request.ModelIdOverride),
+                PluginBindingsJson = normalizedPluginsJson,
+                AllowedFoldersJson = normalizedFoldersJson
+            };
+
+            for (var i = 0; i < distinctBotIds.Count; i++)
+            {
+                room.RoomBots.Add(new RoomBot
+                {
+                    ChatRoomId = room.Id,
+                    BotDefinitionId = distinctBotIds[i],
+                    DisplayOrder = i,
+                    ModelIdOverride = NormalizeModelId(request.BotModelIdOverrides?.GetValueOrDefault(distinctBotIds[i]))
+                });
+            }
+
+            db.ChatRooms.Add(room);
+            AuditRulesChange(db, room.Id, string.Empty, room.Rules, httpContext);
+            AuditProjectContextChange(db, room.Id, string.Empty, room.ProjectContext, httpContext);
+            AuditScopeChange(db, room.Id, "room.folders.changed", "allowed-folders", null, room.AllowedFoldersJson, httpContext);
+            AuditScopeChange(db, room.Id, "room.plugins.changed", "plugin-bindings", null, room.PluginBindingsJson, httpContext);
+            await db.SaveChangesAsync(ct);
+
+            var created = await LoadRoomWithBotsAsync(db, room.Id, asNoTracking: true, ct);
+            return Results.Created($"/api/rooms/{room.Id}", ToResponse(created!));
+        });
+
+        group.MapPost("/direct/{botId:guid}", async (Guid botId, AsterlyDbContext db, CancellationToken ct) =>
+        {
+            var bot = await db.Bots.AsNoTracking().FirstOrDefaultAsync(b => b.Id == botId, ct);
+            if (bot is null)
+            {
+                return Results.NotFound(new { error = $"Bot '{botId}' was not found." });
+            }
+
+            var existing = await db.ChatRooms
+                .AsNoTracking()
+                .Include(r => r.RoomBots)
+                .ThenInclude(rb => rb.BotDefinition)
+                .FirstOrDefaultAsync(r => r.IsDirect && r.DirectBotId == botId, ct);
+
+            if (existing is not null)
+            {
+                return Results.Ok(ToResponse(existing));
+            }
+
+            var room = new ChatRoom
+            {
+                Id = Guid.NewGuid(),
+                Name = bot.Name,
+                MaxConsecutiveTurns = 1,
+                IsDirect = true,
+                DirectBotId = bot.Id
+            };
+            room.RoomBots.Add(new RoomBot
+            {
+                ChatRoomId = room.Id,
+                BotDefinitionId = bot.Id,
+                DisplayOrder = 0
+            });
+
+            db.ChatRooms.Add(room);
+            await db.SaveChangesAsync(ct);
+
+            var created = await LoadRoomWithBotsAsync(db, room.Id, asNoTracking: true, ct);
+            return Results.Created($"/api/rooms/{room.Id}", ToResponse(created!));
+        });
+
+        group.MapPut("/{id:guid}", async (Guid id, RoomUpsertRequest request, AsterlyDbContext db, IConfiguration configuration, HttpContext httpContext, CancellationToken ct) =>
+        {
+            var room = await LoadRoomWithBotsAsync(db, id, asNoTracking: false, ct);
+            if (room is null)
+            {
+                return Results.NotFound();
+            }
+
+            if (room.IsDirect)
+            {
+                return Results.BadRequest(new { error = "Direct chats cannot be edited." });
+            }
+
+            var validationError = ValidateRoomRequest(request, RunLimits.Read(configuration));
+            if (validationError is not null)
+            {
+                return validationError;
+            }
+
+            var normalizedName = request.Name.Trim();
+            if (await HasDuplicateRoomNameAsync(db, normalizedName, excludedRoomId: id, ct))
+            {
+                return Results.Conflict(new { error = $"A room named '{normalizedName}' already exists." });
+            }
+
+            room.Name = normalizedName;
+            if (request.MaxConsecutiveTurns.HasValue)
+            {
+                room.MaxConsecutiveTurns = request.MaxConsecutiveTurns.Value;
+            }
+            if (request.MentionOnly.HasValue)
+            {
+                room.MentionOnly = request.MentionOnly.Value;
+            }
+            if (request.MaxTokensPerRun.HasValue)
+            {
+                // -1 resets the room to inherit the endpoint or global budget; 0 is unlimited.
+                room.MaxTokensPerRun = request.MaxTokensPerRun >= 0 ? request.MaxTokensPerRun : null;
+            }
+            if (request.Rules is not null)
+            {
+                // Omitted keeps the rules; an empty string clears them.
+                var newRules = request.Rules.Trim();
+                AuditRulesChange(db, room.Id, room.Rules, newRules, httpContext);
+                room.Rules = newRules;
+            }
+            if (request.ProjectContext is not null)
+            {
+                var newProjectContext = request.ProjectContext.Trim();
+                AuditProjectContextChange(db, room.Id, room.ProjectContext, newProjectContext, httpContext);
+                room.ProjectContext = newProjectContext;
+            }
+            if (request.ModelIdOverride is not null)
+            {
+                // Omitted keeps the override; an empty string clears it.
+                room.ModelIdOverride = NormalizeModelId(request.ModelIdOverride);
+            }
+            if (request.PluginBindingsJson is not null)
+            {
+                if (!JsonBindingHelpers.TryNormalizeStringArrayJson(request.PluginBindingsJson, "PluginBindingsJson", out var normalizedPluginsJson, out var pluginError))
+                {
+                    return Results.BadRequest(new { error = pluginError });
+                }
+                AuditScopeChange(db, room.Id, "room.plugins.changed", "plugin-bindings", room.PluginBindingsJson, normalizedPluginsJson, httpContext);
+                room.PluginBindingsJson = normalizedPluginsJson;
+            }
+            if (request.AllowedFoldersJson is not null)
+            {
+                if (!JsonBindingHelpers.TryNormalizeStringArrayJson(request.AllowedFoldersJson, "AllowedFoldersJson", out var normalizedFoldersJson, out var folderError))
+                {
+                    return Results.BadRequest(new { error = folderError });
+                }
+                AuditScopeChange(db, room.Id, "room.folders.changed", "allowed-folders", room.AllowedFoldersJson, normalizedFoldersJson, httpContext);
+                room.AllowedFoldersJson = normalizedFoldersJson;
+            }
+
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(ToResponse(room));
+        });
+
+        group.MapGet("/{id:guid}/index", async (
+            Guid id,
+            AsterlyDbContext db,
+            RoomCodeIndexService indexService,
+            CancellationToken ct) =>
+        {
+            var exists = await db.ChatRooms.AsNoTracking().AnyAsync(r => r.Id == id, ct);
+            if (!exists)
+            {
+                return Results.NotFound(new { error = "Room not found." });
+            }
+
+            return Results.Ok(indexService.GetStatus(id));
+        });
+
+        group.MapPost("/{id:guid}/index", async (
+            Guid id,
+            AsterlyDbContext db,
+            RoomCodeIndexService indexService,
+            CancellationToken ct) =>
+        {
+            var room = await db.ChatRooms.AsNoTracking().FirstOrDefaultAsync(r => r.Id == id, ct);
+            if (room is null)
+            {
+                return Results.NotFound(new { error = "Room not found." });
+            }
+
+            IReadOnlyList<string> folders = string.IsNullOrWhiteSpace(room.AllowedFoldersJson)
+                ? []
+                : JsonSerializer.Deserialize<List<string>>(room.AllowedFoldersJson) ?? [];
+
+            var status = indexService.RefreshIndex(id, folders);
+            return Results.Ok(status);
+        });
+
+        group.MapPut("/{id:guid}/plugins", async (
+            Guid id,
+            UpdateRoomPluginsRequest request,
+            AsterlyDbContext db,
+            HttpContext httpContext,
+            CancellationToken ct) =>
+        {
+            var room = await LoadRoomWithBotsAsync(db, id, asNoTracking: false, ct);
+            if (room is null)
+            {
+                return Results.NotFound();
+            }
+
+            var distinctPlugins = (request.PluginIds ?? [])
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .Select(p => p.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            var newBindings = JsonSerializer.Serialize(distinctPlugins);
+            AuditScopeChange(db, room.Id, "room.plugins.changed", "plugin-bindings", room.PluginBindingsJson, newBindings, httpContext);
+            room.PluginBindingsJson = newBindings;
+            await db.SaveChangesAsync(ct);
+
+            return Results.Ok(ToResponse(room));
+        });
+
+        group.MapDelete("/{id:guid}", async (Guid id, AsterlyDbContext db, InMemoryRunRegistry runRegistry, HttpContext httpContext, CancellationToken ct) =>
+        {
+            var room = await db.ChatRooms.FirstOrDefaultAsync(r => r.Id == id, ct);
+            if (room is null)
+            {
+                return Results.NotFound();
+            }
+
+            var cancelledRunId = await CancelActiveRunAndWaitAsync(runRegistry, id, ct);
+            db.AuditEntries.Add(AuditLog.Create(
+                "room.deleted",
+                id,
+                botName: null,
+                target: room.Name,
+                outcome: cancelledRunId is null ? "deleted" : "cancelled_active_run",
+                detail: cancelledRunId is null ? "Room deleted." : "Room deleted; its active run was cancelled first.",
+                clientIp: httpContext.Connection.RemoteIpAddress?.ToString(),
+                runId: cancelledRunId));
+            db.ChatRooms.Remove(room);
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        });
+
+        group.MapPut("/{id:guid}/bots", async (
+            Guid id,
+            UpdateRoomBotsRequest request,
+            AsterlyDbContext db,
+            CancellationToken ct) =>
+        {
+            var room = await db.ChatRooms
+                .Include(r => r.RoomBots)
+                .FirstOrDefaultAsync(r => r.Id == id, ct);
+
+            if (room is null)
+            {
+                return Results.NotFound();
+            }
+
+            if (room.IsDirect)
+            {
+                return Results.BadRequest(new { error = "Direct chats cannot be edited." });
+            }
+
+            if (request.BotIds is null)
+            {
+                return Results.BadRequest(new { error = "botIds is required." });
+            }
+
+            var orderedDistinctIds = request.BotIds.Distinct().ToList();
+            if (orderedDistinctIds.Count > 0)
+            {
+                var foundCount = await db.Bots.CountAsync(b => orderedDistinctIds.Contains(b.Id), ct);
+                if (foundCount != orderedDistinctIds.Count)
+                {
+                    return Results.BadRequest(new { error = "One or more specified bot IDs do not exist." });
+                }
+            }
+
+            var existingByBotId = room.RoomBots.ToDictionary(rb => rb.BotDefinitionId);
+            var targetSet = orderedDistinctIds.ToHashSet();
+
+            var toRemove = room.RoomBots.Where(rb => !targetSet.Contains(rb.BotDefinitionId)).ToList();
+            if (toRemove.Count > 0)
+            {
+                db.RoomBots.RemoveRange(toRemove);
+            }
+
+            for (var i = 0; i < orderedDistinctIds.Count; i++)
+            {
+                var botId = orderedDistinctIds[i];
+                if (existingByBotId.TryGetValue(botId, out var existing))
+                {
+                    existing.DisplayOrder = i;
+                    if (request.BotModelIdOverrides is not null)
+                    {
+                        // A supplied map replaces every override; a bot missing from it is cleared.
+                        existing.ModelIdOverride = NormalizeModelId(request.BotModelIdOverrides.GetValueOrDefault(botId));
+                    }
+                }
+                else
+                {
+                    db.RoomBots.Add(new RoomBot
+                    {
+                        ChatRoomId = room.Id,
+                        BotDefinitionId = botId,
+                        DisplayOrder = i,
+                        ModelIdOverride = NormalizeModelId(request.BotModelIdOverrides?.GetValueOrDefault(botId))
+                    });
+                }
+            }
+
+            await db.SaveChangesAsync(ct);
+
+            var updated = await LoadRoomWithBotsAsync(db, id, asNoTracking: true, ct);
+            return Results.Ok(ToResponse(updated!));
+        });
+
+        group.MapGet("/{id:guid}/messages", async (Guid id, int? limit, string? before, AsterlyDbContext db, CancellationToken ct) =>
+        {
+            // Optional paging (#305): the newest `limit` messages, optionally only those older than `before`, oldest first.
+            // Without `limit` the whole history is returned, as before.
+            if (limit is < 1)
+            {
+                return Results.BadRequest(new { error = "limit must be at least 1." });
+            }
+
+            DateTimeOffset? beforeInstant = null;
+            if (before is not null)
+            {
+                if (!DateTimeOffset.TryParse(before, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var parsedBefore))
+                {
+                    return Results.BadRequest(new { error = "before must be an ISO 8601 timestamp." });
+                }
+
+                beforeInstant = parsedBefore;
+            }
+
+            var roomExists = await db.ChatRooms.AnyAsync(r => r.Id == id, ct);
+            if (!roomExists)
+            {
+                return Results.NotFound();
+            }
+
+            var query = db.ChatMessages.AsNoTracking().Where(m => m.ChatRoomId == id);
+            if (beforeInstant is { } cursor)
+            {
+                query = query.Where(m => m.CreatedAt < cursor);
+            }
+
+            if (limit is { } pageSize)
+            {
+                query = query.OrderByDescending(m => m.CreatedAt).Take(Math.Min(pageSize, MaxMessagePageSize));
+            }
+
+            var messages = await query
+                .OrderBy(m => m.CreatedAt)
+                .Select(m => new ChatMessageResponse(
+                    m.Id,
+                    m.ChatRoomId,
+                    m.Role,
+                    m.BotDefinitionId,
+                    m.SenderName,
+                    m.Content,
+                    m.ToolCallsJson,
+                    m.CreatedAt))
+                .ToListAsync(ct);
+
+            return Results.Ok(messages);
+        });
+
+        group.MapDelete("/{id:guid}/messages", async (Guid id, AsterlyDbContext db, InMemoryRunRegistry runRegistry, HttpContext httpContext, CancellationToken ct) =>
+        {
+            var room = await db.ChatRooms.FirstOrDefaultAsync(r => r.Id == id, ct);
+            if (room is null)
+            {
+                return Results.NotFound();
+            }
+
+            // Cancel first and wait: the run's own cleanup would otherwise race the deletion below.
+            var cancelledRunId = await CancelActiveRunAndWaitAsync(runRegistry, id, ct);
+            var messages = await db.ChatMessages.Where(m => m.ChatRoomId == id).ToListAsync(ct);
+            var approvals = await db.PendingApprovals.Where(a => a.ChatRoomId == id).ToListAsync(ct);
+            db.ChatMessages.RemoveRange(messages);
+            db.PendingApprovals.RemoveRange(approvals);
+            db.RoomMemoryChunks.RemoveRange(await db.RoomMemoryChunks.Where(c => c.ChatRoomId == id).ToListAsync(ct));
+            room.MemorySummary = string.Empty;
+            room.CompactedThroughCreatedAt = null;
+            room.MemoryUpdatedAt = null;
+            db.AuditEntries.Add(AuditLog.Create(
+                "room.history.cleared",
+                id,
+                botName: null,
+                target: room.Name,
+                outcome: cancelledRunId is null ? "cleared" : "cancelled_active_run",
+                detail: $"Cleared {messages.Count} messages and {approvals.Count} approvals and reset room memory.",
+                clientIp: httpContext.Connection.RemoteIpAddress?.ToString(),
+                runId: cancelledRunId));
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        });
+
+        group.MapGet("/{id:guid}/approvals", async (
+            Guid id,
+            string? status,
+            AsterlyDbContext db,
+            CancellationToken ct) =>
+        {
+            var roomExists = await db.ChatRooms.AnyAsync(r => r.Id == id, ct);
+            if (!roomExists)
+            {
+                return Results.NotFound();
+            }
+
+            return Results.Ok(await ListApprovalsAsync(db.PendingApprovals.Where(a => a.ChatRoomId == id), status, ct));
+        });
+
+        // Cross-room view, e.g. every approval still waiting for a human decision.
+        routes.MapGet("/api/approvals", async (string? status, AsterlyDbContext db, CancellationToken ct) =>
+            Results.Ok(await ListApprovalsAsync(db.PendingApprovals, status, ct)));
+
+        return routes;
+    }
+
+    private static Task<List<PendingApprovalResponse>> ListApprovalsAsync(
+        IQueryable<PendingApproval> query,
+        string? status,
+        CancellationToken ct)
+    {
+        if (!string.IsNullOrWhiteSpace(status))
+        {
+            var normalizedStatus = status.Trim();
+            query = query.Where(a => a.Status == normalizedStatus);
+        }
+
+        return query
+            .AsNoTracking()
+            .OrderBy(a => a.CreatedAt)
+            .Select(a => new PendingApprovalResponse(
+                a.Id,
+                a.ChatRoomId,
+                a.BotDefinitionId,
+                a.BotName,
+                a.Title,
+                a.Rationale,
+                a.Impact,
+                a.Status,
+                a.Comment,
+                a.CreatedAt,
+                a.ResolvedAt))
+            .ToListAsync(ct);
+    }
+
+    public const int MaxRoomRulesLength = 4000;
+    public const int MaxRoomProjectContextLength = 4000;
+
+    internal static string? NormalizeModelId(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    /// <summary>
+    /// Audits a rules change: first 200 characters, redacted, or "(cleared)". No entry when unchanged. When a run is
+    /// active in the room, the entry carries its RunId (the change applies from the next run).
+    /// </summary>
+    internal static void AuditRulesChange(AsterlyDbContext db, Guid roomId, string oldRules, string newRules, HttpContext httpContext)
+        => AuditRoomInstructionsChange(db, roomId, "rules", oldRules, newRules, httpContext);
+
+    internal static void AuditProjectContextChange(
+        AsterlyDbContext db,
+        Guid roomId,
+        string oldContext,
+        string newContext,
+        HttpContext httpContext)
+        => AuditRoomInstructionsChange(db, roomId, "project-context", oldContext, newContext, httpContext);
+
+    /// <summary>
+    /// Records a change to what a room's tools can reach: its allowed folders or its plugin bindings (#286). Both
+    /// values are JSON arrays; blank counts as "[]", and an unchanged value writes nothing.
+    /// </summary>
+    internal static void AuditScopeChange(
+        AsterlyDbContext db,
+        Guid roomId,
+        string action,
+        string target,
+        string? oldJson,
+        string? newJson,
+        HttpContext httpContext)
+    {
+        var oldValue = string.IsNullOrWhiteSpace(oldJson) ? "[]" : oldJson.Trim();
+        var newValue = string.IsNullOrWhiteSpace(newJson) ? "[]" : newJson.Trim();
+        if (oldValue == newValue)
+        {
+            return;
+        }
+
+        db.AuditEntries.Add(AuditLog.Create(
+            action,
+            roomId,
+            botName: null,
+            target,
+            outcome: "updated",
+            detail: SecretRedactor.Redact($"{oldValue} -> {newValue}"),
+            clientIp: httpContext.Connection.RemoteIpAddress?.ToString(),
+            runId: httpContext.RequestServices.GetService<InMemoryRunRegistry>()?.ActiveRunId(roomId)));
+    }
+
+    private static void AuditRoomInstructionsChange(
+        AsterlyDbContext db,
+        Guid roomId,
+        string target,
+        string oldValue,
+        string newValue,
+        HttpContext httpContext)
+    {
+        if (oldValue == newValue)
+        {
+            return;
+        }
+
+        var detail = newValue.Length > 0
+            ? SecretRedactor.Redact(newValue[..Math.Min(newValue.Length, 200)])
+            : "(cleared)";
+        db.AuditEntries.Add(AuditLog.Create(
+            "room.instructions_changed",
+            roomId,
+            botName: null,
+            target,
+            outcome: "updated",
+            detail: detail,
+            clientIp: httpContext.Connection.RemoteIpAddress?.ToString(),
+            runId: httpContext.RequestServices.GetService<InMemoryRunRegistry>()?.ActiveRunId(roomId)));
+    }
+
+    /// <summary>
+    /// Cancels the room's active run, if any, and waits briefly for it to finish so its cleanup cannot race a
+    /// deletion. Returns the id of the run that was cancelled, or null when none was active.
+    /// </summary>
+    internal static async Task<Guid?> CancelActiveRunAndWaitAsync(InMemoryRunRegistry runRegistry, Guid roomId, CancellationToken ct)
+    {
+        var runId = runRegistry.ActiveRunId(roomId);
+        if (runId is null)
+        {
+            return null;
+        }
+
+        runRegistry.CancelRun(roomId);
+        for (var i = 0; i < 50 && runRegistry.IsRunActive(roomId); i++)
+        {
+            await Task.Delay(100, ct);
+        }
+
+        return runId;
+    }
+
+    internal const int MaxRoomNameLength = 100;
+
+    private static async Task<bool> HasDuplicateRoomNameAsync(
+        AsterlyDbContext db,
+        string normalizedName,
+        Guid? excludedRoomId,
+        CancellationToken ct)
+    {
+        var query = db.ChatRooms.Where(room => !room.IsDirect);
+        if (excludedRoomId.HasValue)
+        {
+            query = query.Where(room => room.Id != excludedRoomId.Value);
+        }
+
+        var existingNames = await query.Select(room => room.Name).ToListAsync(ct);
+        return existingNames.Any(name => string.Equals(name, normalizedName, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static IResult? ValidateRoomRequest(RoomUpsertRequest request, RunLimits limits)
+    {
+        if (string.IsNullOrWhiteSpace(request.Name))
+        {
+            return Results.BadRequest(new { error = "Room name is required." });
+        }
+
+        if (request.Name.Trim().Length > MaxRoomNameLength)
+        {
+            return Results.BadRequest(new { error = $"Room name cannot exceed {MaxRoomNameLength} characters." });
+        }
+
+        if (request.MaxConsecutiveTurns is < 0 or > 100)
+        {
+            return Results.BadRequest(new { error = "MaxConsecutiveTurns must be 0 (use the global limit) or between 1 and 100." });
+        }
+
+        if (request.MaxConsecutiveTurns > limits.MaxTurnsPerRun)
+        {
+            return Results.BadRequest(new
+            {
+                error = $"MaxConsecutiveTurns cannot exceed the global limit of {limits.MaxTurnsPerRun} turns per run (Limits:MaxTurnsPerRun)."
+            });
+        }
+
+        if (request.Rules?.Trim().Length > MaxRoomRulesLength)
+        {
+            return Results.BadRequest(new { error = $"Room rules cannot exceed {MaxRoomRulesLength} characters." });
+        }
+
+        if (request.ProjectContext?.Trim().Length > MaxRoomProjectContextLength)
+        {
+            return Results.BadRequest(new { error = $"Room project context cannot exceed {MaxRoomProjectContextLength} characters." });
+        }
+
+        if (request.MaxTokensPerRun is < -1)
+        {
+            return Results.BadRequest(new { error = "MaxTokensPerRun must be -1 (inherit), 0 (unlimited) or a positive number." });
+        }
+
+        return null;
+    }
+
+    private static Task<ChatRoom?> LoadRoomWithBotsAsync(
+        AsterlyDbContext db,
+        Guid roomId,
+        bool asNoTracking,
+        CancellationToken ct)
+    {
+        var query = db.ChatRooms
+            .Include(r => r.RoomBots)
+            .ThenInclude(rb => rb.BotDefinition)
+            .AsQueryable();
+
+        if (asNoTracking)
+        {
+            query = query.AsNoTracking();
+        }
+
+        return query.FirstOrDefaultAsync(r => r.Id == roomId, ct);
+    }
+
+    private static RoomResponse ToResponse(ChatRoom room) => new(
+        room.Id,
+        room.Name,
+        room.MaxConsecutiveTurns,
+        room.PluginBindingsJson,
+        room.IsDirect,
+        room.DirectBotId,
+        room.CreatedAt,
+        room.RoomBots
+            .OrderBy(rb => rb.DisplayOrder)
+            .Select(rb => new RoomBotSummary(
+                rb.BotDefinitionId,
+                rb.BotDefinition.Name,
+                rb.BotDefinition.RoleDescription,
+                rb.BotDefinition.AvatarIcon,
+                rb.BotDefinition.AvatarColor,
+                rb.BotDefinition.IsEnabled,
+                rb.DisplayOrder,
+                rb.ModelIdOverride))
+            .ToList(),
+        room.MemorySummary,
+        room.MemoryUpdatedAt,
+        room.MentionOnly,
+        room.MaxTokensPerRun,
+        room.Rules,
+        room.TurboModeEnabled,
+        room.IsArchived,
+        room.ProjectContext,
+        room.AllowedFoldersJson,
+        room.ModelIdOverride);
+
+    public sealed record RoomUpsertRequest(
+        string Name,
+        int? MaxConsecutiveTurns,
+        IReadOnlyList<Guid>? BotIds,
+        string? PluginBindingsJson = null,
+        bool? MentionOnly = null,
+        int? MaxTokensPerRun = null,
+        string? Rules = null,
+        string? ProjectContext = null,
+        string? AllowedFoldersJson = null,
+        string? ModelIdOverride = null,
+        IReadOnlyDictionary<Guid, string?>? BotModelIdOverrides = null);
+
+    /// <param name="BotModelIdOverrides">Per-bot model overrides; null keeps the stored ones.</param>
+    public sealed record UpdateRoomBotsRequest(
+        IReadOnlyList<Guid> BotIds,
+        IReadOnlyDictionary<Guid, string?>? BotModelIdOverrides = null);
+
+    public sealed record UpdateRoomPluginsRequest(IReadOnlyList<string> PluginIds);
+
+    public sealed record TurboModeRequest(bool? Enabled);
+
+    public sealed record ArchiveRoomRequest(bool? IsArchived);
+
+    public sealed record RoomBotSummary(
+        Guid Id,
+        string Name,
+        string RoleDescription,
+        string AvatarIcon,
+        string AvatarColor,
+        bool IsEnabled,
+        int DisplayOrder,
+        string? ModelIdOverride = null);
+
+    public sealed record RoomResponse(
+        Guid Id,
+        string Name,
+        int MaxConsecutiveTurns,
+        string PluginBindingsJson,
+        bool IsDirect,
+        Guid? DirectBotId,
+        DateTimeOffset CreatedAt,
+        IReadOnlyList<RoomBotSummary> Bots,
+        string MemorySummary,
+        DateTimeOffset? MemoryUpdatedAt,
+        bool MentionOnly = false,
+        int? MaxTokensPerRun = null,
+        string Rules = "",
+        bool TurboModeEnabled = false,
+        bool IsArchived = false,
+        string ProjectContext = "",
+        string AllowedFoldersJson = "[]",
+        string? ModelIdOverride = null);
+
+    public sealed record FolderEntry(string Name, string FullPath);
+
+    public sealed record FolderBrowseResponse(
+        string CurrentPath,
+        string? ParentPath,
+        IReadOnlyList<FolderEntry> Folders);
+
+    public sealed record ChatMessageResponse(
+        Guid Id,
+        Guid ChatRoomId,
+        string Role,
+        Guid? BotDefinitionId,
+        string SenderName,
+        string Content,
+        string ToolCallsJson,
+        DateTimeOffset CreatedAt);
+
+    public sealed record PendingApprovalResponse(
+        Guid Id,
+        Guid ChatRoomId,
+        Guid? BotDefinitionId,
+        string BotName,
+        string Title,
+        string Rationale,
+        string Impact,
+        string Status,
+        string? Comment,
+        DateTimeOffset CreatedAt,
+        DateTimeOffset? ResolvedAt);
+}

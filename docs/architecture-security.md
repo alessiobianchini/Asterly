@@ -4,14 +4,14 @@
 
 Asterly is a single-user Windows desktop application with an embedded ASP.NET Core API and React client:
 
-1. The desktop tray host (`src/MAFBot.Desktop`) starts the API and serves the built web client from its embedded
+1. The desktop tray host (`src/Asterly.Desktop`) starts the API and serves the built web client from its embedded
    static assets.
-2. The React client (`src/mafbot-web`) calls the API for configuration and room data, and consumes chat runs as
+2. The React client (`src/asterly-web`) calls the API for configuration and room data, and consumes chat runs as
    AG-UI server-sent events.
-3. The API (`src/MAFBot.Api`) orchestrates room turns, calls the configured LLM provider, and invokes tools exposed
+3. The API (`src/Asterly.Api`) orchestrates room turns, calls the configured LLM provider, and invokes tools exposed
    by enabled plugins. EF Core persists endpoints, bots, rooms, chat history, pending approvals, and audit entries
    in SQLite.
-4. The Aspire AppHost (`src/MAFBot.AppHost`) runs the API and Vite development server together during development.
+4. The Aspire AppHost (`src/Asterly.AppHost`) runs the API and Vite development server together during development.
 
 ## Security model
 
