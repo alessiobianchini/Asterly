@@ -49,6 +49,32 @@ describe('SkillsSettingsTab', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Server down')
   })
 
+  // #545: one folder can be allowed by two rooms, so the same path appears in more than one row. Rows keyed on the
+  // path alone collide, and React then attaches a badge to the wrong row.
+  it('gives every row a unique key when two rooms share one folder', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.mocked(fetchAgentSkills).mockResolvedValue({
+      globalFolder: 'C:\\skills',
+      skills: [
+        { name: 'review', description: 'Review code (alpha).', source: 'room', path: 'C:\\shared\\.claude\\skills\\review', active: true, room: 'alpha-room', overriddenInRooms: [] },
+        { name: 'review', description: 'Review code (bravo).', source: 'room', path: 'C:\\shared\\.claude\\skills\\review', active: true, room: 'bravo-room', overriddenInRooms: [] },
+      ],
+      invalid: [
+        { path: 'C:\\shared\\.claude\\skills\\broken\\SKILL.md', reason: 'Frontmatter needs a description.', room: 'alpha-room' },
+        { path: 'C:\\shared\\.claude\\skills\\broken\\SKILL.md', reason: 'Frontmatter needs a description.', room: 'bravo-room' },
+      ],
+    })
+    const { container } = render(<SkillsSettingsTab />)
+
+    expect(await screen.findByText('Review code (alpha).')).toBeInTheDocument()
+    expect(screen.getByText('Review code (bravo).')).toBeInTheDocument()
+    const keys = [...container.querySelectorAll('li[data-skill]')].map((li) => li.textContent)
+    expect(keys).toHaveLength(2)
+    expect(screen.getAllByText(/Frontmatter needs a description\./)).toHaveLength(2)
+    expect(error).not.toHaveBeenCalled()
+    error.mockRestore()
+  })
+
   it('marks the panel busy and says so while the list is loading', async () => {
     vi.mocked(fetchAgentSkills).mockReturnValue(new Promise(() => {}))
     render(<SkillsSettingsTab />)

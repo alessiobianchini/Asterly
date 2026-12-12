@@ -1,6 +1,7 @@
 using System.Net.Http.Json;
 using System.Text.Json;
 using Asterly.Api.Data;
+using Asterly.Api.Endpoints;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -146,6 +147,66 @@ public sealed class SkillsEndpointsTests : IDisposable
         var pdf = Assert.Single(skills, s => s.GetProperty("name").GetString() == "pdf-tools");
         Assert.True(pdf.GetProperty("active").GetBoolean());
         Assert.Empty(pdf.GetProperty("overriddenInRooms").EnumerateArray());
+    }
+
+    // #545: one folder allowed twice in a room is still one folder, so each skill and each broken file inside it
+    // must be listed once. Two rows with the same path also collide as React keys in the settings tab.
+    [Fact]
+    public async Task GetSkills_ListsEachSkillOnceWhenTheSameFolderIsAllowedTwice()
+    {
+        WriteSkill("ws/.claude/skills", "review", "Review code.");
+        WriteSkill("ws/.claude/skills", "broken", description: null);
+        var folder = Path.Combine(_root, "ws");
+        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("ConnectionStrings:DefaultConnection", $"Data Source={Path.Combine(Path.GetTempPath(), $"asterly-skills-api-{Guid.NewGuid():N}.db")}");
+            builder.UseSetting("Skills:GlobalFolder", Path.Combine(_root, "global"));
+        });
+        using var client = factory.CreateAuthenticatedClient();
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AsterlyDbContext>();
+            db.ChatRooms.Add(new ChatRoom
+            {
+                Id = Guid.NewGuid(),
+                Name = "odd-room",
+                // Same string twice, and the same folder written with a trailing separator: all three are one folder.
+                AllowedFoldersJson = JsonSerializer.Serialize(new[] { folder, folder, folder + Path.DirectorySeparatorChar })
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var body = await client.GetFromJsonAsync<JsonElement>("/api/skills");
+        var skills = body.GetProperty("skills").EnumerateArray().ToList();
+
+        var review = Assert.Single(skills, s => s.GetProperty("name").GetString() == "review");
+        Assert.True(review.GetProperty("active").GetBoolean());
+        Assert.Single(skills, s => s.GetProperty("path").GetString() == review.GetProperty("path").GetString());
+        var invalid = Assert.Single(body.GetProperty("invalid").EnumerateArray());
+        Assert.EndsWith("SKILL.md", invalid.GetProperty("path").GetString());
+    }
+
+    // A room allowed a drive or UNC root must keep it in a form Path.Combine can still resolve: trimming the trailing
+    // separator turns "C:\" into the drive-relative "C:", which resolves against the process working directory and
+    // makes the room silently list no skills. Duplicated spellings of that root are still one folder (#545).
+    [Fact]
+    public void RoomFolders_KeepsARootFolderRootableAndListsItOnce()
+    {
+        var root = Path.GetPathRoot(Path.GetFullPath(_root))!;
+        var sibling = Path.Combine(_root, "extra");
+        var json = JsonSerializer.Serialize(new[] { root, root, root + Path.DirectorySeparatorChar, sibling });
+
+        var folders = SkillsEndpoints.RoomFolders(json);
+
+        var probe = Path.Combine(".claude", "skills");
+        var rootFolder = Assert.Single(folders, f =>
+            Path.TrimEndingDirectorySeparator(f).Equals(Path.TrimEndingDirectorySeparator(root), StringComparison.OrdinalIgnoreCase));
+
+        // The drive-relative form would combine to "C:.claude\skills" and resolve against the process working directory.
+        Assert.StartsWith(root, Path.Combine(rootFolder, probe), StringComparison.OrdinalIgnoreCase);
+        Assert.StartsWith(root, Path.GetFullPath(Path.Combine(rootFolder, probe)), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(sibling, folders, StringComparer.Ordinal);
+        Assert.Equal(2, folders.Count);
     }
 
     [Fact]

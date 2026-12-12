@@ -59,9 +59,34 @@ public static class SkillsEndpoints
         return routes;
     }
 
-    /// <summary>The room's usable allowed folders. A blank or malformed entry must not take the whole listing down.</summary>
-    private static List<string> RoomFolders(string json) =>
-        ParseFolders(json).Where(f => TryFullPath(f, out _)).Select(f => Path.GetFullPath(f)).ToList();
+    /// <summary>
+    /// The room's usable allowed folders, each once. A blank or malformed entry must not take the whole listing down,
+    /// and a folder listed twice must not be scanned twice: the same SKILL.md would be reported twice under one name,
+    /// which shows up in the settings list as two identical rows (and as duplicate React keys). Two spellings of one
+    /// folder are compared with the trailing separator dropped, because "C:\ws" and "C:\ws\" are the same folder but
+    /// differ as strings - yet the folder that gets scanned is the full form, never the trimmed one. Trimming a drive
+    /// or UNC root turns "C:\" into "C:", which Path.Combine reads as drive-relative and resolves against the process
+    /// working directory, so the room would silently list no skills at all.
+    /// </summary>
+    internal static List<string> RoomFolders(string json)
+    {
+        var listed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var folders = new List<string>();
+        foreach (var folder in ParseFolders(json))
+        {
+            if (!TryFullPath(folder, out var full))
+            {
+                continue;
+            }
+
+            if (listed.Add(Path.TrimEndingDirectorySeparator(full)))
+            {
+                folders.Add(full);
+            }
+        }
+
+        return folders;
+    }
 
     private static bool TryFullPath(string path, out string full)
     {
