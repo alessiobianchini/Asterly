@@ -77,6 +77,7 @@ public sealed class ApprovalClassificationDocTests
     [InlineData("room_write_file", ApprovalTier.Tier1)]
     [InlineData("room_edit_file", ApprovalTier.Tier1)]
     [InlineData("room_read_file", ApprovalTier.Tier0)]
+    [InlineData("skill_load", ApprovalTier.Tier0)]
     [InlineData("notify_webhook", ApprovalTier.Tier3)]
     public void TheSensitiveTiersArePinned(string tool, ApprovalTier expected)
     {

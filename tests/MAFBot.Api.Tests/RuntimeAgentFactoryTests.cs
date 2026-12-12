@@ -97,6 +97,30 @@ public class RuntimeAgentFactoryTests
         Assert.DoesNotContain("Evidence before claims", agent.Instructions);
     }
 
+    [Fact]
+    public void RuntimeAgentFactory_ListsAgentSkillsInThePromptAndOffersSkillLoad()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "asterly-factory-skills-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var dir = Path.Combine(root, "pdf-tools");
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir, "SKILL.md"), "---\nname: pdf-tools\ndescription: Work with PDFs.\n---\nSECRET-BODY\n");
+            var bot = CreateBot(policy: ApprovalPolicy.None);
+            var factory = new RuntimeAgentFactory(new StubLlmClientFactory(new FakeChatClient()), globalSkillsRoot: root);
+
+            var agent = Assert.IsType<ChatClientAgent>(factory.CreateAgent(bot, CreateEndpoint()));
+
+            Assert.Contains("- pdf-tools: Work with PDFs.", agent.Instructions);
+            Assert.DoesNotContain("SECRET-BODY", agent.Instructions);
+            Assert.Contains(agent.GetService<ChatClientAgentOptions>()!.ChatOptions!.Tools!, t => t.Name == "skill_load");
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     private static LlmEndpoint CreateEndpoint(
         string baseUrl = "http://localhost:8080/v1",
         string apiKey = "test-key",

@@ -26,6 +26,10 @@ public static partial class AgentSkillLoader
     private const string SkillFileName = "SKILL.md";
     private static readonly string[] WorkspaceSkillFolders = [".claude/skills", ".agents/skills", "skills"];
 
+    /// <summary>The global skills folder: %LOCALAPPDATA%\MAFBot\skills.</summary>
+    public static string DefaultGlobalRoot() =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MAFBot", "skills");
+
     [GeneratedRegex("^[a-z0-9][a-z0-9-]{0,63}$")]
     private static partial Regex NamePattern();
 

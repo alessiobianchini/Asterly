@@ -125,3 +125,34 @@ Omitted fields on PUT preserve existing preferences. New bots default to `auto`,
 the three columns idempotently to existing SQLite databases without modifying prompts or bindings. Settings
 export/import includes all three fields using optional extensions to schema version 1. Old bundles remain
 supported: merge preserves existing preferences when fields are absent; new/replaced bots receive the defaults.
+
+
+## Agent Skills from folders (SKILL.md)
+
+Besides the bundled skills above, Asterly reads skills in the open Agent Skills layout: a folder named after the skill
+that holds `SKILL.md` and, optionally, reference files.
+
+```markdown
+---
+name: pdf-tools
+description: Work with PDF files: extract text, merge, split.
+---
+Instructions in markdown. Point to extra files such as references/forms.md.
+```
+
+Locations, first match wins:
+
+1. Room: `.claude/skills`, `.agents/skills` and `skills` inside each of the room's allowed folders.
+2. Global: `%LOCALAPPDATA%\MAFBot\skills`.
+
+A room skill takes precedence over a global one with the same name; both are still found, only the first is active.
+
+Only `name` and `description` are added to the bot's prompt. When a skill fits the task the bot reads it with the
+read-only `skill_load` tool (`SKILL.md`, or a file inside that skill folder). Rules:
+
+- `name`: lowercase letters, digits and hyphens, up to 64 characters, equal to the folder name; `description` is required and at most 1024 characters.
+- `SKILL.md` is at most 64 KB; a read returns at most 32,000 characters and says when it cut the text.
+- A path outside the skill folder, an absolute path or a link is refused. Invalid skills are skipped with a reason.
+- Skills are instructions only: they never run scripts, add tools or change approvals. `skill_load` is Tier 0 (read-only).
+
+Not done yet: a Settings page that lists these skills and their source path, and assigning them to single bots.

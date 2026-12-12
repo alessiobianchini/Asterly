@@ -4,6 +4,7 @@ using MAFBot.Api.Orchestration;
 using MAFBot.Api.Plugins;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
+using MAFBot.Api.Skills;
 
 namespace MAFBot.Api.Agents;
 
@@ -15,7 +16,8 @@ public sealed class RuntimeAgentFactory(
     IEnumerable<IBotPluginProvider>? pluginProviders = null,
     ApprovalClassificationOptions? approvalOptions = null,
     RoomCodeIndexService? roomCodeIndex = null,
-    IServiceScopeFactory? scopeFactory = null) : IRuntimeAgentFactory
+    IServiceScopeFactory? scopeFactory = null,
+    string? globalSkillsRoot = null) : IRuntimeAgentFactory
 {
     private readonly ApprovalClassificationOptions approvalOptions =
         approvalOptions ?? new ApprovalClassificationOptions(new Dictionary<string, ApprovalTier>(StringComparer.OrdinalIgnoreCase));
@@ -124,6 +126,13 @@ public sealed class RuntimeAgentFactory(
             tools.Add(RoomMemoryIndex.CreateSearchTool(scopeFactory, memoryRoomId));
         }
 
+        // Agent Skills: names and descriptions go in the prompt, bodies are read on demand with skill_load.
+        var skillScan = AgentSkillLoader.Scan(globalSkillsRoot ?? AgentSkillLoader.DefaultGlobalRoot(), allowedFolders ?? []);
+        if (SkillTools.Create(skillScan) is { } skillLoad)
+        {
+            tools.Add(skillLoad);
+        }
+
         // A lookup the bot hands to a helper with its own context (read-only tools only, see ResearchSubagent).
         if (tools.Any(t => ResearchSubagent.IsReadOnlyTool(t.Name)))
         {
@@ -191,7 +200,7 @@ public sealed class RuntimeAgentFactory(
             Description = bot.RoleDescription,
             ChatOptions = new ChatOptions
             {
-                Instructions = BuildInstructions(bot),
+                Instructions = BuildInstructions(bot, SkillTools.DescribeForPrompt(skillScan)),
                 Tools = tools
             }
         };
@@ -230,7 +239,7 @@ public sealed class RuntimeAgentFactory(
         - If a command or tool fails or is unavailable, report the exact error and stop instead of guessing or inventing workarounds.
         """;
 
-    private static string BuildInstructions(BotDefinition bot)
+    private static string BuildInstructions(BotDefinition bot, string? skillCatalog = null)
     {
         var baseInstructions = string.IsNullOrWhiteSpace(bot.RoleDescription)
             ? bot.SystemPrompt
@@ -240,6 +249,11 @@ public sealed class RuntimeAgentFactory(
         var instructions = string.IsNullOrWhiteSpace(baseInstructions)
             ? AntiHallucinationPolicy
             : $"{baseInstructions}\n\n{AntiHallucinationPolicy}";
+        if (skillCatalog is not null)
+        {
+            instructions += "\n\n" + skillCatalog;
+        }
+
         var skills = DefaultSkillCatalog.Select(bot);
         if (skills.Count == 0)
         {
