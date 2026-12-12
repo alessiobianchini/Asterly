@@ -104,6 +104,20 @@ public sealed class AgentSkillLoaderTests : IDisposable
     }
 
     [Fact]
+    public void Scan_ListsASkillOnceWhenTheSameRoomFolderIsAllowedTwice()
+    {
+        var workspace = Path.Combine(_root, "ws");
+        Skill("ws/.claude/skills", "one-skill", Doc("one-skill", "One."));
+
+        // The same folder written twice, and once with a trailing separator: one folder, so one scan.
+        var result = AgentSkillLoader.Scan(null, [workspace, workspace, workspace + Path.DirectorySeparatorChar]);
+
+        var skill = Assert.Single(result.Skills);
+        Assert.True(skill.Active);
+        Assert.Empty(result.Invalid);
+    }
+
+    [Fact]
     public void ReadFile_ReturnsTheBodyAndReferencesButNeverAPathOutsideTheSkillFolder()
     {
         var dir = Skill("global", "docs-skill", Doc("docs-skill", "Docs.", "Read references/guide.md"));
