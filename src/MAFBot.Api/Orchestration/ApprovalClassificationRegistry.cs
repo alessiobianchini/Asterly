@@ -243,7 +243,7 @@ public static class ApprovalClassificationRegistry
             "devops_query_work_items", "devops_get_work_item",
             "web_search", "web_fetch", "sql_query_readonly",
             "read_file", "file_read", "run_tests",
-            "room_list_directory", "room_read_file", "room_search_files", "room_search_code", "memory_search",
+            "room_list_directory", "room_read_file", "room_search_files", "room_search_code", "memory_search", "skill_load",
             "research_subtask");
         Add(ApprovalTier.Tier1,
             "write_file", "edit_file", "create_file", "file_write", "file_edit", "file_create",
