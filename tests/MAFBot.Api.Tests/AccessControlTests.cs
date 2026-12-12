@@ -407,8 +407,10 @@ public sealed class AccessControlTests : IDisposable
         var logout = await client.PostAsync("/auth/logout", content: null);
 
         Assert.Equal(HttpStatusCode.NoContent, logout.StatusCode);
-        var cleared = Assert.Single(logout.Headers.GetValues("Set-Cookie"));
-        Assert.StartsWith($"{AccessGate.CookieName}=", cleared, StringComparison.Ordinal);
+        var allCleared = logout.Headers.GetValues("Set-Cookie").ToList();
+        // The old cookie name is cleared too, so a session from before the rename cannot outlive the logout.
+        Assert.Contains(allCleared, c => c.StartsWith($"{AccessGate.LegacyCookieName}=", StringComparison.Ordinal));
+        var cleared = Assert.Single(allCleared, c => c.StartsWith($"{AccessGate.CookieName}=", StringComparison.Ordinal));
         Assert.Equal(string.Empty, cleared.Split(';')[0].Split('=')[1]);
         Assert.Contains("expires=thu, 01 jan 1970", cleared, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("path=/", cleared, StringComparison.OrdinalIgnoreCase);
@@ -417,6 +419,34 @@ public sealed class AccessControlTests : IDisposable
         using var after = new HttpRequestMessage(HttpMethod.Get, "/api/rooms");
         after.Headers.Add("Cookie", $"{AccessGate.CookieName}=");
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.SendAsync(after)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Login_SetsTheAsterlyCookie()
+    {
+        await using var factory = CreateHost();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
+        var code = factory.Services.GetRequiredService<AccessGate>().IssueLoginCode();
+
+        var login = await client.GetAsync($"/auth/login?code={code}");
+
+        Assert.StartsWith("asterly_access=", Assert.Single(login.Headers.GetValues("Set-Cookie")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ACookieIssuedBeforeTheRename_StillSignsIn()
+    {
+        await using var factory = CreateHost();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
+        var token = factory.Services.GetRequiredService<AccessGate>().Token;
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/rooms");
+        request.Headers.Add("Cookie", $"mafbot_access={token}");
+        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(request)).StatusCode);
+
+        using var wrong = new HttpRequestMessage(HttpMethod.Get, "/api/rooms");
+        wrong.Headers.Add("Cookie", "mafbot_access=not-the-token");
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.SendAsync(wrong)).StatusCode);
     }
 
     // ---------------------------------------------------------------- helpers

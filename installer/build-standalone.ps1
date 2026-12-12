@@ -2,11 +2,13 @@ param(
     [string]$Runtime = "win-x64",
     [string]$Configuration = "Release",
     [string]$Version = "",
-    # Optional PFX used to Authenticode-sign MAFBot.exe and the setup; its password is read from MAFBOT_SIGNING_CERT_PASSWORD.
+    # Optional PFX used to Authenticode-sign MAFBot.exe and the setup; its password is read from ASTERLY_SIGNING_CERT_PASSWORD (the old name MAFBOT_SIGNING_CERT_PASSWORD still works).
     [string]$SigningCertificatePath = ""
 )
 
 $ErrorActionPreference = "Stop"
+# ASTERLY_SIGNING_CERT_PASSWORD wins; the pre-rename name still works (issue 433).
+$SigningPassword = if ($env:ASTERLY_SIGNING_CERT_PASSWORD) { $env:ASTERLY_SIGNING_CERT_PASSWORD } else { $env:MAFBOT_SIGNING_CERT_PASSWORD }
 $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
 if ([string]::IsNullOrWhiteSpace($Version)) {
     $versionNode = Select-Xml -Path (Join-Path $RepoRoot "Directory.Build.props") -XPath "/Project/PropertyGroup/Version" |
@@ -30,7 +32,7 @@ function Invoke-CodeSigning([string]$FilePath) {
         Sort-Object { [version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1
     if (-not $signtool) { throw "signtool.exe was not found; install the Windows SDK to sign release builds." }
     Write-Host "==> Signing $FilePath..." -ForegroundColor Cyan
-    & $signtool.FullName sign /fd sha256 /f $SigningCertificatePath /p $env:MAFBOT_SIGNING_CERT_PASSWORD /tr http://timestamp.digicert.com /td sha256 $FilePath
+    & $signtool.FullName sign /fd sha256 /f $SigningCertificatePath /p $SigningPassword /tr http://timestamp.digicert.com /td sha256 $FilePath
     if ($LASTEXITCODE -ne 0) { throw "Signing $FilePath failed." }
     & $signtool.FullName verify /pa $FilePath
     if ($LASTEXITCODE -ne 0) {
@@ -38,7 +40,7 @@ function Invoke-CodeSigning([string]$FilePath) {
         # correct signature. Accept exactly that case: the file hash is intact, the signer is the certificate we signed
         # with and the signature is timestamped. Anything else (hash mismatch, not signed) still fails the build.
         $signature = Get-AuthenticodeSignature -FilePath $FilePath
-        $expectedSubject = ([System.Security.Cryptography.X509Certificates.X509CertificateLoader]::LoadPkcs12FromFile($SigningCertificatePath, $env:MAFBOT_SIGNING_CERT_PASSWORD)).Subject
+        $expectedSubject = ([System.Security.Cryptography.X509Certificates.X509CertificateLoader]::LoadPkcs12FromFile($SigningCertificatePath, $SigningPassword)).Subject
         $untrustedRootOnly = $signature.Status -ne 'HashMismatch' -and $signature.Status -ne 'NotSigned' -and
             $signature.StatusMessage -match 'root'
         if (-not ($untrustedRootOnly -and $signature.SignerCertificate -and $signature.SignerCertificate.Subject -eq $expectedSubject -and $signature.TimeStamperCertificate)) {

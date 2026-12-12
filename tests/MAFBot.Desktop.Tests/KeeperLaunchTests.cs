@@ -64,8 +64,9 @@ public sealed class KeeperLaunchTests
             showExistingWindow: () => Assert.Fail("a watcher must not open a browser window"));
 
         Assert.Equal(1, watched);
-        Assert.Equal([Program.WatchdogMutexName], locks.Requested);
+        Assert.Equal([Program.WatchdogMutexName, Program.LegacyWatchdogMutexName], locks.Requested);
         Assert.DoesNotContain(Program.SingleInstanceMutexName, locks.Requested);
+        Assert.DoesNotContain(Program.LegacySingleInstanceMutexName, locks.Requested);
     }
 
     [Fact]
@@ -137,7 +138,7 @@ public sealed class KeeperLaunchTests
         Program.RunDesktop([], runTray: () => trays++, acquire: locks.TryAcquireLock);
 
         Assert.Equal(1, trays);
-        Assert.Equal([Program.SingleInstanceMutexName], locks.Requested);
+        Assert.Equal([Program.SingleInstanceMutexName, Program.LegacySingleInstanceMutexName], locks.Requested);
     }
 
     [Fact]
@@ -155,11 +156,44 @@ public sealed class KeeperLaunchTests
     }
 
     [Fact]
+    public void ABuildFromBeforeTheRenameStillHoldingItsLockStopsTheNewTrayAndReleasesTheNewName()
+    {
+        var locks = new LockRecorder();
+        locks.PreHold(Program.LegacySingleInstanceMutexName);
+
+        var trays = 0;
+        var shown = 0;
+        Program.RunDesktop([], runTray: () => trays++, acquire: locks.TryAcquireLock, showExistingWindow: () => shown++);
+
+        Assert.Equal(0, trays);
+        Assert.Equal(1, shown);
+        Assert.False(locks.AlreadyHeld(Program.SingleInstanceMutexName), "the new name must not stay held when the old copy owns the app");
+    }
+
+    [Fact]
+    public void AWatcherFromBeforeTheRenameStopsANewWatcher()
+    {
+        var locks = new LockRecorder();
+        locks.PreHold(Program.LegacyWatchdogMutexName);
+        var watched = 0;
+
+        Program.RunDesktop(
+            [Program.WatchArgument],
+            runTray: () => Assert.Fail("a watcher must not start a tray"),
+            acquire: locks.TryAcquireLock,
+            watch: _ => watched++);
+
+        Assert.Equal(0, watched);
+        Assert.False(locks.AlreadyHeld(Program.WatchdogMutexName));
+    }
+
+    [Fact]
     public void BothModesAreNotOneMutex()
     {
         // The whole safety argument depends on these two names being different; reusing one would make the watcher
         // look like a second tray, which is the failure this issue exists to avoid.
         Assert.NotEqual(Program.SingleInstanceMutexName, Program.WatchdogMutexName);
+        Assert.NotEqual(Program.LegacySingleInstanceMutexName, Program.LegacyWatchdogMutexName);
     }
 
     [Fact]

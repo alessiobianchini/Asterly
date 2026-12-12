@@ -19,7 +19,8 @@
   <ItemGroup>
     <InternalsVisibleTo Include="MAFBot.Desktop.Tests" />
     <!-- Signed release builds pin the installer signer the updater must accept (set by release-desktop.yml). -->
-    <AssemblyMetadata Include="UpdateSignerSubject" Value="$(MAFBOT_UPDATE_SIGNER_SUBJECT)" Condition="'$(MAFBOT_UPDATE_SIGNER_SUBJECT)' != ''" />
+    <AssemblyMetadata Include="UpdateSignerSubject" Value="$(ASTERLY_UPDATE_SIGNER_SUBJECT)" Condition="'$(ASTERLY_UPDATE_SIGNER_SUBJECT)' != ''" />
+    <AssemblyMetadata Include="UpdateSignerSubject" Value="$(MAFBOT_UPDATE_SIGNER_SUBJECT)" Condition="'$(ASTERLY_UPDATE_SIGNER_SUBJECT)' == '' And '$(MAFBOT_UPDATE_SIGNER_SUBJECT)' != ''" />
   </ItemGroup>
 
   <ItemGroup>

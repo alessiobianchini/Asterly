@@ -65,12 +65,12 @@ jobs:
           Write-Host "Signing with '$($cert.Subject)' (expires $($cert.NotAfter.ToString('yyyy-MM-dd')))."
           "SIGNING_CERT_PATH=$pfx" >> $env:GITHUB_ENV
           # Pinned into MAFBot.exe: the updater only runs installers signed by this subject.
-          "MAFBOT_UPDATE_SIGNER_SUBJECT=$($cert.Subject)" >> $env:GITHUB_ENV
+          "ASTERLY_UPDATE_SIGNER_SUBJECT=$($cert.Subject)" >> $env:GITHUB_ENV
 
       - name: Build standalone Windows binary and single-file setup
         shell: pwsh
         env:
-          MAFBOT_SIGNING_CERT_PASSWORD: ${{ secrets.WINDOWS_SIGNING_CERT_PASSWORD }}
+          ASTERLY_SIGNING_CERT_PASSWORD: ${{ secrets.WINDOWS_SIGNING_CERT_PASSWORD }}
         run: |
           $tag = "${{ github.ref_name }}"
           if ($tag.StartsWith("v")) {
