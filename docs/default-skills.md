@@ -143,7 +143,7 @@ Instructions in markdown. Point to extra files such as references/forms.md.
 Locations, first match wins:
 
 1. Room: `.claude/skills`, `.agents/skills` and `skills` inside each of the room's allowed folders.
-2. Global: `%LOCALAPPDATA%\MAFBot\skills`.
+2. Global: `%LOCALAPPDATA%\MAFBot\skills` (change it with the `Skills:GlobalFolder` setting). `GET /api/skills` lists every skill found, with its source, path and whether it is active, plus the invalid ones with the reason.
 
 A room skill takes precedence over a global one with the same name; both are still found, only the first is active.
 

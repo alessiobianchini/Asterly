@@ -120,7 +120,13 @@ public static class MafBotHost
         builder.Services.AddSingleton<IBotPluginProvider, NotifierPluginProvider>();
         builder.Services.AddSingleton<ILlmClientFactory, MultiProviderLlmClientFactory>();
         builder.Services.AddSingleton(approvalOptions);
-        builder.Services.AddSingleton<IRuntimeAgentFactory, RuntimeAgentFactory>();
+        builder.Services.AddSingleton<IRuntimeAgentFactory>(sp => new RuntimeAgentFactory(
+            sp.GetRequiredService<ILlmClientFactory>(),
+            sp.GetService<IEnumerable<IBotPluginProvider>>(),
+            sp.GetService<ApprovalClassificationOptions>(),
+            sp.GetService<RoomCodeIndexService>(),
+            sp.GetService<IServiceScopeFactory>(),
+            sp.GetRequiredService<IConfiguration>()["Skills:GlobalFolder"]));
         builder.Services.AddSingleton<InMemoryRunRegistry>();
         builder.Services.AddSingleton<LiveTurnTracker>();
         builder.Services.AddSingleton<RuntimeMetricsSnapshot>();
@@ -388,6 +394,7 @@ public static class MafBotHost
         app.MapSupportBundleEndpoint();
         app.MapObservabilityEndpoints();
         app.MapBotsEndpoints();
+        app.MapSkillsEndpoints();
         app.MapLlmEndpoints();
         app.MapRoomsEndpoints();
         app.MapPluginsEndpoints();
