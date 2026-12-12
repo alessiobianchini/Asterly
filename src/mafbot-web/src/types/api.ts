@@ -206,6 +206,21 @@ export interface FolderBrowseResponse {
   folders: FolderEntry[]
 }
 
+export interface AgentSkillItem {
+  name: string
+  description: string
+  source: 'global' | 'room'
+  path: string
+  active: boolean
+  room: string | null
+}
+
+export interface AgentSkillsResponse {
+  globalFolder: string
+  skills: AgentSkillItem[]
+  invalid: { path: string; reason: string; room: string | null }[]
+}
+
 export interface ChatMessageToolCall {
   id: string
   name: string

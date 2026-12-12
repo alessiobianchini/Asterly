@@ -1,0 +1,51 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { render, screen, within } from '@testing-library/react'
+import { SkillsSettingsTab } from './SkillsSettingsTab'
+import { fetchAgentSkills } from '../../api/client'
+import type { AgentSkillsResponse } from '../../types/api'
+
+vi.mock('../../api/client', () => ({ fetchAgentSkills: vi.fn() }))
+
+afterEach(() => vi.clearAllMocks())
+
+const response: AgentSkillsResponse = {
+  globalFolder: 'C:\\Users\\me\\AppData\\Local\\MAFBot\\skills',
+  skills: [
+    { name: 'pdf-tools', description: 'Work with PDFs.', source: 'global', path: 'C:\\g\\pdf-tools', active: true, room: null },
+    { name: 'review', description: 'Review code (global).', source: 'global', path: 'C:\\g\\review', active: false, room: null },
+    { name: 'review', description: 'Review code (room).', source: 'room', path: 'C:\\ws\\.claude\\skills\\review', active: true, room: 'dev-room' },
+  ],
+  invalid: [{ path: 'C:\\g\\broken\\SKILL.md', reason: 'Frontmatter needs a description.', room: null }],
+}
+
+describe('SkillsSettingsTab', () => {
+  it('lists each skill with its source, path and whether it is overridden, and the invalid ones with the reason', async () => {
+    vi.mocked(fetchAgentSkills).mockResolvedValue(response)
+    render(<SkillsSettingsTab />)
+
+    expect(await screen.findByRole('heading', { name: 'Skills' })).toBeInTheDocument()
+    expect(screen.getByText(/C:\\Users\\me\\AppData\\Local\\MAFBot\\skills/)).toBeInTheDocument()
+    const rows = screen.getAllByRole('listitem').filter((li) => li.getAttribute('data-skill') !== null)
+    expect(rows).toHaveLength(3)
+    expect(within(rows[0]).getByText('pdf-tools')).toBeInTheDocument()
+    expect(within(rows[0]).getByText('Global')).toBeInTheDocument()
+    expect(within(rows[1]).getByText('Overridden')).toBeInTheDocument()
+    expect(within(rows[2]).getByText(/Room: dev-room/)).toBeInTheDocument()
+    expect(within(rows[2]).getByText('C:\\ws\\.claude\\skills\\review')).toBeInTheDocument()
+    expect(screen.getByText(/Frontmatter needs a description\./)).toBeInTheDocument()
+  })
+
+  it('explains where to put skills when there are none', async () => {
+    vi.mocked(fetchAgentSkills).mockResolvedValue({ globalFolder: 'C:\\skills', skills: [], invalid: [] })
+    render(<SkillsSettingsTab />)
+
+    expect(await screen.findByText(/no skills found/i)).toBeInTheDocument()
+  })
+
+  it('shows an alert when the list cannot be loaded', async () => {
+    vi.mocked(fetchAgentSkills).mockRejectedValue(new Error('Server down'))
+    render(<SkillsSettingsTab />)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Server down')
+  })
+})
