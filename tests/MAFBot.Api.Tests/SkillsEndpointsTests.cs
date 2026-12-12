@@ -65,4 +65,41 @@ public sealed class SkillsEndpointsTests : IDisposable
         var invalid = Assert.Single(body.GetProperty("invalid").EnumerateArray());
         Assert.Contains("description", invalid.GetProperty("reason").GetString(), StringComparison.OrdinalIgnoreCase);
     }
+
+    [Fact]
+    public async Task GetSkills_MarksTheGlobalSkillInactiveWhenARoomSkillHasTheSameName()
+    {
+        WriteSkill("global", "review", "Review code globally.");
+        WriteSkill("ws/.claude/skills", "review", "Review code in this room.");
+        WriteSkill("global", "pdf-tools", "Work with PDFs.");
+        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("ConnectionStrings:DefaultConnection", $"Data Source={Path.Combine(Path.GetTempPath(), $"asterly-skills-api-{Guid.NewGuid():N}.db")}");
+            builder.UseSetting("Skills:GlobalFolder", Path.Combine(_root, "global"));
+        });
+        using var client = factory.CreateAuthenticatedClient();
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<MafBotDbContext>();
+            db.ChatRooms.Add(new ChatRoom
+            {
+                Id = Guid.NewGuid(),
+                Name = "dev-room",
+                AllowedFoldersJson = JsonSerializer.Serialize(new[] { Path.Combine(_root, "ws") })
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var body = await client.GetFromJsonAsync<JsonElement>("/api/skills");
+        var skills = body.GetProperty("skills").EnumerateArray().ToList();
+
+        // Same name in the global folder and in a room: the room one is what the bots see, like the runtime scan.
+        var room = Assert.Single(skills, s => s.GetProperty("room").GetString() == "dev-room");
+        Assert.True(room.GetProperty("active").GetBoolean());
+        var overridden = Assert.Single(skills, s => s.GetProperty("source").GetString() == "global"
+            && s.GetProperty("name").GetString() == "review");
+        Assert.False(overridden.GetProperty("active").GetBoolean());
+        var untouched = Assert.Single(skills, s => s.GetProperty("name").GetString() == "pdf-tools");
+        Assert.True(untouched.GetProperty("active").GetBoolean());
+    }
 }
