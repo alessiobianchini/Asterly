@@ -47,7 +47,7 @@ export function SkillsSettingsTab() {
       {data && data.skills.length > 0 && (
         <ul className="divide-y divide-slate-200 rounded-lg border border-slate-200">
           {data.skills.map((skill) => (
-            <li key={`${skill.path}`} data-skill={skill.name} className="space-y-1 px-4 py-3">
+            <li key={`${skill.source}:${skill.room ?? ''}:${skill.path}`} data-skill={skill.name} className="space-y-1 px-4 py-3">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-medium text-slate-900">{skill.name}</span>
                 <span className="rounded-full bg-slate-100 px-2 py-0.5 text-caption font-medium text-slate-700">
@@ -72,7 +72,7 @@ export function SkillsSettingsTab() {
           <h3 className="text-sm font-semibold text-slate-900">Not loaded</h3>
           <ul className="mt-1 space-y-1">
             {data.invalid.map((issue) => (
-              <li key={issue.path} className="text-sm text-rose-700">
+              <li key={`${issue.room ?? 'global'}:${issue.path}`} className="text-sm text-rose-700">
                 <span className="break-all">{issue.path}</span>: {issue.reason}
               </li>
             ))}

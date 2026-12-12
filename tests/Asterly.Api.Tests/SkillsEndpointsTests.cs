@@ -148,6 +148,42 @@ public sealed class SkillsEndpointsTests : IDisposable
         Assert.Empty(pdf.GetProperty("overriddenInRooms").EnumerateArray());
     }
 
+    // #545: one folder allowed twice in a room is still one folder, so each skill and each broken file inside it
+    // must be listed once. Two rows with the same path also collide as React keys in the settings tab.
+    [Fact]
+    public async Task GetSkills_ListsEachSkillOnceWhenTheSameFolderIsAllowedTwice()
+    {
+        WriteSkill("ws/.claude/skills", "review", "Review code.");
+        WriteSkill("ws/.claude/skills", "broken", description: null);
+        var folder = Path.Combine(_root, "ws");
+        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("ConnectionStrings:DefaultConnection", $"Data Source={Path.Combine(Path.GetTempPath(), $"asterly-skills-api-{Guid.NewGuid():N}.db")}");
+            builder.UseSetting("Skills:GlobalFolder", Path.Combine(_root, "global"));
+        });
+        using var client = factory.CreateAuthenticatedClient();
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AsterlyDbContext>();
+            db.ChatRooms.Add(new ChatRoom
+            {
+                Id = Guid.NewGuid(),
+                Name = "odd-room",
+                AllowedFoldersJson = JsonSerializer.Serialize(new[] { folder, folder })
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var body = await client.GetFromJsonAsync<JsonElement>("/api/skills");
+        var skills = body.GetProperty("skills").EnumerateArray().ToList();
+
+        var review = Assert.Single(skills, s => s.GetProperty("name").GetString() == "review");
+        Assert.True(review.GetProperty("active").GetBoolean());
+        Assert.Single(skills, s => s.GetProperty("path").GetString() == review.GetProperty("path").GetString());
+        var invalid = Assert.Single(body.GetProperty("invalid").EnumerateArray());
+        Assert.EndsWith("SKILL.md", invalid.GetProperty("path").GetString());
+    }
+
     [Fact]
     public async Task GetSkills_IgnoresAnUnusableAllowedFolderInsteadOfFailingTheWholeList()
     {

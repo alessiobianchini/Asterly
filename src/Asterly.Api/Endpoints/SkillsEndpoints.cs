@@ -59,9 +59,17 @@ public static class SkillsEndpoints
         return routes;
     }
 
-    /// <summary>The room's usable allowed folders. A blank or malformed entry must not take the whole listing down.</summary>
+    /// <summary>
+    /// The room's usable allowed folders, each once. A blank or malformed entry must not take the whole listing down,
+    /// and a folder listed twice must not be scanned twice: the same SKILL.md would be reported twice under one name,
+    /// which shows up in the settings list as two identical rows (and as duplicate React keys).
+    /// </summary>
     private static List<string> RoomFolders(string json) =>
-        ParseFolders(json).Where(f => TryFullPath(f, out _)).Select(f => Path.GetFullPath(f)).ToList();
+        ParseFolders(json)
+            .Where(f => TryFullPath(f, out _))
+            .Select(f => Path.GetFullPath(f))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
 
     private static bool TryFullPath(string path, out string full)
     {
