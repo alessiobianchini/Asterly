@@ -26,7 +26,12 @@ public static class SkillsEndpoints
             {
                 foreach (var folder in ParseFolders(room.AllowedFoldersJson))
                 {
-                    var full = Path.GetFullPath(folder);
+                    // A blank or malformed entry in one room's list must not take the whole listing down.
+                    if (!TryFullPath(folder, out var full))
+                    {
+                        continue;
+                    }
+
                     if (ownerByFolder.TryAdd(full, room.Name))
                     {
                         workspaceRoots.Add(full);
@@ -67,6 +72,25 @@ public static class SkillsEndpoints
         }
 
         return owner;
+    }
+
+    private static bool TryFullPath(string path, out string full)
+    {
+        full = string.Empty;
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return false;
+        }
+
+        try
+        {
+            full = Path.GetFullPath(path);
+            return true;
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
     }
 
     private static List<string> ParseFolders(string json)
