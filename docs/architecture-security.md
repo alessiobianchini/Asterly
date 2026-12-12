@@ -2,7 +2,7 @@
 
 ## Architecture
 
-MAFBot is a single-user Windows desktop application with an embedded ASP.NET Core API and React client:
+Asterly is a single-user Windows desktop application with an embedded ASP.NET Core API and React client:
 
 1. The desktop tray host (`src/MAFBot.Desktop`) starts the API and serves the built web client from its embedded
    static assets.
@@ -15,7 +15,7 @@ MAFBot is a single-user Windows desktop application with an embedded ASP.NET Cor
 
 ## Security model
 
-MAFBot is designed for one trusted local user; it does not have user roles or per-room authorization.
+Asterly is designed for one trusted local user; it does not have user roles or per-room authorization.
 
 - **Network boundary:** The API binds to and accepts connections only from loopback by default. It checks both the
   socket peer and the `Host` header. Set `Access:AllowRemote` to `true` to permit remote access; this disables those
@@ -63,7 +63,7 @@ unknown commands, and known write options. A command that is not classified as r
 
 The plugin requires configured `allowedWorkspaces` and checks its working directory and, for read-only commands,
 referenced paths against those roots, including symlinks. This is **not an operating-system sandbox**: an approved
-critical command runs as the MAFBot process user and can have that user's permissions. Treat workspace and shell
+critical command runs as the Asterly process user and can have that user's permissions. Treat workspace and shell
 configuration accordingly.
 
 ### CLI agent
@@ -104,7 +104,7 @@ a future gated mode; changing them cannot weaken or strengthen a Turbo room. See
 [configuration](configuration.md) for those settings and [approval classification](../APPROVAL_CLASSIFICATION.md)
 for the normal-mode tier matrix and limitations.
 
-MAFBot writes approval outcomes, executed tool calls, Turbo Mode on/off changes, run-limit events, and room
+Asterly writes approval outcomes, executed tool calls, Turbo Mode on/off changes, run-limit events, and room
 security-relevant changes to the append-only `AuditEntries` table. In a Turbo room the only Turbo entry is
 `turbo.mode_changed`, recorded when the mode is switched on or off; there are no supervisor decisions to record.
 There is no API to edit or delete audit entries.
@@ -119,10 +119,10 @@ deletion path.
 ### Backup and restore
 
 `POST /api/system/backup` (authenticated) writes a consistent copy of the live database with SQLite `VACUUM INTO`,
-which is safe while MAFBot is running in WAL mode, unlike copying the file. Backups go to `<database>.backups/`,
+which is safe while Asterly is running in WAL mode, unlike copying the file. Backups go to `<database>.backups/`,
 readable only by the current OS user, as `mafbot-backup-<UTC time>.db`; the newest 10 are kept. The response returns
 the backup `path` and `sizeBytes`. A backup contains everything in the database, including encrypted secrets that only
 the original keyring can read: store it as you store the keyring.
 
-To restore: stop MAFBot, delete the `-wal` and `-shm` files next to the database, replace the database file with the
-backup, and start MAFBot again.
+To restore: stop Asterly, delete the `-wal` and `-shm` files next to the database, replace the database file with the
+backup, and start Asterly again.

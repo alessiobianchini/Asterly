@@ -1,6 +1,6 @@
 # Configuration
 
-MAFBot reads standard ASP.NET Core configuration sources. Values in `appsettings.json` can be overridden with
+Asterly reads standard ASP.NET Core configuration sources. Values in `appsettings.json` can be overridden with
 environment variables using double underscores, for example `Limits__MaxTokensPerRun=2000000`.
 
 ## Application settings
@@ -49,7 +49,7 @@ environment variables using double underscores, for example `Limits__MaxTokensPe
 | `Logging:Console:FormatterOptions:IncludeScopes` | `true` | Include logging scopes in console output. |
 | `Logging:Console:FormatterOptions:TimestampFormat` | `yyyy-MM-ddTHH:mm:ss.fffZ` | Console timestamp format. |
 | `Logging:Console:FormatterOptions:UseUtcTimestamp` | `true` | Emit console timestamps in UTC. |
-| `AllowedHosts` | `*` | ASP.NET Core host filtering. With remote access disabled, MAFBot separately enforces a loopback `Host`. |
+| `AllowedHosts` | `*` | ASP.NET Core host filtering. With remote access disabled, Asterly separately enforces a loopback `Host`. |
 
 All three numeric Turbo supervisor settings must be integers from 1 through 100,000. They are read when a
 Turbo-enabled room starts a run, and invalid values fail that run explicitly when the settings are read. They do not

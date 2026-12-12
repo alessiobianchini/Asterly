@@ -23,7 +23,7 @@ internal static class SafeWebFetch
                 await ConnectToSafeHostAsync(context.DnsEndPoint, null, ct).ConfigureAwait(false)
         };
         var client = new HttpClient(handler, disposeHandler: true) { Timeout = TimeSpan.FromSeconds(30) };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("MAFBot/1.0");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("Asterly/1.0");
         return client;
     }
 
