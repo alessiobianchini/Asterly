@@ -101,3 +101,30 @@ describe('ChatMessage automation row', () => {
     expect(screen.getByText('hello')).toBeInTheDocument()
   })
 })
+
+describe('ChatMessage activity summary', () => {
+  const many = [
+    ...Array.from({ length: 5 }, (_, i) => ({ id: `t${i}`, name: 'terminal_exec', status: 'done' as const })),
+    { id: 'r1', name: 'read_file', status: 'done' as const },
+    { id: 'f1', name: 'write_file', status: 'failed' as const, error: 'disk full' },
+  ]
+
+  it('folds a long run of calls into one summary line and keeps the failed call visible', () => {
+    renderMessage(botMessage(many))
+
+    const summary = screen.getByText('7 steps: 5 terminal_exec, 1 read_file, 1 write_file')
+    const details = summary.closest('details')!
+    expect(details).not.toHaveAttribute('open')
+    // The failed call is outside the folded group, readable without expanding.
+    expect(screen.getByText('Failed: write_file (disk full)').closest('details')).toBeNull()
+    expect(details).toHaveTextContent('Used read_file')
+  })
+
+  it('keeps one pill per call when there are only a few', () => {
+    renderMessage(botMessage(many.slice(0, 3)))
+
+    expect(screen.queryByText(/steps:/)).not.toBeInTheDocument()
+    expect(screen.getAllByText('Used terminal_exec')).toHaveLength(3)
+  })
+})
+

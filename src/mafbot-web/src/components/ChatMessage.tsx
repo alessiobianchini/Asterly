@@ -2,7 +2,7 @@ import { Check, Copy, Loader2, RotateCcw, Wrench } from 'lucide-react'
 import { BotAvatar } from './BotAvatar'
 import { CollapsibleMessage } from './CollapsibleMessage'
 import { MarkdownContent } from './MarkdownContent'
-import type { ChatMessageResponse as ChatMessageModel } from '../types/api'
+import type { ChatMessageResponse as ChatMessageModel, ChatMessageToolCall } from '../types/api'
 
 type BotMeta = { avatarIcon?: string; avatarColor?: string }
 
@@ -25,6 +25,38 @@ const TOOLS_ONLY_PLACEHOLDER = '(tools executed, no text response)'
 
 /** Leaked tool-call markup some models write into the answer text. */
 const LEAKED_TOOL_MARKUP = /<\/?(?:tool_call|tool_calls|tool_response)>/gi
+
+/** From this many calls on, finished ones fold behind a one-line summary; running and failed ones stay visible. */
+const FOLD_FROM = 4
+
+function summarizeCalls(calls: ChatMessageToolCall[]): string {
+  const counts = new Map<string, number>()
+  for (const call of calls) counts.set(call.name, (counts.get(call.name) ?? 0) + 1)
+  const parts = [...counts].sort((a, b) => b[1] - a[1]).map(([name, count]) => `${count} ${name}`)
+  return `${calls.length} steps: ${parts.join(', ')}`
+}
+
+function ToolPill({ call }: { call: ChatMessageToolCall }) {
+  return (
+    <span
+      title={call.error}
+      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-caption font-medium ${
+        call.status === 'running'
+          ? 'bg-indigo-100 text-indigo-700'
+          : call.status === 'failed'
+            ? 'bg-rose-100 text-rose-700'
+            : 'bg-slate-200 text-slate-700'
+      }`}
+    >
+      <Wrench className="h-3 w-3" />
+      {call.status === 'running'
+        ? `Using ${call.name}...`
+        : call.status === 'failed'
+          ? `Failed: ${call.name}${call.error ? ` (${call.error})` : ''}`
+          : `Used ${call.name}`}
+    </span>
+  )
+}
 
 function formatDuration(ms: number): string {
   return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`
@@ -73,6 +105,10 @@ export function ChatMessage({ msg, meta, lastUserMessage, isLastUserMessage, isS
     const answer = isUser ? msg.content : msg.content.replace(LEAKED_TOOL_MARKUP, '').trim()
     const workedOnly = !isUser && !msg.isStreaming && msg.content.trim() === TOOLS_ONLY_PLACEHOLDER
     const stepCount = msg.toolCalls?.length ?? 0
+    const toolCalls = msg.toolCalls ?? []
+    const fold = toolCalls.length >= FOLD_FROM
+    const foldedCalls = fold ? toolCalls.filter((tc) => tc.status === 'done') : []
+    const visibleCalls = fold ? toolCalls.filter((tc) => tc.status !== 'done') : toolCalls
         const avatarIcon = msg.avatarIcon ?? meta?.avatarIcon
     const avatarColor = msg.avatarColor ?? meta?.avatarColor
 
@@ -156,28 +192,27 @@ export function ChatMessage({ msg, meta, lastUserMessage, isLastUserMessage, isS
               </button>
             </p>
           )}
-          {msg.toolCalls && msg.toolCalls.length > 0 && (
-            <div className="mb-2 flex flex-wrap gap-1.5">
-              {msg.toolCalls.map((tc) => (
-                <span
-                  key={tc.id}
-                  title={tc.error}
-                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-caption font-medium ${
-                    tc.status === 'running'
-                      ? 'bg-indigo-100 text-indigo-700'
-                      : tc.status === 'failed'
-                        ? 'bg-rose-100 text-rose-700'
-                        : 'bg-slate-200 text-slate-700'
-                  }`}
-                >
-                  <Wrench className="h-3 w-3" />
-                  {tc.status === 'running'
-                    ? `Using ${tc.name}...`
-                    : tc.status === 'failed'
-                      ? `Failed: ${tc.name}${tc.error ? ` (${tc.error})` : ''}`
-                      : `Used ${tc.name}`}
-                </span>
-              ))}
+          {toolCalls.length > 0 && (
+            <div className="mb-2 space-y-1.5">
+              {visibleCalls.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {visibleCalls.map((tc) => (
+                    <ToolPill key={tc.id} call={tc} />
+                  ))}
+                </div>
+              )}
+              {foldedCalls.length > 0 && (
+                <details className="text-xs text-slate-600">
+                  <summary className="cursor-pointer select-none font-medium text-slate-500">
+                    {summarizeCalls(toolCalls)}
+                  </summary>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {foldedCalls.map((tc) => (
+                      <ToolPill key={tc.id} call={tc} />
+                    ))}
+                  </div>
+                </details>
+              )}
             </div>
           )}
           {msg.toolCalls?.filter((tc) => tc.arguments).map((tc) => (
