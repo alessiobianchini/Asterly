@@ -8,10 +8,16 @@ internal static class Program
     internal const string DefaultUrl = "http://127.0.0.1:5288";
 
     /// <summary>Held by the tray process only. A keeper run must never take it (see <see cref="TryRunKeeperEntry"/>).</summary>
-    internal const string SingleInstanceMutexName = @"Local\MAFBot.Desktop.SingleInstance";
+    internal const string SingleInstanceMutexName = @"Local\Asterly.Desktop.SingleInstance";
+
+    /// <summary>Name used before the rename (issue 433). A new build also takes it, so an old build still running, or started later, sees the app as taken.</summary>
+    internal const string LegacySingleInstanceMutexName = @"Local\MAFBot.Desktop.SingleInstance";
 
     /// <summary>Held by <c>--watch</c>. Separate from the app's mutex on purpose, but it does need its own guard.</summary>
-    internal const string WatchdogMutexName = @"Local\MAFBot.Desktop.Watchdog";
+    internal const string WatchdogMutexName = @"Local\Asterly.Desktop.Watchdog";
+
+    /// <summary>Name used before the rename (issue 433), taken together with <see cref="WatchdogMutexName"/>.</summary>
+    internal const string LegacyWatchdogMutexName = @"Local\MAFBot.Desktop.Watchdog";
 
     internal const string WatchArgument = "--watch";
 
@@ -104,6 +110,39 @@ internal static class Program
         return acquired;
     }
 
+    /// <summary>
+    /// Takes the current name and the pre-rename one. Either being held means another copy runs, old or new, so the two
+    /// generations can never run side by side during an upgrade. Nothing stays held when the answer is no.
+    /// </summary>
+    internal static bool AcquireWithLegacy(TryAcquireLock acquire, string name, string legacyName, out IDisposable? guard)
+    {
+        if (!acquire(name, out var current))
+        {
+            guard = current;
+            return false;
+        }
+
+        if (!acquire(legacyName, out var legacy))
+        {
+            legacy?.Dispose();
+            current?.Dispose();
+            guard = null;
+            return false;
+        }
+
+        guard = new CompositeGuard(current, legacy);
+        return true;
+    }
+
+    private sealed class CompositeGuard(IDisposable? first, IDisposable? second) : IDisposable
+    {
+        public void Dispose()
+        {
+            second?.Dispose();
+            first?.Dispose();
+        }
+    }
+
     [STAThread]
     private static void Main(string[] args)
     {
@@ -149,7 +188,7 @@ internal static class Program
             return;
         }
 
-        if (!acquire(SingleInstanceMutexName, out var appLock))
+        if (!AcquireWithLegacy(acquire, SingleInstanceMutexName, LegacySingleInstanceMutexName, out var appLock))
         {
             appLock?.Dispose();
             (showExistingWindow ?? OpenExistingInstance)();
@@ -245,7 +284,7 @@ internal static class Program
             // Separate from the app's mutex on purpose: the watcher must never hold SingleInstanceMutexName, but it
             // does need its own guard, because a per-minute task with no overlap check would stack up to 360 live
             // watchers, each able to start the app.
-            if (!acquire(WatchdogMutexName, out var watchdogLock))
+            if (!AcquireWithLegacy(acquire, WatchdogMutexName, LegacyWatchdogMutexName, out var watchdogLock))
             {
                 // Not ours, so releasing the handle is all this does; Dispose never releases a lock we do not own.
                 watchdogLock?.Dispose();

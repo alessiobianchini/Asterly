@@ -36,7 +36,7 @@ import type {
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? ''
 
 /** Dispatched on window when the API answers 401: the access cookie is missing or expired. */
-export const AUTH_REQUIRED_EVENT = 'mafbot:auth-required'
+export const AUTH_REQUIRED_EVENT = 'asterly:auth-required'
 
 /** An HTTP error answer from the API; `status` lets callers react to e.g. 409 (room busy). */
 export class ApiError extends Error {

@@ -467,7 +467,7 @@ internal static class GitHubUpdateService
 
     private static async Task<string?> ResolveGitHubTokenAsync(CancellationToken ct)
     {
-        var envToken = Environment.GetEnvironmentVariable("MAFBOT_GITHUB_TOKEN")
+        var envToken = EnvironmentNames.Read("ASTERLY_GITHUB_TOKEN", "MAFBOT_GITHUB_TOKEN", Program.AppendLog)
             ?? Environment.GetEnvironmentVariable("GITHUB_TOKEN")
             ?? Environment.GetEnvironmentVariable("GH_TOKEN");
         if (!string.IsNullOrWhiteSpace(envToken))

@@ -199,7 +199,7 @@ public static class AccessControl
                     return;
                 }
             }
-            else if (context.Request.Cookies.TryGetValue(AccessGate.CookieName, out var cookie) && gate.IsValid(cookie))
+            else if (HasValidAccessCookie(context.Request, gate))
             {
                 // The cookie is ambient: a state-changing request must come from this app's own pages.
                 if (!HttpMethods.IsGet(context.Request.Method) &&
@@ -267,6 +267,7 @@ public static class AccessControl
         app.MapPost("/auth/logout", (HttpContext context) =>
         {
             context.Response.Cookies.Delete(AccessGate.CookieName, new CookieOptions { Path = "/" });
+            context.Response.Cookies.Delete(AccessGate.LegacyCookieName, new CookieOptions { Path = "/" });
             return Results.NoContent();
         });
     }
@@ -274,6 +275,10 @@ public static class AccessControl
     /// <summary>True for a path on this origin ("/x"), never for "//host" or "/\host", which browsers treat as another site.</summary>
     private static bool IsLocalPath(string? url) =>
         url is ['/'] || url is ['/', not ('/' or '\\'), ..];
+
+    private static bool HasValidAccessCookie(HttpRequest request, AccessGate gate) =>
+        (request.Cookies.TryGetValue(AccessGate.CookieName, out var current) && gate.IsValid(current)) ||
+        (request.Cookies.TryGetValue(AccessGate.LegacyCookieName, out var legacy) && gate.IsValid(legacy));
 
     private static void AppendAccessCookie(HttpContext context, string token) =>
         context.Response.Cookies.Append(AccessGate.CookieName, token, new CookieOptions

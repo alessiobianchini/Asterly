@@ -12,7 +12,10 @@ namespace MAFBot.Api.Security;
 /// </summary>
 public sealed class AccessGate
 {
-    public const string CookieName = "mafbot_access";
+    public const string CookieName = "asterly_access";
+
+    /// <summary>Cookie name before the rename (issue 433): still accepted, cleared on logout, never issued.</summary>
+    public const string LegacyCookieName = "mafbot_access";
     private static readonly TimeSpan LoginCodeLifetime = TimeSpan.FromMinutes(2);
 
     private readonly ConcurrentDictionary<string, DateTimeOffset> _loginCodes = new(StringComparer.Ordinal);

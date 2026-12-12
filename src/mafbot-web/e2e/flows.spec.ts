@@ -133,7 +133,7 @@ test.afterAll(async () => {
 })
 
 test.beforeEach(async ({ context }) => {
-  await context.addCookies([{ name: 'mafbot_access', value: token, url: webUrl }])
+  await context.addCookies([{ name: 'asterly_access', value: token, url: webUrl }])
 })
 
 async function setApprovalPolicy(policy: string) {
