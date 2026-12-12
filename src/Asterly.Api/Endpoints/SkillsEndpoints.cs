@@ -18,32 +18,40 @@ public static class SkillsEndpoints
 
             var rooms = await db.ChatRooms.AsNoTracking().OrderBy(r => r.Name).Select(r => new { r.Name, r.AllowedFoldersJson }).ToListAsync(ct);
 
-            // One scan, exactly like RuntimeAgentFactory: precedence (room over global) is only known when the global
-            // and the room folders are looked at together, so scanning them apart reports an overridden skill as active.
-            var ownerByFolder = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            var workspaceRoots = new List<string>();
-            foreach (var room in rooms)
+            // Precedence is per room: RuntimeAgentFactory.cs scans the global folder together with ONE room's folders,
+            // so a skill is shadowed only inside the room that overrides it. Scanning every room at once would let one
+            // room's skill hide another room's identical name, which the runtime never does.
+            var globalScan = AgentSkillLoader.Scan(globalRoot, []);
+            var roomScans = rooms
+                .Select(room => (room.Name, Scan: AgentSkillLoader.Scan(null, RoomFolders(room.AllowedFoldersJson))))
+                .ToList();
+
+            var overriddenBy = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+            foreach (var (room, scan) in roomScans)
             {
-                foreach (var folder in ParseFolders(room.AllowedFoldersJson))
+                foreach (var skill in scan.Skills.Where(s => s.Active))
                 {
-                    // A blank or malformed entry in one room's list must not take the whole listing down.
-                    if (!TryFullPath(folder, out var full))
+                    if (!overriddenBy.TryGetValue(skill.Name, out var shadowers))
                     {
-                        continue;
+                        shadowers = [];
+                        overriddenBy[skill.Name] = shadowers;
                     }
 
-                    if (ownerByFolder.TryAdd(full, room.Name))
-                    {
-                        workspaceRoots.Add(full);
-                    }
+                    shadowers.Add(room);
                 }
             }
 
-            var scan = AgentSkillLoader.Scan(globalRoot, workspaceRoots);
-            var skills = scan.Skills
-                .Select(s => ToItem(s, s.Source == AgentSkillSource.Global ? null : OwnerOf(s.FolderPath, ownerByFolder)))
+            var skills = globalScan.Skills
+                .Select(g => new SkillItem(g.Name, g.Description, "global", g.FolderPath,
+                    !overriddenBy.ContainsKey(g.Name), null, overriddenBy.GetValueOrDefault(g.Name, [])))
+                .Concat(roomScans.SelectMany(rs => rs.Scan.Skills
+                    .Select(s => new SkillItem(s.Name, s.Description, "room", s.FolderPath, s.Active, rs.Name, []))))
+                .OrderBy(s => s.Name, StringComparer.Ordinal)
+                .ThenByDescending(s => s.Active)
+                .ThenBy(s => s.Room, StringComparer.Ordinal)
                 .ToList();
-            var invalid = scan.Invalid.Select(i => new SkillIssueItem(i.Path, i.Reason, OwnerOf(i.Path, ownerByFolder))).ToList();
+            var invalid = globalScan.Invalid.Select(i => new SkillIssueItem(i.Path, i.Reason, null)).Concat(
+                roomScans.SelectMany(rs => rs.Scan.Invalid.Select(i => new SkillIssueItem(i.Path, i.Reason, rs.Name)))).ToList();
 
             return Results.Ok(new SkillsResponse(globalRoot, skills, invalid));
         });
@@ -51,28 +59,9 @@ public static class SkillsEndpoints
         return routes;
     }
 
-    private static SkillItem ToItem(AgentSkill skill, string? room) =>
-        new(skill.Name, skill.Description, skill.Source == AgentSkillSource.Global ? "global" : "room", skill.FolderPath, skill.Active, room);
-
-    /// <summary>The room whose allowed folder contains path, or null for the global folder. Longest match wins so a
-    /// nested room folder is attributed to the room that actually owns it.</summary>
-    private static string? OwnerOf(string path, IReadOnlyDictionary<string, string> ownerByFolder)
-    {
-        var full = Path.GetFullPath(path);
-        string? owner = null;
-        var ownerLength = -1;
-        foreach (var (folder, room) in ownerByFolder)
-        {
-            var prefix = folder.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-            if (full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && folder.Length > ownerLength)
-            {
-                owner = room;
-                ownerLength = folder.Length;
-            }
-        }
-
-        return owner;
-    }
+    /// <summary>The room's usable allowed folders. A blank or malformed entry must not take the whole listing down.</summary>
+    private static List<string> RoomFolders(string json) =>
+        ParseFolders(json).Where(f => TryFullPath(f, out _)).Select(f => Path.GetFullPath(f)).ToList();
 
     private static bool TryFullPath(string path, out string full)
     {
@@ -105,7 +94,10 @@ public static class SkillsEndpoints
         }
     }
 
-    public sealed record SkillItem(string Name, string Description, string Source, string Path, bool Active, string? Room);
+    /// <param name="Active">False when at least one room shadows this global skill; see OverriddenInRooms.</param>
+    /// <param name="OverriddenInRooms">The rooms whose own skill of the same name wins over this global one.</param>
+    public sealed record SkillItem(string Name, string Description, string Source, string Path, bool Active, string? Room,
+        IReadOnlyList<string> OverriddenInRooms);
 
     public sealed record SkillIssueItem(string Path, string Reason, string? Room);
 

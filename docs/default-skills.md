@@ -145,7 +145,7 @@ Locations, first match wins:
 1. Room: `.claude/skills`, `.agents/skills` and `skills` inside each of the room's allowed folders.
 2. Global: `%LOCALAPPDATA%\MAFBot\skills` (change it with the `Skills:GlobalFolder` setting). `GET /api/skills` lists every skill found, with its source, path and whether it is active, plus the invalid ones with the reason.
 
-A room skill takes precedence over a global one with the same name; both are still found, only the first is active.
+A room skill takes precedence over a global one with the same name, and only inside that room: another room's skill with the same name never hides this room's copy, and the global one is still active in every room that does not override it. `GET /api/skills` reports this per skill (`active`, plus `overriddenInRooms` for a global one).
 
 Only `name` and `description` are added to the bot's prompt. When a skill fits the task the bot reads it with the
 read-only `skill_load` tool (`SKILL.md`, or a file inside that skill folder). Rules:

@@ -213,6 +213,8 @@ export interface AgentSkillItem {
   path: string
   active: boolean
   room: string | null
+  /** Rooms whose own skill of the same name wins over this global one. */
+  overriddenInRooms: string[]
 }
 
 export interface AgentSkillsResponse {

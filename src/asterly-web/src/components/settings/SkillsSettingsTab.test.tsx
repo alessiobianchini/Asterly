@@ -11,9 +11,9 @@ afterEach(() => vi.clearAllMocks())
 const response: AgentSkillsResponse = {
   globalFolder: 'C:\\Users\\me\\AppData\\Local\\MAFBot\\skills',
   skills: [
-    { name: 'pdf-tools', description: 'Work with PDFs.', source: 'global', path: 'C:\\g\\pdf-tools', active: true, room: null },
-    { name: 'review', description: 'Review code (global).', source: 'global', path: 'C:\\g\\review', active: false, room: null },
-    { name: 'review', description: 'Review code (room).', source: 'room', path: 'C:\\ws\\.claude\\skills\\review', active: true, room: 'dev-room' },
+    { name: 'pdf-tools', description: 'Work with PDFs.', source: 'global', path: 'C:\\g\\pdf-tools', active: true, room: null, overriddenInRooms: [] },
+    { name: 'review', description: 'Review code (global).', source: 'global', path: 'C:\\g\\review', active: false, room: null, overriddenInRooms: ['dev-room'] },
+    { name: 'review', description: 'Review code (room).', source: 'room', path: 'C:\\ws\\.claude\\skills\\review', active: true, room: 'dev-room', overriddenInRooms: [] },
   ],
   invalid: [{ path: 'C:\\g\\broken\\SKILL.md', reason: 'Frontmatter needs a description.', room: null }],
 }
@@ -29,7 +29,7 @@ describe('SkillsSettingsTab', () => {
     expect(rows).toHaveLength(3)
     expect(within(rows[0]).getByText('pdf-tools')).toBeInTheDocument()
     expect(within(rows[0]).getByText('Global')).toBeInTheDocument()
-    expect(within(rows[1]).getByText('Overridden')).toBeInTheDocument()
+    expect(within(rows[1]).getByText('Overridden in dev-room')).toBeInTheDocument()
     expect(within(rows[2]).getByText(/Room: dev-room/)).toBeInTheDocument()
     expect(within(rows[2]).getByText('C:\\ws\\.claude\\skills\\review')).toBeInTheDocument()
     expect(screen.getByText(/Frontmatter needs a description\./)).toBeInTheDocument()

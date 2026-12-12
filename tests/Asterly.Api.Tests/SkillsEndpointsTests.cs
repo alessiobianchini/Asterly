@@ -101,6 +101,51 @@ public sealed class SkillsEndpointsTests : IDisposable
         Assert.False(overridden.GetProperty("active").GetBoolean());
         var untouched = Assert.Single(skills, s => s.GetProperty("name").GetString() == "pdf-tools");
         Assert.True(untouched.GetProperty("active").GetBoolean());
+        Assert.Equal(["dev-room"], overridden.GetProperty("overriddenInRooms").EnumerateArray().Select(e => e.GetString()));
+    }
+
+    // The "Overridden" badge must answer a per-room question: RuntimeAgentFactory.cs:130 scans the global folder with
+    // ONE room's folders, so another room's skill never hides this room's copy.
+    [Fact]
+    public async Task GetSkills_KeepsSameNamedRoomSkillsActiveInEachRoomTheyBelongTo()
+    {
+        WriteSkill("global", "pdf-tools", "Work with PDFs.");
+        WriteSkill("wsA/.claude/skills", "review", "Review code in alpha.");
+        WriteSkill("wsB/.claude/skills", "review", "Review code in bravo.");
+        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("ConnectionStrings:DefaultConnection", $"Data Source={Path.Combine(Path.GetTempPath(), $"asterly-skills-api-{Guid.NewGuid():N}.db")}");
+            builder.UseSetting("Skills:GlobalFolder", Path.Combine(_root, "global"));
+        });
+        using var client = factory.CreateAuthenticatedClient();
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AsterlyDbContext>();
+            db.ChatRooms.Add(new ChatRoom
+            {
+                Id = Guid.NewGuid(),
+                Name = "alpha-room",
+                AllowedFoldersJson = JsonSerializer.Serialize(new[] { Path.Combine(_root, "wsA") })
+            });
+            db.ChatRooms.Add(new ChatRoom
+            {
+                Id = Guid.NewGuid(),
+                Name = "bravo-room",
+                AllowedFoldersJson = JsonSerializer.Serialize(new[] { Path.Combine(_root, "wsB") })
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var body = await client.GetFromJsonAsync<JsonElement>("/api/skills");
+        var skills = body.GetProperty("skills").EnumerateArray().ToList();
+
+        var alpha = Assert.Single(skills, s => s.GetProperty("room").GetString() == "alpha-room");
+        Assert.True(alpha.GetProperty("active").GetBoolean(), "alpha-room's own review skill is listed as overridden");
+        var bravo = Assert.Single(skills, s => s.GetProperty("room").GetString() == "bravo-room");
+        Assert.True(bravo.GetProperty("active").GetBoolean(), "bravo-room's own review skill is listed as overridden");
+        var pdf = Assert.Single(skills, s => s.GetProperty("name").GetString() == "pdf-tools");
+        Assert.True(pdf.GetProperty("active").GetBoolean());
+        Assert.Empty(pdf.GetProperty("overriddenInRooms").EnumerateArray());
     }
 
     [Fact]
