@@ -16,7 +16,7 @@ namespace MAFBot.Api.Tests;
 /// Issue 483: the research helper runs with the run's token meter (#460, GroupChatOrchestrator.cs CreateAgent call),
 /// but every existing test built the agent through a fake factory that ignores the meter, so deleting the argument
 /// kept the suite green. This test drives a real run through the real RuntimeAgentFactory and pins both the run
-/// budget and the mafbot.llm.tokens metric to the helper's tokens.
+/// budget and the asterly.llm.tokens metric to the helper's tokens.
 /// </summary>
 public sealed class GroupChatOrchestratorSubtaskMeterTests
 {
@@ -118,7 +118,7 @@ public sealed class GroupChatOrchestratorSubtaskMeterTests
         var finished = Assert.Single(events.OfType<RunFinishedEvent>());
         Assert.True(finished.LimitReached);
         Assert.Equal("Token limit reached on endpoint 'default-llm' (642/620)", finished.Reason);
-        Assert.Equal(642, metrics.Sum("mafbot.llm.tokens", "source", "provider"));
+        Assert.Equal(642, metrics.Sum("asterly.llm.tokens", "source", "provider"));
     }
 
     private sealed class StubFactory(IChatClient client) : ILlmClientFactory

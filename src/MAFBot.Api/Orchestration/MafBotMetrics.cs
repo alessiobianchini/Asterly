@@ -3,11 +3,11 @@ using System.Diagnostics.Metrics;
 namespace MAFBot.Api.Orchestration;
 
 /// <summary>
-/// Minimal run metrics on the "MAFBot" meter (exported by the OpenTelemetry setup in ServiceDefaults).
+/// Minimal run metrics on the "Asterly" meter (exported by the OpenTelemetry setup in ServiceDefaults).
 /// </summary>
 public sealed class MafBotMetrics
 {
-    public const string MeterName = "MAFBot";
+    public const string MeterName = "Asterly";
 
     private readonly Counter<long> _runsStarted;
     private readonly Counter<long> _runsFinished;
@@ -25,21 +25,21 @@ public sealed class MafBotMetrics
     public MafBotMetrics(IMeterFactory meterFactory)
     {
         var meter = meterFactory.Create(MeterName);
-        _runsStarted = meter.CreateCounter<long>("mafbot.runs.started", description: "Runs started.");
-        _runsFinished = meter.CreateCounter<long>("mafbot.runs.finished", description: "Runs finished, by outcome.");
-        _turnsCompleted = meter.CreateCounter<long>("mafbot.turns.completed", description: "Bot turns completed.");
-        _errors = meter.CreateCounter<long>("mafbot.errors", description: "Orchestration runs that failed.");
-        _runDuration = meter.CreateHistogram<double>("mafbot.run.duration", unit: "s", description: "Run duration.");
-        _tokens = meter.CreateCounter<long>("mafbot.llm.tokens", description: "LLM tokens used, by source (provider or estimated).");
-        _toolCalls = meter.CreateCounter<long>("mafbot.tool.calls", description: "Tool calls, by status.");
-        _approvals = meter.CreateCounter<long>("mafbot.approvals", description: "Approval decisions, by outcome.");
+        _runsStarted = meter.CreateCounter<long>("asterly.runs.started", description: "Runs started.");
+        _runsFinished = meter.CreateCounter<long>("asterly.runs.finished", description: "Runs finished, by outcome.");
+        _turnsCompleted = meter.CreateCounter<long>("asterly.turns.completed", description: "Bot turns completed.");
+        _errors = meter.CreateCounter<long>("asterly.errors", description: "Orchestration runs that failed.");
+        _runDuration = meter.CreateHistogram<double>("asterly.run.duration", unit: "s", description: "Run duration.");
+        _tokens = meter.CreateCounter<long>("asterly.llm.tokens", description: "LLM tokens used, by source (provider or estimated).");
+        _toolCalls = meter.CreateCounter<long>("asterly.tool.calls", description: "Tool calls, by status.");
+        _approvals = meter.CreateCounter<long>("asterly.approvals", description: "Approval decisions, by outcome.");
         _approvalRequestsPerRun = meter.CreateHistogram<long>(
-            "mafbot.run.approval_requests",
+            "asterly.run.approval_requests",
             unit: "{request}",
             description: "Human approval prompts requested per run, by mode.");
-        _llmAttempts = meter.CreateCounter<long>("mafbot.llm.attempts", description: "LLM streaming calls started (including retries).");
-        _llmRetries = meter.CreateCounter<long>("mafbot.llm.retries", description: "LLM calls retried, by reason.");
-        _llmTimeouts = meter.CreateCounter<long>("mafbot.llm.timeouts", description: "LLM calls that timed out.");
+        _llmAttempts = meter.CreateCounter<long>("asterly.llm.attempts", description: "LLM streaming calls started (including retries).");
+        _llmRetries = meter.CreateCounter<long>("asterly.llm.retries", description: "LLM calls retried, by reason.");
+        _llmTimeouts = meter.CreateCounter<long>("asterly.llm.timeouts", description: "LLM calls that timed out.");
     }
 
     public void RunStarted() => _runsStarted.Add(1);

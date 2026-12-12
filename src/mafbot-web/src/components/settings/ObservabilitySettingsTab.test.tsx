@@ -28,8 +28,8 @@ function mockData() {
   vi.mocked(fetchObservabilityMetrics).mockResolvedValue({
     startedAt: '2026-12-06T08:00:00Z',
     metrics: [
-      { name: 'mafbot.runs.started', kind: 'counter', total: 23, sum: null, parts: [] },
-      { name: 'mafbot.tool.calls', kind: 'counter', total: 89, sum: null, parts: [{ label: 'status=ok', value: 87 }, { label: 'status=failed', value: 2 }] },
+      { name: 'asterly.runs.started', kind: 'counter', total: 23, sum: null, parts: [] },
+      { name: 'asterly.tool.calls', kind: 'counter', total: 89, sum: null, parts: [{ label: 'status=ok', value: 87 }, { label: 'status=failed', value: 2 }] },
     ],
   })
   vi.mocked(fetchObservabilityTraces).mockResolvedValue([

@@ -2046,11 +2046,11 @@ public partial class GroupChatOrchestratorTests
         await using var _ = conn;
         await using var __ = db;
 
-        Assert.Equal(1, metrics.Sum("mafbot.runs.started"));
-        Assert.Equal(1, metrics.Sum("mafbot.runs.finished", "outcome", "limit_reached"));
-        Assert.Equal(1, metrics.Count("mafbot.run.duration"));
-        Assert.Equal(1200, metrics.Sum("mafbot.llm.tokens", "source", "provider"));
-        Assert.True(metrics.Sum("mafbot.llm.tokens", "source", "estimated") > 0, "selector calls without usage are estimated");
+        Assert.Equal(1, metrics.Sum("asterly.runs.started"));
+        Assert.Equal(1, metrics.Sum("asterly.runs.finished", "outcome", "limit_reached"));
+        Assert.Equal(1, metrics.Count("asterly.run.duration"));
+        Assert.Equal(1200, metrics.Sum("asterly.llm.tokens", "source", "provider"));
+        Assert.True(metrics.Sum("asterly.llm.tokens", "source", "estimated") > 0, "selector calls without usage are estimated");
     }
 
     [Fact]
@@ -2074,10 +2074,10 @@ public partial class GroupChatOrchestratorTests
         await writer.WriteAsync(new RunErrorEvent(roomId, "LLM failed: password=hunter2", now));
         writer.TryComplete();
 
-        Assert.Equal(1, metrics.Sum("mafbot.tool.calls", "status", "failed"));
-        Assert.Equal(1, metrics.Sum("mafbot.tool.calls", "status", "done"));
-        Assert.Equal(1, metrics.Sum("mafbot.approvals", "outcome", "expired"));
-        Assert.Equal(1, metrics.Sum("mafbot.runs.finished", "outcome", "error"));
+        Assert.Equal(1, metrics.Sum("asterly.tool.calls", "status", "failed"));
+        Assert.Equal(1, metrics.Sum("asterly.tool.calls", "status", "done"));
+        Assert.Equal(1, metrics.Sum("asterly.approvals", "outcome", "expired"));
+        Assert.Equal(1, metrics.Sum("asterly.runs.finished", "outcome", "error"));
         Assert.Equal(5, await channel.Reader.ReadAllAsync().CountAsync());
 
         var error = Assert.Single(logs.Entries, e => e.Level == LogLevel.Error);

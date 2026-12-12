@@ -152,9 +152,9 @@ public sealed class ObservabilityTests : IDisposable
         writer.TryWrite(new BotMessageEndEvent(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "bot", "reply", null, null, DateTimeOffset.UtcNow));
         writer.TryWrite(new RunErrorEvent(Guid.NewGuid(), "failed", DateTimeOffset.UtcNow));
 
-        Assert.Equal(1, capture.Count("mafbot.turns.completed"));
-        Assert.Equal(1, capture.Count("mafbot.errors"));
-        Assert.Contains(capture.Measurements, m => m.Name == "mafbot.run.approval_requests" && m.Value == 0 && Equals(m.Tags.GetValueOrDefault("mode"), "turbo"));
+        Assert.Equal(1, capture.Count("asterly.turns.completed"));
+        Assert.Equal(1, capture.Count("asterly.errors"));
+        Assert.Contains(capture.Measurements, m => m.Name == "asterly.run.approval_requests" && m.Value == 0 && Equals(m.Tags.GetValueOrDefault("mode"), "turbo"));
     }
 
     [Fact]

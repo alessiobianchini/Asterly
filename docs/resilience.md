@@ -23,7 +23,7 @@ Retried: HTTP 429, 408, 5xx, network errors, timeouts. Not retried: other 4xx (e
   so every transient failure is retried. Compaction stays within its own `Compaction:TimeoutSeconds` budget (default
   180 seconds) and, if it still fails, the run continues without it.
 - The OpenAI SDK's own retry policy is off (`ClientRetryPolicy(0)`): all retries are counted and bounded here.
-- Metrics: `mafbot.llm.attempts`, `mafbot.llm.retries{reason}`, `mafbot.llm.timeouts`. Logs carry endpoint name,
+- Metrics: `asterly.llm.attempts`, `asterly.llm.retries{reason}`, `asterly.llm.timeouts`. Logs carry endpoint name,
   reason and status code only (no prompts, answers or keys).
 
 ## Plugin HTTP clients

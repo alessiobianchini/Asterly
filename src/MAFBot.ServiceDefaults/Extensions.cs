@@ -60,7 +60,7 @@ public static class Extensions
                 metrics.AddAspNetCoreInstrumentation()
                     .AddHttpClientInstrumentation()
                     .AddRuntimeInstrumentation()
-                    .AddMeter("MAFBot");
+                    .AddMeter("Asterly");
             })
             .WithTracing(tracing =>
             {
