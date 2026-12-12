@@ -91,10 +91,10 @@ public class RuntimeMetricsSnapshotTests
         metrics.RunFinished("completed", TimeSpan.FromSeconds(4));
 
         var rows = snapshot.Snapshot().ToDictionary(r => r.Name);
-        Assert.Equal(2, rows["mafbot.runs.started"].Total);
-        Assert.Equal(3, rows["mafbot.tool.calls"].Total);
-        Assert.Equal(2, rows["mafbot.tool.calls"].Parts.Single(p => p.Label == "status=ok").Value);
-        var duration = rows["mafbot.run.duration"];
+        Assert.Equal(2, rows["asterly.runs.started"].Total);
+        Assert.Equal(3, rows["asterly.tool.calls"].Total);
+        Assert.Equal(2, rows["asterly.tool.calls"].Parts.Single(p => p.Label == "status=ok").Value);
+        var duration = rows["asterly.run.duration"];
         Assert.Equal("histogram", duration.Kind);
         Assert.Equal(1, duration.Total);
         Assert.Equal(4, duration.Sum);

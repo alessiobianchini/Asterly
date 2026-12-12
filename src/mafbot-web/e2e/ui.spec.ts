@@ -42,7 +42,7 @@ async function seed(page: Page, approvalStatus = 'Pending') {
     }]
     if (path === '/api/observability/metrics') data = {
       startedAt: '2026-01-01T08:00:00Z',
-      metrics: [{ name: 'mafbot.tool.calls', kind: 'counter', total: 89, sum: null, parts: [{ label: 'status=ok', value: 87 }, { label: 'status=failed', value: 2 }] }],
+      metrics: [{ name: 'asterly.tool.calls', kind: 'counter', total: 89, sum: null, parts: [{ label: 'status=ok', value: 87 }, { label: 'status=failed', value: 2 }] }],
     }
     if (path === '/api/observability/traces') data = [
       { startedAt: '2026-01-01T10:00:00Z', method: 'GET', path: `/api/rooms/${'long-segment'.repeat(8)}`, statusCode: 500, durationMs: 245, traceId: 'trace-1' },

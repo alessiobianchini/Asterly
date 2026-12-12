@@ -31,16 +31,16 @@ const LEVEL_CLASS: Record<string, string> = {
 }
 
 const CARDS: { metric: string; label: string }[] = [
-  { metric: 'mafbot.runs.started', label: 'Runs started' },
-  { metric: 'mafbot.runs.finished', label: 'Runs finished' },
-  { metric: 'mafbot.turns.completed', label: 'Bot turns' },
-  { metric: 'mafbot.errors', label: 'Failed runs' },
-  { metric: 'mafbot.llm.tokens', label: 'LLM tokens' },
-  { metric: 'mafbot.tool.calls', label: 'Tool calls' },
-  { metric: 'mafbot.approvals', label: 'Approvals' },
-  { metric: 'mafbot.llm.attempts', label: 'LLM attempts' },
-  { metric: 'mafbot.llm.retries', label: 'LLM retries' },
-  { metric: 'mafbot.llm.timeouts', label: 'LLM timeouts' },
+  { metric: 'asterly.runs.started', label: 'Runs started' },
+  { metric: 'asterly.runs.finished', label: 'Runs finished' },
+  { metric: 'asterly.turns.completed', label: 'Bot turns' },
+  { metric: 'asterly.errors', label: 'Failed runs' },
+  { metric: 'asterly.llm.tokens', label: 'LLM tokens' },
+  { metric: 'asterly.tool.calls', label: 'Tool calls' },
+  { metric: 'asterly.approvals', label: 'Approvals' },
+  { metric: 'asterly.llm.attempts', label: 'LLM attempts' },
+  { metric: 'asterly.llm.retries', label: 'LLM retries' },
+  { metric: 'asterly.llm.timeouts', label: 'LLM timeouts' },
 ]
 
 function formatNumber(value: number): string {

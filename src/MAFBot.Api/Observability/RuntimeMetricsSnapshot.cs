@@ -4,14 +4,14 @@ using MAFBot.Api.Orchestration;
 
 namespace MAFBot.Api;
 
-/// <summary>One counter or histogram of the "MAFBot" meter, summed since the process started.</summary>
+/// <summary>One counter or histogram of the "Asterly" meter, summed since the process started.</summary>
 public sealed record MetricRow(string Name, string Kind, double Total, double? Sum, IReadOnlyList<MetricPart> Parts);
 
 /// <summary>The share of a metric for one tag combination (for example outcome=completed).</summary>
 public sealed record MetricPart(string Label, double Value);
 
 /// <summary>
-/// Accumulates the values the "MAFBot" meter reports, in memory, so the Settings dashboard can show run, token, tool
+/// Accumulates the values the "Asterly" meter reports, in memory, so the Settings dashboard can show run, token, tool
 /// and LLM retry counts without an external metrics backend. Counts start at zero when the process starts.
 /// </summary>
 public sealed class RuntimeMetricsSnapshot : IHostedService, IDisposable

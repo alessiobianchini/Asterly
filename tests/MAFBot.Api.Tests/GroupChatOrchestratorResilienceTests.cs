@@ -209,9 +209,9 @@ public partial class GroupChatOrchestratorTests
 
         Assert.Equal(2, client.StreamingCalls);
         Assert.Empty(events.OfType<RunErrorEvent>());
-        Assert.Equal(2, metrics.Sum("mafbot.llm.attempts"));
-        Assert.Equal(1, metrics.Sum("mafbot.llm.retries", "reason", "timeout"));
-        Assert.Equal(1, metrics.Sum("mafbot.llm.timeouts"));
+        Assert.Equal(2, metrics.Sum("asterly.llm.attempts"));
+        Assert.Equal(1, metrics.Sum("asterly.llm.retries", "reason", "timeout"));
+        Assert.Equal(1, metrics.Sum("asterly.llm.timeouts"));
     }
 
     [Fact]
@@ -386,7 +386,7 @@ public partial class GroupChatOrchestratorTests
         Assert.Equal(1, client.StreamingCalls);
         Assert.Contains("stopped sending data", Assert.Single(events.OfType<RunErrorEvent>()).Error);
         Assert.DoesNotContain(events.OfType<OrchestratorStatusEvent>(), e => e.Status == "retrying");
-        Assert.Equal(1, metrics.Sum("mafbot.llm.timeouts"));
+        Assert.Equal(1, metrics.Sum("asterly.llm.timeouts"));
     }
 
     [Fact]
