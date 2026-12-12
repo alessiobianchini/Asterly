@@ -22,7 +22,10 @@ internal static class GitHubUpdateService
     private const string RepoSlug = "alessiobianchini/Asterly";
     private const string LatestReleaseApiUrl = "https://api.github.com/repos/" + RepoSlug + "/releases/latest";
     private const string ReleasePageUrl = "https://github.com/" + RepoSlug + "/releases";
-    private const string SetupAssetName = "MAFBot-Setup.exe";
+    private const string SetupAssetName = "Asterly-Setup.exe";
+
+    /// <summary>Asset name before the rename (issue 433). Releases publish both names with identical bytes, so a build that only knows this one keeps updating.</summary>
+    private const string LegacySetupAssetName = "MAFBot-Setup.exe";
 
     /// <summary>Ceiling for a downloaded installer, well above the current ~120 MB build. Issue #302.</summary>
     internal const long MaxInstallerBytes = 512L * 1024 * 1024;
@@ -122,6 +125,7 @@ internal static class GitHubUpdateService
         }
 
         string? setupUrl = null;
+        string? legacySetupUrl = null;
         string? checksumsUrl = null;
         if (root.TryGetProperty("assets", out var assetsEl) && assetsEl.ValueKind == JsonValueKind.Array)
         {
@@ -131,6 +135,10 @@ internal static class GitHubUpdateService
                 if (string.Equals(name, SetupAssetName, StringComparison.OrdinalIgnoreCase))
                 {
                     setupUrl ??= GetAssetDownloadUrl(asset, token);
+                }
+                else if (string.Equals(name, LegacySetupAssetName, StringComparison.OrdinalIgnoreCase))
+                {
+                    legacySetupUrl ??= GetAssetDownloadUrl(asset, token);
                 }
                 else if (string.Equals(name, UpdateVerifier.ChecksumsAssetName, StringComparison.OrdinalIgnoreCase))
                 {
@@ -144,7 +152,7 @@ internal static class GitHubUpdateService
             UpdateAvailable: latestVersion > normalizedCurrent,
             LatestTag: tag,
             ReleaseUrl: htmlUrl,
-            SetupDownloadUrl: setupUrl,
+            SetupDownloadUrl: setupUrl ?? legacySetupUrl,
             ChecksumsDownloadUrl: checksumsUrl);
     }
 
@@ -193,7 +201,8 @@ internal static class GitHubUpdateService
             // because a header is attacker-controlled while the body is what fills the disk.
             checksums = await ReadBoundedAsStringAsync(checksumsResponse, MaxChecksumsBytes, UpdateVerifier.ChecksumsAssetName, bounded);
         }
-        var expectedSha256 = UpdateVerifier.FindChecksum(checksums, SetupAssetName);
+        var expectedSha256 = UpdateVerifier.FindChecksum(checksums, SetupAssetName)
+            ?? UpdateVerifier.FindChecksum(checksums, LegacySetupAssetName);
 
         var safeTag = new string(tag.Where(c => char.IsLetterOrDigit(c) || c == '.' || c == '-').ToArray());
         var updatesDir = Path.Combine(
@@ -201,7 +210,7 @@ internal static class GitHubUpdateService
             "MAFBot",
             "updates");
         Directory.CreateDirectory(updatesDir);
-        var targetPath = Path.Combine(updatesDir, $"MAFBot-Setup-{safeTag}.exe");
+        var targetPath = Path.Combine(updatesDir, $"Asterly-Setup-{safeTag}.exe");
         var partPath = targetPath + ".part";
 
         try

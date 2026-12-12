@@ -19,8 +19,10 @@ namespace MAFBot.Desktop;
 internal sealed class TrayApplicationContext : ApplicationContext
 {
     private const string StartupRunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    private const string StartupAppName = "MAFBot";
-    private const string SettingsKeyPath = @"Software\MAFBot";
+    private const string StartupAppName = "Asterly";
+    private const string LegacyStartupAppName = "MAFBot";
+    private const string SettingsKeyPath = @"Software\Asterly";
+    private const string LegacySettingsKeyPath = @"Software\MAFBot";
     private const string NotificationsValueName = "DesktopNotifications";
 
     private readonly string _dataDir;
@@ -243,6 +245,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             {
                 try
                 {
+                    MigrateLegacyAutoStart();
                     if (IsAutoStartEnabled())
                     {
                         WatchdogTask.KeepRegistered(
@@ -607,8 +610,16 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
     private static bool AreNotificationsEnabled()
     {
-        using var key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath, writable: false);
-        return key?.GetValue(NotificationsValueName) is not int value || value != 0;
+        foreach (var path in new[] { SettingsKeyPath, LegacySettingsKeyPath })
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(path, writable: false);
+            if (key?.GetValue(NotificationsValueName) is int value)
+            {
+                return value != 0;
+            }
+        }
+
+        return true;
     }
 
     private void SetNotificationsEnabled(bool enable)
@@ -627,7 +638,31 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private static bool IsAutoStartEnabled()
     {
         using var key = Registry.CurrentUser.OpenSubKey(StartupRunKeyPath, writable: false);
-        return key?.GetValue(StartupAppName) is string value && !string.IsNullOrWhiteSpace(value);
+        return HasValue(key, StartupAppName) || HasValue(key, LegacyStartupAppName);
+    }
+
+    private static bool HasValue(Microsoft.Win32.RegistryKey? key, string name) =>
+        key?.GetValue(name) is string value && !string.IsNullOrWhiteSpace(value);
+
+    /// <summary>
+    /// Issue 433: a build from before the rename registered sign-in start as "MAFBot" and pointed it at MAFBot.exe,
+    /// which the installer removes. Re-point the entry at this executable under the new name and drop the old one, so
+    /// the user's choice survives the upgrade. A machine that never opted in has no old value and gets nothing.
+    /// </summary>
+    private static void MigrateLegacyAutoStart()
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(StartupRunKeyPath, writable: true);
+        if (!HasValue(key, LegacyStartupAppName))
+        {
+            return;
+        }
+
+        if (Environment.ProcessPath is { Length: > 0 } exePath)
+        {
+            key!.SetValue(StartupAppName, $"\"{exePath}\"");
+            key.DeleteValue(LegacyStartupAppName, throwOnMissingValue: false);
+            Program.AppendLog("Moved the sign-in start entry from the name MAFBot to Asterly.");
+        }
     }
 
     private void ToggleAutoStart(bool enable)
@@ -656,6 +691,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             else
             {
                 key.DeleteValue(StartupAppName, throwOnMissingValue: false);
+                key.DeleteValue(LegacyStartupAppName, throwOnMissingValue: false);
                 WatchdogTask.Unregister(Program.AppendLog);
             }
         }

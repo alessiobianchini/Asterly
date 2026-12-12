@@ -1,7 +1,7 @@
 #define MyAppName "Asterly"
 #define MyAppVersion "1.8.0"
 #define MyAppPublisher "Asterly"
-#define MyAppExeName "MAFBot.exe"
+#define MyAppExeName "Asterly.exe"
 
 [Setup]
 AppId={{8D6B4F1C-2A77-4E90-9A1D-6C3D4B7E8F21}
@@ -12,7 +12,7 @@ DefaultDirName={localappdata}\Programs\{#MyAppName}
 DefaultGroupName={#MyAppName}
 PrivilegesRequired=lowest
 OutputDir=..\publish
-OutputBaseFilename=MAFBot-Setup
+OutputBaseFilename=Asterly-Setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -28,7 +28,13 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "startup"; Description: "Start {#MyAppName} when I sign in to Windows (keeps the bots running)"; GroupDescription: "Background:"
 
 [Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "MAFBot"; ValueData: """{app}\{#MyAppExeName}"""; Flags: uninsdeletevalue; Tasks: startup
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Asterly"; ValueData: """{app}\{#MyAppExeName}"""; Flags: uninsdeletevalue; Tasks: startup
+; Issue 433: the entry of a build from before the rename pointed at MAFBot.exe, which is removed below.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "MAFBot"; Flags: deletevalue; Tasks: startup
+
+[InstallDelete]
+; Issue 433: an upgrade over a build from before the rename leaves the old executable beside the new one.
+Type: files; Name: "{app}\MAFBot.exe"
 
 [Files]
 Source: "..\publish\MAFBot-win-x64\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs

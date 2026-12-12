@@ -101,7 +101,7 @@ are included in settings exports. Room names are case-insensitively unique.
 
 ### Standalone Windows Build
 
-Build the frontend, sync static assets into `src/MAFBot.Desktop/wwwroot`, and publish a self-contained `MAFBot.exe` under `publish/MAFBot-win-x64/`:
+Build the frontend, sync static assets into `src/MAFBot.Desktop/wwwroot`, and publish a self-contained `Asterly.exe` under `publish/MAFBot-win-x64/`:
 
 ```powershell
 .\installer\build-standalone.ps1
@@ -139,7 +139,7 @@ The browser tests start an isolated API, SQLite database, frontend, and determin
 CI path mapping: API, service-defaults, and AppHost source changes run backend, end-to-end, and Desktop build checks; API test changes run backend checks; Desktop test changes run the Desktop build and its updater-verification tests; web source changes run web, end-to-end, and UI audit checks; web unit tests, Playwright flows, and visual baselines run their corresponding suites. Installer and desktop changes run all CI suites (including the `Desktop Build` job, which compiles `src/MAFBot.Desktop`) and are additionally validated by the full Windows packaging workflow on every manual or tag-triggered release.
 
 To build locally, use a Windows machine with the prerequisites above. The script builds the web client, publishes
-the self-contained executable under `publish/MAFBot-win-x64/`, and compiles `publish/MAFBot-Setup.exe` when Inno
+the self-contained executable under `publish/MAFBot-win-x64/`, and compiles `publish/Asterly-Setup.exe` (and a byte-identical `publish/MAFBot-Setup.exe` for builds from before the rename) when Inno
 Setup 6 is installed:
 
 ```powershell
@@ -157,9 +157,9 @@ git push origin v1.0.0
 ### Release signing and update verification
 
 Every release publishes a `SHA256SUMS` asset next to the installer and ZIP. Before running a downloaded
-`MAFBot-Setup.exe`, the in-app updater checks that its SHA-256 is listed there and refuses it otherwise.
+`Asterly-Setup.exe`, the in-app updater checks that its SHA-256 is listed there and refuses it otherwise.
 
-To Authenticode-sign `MAFBot.exe` and `MAFBot-Setup.exe`, the maintainer adds two repository secrets
+To Authenticode-sign `Asterly.exe` and `Asterly-Setup.exe`, the maintainer adds two repository secrets
 (Settings > Secrets and variables > Actions):
 
 | Secret | Value |
@@ -168,16 +168,16 @@ To Authenticode-sign `MAFBot.exe` and `MAFBot-Setup.exe`, the maintainer adds tw
 | `WINDOWS_SIGNING_CERT_PASSWORD` | The PFX password. |
 
 Without both secrets the release still builds, unsigned, and the workflow logs an "Unsigned release" warning. With
-them, the workflow signs (SHA-256 digest, RFC 3161 timestamp) and pins the certificate subject into `MAFBot.exe`: from
+them, the workflow signs (SHA-256 digest, RFC 3161 timestamp) and pins the certificate subject into `Asterly.exe`: from
 then on the updater also requires a valid Authenticode signature from that exact subject, so a renewed certificate
 must keep the same subject. When any check fails the updater deletes the download, installs nothing and points the
-user to the release page. Users can check a manual download with `Get-FileHash MAFBot-Setup.exe` against `SHA256SUMS`.
+user to the release page. Users can check a manual download with `Get-FileHash Asterly-Setup.exe` against `SHA256SUMS`.
 
 Until a publicly trusted certificate is available, releases are signed with a self-signed certificate
 (`CN=Asterly Release (self-signed)`). Windows does not trust it by default, so SmartScreen still shows an unknown
 publisher and the in-app updater refuses a downloaded installer on a machine where the certificate is not installed as
 trusted (it deletes the download and points to the release page). To use auto-update, export the certificate from the
-signature of `MAFBot-Setup.exe` (Properties > Digital Signatures > Details > View Certificate > Details > Copy to file)
+signature of `Asterly-Setup.exe` (Properties > Digital Signatures > Details > View Certificate > Details > Copy to file)
 and add it to *Trusted Publishers* and *Trusted Root Certification Authorities*, for example through Group Policy.
 Otherwise install manually after checking `SHA256SUMS`. Switching to another certificate changes the pinned subject, so
 the first release after that must be installed manually.

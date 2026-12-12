@@ -46,6 +46,54 @@ public sealed class UpdateDownloadGuardsTests : IDisposable
         Assert.Equal("https://github.com/alessiobianchini/Asterly/releases", result.ReleaseUrl);
     }
 
+    private static string ReleaseJson(params string[] assetNames) =>
+        "{\"tag_name\":\"v9.9.9\",\"assets\":[" + string.Join(",", assetNames.Select(n =>
+            $"{{\"name\":\"{n}\",\"url\":\"https://api.github.com/assets/{n}\",\"browser_download_url\":\"https://github.com/x/{n}\"}}")) + "]}";
+
+    [Fact]
+    public async Task TheReleaseCheckPrefersTheAsterlySetupAsset()
+    {
+        // Issue 433: releases publish both names with identical bytes; a new build takes the new one.
+        using var client = new HttpClient(new RecordingHandler(new StringContent(ReleaseJson("MAFBot-Setup.exe", "Asterly-Setup.exe", "SHA256SUMS"))));
+
+        var result = await GitHubUpdateService.CheckForUpdateAsync(client, new Version(1, 0, 0), CancellationToken.None);
+
+        Assert.EndsWith("Asterly-Setup.exe", result!.SetupDownloadUrl, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheReleaseCheckFallsBackToTheOldSetupAssetName()
+    {
+        using var client = new HttpClient(new RecordingHandler(new StringContent(ReleaseJson("MAFBot-Setup.exe", "SHA256SUMS"))));
+
+        var result = await GitHubUpdateService.CheckForUpdateAsync(client, new Version(1, 0, 0), CancellationToken.None);
+
+        Assert.EndsWith("MAFBot-Setup.exe", result!.SetupDownloadUrl, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheChecksumOfTheAsterlyNameIsEnoughToAcceptTheDownload()
+    {
+        var body = new byte[256];
+        var sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(body)).ToLowerInvariant();
+        var handler = new InstallerHandler(checksumsBody: $"{sha}  Asterly-Setup.exe\n", body: body);
+        using var client = new HttpClient(handler);
+
+        var path = await DownloadAsync(client, maxBytes: 1 << 20);
+
+        try { Assert.True(File.Exists(path)); }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public async Task AnInstallerAbsentFromTheChecksumsIsStillRefused()
+    {
+        var handler = new InstallerHandler(checksumsBody: $"{new string('a', 64)}  Other.exe\n", body: new byte[64]);
+        using var client = new HttpClient(handler);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => DownloadAsync(client, maxBytes: 1 << 20));
+    }
+
     [Fact]
     public async Task AnInstallerLargerThanTheCapIsRefusedBeforeItIsHashed()
     {
@@ -194,7 +242,7 @@ public sealed class UpdateDownloadGuardsTests : IDisposable
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "MAFBot",
         "updates",
-        "MAFBot-Setup-v9.9.9.exe.part");
+        "Asterly-Setup-v9.9.9.exe.part");
 
     private static Task<string> DownloadAsync(
         HttpClient client,
