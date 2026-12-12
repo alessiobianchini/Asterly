@@ -17,6 +17,7 @@ import { ChatMessage } from '../components/ChatMessage'
 import { MentionList } from '../components/MentionList'
 import { RoomBotStack } from '../components/RoomBotStack'
 import { TurboBanner } from '../components/TurboBanner'
+import { useTurboBannerHidden } from '../hooks/useTurboBannerHidden'
 import { MAX_MESSAGE_LENGTH, MESSAGE_COUNTER_THRESHOLD } from '../chatLimits'
 import { RoomSidebar } from '../components/RoomSidebar'
 import { usePendingApprovals } from '../hooks/usePendingApprovals'
@@ -264,6 +265,7 @@ export function ChatPage() {
   }
 
   const [turboAnnouncement, setTurboAnnouncement] = useState('')
+  const { hidden: turboBannerHidden, hide: hideTurboBanner, show: showTurboBanner } = useTurboBannerHidden(activeRoom?.id ?? '')
 
   const handleToggleTurboMode = useCallback(async () => {
     if (!activeRoom) return
@@ -281,11 +283,13 @@ export function ChatPage() {
     try {
       const updated = await updateRoomTurboMode(activeRoom.id, enabling)
       setRooms((prev) => prev.map((room) => room.id === updated.id ? updated : room))
+      // A fresh Turbo session shows the warning again, even if the strip was hidden during the last one.
+      if (enabling) showTurboBanner()
       setTurboAnnouncement(updated.turboModeEnabled ? 'Turbo Mode is on: tools run without approval.' : 'Turbo Mode is off.')
     } catch (err: unknown) {
       setPageError(err instanceof Error ? err.message : 'Failed to update Turbo Mode.')
     }
-  }, [activeRoom])
+  }, [activeRoom, showTurboBanner])
 
   useEffect(() => {
     function handleHelpShortcut(event: globalThis.KeyboardEvent) {
@@ -855,7 +859,9 @@ export function ChatPage() {
             <MentionList candidates={mentionCandidates} highlightedIndex={highlightedMentionIndex} onPick={insertMention} />
           )}
 
-          {activeRoom?.turboModeEnabled && <TurboBanner onTurnOff={() => void handleToggleTurboMode()} />}
+          {activeRoom?.turboModeEnabled && !turboBannerHidden && (
+            <TurboBanner onTurnOff={() => void handleToggleTurboMode()} onHide={hideTurboBanner} />
+          )}
 
           <form onSubmit={handleSubmit} className="flex flex-wrap items-end gap-2 sm:flex-nowrap short:flex-nowrap">
             <label
