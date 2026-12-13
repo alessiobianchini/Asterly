@@ -8,6 +8,7 @@ const ROOM_ID = '11111111-1111-1111-1111-111111111111'
 const BOT_RESEARCHER_ID = '22222222-2222-2222-2222-222222222222'
 const BOT_CRITIC_ID = '33333333-3333-3333-3333-333333333333'
 const APPROVAL_ID = '44444444-4444-4444-4444-444444444444'
+const ROOM_OPS_ID = '55555555-5555-5555-5555-555555555555'
 
 const seededBots = [
   {
@@ -142,6 +143,8 @@ function setupDefaultFetchMock(overrides?: {
   onChat?: (url: string, init?: RequestInit) => Response
   onStop?: (url: string, init?: RequestInit) => void
   rooms?: unknown[]
+  otherRoomHistoryPending?: Promise<void>
+  otherRoomMessages?: unknown[]
 }) {
   let currentApprovals: PendingApprovalResponse[] = (overrides?.approvals ?? seededApprovals).map((a) => ({ ...a }))
   return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
@@ -190,6 +193,16 @@ function setupDefaultFetchMock(overrides?: {
         approved: body.approved,
         resolved: true,
       })
+    }
+    // Any other room (e.g. after a room switch) answers with its own history instead of 404; its message
+    // fetch can be held pending so the switch is observed while the previous room's list is still loaded.
+    const otherRoomGet = url.match(/\/api\/rooms\/([^/?]+)\/(messages|approvals|status)(\?|$)/)
+    if (otherRoomGet && method === 'GET') {
+      if (otherRoomGet[1] !== ROOM_ID && otherRoomGet[2] === 'messages') {
+        await overrides?.otherRoomHistoryPending
+        return jsonResponse(overrides?.otherRoomMessages ?? [])
+      }
+      return jsonResponse(otherRoomGet[2] === 'status' ? { isRunning: false } : [])
     }
     if (url.includes(`/api/rooms/${ROOM_ID}/chat`) && method === 'POST') {
       if (overrides?.onChat) {
@@ -789,6 +802,64 @@ describe('ChatPage', () => {
     expect(region).not.toHaveTextContent('I checked the checklist')
     expect(sends).toBe(2)
 
+    await act(async () => {
+      await writer.close().catch(() => {})
+    })
+  })
+
+  it('does not announce the room that was left when a run ends on a room switch (issue 562)', async () => {
+    // Reproduction: entering another room sets isStreaming false before that room's history arrives
+    // (useRoomChat.ts:228 vs :245), so the end-of-run lookup still sees the previous room's messages.
+    // Without the room check it announces the old room's reply into the new room's live region.
+    const stream = new TransformStream<Uint8Array, Uint8Array>()
+    const writer = stream.writable.getWriter()
+    const encoder = new TextEncoder()
+    let releaseOtherRoomHistory: (() => void) | undefined
+    const otherRoomHistoryPending = new Promise<void>((resolve) => {
+      releaseOtherRoomHistory = resolve
+    })
+    const send = async (events: unknown[]) => {
+      await act(async () => {
+        await writer.write(encoder.encode(events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('')))
+      })
+    }
+    setupDefaultFetchMock({
+      approvals: [],
+      rooms: [seededRooms[0], { ...seededRooms[0], id: ROOM_OPS_ID, name: '#ops' }],
+      otherRoomHistoryPending,
+      otherRoomMessages: [{ ...seededMessages[0], id: 'ops-msg-1', chatRoomId: ROOM_OPS_ID, content: 'Ops room history message.' }],
+      onChat: (_url, init) => {
+        init?.signal?.addEventListener('abort', () => {
+          void writer.abort(new DOMException('The operation was aborted.', 'AbortError')).catch(() => {})
+        })
+        return new Response(stream.readable, { headers: { 'Content-Type': 'text/event-stream' } })
+      },
+    })
+    renderChatPage()
+
+    const input = await screen.findByPlaceholderText(/message #generale/i)
+    await screen.findByText('Hello team, please review our release plan.')
+    const region = screen.getByRole('status', { name: 'Reply announcements' })
+
+    fireEvent.change(input, { target: { value: 'Please answer' } })
+    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' })
+    await send([
+      { type: 'RUN_STARTED', threadId: ROOM_ID, runId: 'run-switch' },
+      { type: 'TEXT_MESSAGE_START', messageId: 'msg-switch', role: 'assistant', botId: BOT_RESEARCHER_ID, botName: 'Researcher' },
+      { type: 'TEXT_MESSAGE_CONTENT', messageId: 'msg-switch', delta: 'Answer written in #generale.' },
+      { type: 'TEXT_MESSAGE_END', messageId: 'msg-switch', botId: BOT_RESEARCHER_ID, botName: 'Researcher' },
+    ])
+    // The reply is on screen and the run stream is still open: the switch happens mid-run.
+    expect(await screen.findByText('Answer written in #generale.')).toBeInTheDocument()
+
+    fireEvent.click(await screen.findByRole('button', { name: /^#ops/i }))
+    await act(async () => {
+      releaseOtherRoomHistory?.()
+    })
+    expect(await screen.findByText('Ops room history message.')).toBeInTheDocument()
+
+    // The polite region belongs to the room on screen: the answer of the room that was left must not be read out.
+    expect(region).not.toHaveTextContent('Answer written in #generale.')
     await act(async () => {
       await writer.close().catch(() => {})
     })
