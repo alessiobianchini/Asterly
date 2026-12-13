@@ -480,9 +480,19 @@ export function ChatPage() {
     runBaselineIds.current = null
     // Fail closed: without a baseline from this run's start we cannot tell a fresh reply from loaded history,
     // and announcing stale text is exactly the bug this guard fixes - so announce nothing and clear instead.
+    // A room switch ends the run before the new room's messages arrive, so the list can still hold the room
+    // that was left: only a message belonging to the room on screen may be announced into its live region.
     const finished = [...messages]
       .reverse()
-      .find((m) => baseline !== null && !baseline.has(m.id) && m.role !== 'user' && !m.isStreaming && m.content.trim().length > 0)
+      .find(
+        (m) =>
+          baseline !== null &&
+          !baseline.has(m.id) &&
+          m.chatRoomId === activeRoomId &&
+          m.role !== 'user' &&
+          !m.isStreaming &&
+          m.content.trim().length > 0,
+      )
     if (!finished) {
       // A run that wrote nothing still ends: clearing keeps the visible "Run stopped"/alert banner the only
       // announcement, and makes the next run's start a real DOM change instead of the same string twice.
