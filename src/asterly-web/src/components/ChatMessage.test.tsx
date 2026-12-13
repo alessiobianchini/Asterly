@@ -128,3 +128,44 @@ describe('ChatMessage activity summary', () => {
   })
 })
 
+describe('ChatMessage accessible names', () => {
+  const calls = [
+    { id: 'c1', name: 'terminal_exec', status: 'done' as const, arguments: '{"command":"dir"}', durationMs: 1500 },
+    { id: 'c2', name: 'write_file', status: 'failed' as const, error: 'disk full' },
+  ]
+
+  it('names the call disclosure with the sender so several bots are distinguishable', () => {
+    const { container } = renderMessage(botMessage(calls))
+
+    const summary = container.querySelector('summary') as HTMLElement
+    // The visible label comes first (WCAG 2.5.3), the sender disambiguates several bots.
+    expect(summary).toHaveAttribute('aria-label', 'Details: terminal_exec (1.5 s), Dev')
+  })
+
+  it('names the reasoning disclosure with the sender', () => {
+    renderMessage({ ...botMessage([]), reasoning: 'I will check the tests.' })
+
+    expect(screen.getByText('Thinking').closest('summary')).toHaveAttribute('aria-label', 'Dev: Thinking')
+  })
+
+  it('does not read the same tool failure twice', () => {
+    const { container } = renderMessage(botMessage(calls))
+
+    // The error appears once: in the pill text. The tooltip that used to repeat it is gone.
+    expect(screen.getAllByText(/Failed: write_file/)).toHaveLength(1)
+    expect(container.querySelector('[title="disk full"]')).toBeNull()
+  })
+
+  it('summarizes a folded run in one disclosure named after its content', () => {
+    renderMessage(
+      botMessage([
+        ...Array.from({ length: 5 }, (_, i) => ({ id: `t${i}`, name: 'terminal_exec', status: 'done' as const })),
+        { id: 'f1', name: 'write_file', status: 'failed' as const, error: 'disk full' },
+      ]),
+    )
+
+    const folded = screen.getByText(/^6 steps:/).closest('summary') as HTMLElement
+    expect(folded).toHaveAttribute('aria-label', expect.stringContaining('show earlier steps'))
+  })
+})
+

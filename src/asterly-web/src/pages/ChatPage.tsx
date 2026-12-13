@@ -701,6 +701,7 @@ export function ChatPage() {
                 type="button"
                 onClick={() => void loadOlder()}
                 disabled={isLoadingOlder}
+                aria-busy={isLoadingOlder}
                 className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
               >
                 {isLoadingOlder ? 'Loading older messages...' : 'Load older messages'}

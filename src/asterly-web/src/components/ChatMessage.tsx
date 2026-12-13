@@ -36,10 +36,10 @@ function summarizeCalls(calls: ChatMessageToolCall[]): string {
   return `${calls.length} steps: ${parts.join(', ')}`
 }
 
+/** One call's pill. The error text is already in the visible label, so there is no title tooltip repeating it. */
 function ToolPill({ call }: { call: ChatMessageToolCall }) {
   return (
     <span
-      title={call.error}
       className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-caption font-medium ${
         call.status === 'running'
           ? 'bg-indigo-100 text-indigo-700'
@@ -48,7 +48,7 @@ function ToolPill({ call }: { call: ChatMessageToolCall }) {
             : 'bg-slate-200 text-slate-700'
       }`}
     >
-      <Wrench className="h-3 w-3" />
+      <Wrench className="h-3 w-3" aria-hidden="true" />
       {call.status === 'running'
         ? `Using ${call.name}...`
         : call.status === 'failed'
@@ -203,7 +203,10 @@ export function ChatMessage({ msg, meta, lastUserMessage, isLastUserMessage, isS
               )}
               {foldedCalls.length > 0 && (
                 <details className="text-xs text-slate-600">
-                  <summary className="cursor-pointer select-none font-medium text-slate-500">
+                  <summary
+                    aria-label={`${summarizeCalls(toolCalls)}, show earlier steps`}
+                    className="cursor-pointer select-none font-medium text-slate-500"
+                  >
                     {summarizeCalls(toolCalls)}
                   </summary>
                   <div className="mt-1.5 flex flex-wrap gap-1.5">
@@ -217,7 +220,10 @@ export function ChatMessage({ msg, meta, lastUserMessage, isLastUserMessage, isS
           )}
           {msg.toolCalls?.filter((tc) => tc.arguments).map((tc) => (
             <details key={tc.id} className="mb-2 rounded-lg border border-slate-200/80 bg-slate-50/80 px-3 py-1.5 text-xs text-slate-600">
-              <summary className="cursor-pointer select-none font-medium text-slate-500">
+              <summary
+                aria-label={`Details: ${tc.name}${tc.durationMs != null ? ` (${formatDuration(tc.durationMs)})` : ''}, ${msg.senderName}`}
+                className="cursor-pointer select-none font-medium text-slate-500"
+              >
                 Details: {tc.name}
                 {tc.durationMs != null ? ` (${formatDuration(tc.durationMs)})` : ''}
               </summary>
@@ -230,7 +236,10 @@ export function ChatMessage({ msg, meta, lastUserMessage, isLastUserMessage, isS
               open={msg.isStreaming && !msg.content}
               className="mb-2 rounded-lg border border-slate-200/80 bg-slate-50/80 px-3 py-2 text-xs text-slate-600"
             >
-              <summary className="cursor-pointer select-none font-medium text-slate-500">
+              <summary
+                aria-label={`${msg.senderName}: Thinking`}
+                className="cursor-pointer select-none font-medium text-slate-500"
+              >
                 Thinking
               </summary>
               <div className="mt-1.5 whitespace-pre-wrap font-mono text-xs leading-relaxed text-slate-500">

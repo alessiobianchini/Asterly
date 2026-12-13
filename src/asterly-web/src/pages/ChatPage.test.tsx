@@ -885,7 +885,7 @@ describe('ChatPage', () => {
     await pushEvent({
       type: 'RUN_STARTED', threadId: ROOM_ID, runId: 'focus-run',
     })
-    await screen.findByRole('status', { name: 'Active agents' })
+    await screen.findByRole('group', { name: 'Active agents' })
     expect(input).toBeEnabled() // the composer stays usable during a run: messages queue (issue 375)
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled() // empty input: nothing to send
     expect(screen.getByRole('button', { name: 'Queue for later' })).toBeDisabled()
@@ -1201,7 +1201,7 @@ describe('ChatPage', () => {
     })
 
     await waitFor(() => {
-      const statusBar = screen.getByRole('status', { name: /active agents/i })
+      const statusBar = screen.getByRole('group', { name: /active agents/i })
       expect(statusBar).toHaveTextContent('Researcher')
       expect(statusBar).toHaveTextContent('Thinking...')
     })
@@ -1215,7 +1215,7 @@ describe('ChatPage', () => {
     })
 
     await waitFor(() => {
-      expect(screen.getByRole('status', { name: /active agents/i })).toHaveTextContent(
+      expect(screen.getByRole('group', { name: /active agents/i })).toHaveTextContent(
         'Running web_search...',
       )
     })
@@ -1231,7 +1231,7 @@ describe('ChatPage', () => {
     controller.close()
 
     await waitFor(() => {
-      expect(screen.queryByRole('status', { name: /active agents/i })).not.toBeInTheDocument()
+      expect(screen.queryByRole('group', { name: /active agents/i })).not.toBeInTheDocument()
     })
   })
 

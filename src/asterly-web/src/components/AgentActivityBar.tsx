@@ -6,8 +6,8 @@ import type { AgentActivity } from '../hooks/useRoomChat'
 export function AgentActivityBar({ agentActivities, orchestratorStatus }: { agentActivities: AgentActivity[]; orchestratorStatus?: string | null }) {
   return (
   <div
-    role="status"
-    aria-live="polite"
+    role="group"
+    aria-live="off"
     aria-label="Active agents"
     className="mb-2.5 flex flex-wrap items-center gap-2 rounded-xl border border-indigo-100 bg-indigo-50/70 px-3 py-2 text-xs"
   >
