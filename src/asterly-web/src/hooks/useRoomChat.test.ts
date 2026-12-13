@@ -678,6 +678,33 @@ describe('useRoomChat resilience', () => {
     expect(result.current.agentActivities).toEqual([])
   })
 
+  it('keeps a live run visible when the initial run-status probe fails, and reloads its reply when the backend answers (issue 566)', async () => {
+    vi.useFakeTimers()
+    // History without the reply: only the recovery poll can bring it in.
+    vi.mocked(fetchRoomMessages).mockResolvedValue([])
+    vi.mocked(fetchRoomRunStatus)
+      .mockRejectedValueOnce(new Error('run status unavailable'))
+      .mockResolvedValue({ isRunning: false })
+
+    const { result } = renderHook(() => useRoomChat('room-1'))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+
+    // A failed probe must not read as "no run in progress": the room stays in the reconnecting state.
+    expect(result.current.connectionLost).toBe(true)
+    expect(result.current.messages).toEqual([])
+
+    // The poll then finds the finished run and reloads the history, so its reply reaches the user with no manual reload.
+    vi.mocked(fetchRoomMessages).mockResolvedValue([serverMessage])
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000)
+    })
+    expect(result.current.connectionLost).toBe(false)
+    expect(result.current.error).toBeNull()
+    expect(result.current.messages.map((m) => m.content)).toEqual(['Saved on the server.'])
+  })
+
   it('does not refetch the history on every poll while the same turn is still running', async () => {
     vi.useFakeTimers()
     const turn = (messageId: string) => ({
