@@ -2,7 +2,10 @@ import { Check, Loader2 } from 'lucide-react'
 import { BotAvatar } from './BotAvatar'
 import type { AgentActivity } from '../hooks/useRoomChat'
 
-/** Live strip under the transcript: what each bot is doing while a run streams. */
+/**
+ * Status strip under the transcript: what each bot is doing while a run streams. It is deliberately not a live
+ * region - the reply/approval regions in ChatPage announce the run once; the per-bot text here is model-influenced.
+ */
 export function AgentActivityBar({ agentActivities, orchestratorStatus }: { agentActivities: AgentActivity[]; orchestratorStatus?: string | null }) {
   return (
   <div

@@ -460,9 +460,16 @@ export function ChatPage() {
   const announcedRoomId = useRef<string | null>(null)
 
   useEffect(() => {
+    const runStarted = !wasStreaming.current && isStreaming
     // A reply is announced when a run ends (streaming goes from true to false), so loaded history never is.
     const runEnded = wasStreaming.current && !isStreaming
     wasStreaming.current = isStreaming
+    if (runStarted) {
+      // The strip used to say what each bot was doing; now that it is silent, a run that starts and stalls would
+      // announce nothing at all. Constant text only - a tool name is model-controlled and must not reach a live region.
+      setReplyAnnouncement({ roomId: activeRoomId, text: 'Run started' })
+      return
+    }
     if (!runEnded) return
     const finished = [...messages].reverse().find((m) => m.role !== 'user' && !m.isStreaming && m.content.trim().length > 0)
     if (!finished) return

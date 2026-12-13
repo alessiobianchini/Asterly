@@ -138,14 +138,18 @@ describe('ChatMessage accessible names', () => {
     const { container } = renderMessage(botMessage(calls))
 
     const summary = container.querySelector('summary') as HTMLElement
-    // The visible label comes first (WCAG 2.5.3), the sender disambiguates several bots.
-    expect(summary).toHaveAttribute('aria-label', 'Details: terminal_exec (1.5 s), Dev')
+    // The differentiator is content, not an aria-label: a summary named by attribute is read inconsistently
+    // across browsers, so the sender has to be in the element's own text.
+    expect(summary).not.toHaveAttribute('aria-label')
+    expect(summary).toHaveTextContent('by Dev')
   })
 
   it('names the reasoning disclosure with the sender', () => {
     renderMessage({ ...botMessage([]), reasoning: 'I will check the tests.' })
 
-    expect(screen.getByText('Thinking').closest('summary')).toHaveAttribute('aria-label', 'Dev: Thinking')
+    const summary = screen.getByText('Thinking').closest('summary') as HTMLElement
+    expect(summary).not.toHaveAttribute('aria-label')
+    expect(summary).toHaveTextContent('by Dev')
   })
 
   it('does not read the same tool failure twice', () => {
@@ -165,7 +169,48 @@ describe('ChatMessage accessible names', () => {
     )
 
     const folded = screen.getByText(/^6 steps:/).closest('summary') as HTMLElement
-    expect(folded).toHaveAttribute('aria-label', expect.stringContaining('show earlier steps'))
+    expect(folded).not.toHaveAttribute('aria-label')
+    expect(folded).toHaveTextContent('show earlier steps by Dev')
+  })
+
+  it('names the disclosures of two bots that ran the same tools differently', () => {
+    const both = (senderName: string, id: string, reasoning: string) => (
+      { ...botMessage(calls), id, senderName, reasoning }
+    )
+    render(
+      <>
+        <ChatMessage
+          msg={both('Dev', 'm1', 'Checking the tests.')}
+          isLastUserMessage={false}
+          isStreaming={false}
+          copied={false}
+          onCopy={vi.fn()}
+          onSend={vi.fn()}
+          onResend={vi.fn()}
+        />
+        <ChatMessage
+          msg={both('Critic', 'm2', 'Checking the risks.')}
+          isLastUserMessage={false}
+          isStreaming={false}
+          copied={false}
+          onCopy={vi.fn()}
+          onSend={vi.fn()}
+          onResend={vi.fn()}
+        />
+      </>,
+    )
+
+    // Same tool names and same counts in both bubbles: only the sender text tells them apart, and it has to be
+    // content (an aria-label on <summary> is read inconsistently, so the qualifier could be lost entirely).
+    const disclosures = screen.getAllByText('Thinking').map((el) => el.closest('summary') as HTMLElement)
+    expect(disclosures).toHaveLength(2)
+    expect(disclosures[0]).toHaveTextContent('by Dev')
+    expect(disclosures[1]).toHaveTextContent('by Critic')
+
+    const details = screen.getAllByText(/^Details: terminal_exec/).map((el) => el.closest('summary') as HTMLElement)
+    expect(details).toHaveLength(2)
+    expect(details[0]).toHaveTextContent('by Dev')
+    expect(details[1]).toHaveTextContent('by Critic')
   })
 })
 

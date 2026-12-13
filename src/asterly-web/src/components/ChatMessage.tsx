@@ -203,11 +203,11 @@ export function ChatMessage({ msg, meta, lastUserMessage, isLastUserMessage, isS
               )}
               {foldedCalls.length > 0 && (
                 <details className="text-xs text-slate-600">
-                  <summary
-                    aria-label={`${summarizeCalls(toolCalls)}, show earlier steps`}
-                    className="cursor-pointer select-none font-medium text-slate-500"
-                  >
+                  <summary className="cursor-pointer select-none font-medium text-slate-500">
                     {summarizeCalls(toolCalls)}
+                    {/* The sender is part of the content, not an aria-label: a summary named by attribute is read
+                        inconsistently across browsers, and several bots in one reply fold the same counts. */}
+                    <span className="sr-only">, show earlier steps by {msg.senderName}</span>
                   </summary>
                   <div className="mt-1.5 flex flex-wrap gap-1.5">
                     {foldedCalls.map((tc) => (
@@ -220,12 +220,10 @@ export function ChatMessage({ msg, meta, lastUserMessage, isLastUserMessage, isS
           )}
           {msg.toolCalls?.filter((tc) => tc.arguments).map((tc) => (
             <details key={tc.id} className="mb-2 rounded-lg border border-slate-200/80 bg-slate-50/80 px-3 py-1.5 text-xs text-slate-600">
-              <summary
-                aria-label={`Details: ${tc.name}${tc.durationMs != null ? ` (${formatDuration(tc.durationMs)})` : ''}, ${msg.senderName}`}
-                className="cursor-pointer select-none font-medium text-slate-500"
-              >
+              <summary className="cursor-pointer select-none font-medium text-slate-500">
                 Details: {tc.name}
                 {tc.durationMs != null ? ` (${formatDuration(tc.durationMs)})` : ''}
+                <span className="sr-only"> by {msg.senderName}</span>
               </summary>
               <pre className="mt-1.5 overflow-x-auto whitespace-pre-wrap break-all font-mono text-xs text-slate-500">{tc.arguments}</pre>
               {tc.argumentsTruncated && <p className="mt-1 text-caption text-slate-500">Arguments truncated.</p>}
@@ -236,11 +234,9 @@ export function ChatMessage({ msg, meta, lastUserMessage, isLastUserMessage, isS
               open={msg.isStreaming && !msg.content}
               className="mb-2 rounded-lg border border-slate-200/80 bg-slate-50/80 px-3 py-2 text-xs text-slate-600"
             >
-              <summary
-                aria-label={`${msg.senderName}: Thinking`}
-                className="cursor-pointer select-none font-medium text-slate-500"
-              >
+              <summary className="cursor-pointer select-none font-medium text-slate-500">
                 Thinking
+                <span className="sr-only"> by {msg.senderName}</span>
               </summary>
               <div className="mt-1.5 whitespace-pre-wrap font-mono text-xs leading-relaxed text-slate-500">
                 {msg.reasoning}

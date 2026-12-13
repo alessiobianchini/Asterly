@@ -574,6 +574,60 @@ describe('ChatPage', () => {
     await waitFor(() => expect(region).toHaveTextContent(/replied/i))
   })
 
+  it('announces the start of a run once, then its end, in the same polite region', async () => {
+    const stream = new TransformStream<Uint8Array, Uint8Array>()
+    const writer = stream.writable.getWriter()
+    const encoder = new TextEncoder()
+    const pushEvent = async (event: unknown) => act(async () => {
+      await writer.write(encoder.encode(`data: ${JSON.stringify(event)}\n\n`))
+    })
+    setupDefaultFetchMock({
+      approvals: [],
+      onChat: (_url, init) => {
+        init?.signal?.addEventListener('abort', () => {
+          void writer.abort(new DOMException('The operation was aborted.', 'AbortError')).catch(() => {})
+        })
+        return new Response(stream.readable, { headers: { 'Content-Type': 'text/event-stream' } })
+      },
+    })
+    renderChatPage()
+
+    const input = await screen.findByRole('textbox', { name: 'Message' })
+    await screen.findByText('Hello team, please review our release plan.')
+    const region = screen.getByRole('status', { name: 'Reply announcements' })
+    fireEvent.change(input, { target: { value: 'Take your time' } })
+    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' })
+
+    // The activity strip is silent now, so a run that only thinks would otherwise announce nothing at all.
+    await waitFor(() => expect(region).toHaveTextContent('Run started'))
+
+    await pushEvent({
+      type: 'TEXT_MESSAGE_START',
+      messageId: 'msg-hold-1',
+      role: 'assistant',
+      botId: BOT_RESEARCHER_ID,
+      botName: 'Researcher',
+    })
+    await pushEvent({ type: 'TEXT_MESSAGE_CONTENT', messageId: 'msg-hold-1', delta: 'Half an answer.' })
+    expect(region).toHaveTextContent('Run started')
+
+    await pushEvent({
+      type: 'TEXT_MESSAGE_END',
+      messageId: 'msg-hold-1',
+      botId: BOT_RESEARCHER_ID,
+      botName: 'Researcher',
+      content: 'Half an answer.',
+    })
+    await pushEvent({ type: 'RUN_FINISHED', threadId: ROOM_ID, runId: 'hold-run', reason: 'Completed' })
+    await act(async () => {
+      await writer.close().catch(() => {})
+    })
+
+    // One region, one statement per transition: the start text is replaced, never appended to.
+    await waitFor(() => expect(region).toHaveTextContent(/Researcher replied: Half an answer\./))
+    expect(region).not.toHaveTextContent('Run started')
+  })
+
   it('tells the user when a run ends without any bot replying', async () => {
     setupDefaultFetchMock({
       approvals: [],
