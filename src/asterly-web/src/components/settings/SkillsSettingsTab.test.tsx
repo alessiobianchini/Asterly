@@ -89,9 +89,10 @@ describe('SkillsSettingsTab', () => {
     })
     render(<SkillsSettingsTab />)
 
+    // The panel renders a loading list first, so wait for the response to land before counting rows.
+    expect(await screen.findByText('alpha-room')).toBeInTheDocument()
     const rows = screen.getAllByRole('listitem')
     expect(rows).toHaveLength(2)
-    expect(screen.getByText('alpha-room')).toBeInTheDocument()
     expect(screen.getByText(/allowed folders could not be read/)).toBeInTheDocument()
     expect(screen.queryByText(/^ *:/)).not.toBeInTheDocument()
     expect(error).not.toHaveBeenCalled()
