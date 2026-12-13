@@ -700,6 +700,100 @@ describe('ChatPage', () => {
     await waitFor(() => expect(region).toBeEmptyDOMElement())
   })
 
+  it('ends a quiet run quietly in a room whose history already holds an older bot reply (issue 560)', async () => {
+    // Reproduction: the older reply below is loaded before the run starts, so a run that writes nothing
+    // must not pick it up and read it out as if it had just arrived.
+    setupDefaultFetchMock({
+      approvals: [],
+      onChat: () => sseResponse([
+        { type: 'RUN_STARTED', threadId: ROOM_ID, runId: 'run-quiet-history', timestamp: '2026-11-30T10:00:00Z' },
+        { type: 'RUN_FINISHED', threadId: ROOM_ID, runId: 'run-quiet-history', reason: 'Orchestrator finished', turnsCompleted: 0, timestamp: '2026-11-30T10:00:01Z' },
+      ]),
+    })
+    renderChatPage()
+
+    const input = await screen.findByPlaceholderText(/message #generale/i)
+    const region = screen.getByRole('status', { name: 'Reply announcements' })
+    await screen.findByText('I checked the checklist and all prerequisites are ready.')
+    expect(region).toBeEmptyDOMElement()
+
+    fireEvent.change(input, { target: { value: 'hello without a mention' } })
+    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' })
+
+    expect(await screen.findByText(/No bot replied/)).toBeInTheDocument()
+    await waitFor(() => expect(region).toBeEmptyDOMElement())
+    expect(region).not.toHaveTextContent('I checked the checklist')
+  })
+
+  it('still announces the reply of the current run when older replies are in the history (issue 560)', async () => {
+    setupDefaultFetchMock({
+      approvals: [],
+      onChat: () => sseResponse([
+        { type: 'RUN_STARTED', threadId: ROOM_ID, runId: 'run-fresh', timestamp: '2026-11-30T10:00:00Z' },
+        { type: 'TEXT_MESSAGE_START', messageId: 'msg-fresh', role: 'assistant', botId: BOT_RESEARCHER_ID, botName: 'Researcher', timestamp: '2026-11-30T10:00:01Z' },
+        { type: 'TEXT_MESSAGE_CONTENT', messageId: 'msg-fresh', delta: 'Fresh answer from this run.', timestamp: '2026-11-30T10:00:02Z' },
+        { type: 'TEXT_MESSAGE_END', messageId: 'msg-fresh', botId: BOT_RESEARCHER_ID, botName: 'Researcher', timestamp: '2026-11-30T10:00:03Z' },
+        { type: 'RUN_FINISHED', threadId: ROOM_ID, runId: 'run-fresh', reason: 'Completed', turnsCompleted: 1, timestamp: '2026-11-30T10:00:04Z' },
+      ]),
+    })
+    renderChatPage()
+
+    const input = await screen.findByPlaceholderText(/message #generale/i)
+    const region = screen.getByRole('status', { name: 'Reply announcements' })
+    await screen.findByText('I checked the checklist and all prerequisites are ready.')
+
+    fireEvent.change(input, { target: { value: 'Please answer' } })
+    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' })
+
+    await waitFor(() => expect(region).toHaveTextContent('Researcher replied: Fresh answer from this run.'))
+    expect(region).not.toHaveTextContent('I checked the checklist')
+  })
+
+  it('announces the start again when a second run also replies nothing (issue 560)', async () => {
+    const quietEvents = () => [
+      { type: 'RUN_STARTED', threadId: ROOM_ID, runId: 'run-quiet-1', timestamp: '2026-11-30T10:00:00Z' },
+      { type: 'RUN_FINISHED', threadId: ROOM_ID, runId: 'run-quiet-1', reason: 'Orchestrator finished', turnsCompleted: 0, timestamp: '2026-11-30T10:00:01Z' },
+    ]
+    const stream = new TransformStream<Uint8Array, Uint8Array>()
+    const writer = stream.writable.getWriter()
+    let sends = 0
+    setupDefaultFetchMock({
+      approvals: [],
+      onChat: (_url, init) => {
+        sends += 1
+        if (sends === 1) return sseResponse(quietEvents())
+        // Held open: the start of the second run lands while the region holds whatever the first left behind.
+        init?.signal?.addEventListener('abort', () => {
+          void writer.abort(new DOMException('The operation was aborted.', 'AbortError')).catch(() => {})
+        })
+        return new Response(stream.readable, { headers: { 'Content-Type': 'text/event-stream' } })
+      },
+    })
+    renderChatPage()
+
+    const input = await screen.findByPlaceholderText(/message #generale/i)
+    const region = screen.getByRole('status', { name: 'Reply announcements' })
+    await screen.findByText('I checked the checklist and all prerequisites are ready.')
+
+    fireEvent.change(input, { target: { value: 'first quiet run' } })
+    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' })
+    expect(await screen.findByText(/No bot replied/)).toBeInTheDocument()
+    await waitFor(() => expect(region).toBeEmptyDOMElement())
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+
+    fireEvent.change(input, { target: { value: 'second quiet run' } })
+    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' })
+    await waitFor(() => expect(region).toHaveTextContent('Run started'))
+    expect(region).not.toHaveTextContent('I checked the checklist')
+    expect(sends).toBe(2)
+
+    await act(async () => {
+      await writer.close().catch(() => {})
+    })
+  })
+
   it('tells the user when a run ends without any bot replying', async () => {
     setupDefaultFetchMock({
       approvals: [],

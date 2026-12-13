@@ -456,6 +456,8 @@ export function ChatPage() {
   const [replyAnnouncement, setReplyAnnouncement] = useState<{ roomId: string | null; text: string }>({ roomId: null, text: '' })
   const [approvalAnnouncement, setApprovalAnnouncement] = useState<{ roomId: string | null; text: string }>({ roomId: null, text: '' })
   const wasStreaming = useRef(false)
+  // Ids already on screen when the current run started; the end of a run may only announce a message it wrote.
+  const runBaselineIds = useRef<Set<string> | null>(null)
   const announcedApprovalIds = useRef<Set<string> | null>(null)
   const announcedRoomId = useRef<string | null>(null)
 
@@ -465,13 +467,22 @@ export function ChatPage() {
     const runEnded = wasStreaming.current && !isStreaming
     wasStreaming.current = isStreaming
     if (runStarted) {
+      // A partial turn loaded from a room whose run this client did not start stays announceable, so the
+      // baseline holds only the finished history.
+      runBaselineIds.current = new Set(messages.filter((m) => !m.isStreaming).map((m) => m.id))
       // The strip used to say what each bot was doing; now that it is silent, a run that starts and stalls would
       // announce nothing at all. Constant text only - a tool name is model-controlled and must not reach a live region.
       setReplyAnnouncement({ roomId: activeRoomId, text: 'Run started' })
       return
     }
     if (!runEnded) return
-    const finished = [...messages].reverse().find((m) => m.role !== 'user' && !m.isStreaming && m.content.trim().length > 0)
+    const baseline = runBaselineIds.current
+    runBaselineIds.current = null
+    // Fail closed: without a baseline from this run's start we cannot tell a fresh reply from loaded history,
+    // and announcing stale text is exactly the bug this guard fixes - so announce nothing and clear instead.
+    const finished = [...messages]
+      .reverse()
+      .find((m) => baseline !== null && !baseline.has(m.id) && m.role !== 'user' && !m.isStreaming && m.content.trim().length > 0)
     if (!finished) {
       // A run that wrote nothing still ends: clearing keeps the visible "Run stopped"/alert banner the only
       // announcement, and makes the next run's start a real DOM change instead of the same string twice.
