@@ -75,6 +75,31 @@ describe('SkillsSettingsTab', () => {
     error.mockRestore()
   })
 
+  // #548: a room whose allowed-folders value cannot be read has no file to point at, so the row must not print a
+  // dangling "<path>: " prefix. Two such rooms must also stay distinct rows, which the path-less key has to handle.
+  it('names the room without a path when its allowed folders cannot be read', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.mocked(fetchAgentSkills).mockResolvedValue({
+      globalFolder: 'C:\\skills',
+      skills: [],
+      invalid: [
+        { path: '', reason: "The room's allowed folders could not be read", room: 'alpha-room' },
+        { path: '', reason: "The room's allowed folders could not be read", room: 'bravo-room' },
+      ],
+    })
+    render(<SkillsSettingsTab />)
+
+    // The panel renders a loading list first, so wait for the response to land before counting rows.
+    expect(await screen.findByText('alpha-room')).toBeInTheDocument()
+    const rows = screen.getAllByRole('listitem')
+    expect(rows).toHaveLength(2)
+    // Each row names its room and then the reason, with nothing dangling in front of the room name.
+    expect(rows[0]).toHaveTextContent(/^alpha-room: The room's allowed folders could not be read$/)
+    expect(rows[1]).toHaveTextContent(/^bravo-room: The room's allowed folders could not be read$/)
+    expect(error).not.toHaveBeenCalled()
+    error.mockRestore()
+  })
+
   it('marks the panel busy and says so while the list is loading', async () => {
     vi.mocked(fetchAgentSkills).mockReturnValue(new Promise(() => {}))
     render(<SkillsSettingsTab />)

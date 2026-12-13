@@ -22,8 +22,11 @@ public static class SkillsEndpoints
             // so a skill is shadowed only inside the room that overrides it. Scanning every room at once would let one
             // room's skill hide another room's identical name, which the runtime never does.
             var globalScan = AgentSkillLoader.Scan(globalRoot, []);
-            var roomScans = rooms
-                .Select(room => (room.Name, Scan: AgentSkillLoader.Scan(null, RoomFolders(room.AllowedFoldersJson))))
+            var roomReads = rooms
+                .Select(room => (room.Name, Folders: RoomAllowedFolders.Read(room.AllowedFoldersJson)))
+                .ToList();
+            var roomScans = roomReads
+                .Select(room => (room.Name, Scan: AgentSkillLoader.Scan(null, room.Folders.Folders)))
                 .ToList();
 
             var overriddenBy = new Dictionary<string, List<string>>(StringComparer.Ordinal);
@@ -51,72 +54,14 @@ public static class SkillsEndpoints
                 .ThenBy(s => s.Room, StringComparer.Ordinal)
                 .ToList();
             var invalid = globalScan.Invalid.Select(i => new SkillIssueItem(i.Path, i.Reason, null)).Concat(
-                roomScans.SelectMany(rs => rs.Scan.Invalid.Select(i => new SkillIssueItem(i.Path, i.Reason, rs.Name)))).ToList();
+                roomScans.SelectMany(rs => rs.Scan.Invalid.Select(i => new SkillIssueItem(i.Path, i.Reason, rs.Name)))).Concat(
+                // #548: a stored value we could not use is reported with an empty path, because there is no file to point at.
+                roomReads.SelectMany(rr => rr.Folders.Issues.Select(i => new SkillIssueItem(i.Path, i.Reason, rr.Name)))).ToList();
 
             return Results.Ok(new SkillsResponse(globalRoot, skills, invalid));
         });
 
         return routes;
-    }
-
-    /// <summary>
-    /// The room's usable allowed folders, each once. A blank or malformed entry must not take the whole listing down,
-    /// and a folder listed twice must not be scanned twice: the same SKILL.md would be reported twice under one name,
-    /// which shows up in the settings list as two identical rows (and as duplicate React keys). Two spellings of one
-    /// folder are compared with the trailing separator dropped, because "C:\ws" and "C:\ws\" are the same folder but
-    /// differ as strings - yet the folder that gets scanned is the full form, never the trimmed one. Trimming a drive
-    /// or UNC root turns "C:\" into "C:", which Path.Combine reads as drive-relative and resolves against the process
-    /// working directory, so the room would silently list no skills at all.
-    /// </summary>
-    internal static List<string> RoomFolders(string json)
-    {
-        var listed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var folders = new List<string>();
-        foreach (var folder in ParseFolders(json))
-        {
-            if (!TryFullPath(folder, out var full))
-            {
-                continue;
-            }
-
-            if (listed.Add(Path.TrimEndingDirectorySeparator(full)))
-            {
-                folders.Add(full);
-            }
-        }
-
-        return folders;
-    }
-
-    private static bool TryFullPath(string path, out string full)
-    {
-        full = string.Empty;
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            return false;
-        }
-
-        try
-        {
-            full = Path.GetFullPath(path);
-            return true;
-        }
-        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
-        {
-            return false;
-        }
-    }
-
-    private static List<string> ParseFolders(string json)
-    {
-        try
-        {
-            return JsonSerializer.Deserialize<List<string>>(json) ?? [];
-        }
-        catch (JsonException)
-        {
-            return [];
-        }
     }
 
     /// <param name="Active">False when at least one room shadows this global skill; see OverriddenInRooms.</param>

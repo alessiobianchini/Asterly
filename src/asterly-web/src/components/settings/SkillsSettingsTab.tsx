@@ -115,7 +115,17 @@ export function SkillsSettingsTab() {
           <ul className="mt-1 space-y-1">
             {data.invalid.map((issue) => (
               <li key={`${issue.room ?? 'global'}:${issue.path}`} className="text-sm text-rose-700">
-                <span className="break-all">{issue.path}</span>: {issue.reason}
+                {issue.path ? (
+                  <>
+                    <span className="break-all">{issue.path}</span>: {issue.reason}
+                  </>
+                ) : (
+                  <>
+                    {issue.room ? <span className="font-medium">{issue.room}</span> : null}
+                    {issue.room ? ': ' : null}
+                    {issue.reason}
+                  </>
+                )}
               </li>
             ))}
           </ul>
