@@ -472,7 +472,12 @@ export function ChatPage() {
     }
     if (!runEnded) return
     const finished = [...messages].reverse().find((m) => m.role !== 'user' && !m.isStreaming && m.content.trim().length > 0)
-    if (!finished) return
+    if (!finished) {
+      // A run that wrote nothing still ends: clearing keeps the visible "Run stopped"/alert banner the only
+      // announcement, and makes the next run's start a real DOM change instead of the same string twice.
+      setReplyAnnouncement({ roomId: activeRoomId, text: '' })
+      return
+    }
     const text = finished.content.trim()
     setReplyAnnouncement({ roomId: activeRoomId, text: `${finished.senderName} replied: ${text.length > 300 ? `${text.slice(0, 300)}...` : text}` })
   }, [messages, isStreaming, activeRoomId])
