@@ -628,6 +628,78 @@ describe('ChatPage', () => {
     expect(region).not.toHaveTextContent('Run started')
   })
 
+  it('announces the start again on a second run in the same room', async () => {
+    const stream = new TransformStream<Uint8Array, Uint8Array>()
+    const writer = stream.writable.getWriter()
+    const encoder = new TextEncoder()
+    let sends = 0
+    setupDefaultFetchMock({
+      approvals: [],
+      onChat: (_url, init) => {
+        sends += 1
+        if (sends === 1) {
+          return sseResponse([
+            { type: 'RUN_STARTED', threadId: ROOM_ID, runId: 'run-first' },
+            { type: 'TEXT_MESSAGE_START', messageId: 'msg-first', role: 'assistant', botId: BOT_RESEARCHER_ID, botName: 'Researcher' },
+            { type: 'TEXT_MESSAGE_CONTENT', messageId: 'msg-first', delta: 'First answer.' },
+            { type: 'TEXT_MESSAGE_END', messageId: 'msg-first', botId: BOT_RESEARCHER_ID, botName: 'Researcher' },
+            { type: 'RUN_FINISHED', threadId: ROOM_ID, runId: 'run-first', reason: 'Completed' },
+          ])
+        }
+        // Held open: the start lands while the region still holds the previous reply text.
+        init?.signal?.addEventListener('abort', () => {
+          void writer.abort(new DOMException('The operation was aborted.', 'AbortError')).catch(() => {})
+        })
+        return new Response(stream.readable, { headers: { 'Content-Type': 'text/event-stream' } })
+      },
+    })
+    renderChatPage()
+
+    const input = await screen.findByPlaceholderText(/message #generale/i)
+    await screen.findByText('Hello team, please review our release plan.')
+    const region = screen.getByRole('status', { name: 'Reply announcements' })
+
+    fireEvent.change(input, { target: { value: 'First run' } })
+    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' })
+    await waitFor(() => expect(region).toHaveTextContent(/replied/i))
+    // Let the first stream's reader finish and clear its abort ref, so the next send opens a run instead of queueing.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+
+    // A live region handed the identical text may stay silent, so the second start must follow a real change.
+    fireEvent.change(input, { target: { value: 'Second run' } })
+    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' })
+    await waitFor(() => expect(region).toHaveTextContent('Run started'))
+
+    await act(async () => {
+      await writer.write(encoder.encode(`data: ${JSON.stringify({ type: 'RUN_FINISHED', threadId: ROOM_ID, runId: 'run-second', reason: 'Completed' })}\n\n`)).catch(() => {})
+      await writer.close().catch(() => {})
+    })
+    expect(sends).toBe(2)
+  })
+
+  it('does not leave the run-start text in the region when no bot replied', async () => {
+    setupDefaultFetchMock({
+      approvals: [],
+      messages: [seededMessages[0]],
+      onChat: () => sseResponse([
+        { type: 'RUN_FINISHED', threadId: ROOM_ID, runId: 'run-quiet', reason: 'Orchestrator finished', turnsCompleted: 0, timestamp: '2026-11-30T10:00:01Z' },
+      ]),
+    })
+    renderChatPage()
+
+    const input = await screen.findByPlaceholderText(/message #generale/i)
+    await screen.findByText('Hello team, please review our release plan.')
+    const region = screen.getByRole('status', { name: 'Reply announcements' })
+    fireEvent.change(input, { target: { value: 'hello without a mention' } })
+    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' })
+
+    // The visible banner carries the reason; the region must not keep saying "Run started" after it ended.
+    expect(await screen.findByText(/No bot replied/)).toBeInTheDocument()
+    await waitFor(() => expect(region).toBeEmptyDOMElement())
+  })
+
   it('tells the user when a run ends without any bot replying', async () => {
     setupDefaultFetchMock({
       approvals: [],
