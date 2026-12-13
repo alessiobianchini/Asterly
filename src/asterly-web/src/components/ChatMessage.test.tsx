@@ -128,3 +128,89 @@ describe('ChatMessage activity summary', () => {
   })
 })
 
+describe('ChatMessage accessible names', () => {
+  const calls = [
+    { id: 'c1', name: 'terminal_exec', status: 'done' as const, arguments: '{"command":"dir"}', durationMs: 1500 },
+    { id: 'c2', name: 'write_file', status: 'failed' as const, error: 'disk full' },
+  ]
+
+  it('names the call disclosure with the sender so several bots are distinguishable', () => {
+    const { container } = renderMessage(botMessage(calls))
+
+    const summary = container.querySelector('summary') as HTMLElement
+    // The differentiator is content, not an aria-label: a summary named by attribute is read inconsistently
+    // across browsers, so the sender has to be in the element's own text.
+    expect(summary).not.toHaveAttribute('aria-label')
+    expect(summary).toHaveTextContent('by Dev')
+  })
+
+  it('names the reasoning disclosure with the sender', () => {
+    renderMessage({ ...botMessage([]), reasoning: 'I will check the tests.' })
+
+    const summary = screen.getByText('Thinking').closest('summary') as HTMLElement
+    expect(summary).not.toHaveAttribute('aria-label')
+    expect(summary).toHaveTextContent('by Dev')
+  })
+
+  it('does not read the same tool failure twice', () => {
+    const { container } = renderMessage(botMessage(calls))
+
+    // The error appears once: in the pill text. The tooltip that used to repeat it is gone.
+    expect(screen.getAllByText(/Failed: write_file/)).toHaveLength(1)
+    expect(container.querySelector('[title="disk full"]')).toBeNull()
+  })
+
+  it('summarizes a folded run in one disclosure named after its content', () => {
+    renderMessage(
+      botMessage([
+        ...Array.from({ length: 5 }, (_, i) => ({ id: `t${i}`, name: 'terminal_exec', status: 'done' as const })),
+        { id: 'f1', name: 'write_file', status: 'failed' as const, error: 'disk full' },
+      ]),
+    )
+
+    const folded = screen.getByText(/^6 steps:/).closest('summary') as HTMLElement
+    expect(folded).not.toHaveAttribute('aria-label')
+    expect(folded).toHaveTextContent('show earlier steps by Dev')
+  })
+
+  it('names the disclosures of two bots that ran the same tools differently', () => {
+    const both = (senderName: string, id: string, reasoning: string) => (
+      { ...botMessage(calls), id, senderName, reasoning }
+    )
+    render(
+      <>
+        <ChatMessage
+          msg={both('Dev', 'm1', 'Checking the tests.')}
+          isLastUserMessage={false}
+          isStreaming={false}
+          copied={false}
+          onCopy={vi.fn()}
+          onSend={vi.fn()}
+          onResend={vi.fn()}
+        />
+        <ChatMessage
+          msg={both('Critic', 'm2', 'Checking the risks.')}
+          isLastUserMessage={false}
+          isStreaming={false}
+          copied={false}
+          onCopy={vi.fn()}
+          onSend={vi.fn()}
+          onResend={vi.fn()}
+        />
+      </>,
+    )
+
+    // Same tool names and same counts in both bubbles: only the sender text tells them apart, and it has to be
+    // content (an aria-label on <summary> is read inconsistently, so the qualifier could be lost entirely).
+    const disclosures = screen.getAllByText('Thinking').map((el) => el.closest('summary') as HTMLElement)
+    expect(disclosures).toHaveLength(2)
+    expect(disclosures[0]).toHaveTextContent('by Dev')
+    expect(disclosures[1]).toHaveTextContent('by Critic')
+
+    const details = screen.getAllByText(/^Details: terminal_exec/).map((el) => el.closest('summary') as HTMLElement)
+    expect(details).toHaveLength(2)
+    expect(details[0]).toHaveTextContent('by Dev')
+    expect(details[1]).toHaveTextContent('by Critic')
+  })
+})
+

@@ -36,10 +36,10 @@ function summarizeCalls(calls: ChatMessageToolCall[]): string {
   return `${calls.length} steps: ${parts.join(', ')}`
 }
 
+/** One call's pill. The error text is already in the visible label, so there is no title tooltip repeating it. */
 function ToolPill({ call }: { call: ChatMessageToolCall }) {
   return (
     <span
-      title={call.error}
       className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-caption font-medium ${
         call.status === 'running'
           ? 'bg-indigo-100 text-indigo-700'
@@ -48,7 +48,7 @@ function ToolPill({ call }: { call: ChatMessageToolCall }) {
             : 'bg-slate-200 text-slate-700'
       }`}
     >
-      <Wrench className="h-3 w-3" />
+      <Wrench className="h-3 w-3" aria-hidden="true" />
       {call.status === 'running'
         ? `Using ${call.name}...`
         : call.status === 'failed'
@@ -205,6 +205,9 @@ export function ChatMessage({ msg, meta, lastUserMessage, isLastUserMessage, isS
                 <details className="text-xs text-slate-600">
                   <summary className="cursor-pointer select-none font-medium text-slate-500">
                     {summarizeCalls(toolCalls)}
+                    {/* The sender is part of the content, not an aria-label: a summary named by attribute is read
+                        inconsistently across browsers, and several bots in one reply fold the same counts. */}
+                    <span className="sr-only">, show earlier steps by {msg.senderName}</span>
                   </summary>
                   <div className="mt-1.5 flex flex-wrap gap-1.5">
                     {foldedCalls.map((tc) => (
@@ -220,6 +223,7 @@ export function ChatMessage({ msg, meta, lastUserMessage, isLastUserMessage, isS
               <summary className="cursor-pointer select-none font-medium text-slate-500">
                 Details: {tc.name}
                 {tc.durationMs != null ? ` (${formatDuration(tc.durationMs)})` : ''}
+                <span className="sr-only"> by {msg.senderName}</span>
               </summary>
               <pre className="mt-1.5 overflow-x-auto whitespace-pre-wrap break-all font-mono text-xs text-slate-500">{tc.arguments}</pre>
               {tc.argumentsTruncated && <p className="mt-1 text-caption text-slate-500">Arguments truncated.</p>}
@@ -232,6 +236,7 @@ export function ChatMessage({ msg, meta, lastUserMessage, isLastUserMessage, isS
             >
               <summary className="cursor-pointer select-none font-medium text-slate-500">
                 Thinking
+                <span className="sr-only"> by {msg.senderName}</span>
               </summary>
               <div className="mt-1.5 whitespace-pre-wrap font-mono text-xs leading-relaxed text-slate-500">
                 {msg.reasoning}
