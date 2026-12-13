@@ -138,14 +138,20 @@ function sseResponse(events: unknown[]) {
 
 function setupDefaultFetchMock(overrides?: {
   approvals?: typeof seededApprovals
-  messages?: typeof seededMessages
+  messages?: typeof seededMessages | (() => unknown[])
   onResolve?: (url: string, init?: RequestInit) => void
   onChat?: (url: string, init?: RequestInit) => Response
   onStop?: (url: string, init?: RequestInit) => void
   rooms?: unknown[]
   otherRoomHistoryPending?: Promise<void>
   otherRoomMessages?: unknown[]
+  /** Server-side run status for the active room; a function is consulted on every poll. */
+  runStatus?: unknown | (() => unknown)
 }) {
+  const resolveRunStatus = () =>
+    typeof overrides?.runStatus === 'function' ? overrides.runStatus() : (overrides?.runStatus ?? { isRunning: false })
+  const resolveMessages = () =>
+    typeof overrides?.messages === 'function' ? overrides.messages() : (overrides?.messages ?? seededMessages)
   let currentApprovals: PendingApprovalResponse[] = (overrides?.approvals ?? seededApprovals).map((a) => ({ ...a }))
   return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = typeof input === 'string' ? input : input.toString()
@@ -165,13 +171,13 @@ function setupDefaultFetchMock(overrides?: {
       return jsonResponse(seededBots)
     }
     if (url.includes(`/api/rooms/${ROOM_ID}/messages`) && method === 'GET') {
-      return jsonResponse(overrides?.messages ?? seededMessages)
+      return jsonResponse(resolveMessages())
     }
     if (url.includes(`/api/rooms/${ROOM_ID}/approvals`) && method === 'GET') {
       return jsonResponse(currentApprovals)
     }
     if (url.includes(`/api/rooms/${ROOM_ID}/status`) && method === 'GET') {
-      return jsonResponse({ isRunning: false })
+      return jsonResponse(resolveRunStatus())
     }
     if (url.includes(`/api/approvals/${APPROVAL_ID}/resolve`) && method === 'POST') {
       overrides?.onResolve?.(url, init)
@@ -202,7 +208,7 @@ function setupDefaultFetchMock(overrides?: {
         await overrides?.otherRoomHistoryPending
         return jsonResponse(overrides?.otherRoomMessages ?? [])
       }
-      return jsonResponse(otherRoomGet[2] === 'status' ? { isRunning: false } : [])
+      return jsonResponse(otherRoomGet[2] === 'status' ? resolveRunStatus() : [])
     }
     if (url.includes(`/api/rooms/${ROOM_ID}/chat`) && method === 'POST') {
       if (overrides?.onChat) {
@@ -863,6 +869,66 @@ describe('ChatPage', () => {
     await act(async () => {
       await writer.close().catch(() => {})
     })
+  })
+
+  it('announces the reply of a run this client only followed (issue 564)', async () => {
+    // Reproduction: the run was started elsewhere (another tab or the automation), so this client never
+    // streams it; opening the room sets recovery='following' (useRoomChat.ts:250) and the run status is
+    // polled. The reply is not in history while the run is active, so only the end-of-run refetch brings it.
+    let runFinished = false
+    const finishedMessage = {
+      ...seededMessages[1],
+      id: 'msg-followed-1',
+      content: 'Answer written while this client was away.',
+      createdAt: '2026-11-27T10:07:00Z',
+    }
+    setupDefaultFetchMock({
+      approvals: [],
+      messages: () => (runFinished ? [...seededMessages, finishedMessage] : seededMessages),
+      runStatus: () =>
+        runFinished
+          ? { isRunning: false }
+          : {
+              isRunning: true,
+              activeTurn: {
+                messageId: 'msg-followed-turn',
+                botId: BOT_RESEARCHER_ID,
+                botName: 'Researcher',
+                content: '',
+                toolCalls: [],
+                startedAt: '2026-11-27T10:06:30Z',
+              },
+            },
+    })
+    // Every wait in this test is timer-driven, so nothing may poll the DOM with waitFor/findBy while the
+    // timers are faked: advance them explicitly and assert synchronously instead (useRoomChat.test.ts pattern).
+    vi.useFakeTimers()
+    try {
+      renderChatPage()
+      const flush = async (ms: number) => {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(ms)
+        })
+      }
+      await flush(0)
+
+      const region = screen.getByRole('status', { name: 'Reply announcements' })
+      expect(screen.getByText('I checked the checklist and all prerequisites are ready.')).toBeInTheDocument()
+      // Following a run the client never streams makes isStreaming true (useRoomChat.ts:937), so the start is
+      // announced and the loaded history - including its older reply - is not.
+      expect(region).toHaveTextContent('Run started')
+      expect(region).not.toHaveTextContent('I checked the checklist')
+
+      // The followed run ends server-side; the next recovery poll is what lets the client notice.
+      runFinished = true
+      await flush(3000)
+      await flush(0)
+
+      expect(region).toHaveTextContent('Researcher replied: Answer written while this client was away.')
+      expect(region).not.toHaveTextContent('I checked the checklist')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('tells the user when a run ends without any bot replying', async () => {
