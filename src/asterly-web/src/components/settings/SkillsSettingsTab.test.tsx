@@ -93,8 +93,9 @@ describe('SkillsSettingsTab', () => {
     expect(await screen.findByText('alpha-room')).toBeInTheDocument()
     const rows = screen.getAllByRole('listitem')
     expect(rows).toHaveLength(2)
-    expect(screen.getByText(/allowed folders could not be read/)).toBeInTheDocument()
-    expect(screen.queryByText(/^ *:/)).not.toBeInTheDocument()
+    // Each row names its room and then the reason, with nothing dangling in front of the room name.
+    expect(rows[0]).toHaveTextContent(/^alpha-room: The room's allowed folders could not be read$/)
+    expect(rows[1]).toHaveTextContent(/^bravo-room: The room's allowed folders could not be read$/)
     expect(error).not.toHaveBeenCalled()
     error.mockRestore()
   })
