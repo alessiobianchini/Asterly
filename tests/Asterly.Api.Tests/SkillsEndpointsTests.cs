@@ -186,6 +186,69 @@ public sealed class SkillsEndpointsTests : IDisposable
         Assert.EndsWith("SKILL.md", invalid.GetProperty("path").GetString());
     }
 
+    // #548: a room whose stored value is not a JSON array of strings must say so. An empty skills list for that room
+    // is otherwise indistinguishable from a room that genuinely has no skills, so the operator debugs the wrong thing.
+    [Fact]
+    public async Task GetSkills_ReportsARoomWhoseAllowedFoldersJsonCannotBeRead()
+    {
+        WriteSkill("ws/.claude/skills", "review", "Review code.");
+        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("ConnectionStrings:DefaultConnection", $"Data Source={Path.Combine(Path.GetTempPath(), $"asterly-skills-api-{Guid.NewGuid():N}.db")}");
+            builder.UseSetting("Skills:GlobalFolder", Path.Combine(_root, "global"));
+        });
+        using var client = factory.CreateAuthenticatedClient();
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AsterlyDbContext>();
+            db.ChatRooms.Add(new ChatRoom
+            {
+                Id = Guid.NewGuid(),
+                Name = "odd-room",
+                AllowedFoldersJson = "{ not json"
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var body = await client.GetFromJsonAsync<JsonElement>("/api/skills");
+
+        Assert.DoesNotContain(body.GetProperty("skills").EnumerateArray(), s => s.GetProperty("room").GetString() == "odd-room");
+        var issue = Assert.Single(body.GetProperty("invalid").EnumerateArray(), i => i.GetProperty("room").GetString() == "odd-room");
+        Assert.Contains("allowed folders could not be read", issue.GetProperty("reason").GetString(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    // #548: one unusable entry must not take the room's other folders down with it - the good folder still loads and
+    // the bad one gets its own row, naming the entry that could not be used.
+    [Fact]
+    public async Task GetSkills_ReportsAnUnusableAllowedFolderBesideTheOnesThatStillLoad()
+    {
+        WriteSkill("ws/.claude/skills", "review", "Review code.");
+        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("ConnectionStrings:DefaultConnection", $"Data Source={Path.Combine(Path.GetTempPath(), $"asterly-skills-api-{Guid.NewGuid():N}.db")}");
+            builder.UseSetting("Skills:GlobalFolder", Path.Combine(_root, "global"));
+        });
+        using var client = factory.CreateAuthenticatedClient();
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AsterlyDbContext>();
+            db.ChatRooms.Add(new ChatRoom
+            {
+                Id = Guid.NewGuid(),
+                Name = "odd-room",
+                AllowedFoldersJson = JsonSerializer.Serialize(new[] { "bad\0path", Path.Combine(_root, "ws") })
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var body = await client.GetFromJsonAsync<JsonElement>("/api/skills");
+
+        var review = Assert.Single(body.GetProperty("skills").EnumerateArray(), s => s.GetProperty("name").GetString() == "review");
+        Assert.True(review.GetProperty("active").GetBoolean());
+        var issue = Assert.Single(body.GetProperty("invalid").EnumerateArray(), i => i.GetProperty("room").GetString() == "odd-room");
+        Assert.Equal("bad\0path", issue.GetProperty("path").GetString());
+    }
+
     // A room allowed a drive or UNC root must keep it in a form Path.Combine can still resolve: trimming the trailing
     // separator turns "C:\" into the drive-relative "C:", which resolves against the process working directory and
     // makes the room silently list no skills. Duplicated spellings of that root are still one folder (#545).
@@ -196,7 +259,7 @@ public sealed class SkillsEndpointsTests : IDisposable
         var sibling = Path.Combine(_root, "extra");
         var json = JsonSerializer.Serialize(new[] { root, root, root + Path.DirectorySeparatorChar, sibling });
 
-        var folders = SkillsEndpoints.RoomFolders(json);
+        var folders = RoomAllowedFolders.Read(json).Folders;
 
         var probe = Path.Combine(".claude", "skills");
         var rootFolder = Assert.Single(folders, f =>

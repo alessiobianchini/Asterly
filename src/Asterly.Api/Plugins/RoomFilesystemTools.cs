@@ -113,32 +113,10 @@ public static class RoomFilesystemTools
         return sb.ToString().TrimEnd();
     }
 
+    // One reader for every consumer of a room's folders (#548): the sandbox stays silent about entries it cannot use -
+    // that is the settings page's job - but it uses the same rules for what "usable" means.
     private static List<string> NormalizeRoots(IReadOnlyList<string> allowedFolders)
-    {
-        var roots = new List<string>();
-        foreach (var raw in allowedFolders)
-        {
-            if (string.IsNullOrWhiteSpace(raw))
-            {
-                continue;
-            }
-
-            try
-            {
-                var full = Path.GetFullPath(raw.Trim());
-                if (!roots.Contains(full, StringComparer.OrdinalIgnoreCase))
-                {
-                    roots.Add(full);
-                }
-            }
-            catch
-            {
-                // Ignore malformed paths.
-            }
-        }
-
-        return roots;
-    }
+        => [.. RoomAllowedFolders.Read(allowedFolders).Folders];
 
     private static bool TryResolveAllowedPath(IReadOnlyList<string> roots, string rawPath, out string fullPath, out string? error)
     {
