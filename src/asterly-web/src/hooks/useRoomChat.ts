@@ -236,12 +236,18 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
         return Promise.all([
           fetchRoomMessages(targetRoomId, controller.signal, { limit: MESSAGE_PAGE_SIZE }),
           fetchRoomApprovals(targetRoomId, undefined, controller.signal),
-          fetchRoomRunStatus(targetRoomId).catch((): RoomRunStatus => ({ isRunning: false })),
+          // A failed probe is not an answer: null means "status unknown" so the history still loads, while a real
+          // answer passes through. Reporting { isRunning: false } here hid a live run and dropped its announcement (#566).
+          fetchRoomRunStatus(targetRoomId).then(
+            (status): RoomRunStatus | null => status,
+            () => null,
+          ),
         ])
       })
       .then((result) => {
         if (cancelled || activeRoomIdRef.current !== targetRoomId || !result) return
-        const [loadedMessages, loadedApprovals, runStatus] = result
+        const [loadedMessages, loadedApprovals, statusResult] = result
+        const runStatus = statusResult ?? { isRunning: false }
         setMessages(toViewMessages(loadedMessages))
         setHasOlder(loadedMessages.length >= MESSAGE_PAGE_SIZE)
         followedTurnRef.current = runStatus.isRunning ? runStatus.activeTurn?.messageId ?? null : null
@@ -250,6 +256,11 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
           setRecovery('following')
           setOrchestratorStatus('A run is still in progress on the server; refreshing...')
           showActiveTurn(targetRoomId, runStatus.activeTurn)
+        } else if (statusResult === null) {
+          // Unknown, not "idle": start the recovery poll so a run that is actually live is still followed and
+          // announced once the backend answers, instead of the room sitting looking finished until a reload (#566).
+          setRecovery('reconnecting')
+          setError(CONNECTION_LOST_MESSAGE)
         }
       })
       .catch((err: unknown) => {
