@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Asterly.Api.Data;
 using Asterly.Api.Orchestration;
 using Asterly.Api.Security;
 using Microsoft.AspNetCore.Builder;
@@ -9,6 +10,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -605,6 +607,51 @@ public sealed class AccessControlTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task RotateToken_WhenTheAuditWriteFails_ReportsTheRotationAndKeepsTheOldTokenRefused()
+    {
+        await using var factory = CreateHost(configureServices: services =>
+        {
+            services.RemoveAll<AsterlyDbContext>();
+            services.AddScoped<AsterlyDbContext>(sp => new AuditFailingDbContext(
+                sp.GetRequiredService<DbContextOptions<AsterlyDbContext>>()));
+        });
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
+        var gate = factory.Services.GetRequiredService<AccessGate>();
+        var oldToken = gate.Token;
+        var cookie = await SignInAsync(factory, client);
+
+        var rotated = await RotateTokenAsync(client, oldToken);
+
+        // The rotation already took effect, so the response must say so instead of looking like nothing happened.
+        Assert.Equal(HttpStatusCode.InternalServerError, rotated.StatusCode);
+        var body = await rotated.Content.ReadAsStringAsync();
+        Assert.Contains("revoked", body, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(oldToken, body);
+        Assert.DoesNotContain(gate.Token, body);
+
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", oldToken);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/rooms")).StatusCode);
+        using var replay = new HttpRequestMessage(HttpMethod.Get, "/api/rooms");
+        replay.Headers.Add("Cookie", cookie);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.SendAsync(replay)).StatusCode);
+    }
+
+    [Fact]
+    public async Task IssueSession_KeepsTheStoreBounded_AndAlwaysSucceedsPastTheCap()
+    {
+        await using var factory = CreateHost();
+        var gate = factory.Services.GetRequiredService<AccessGate>();
+
+        // A re-authentication loop may issue more sessions than the cap; the store must not grow with it.
+        var sessions = Enumerable.Range(0, AccessGate.MaxLiveSessions + 5)
+            .Select(_ => gate.IssueSession())
+            .ToList();
+
+        Assert.Equal(AccessGate.MaxLiveSessions, gate.LiveSessionCount);
+        Assert.True(gate.IsValidSession(sessions[^1]), "the sign-in that hit the cap keeps its own session");
+    }
+
     /// <summary>Signs in through a single-use login code and returns the raw "name=value" cookie the browser received.</summary>
     private static async Task<string> SignInAsync(WebApplicationFactory<Program> factory, HttpClient client)
     {
@@ -673,6 +720,16 @@ public sealed class AccessControlTests : IDisposable
             });
             next(app);
         };
+    }
+
+    /// <summary>Fails only the rotation audit write; seeding and every other save still work.</summary>
+    private sealed class AuditFailingDbContext(DbContextOptions<AsterlyDbContext> options) : AsterlyDbContext(options)
+    {
+        public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default) =>
+            ChangeTracker.Entries<AuditEntry>().Any(e =>
+                e.State == EntityState.Added && e.Entity.Action == "auth.token_rotated")
+                ? throw new InvalidOperationException("the audit table is unavailable")
+                : base.SaveChangesAsync(cancellationToken);
     }
 
     private sealed class RecordingOrchestrator : IGroupChatOrchestrator

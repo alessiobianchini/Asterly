@@ -23,6 +23,12 @@ public sealed class AccessGate
     /// <summary>Sessions live as long as the cookie that carries them: never longer, so a session cannot outlive the token it came from.</summary>
     internal static readonly TimeSpan SessionLifetime = TimeSpan.FromDays(30);
 
+    /// <summary>
+    /// Ceiling on live sessions. Sweeping removes only expired ones, so a re-authentication loop could otherwise grow
+    /// the store without bound over the 30-day lifetime; at this cap the whole table stays under ~200 KB.
+    /// </summary>
+    internal const int MaxLiveSessions = 1000;
+
     private readonly ConcurrentDictionary<string, DateTimeOffset> _loginCodes = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, SessionRecord> _sessions = new(StringComparer.Ordinal);
     private readonly object _rotationLock = new();
@@ -52,7 +58,11 @@ public sealed class AccessGate
             CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(candidate), current.Bytes);
     }
 
-    /// <summary>Issues a browser session id: random, never derived from the token, so it cannot be guessed from it.</summary>
+    /// <summary>
+    /// Issues a browser session id: random, never derived from the token, so it cannot be guessed from it.
+    /// Expired sessions are dropped here, and the oldest live ones beyond <see cref="MaxLiveSessions"/> are evicted,
+    /// so a re-authentication loop cannot grow the store and a legitimate sign-in always succeeds.
+    /// </summary>
     public string IssueSession()
     {
         var now = DateTimeOffset.UtcNow;
@@ -66,8 +76,28 @@ public sealed class AccessGate
 
         var newSessionId = NewSecret();
         _sessions[newSessionId] = new SessionRecord(now.Add(SessionLifetime), Volatile.Read(ref _sessionEpoch));
+
+        var overflow = _sessions.Count - MaxLiveSessions;
+        if (overflow > 0)
+        {
+            // Every session shares one lifetime, so the earliest expiry is the earliest issue. The session just added
+            // is excluded by key, so a caller that hit the cap always keeps its own session.
+            foreach (var sessionId in _sessions
+                .Where(pair => !string.Equals(pair.Key, newSessionId, StringComparison.Ordinal))
+                .OrderBy(pair => pair.Value.ExpiresAt)
+                .Take(overflow)
+                .Select(pair => pair.Key)
+                .ToList())
+            {
+                _sessions.TryRemove(sessionId, out _);
+            }
+        }
+
         return newSessionId;
     }
+
+    /// <summary>Live sessions, for the cap test. Expired entries are dropped at the next issue.</summary>
+    internal int LiveSessionCount => _sessions.Count;
 
     public bool IsValidSession(string? candidate) =>
         !string.IsNullOrEmpty(candidate) &&

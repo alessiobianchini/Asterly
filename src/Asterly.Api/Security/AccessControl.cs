@@ -282,18 +282,34 @@ public static class AccessControl
     /// was copied out of a backup or a screen share stops granting access without a restart (issue 586).
     /// </summary>
     internal static void MapAccessTokenRotationEndpoint(this WebApplication app) =>
-        app.MapPost("/api/system/rotate-token", async (AccessGate gate, AsterlyDbContext db, HttpContext context, CancellationToken ct) =>
+        app.MapPost("/api/system/rotate-token", async (AccessGate gate, AsterlyDbContext db, HttpContext context, ILoggerFactory loggerFactory, CancellationToken ct) =>
         {
             gate.RotateToken();
-            db.AuditEntries.Add(AuditLog.Create(
-                "auth.token_rotated",
-                roomId: null,
-                botName: null,
-                target: "access-token",
-                outcome: "success",
-                detail: "The access token was replaced and every browser session was revoked. The token value is never logged.",
-                clientIp: context.Connection.RemoteIpAddress?.ToString()));
-            await db.SaveChangesAsync(ct);
+
+            // The rotation already happened, so a failed audit write must not turn into a 500: that would tell the
+            // operator nothing was revoked while every browser and bearer holder had just been signed out.
+            try
+            {
+                db.AuditEntries.Add(AuditLog.Create(
+                    "auth.token_rotated",
+                    roomId: null,
+                    botName: null,
+                    target: "access-token",
+                    outcome: "success",
+                    detail: "The access token was replaced and every browser session was revoked. The token value is never logged.",
+                    clientIp: context.Connection.RemoteIpAddress?.ToString()));
+                await db.SaveChangesAsync(ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                loggerFactory.CreateLogger(typeof(AccessControl).FullName!)
+                    .LogError(ex, "The access token was rotated but the audit entry could not be saved.");
+                return Results.Problem(
+                    "The access token was rotated and every browser session was revoked, but the audit entry could not be saved. " +
+                    "Sign in again from the tray icon to get a working token.",
+                    statusCode: StatusCodes.Status500InternalServerError);
+            }
+
             return Results.Ok(new { sessionsRevoked = true });
         });
 
