@@ -4,7 +4,7 @@ import { fetchAppSettings } from '../api/client'
 /**
  * Room-header status for the app-wide automation master switch (`Automation:Enabled`).
  * Heartbeat and watchdog run for no room while it is off, so a room whose own switches read
- * "on" must not look live (#576). The value has no runtime writer, so it is read on mount and
+ * "on" must not look live (issue 576). The value has no runtime writer, so it is read on mount and
  * re-read only when the operator retries after a failed load.
  */
 export function AutomationStatusPill() {
