@@ -13,6 +13,7 @@ import {
 } from '../api/client'
 import { ApprovalCard } from '../components/ApprovalCard'
 import { AgentActivityBar } from '../components/AgentActivityBar'
+import { AutomationStatusPill } from '../components/AutomationStatusPill'
 import { ChatMessage } from '../components/ChatMessage'
 import { MentionList } from '../components/MentionList'
 import { RoomBotStack } from '../components/RoomBotStack'
@@ -584,6 +585,7 @@ export function ChatPage() {
                 {orchestratorStatus}
               </span>
             )}
+            {activeRoom && <AutomationStatusPill />}
           </div>
 
           <div className="flex min-w-0 flex-wrap items-center gap-2">

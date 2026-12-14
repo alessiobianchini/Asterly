@@ -596,7 +596,8 @@ export function fetchAppSettings(): Promise<AppSettings> {
   return requestJson<AppSettings>('/api/app-settings')
 }
 
-export function updateAppSettings(settings: AppSettings): Promise<AppSettings> {
+/** PUT body: `automationEnabled` is read-only, so it is not part of what a caller may send (#576). */
+export function updateAppSettings(settings: Pick<AppSettings, 'keepAwakeEnabled'>): Promise<AppSettings> {
   return requestJson<AppSettings>('/api/app-settings', {
     method: 'PUT',
     body: JSON.stringify(settings),

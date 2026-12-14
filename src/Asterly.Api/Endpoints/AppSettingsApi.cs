@@ -1,9 +1,14 @@
 using Asterly.Api.Data;
+using Asterly.Api.Orchestration;
 using Microsoft.EntityFrameworkCore;
 
 namespace Asterly.Api.Endpoints;
 
-public sealed record AppSettingsDto(bool KeepAwakeEnabled);
+/// <summary>
+/// Global settings. <see cref="AutomationEnabled"/> is the app-wide master switch ("Automation:Enabled"), read from
+/// configuration because it has no runtime writer; the room header uses it to say "paused app-wide" (#576).
+/// </summary>
+public sealed record AppSettingsDto(bool KeepAwakeEnabled, bool AutomationEnabled);
 
 /// <summary>Request body of PUT: the field is nullable so a missing or misspelled one is a 400, not "false" (#293).</summary>
 public sealed record AppSettingsRequest(bool? KeepAwakeEnabled);
@@ -26,7 +31,7 @@ public static class AppSettingsApi
         routes.MapGet("/api/app-settings", (IServiceProvider services, CancellationToken ct) => ReadAsync(services, ct));
 
         routes.MapPut("/api/app-settings", async (
-            AppSettingsRequest request, AsterlyDbContext db, AppSettingsNotifier notifier, CancellationToken ct) =>
+            AppSettingsRequest request, AsterlyDbContext db, AppSettingsNotifier notifier, IConfiguration configuration, CancellationToken ct) =>
         {
             if (request.KeepAwakeEnabled is not bool keepAwake)
             {
@@ -43,7 +48,7 @@ public static class AppSettingsApi
             row.Value = keepAwake ? "true" : "false";
             row.UpdatedAt = DateTimeOffset.UtcNow;
             await db.SaveChangesAsync(ct);
-            var saved = new AppSettingsDto(keepAwake);
+            var saved = new AppSettingsDto(keepAwake, AutomationEnabledOf(configuration));
             notifier.Raise(saved);
             return Results.Ok(saved);
         });
@@ -57,6 +62,10 @@ public static class AppSettingsApi
             .Where(s => s.Key == KeepAwakeEnabledKey)
             .Select(s => s.Value)
             .FirstOrDefaultAsync(ct);
-        return new AppSettingsDto(keepAwake == "true");
+        return new AppSettingsDto(keepAwake == "true", AutomationEnabledOf(scope.ServiceProvider.GetService<IConfiguration>()));
     }
+
+    /// <summary>The master switch lives in configuration, not in the settings table: it has no runtime writer (#576).</summary>
+    private static bool AutomationEnabledOf(IConfiguration? configuration) =>
+        RoomAutomationOptions.Read(configuration).Enabled;
 }

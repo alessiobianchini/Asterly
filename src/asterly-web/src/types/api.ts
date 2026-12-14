@@ -506,6 +506,8 @@ export interface SystemDoctorReport {
 
 export interface AppSettings {
   keepAwakeEnabled: boolean
+  /** App-wide automation master switch (`Automation:Enabled`); read-only, it has no runtime writer (#576). */
+  automationEnabled: boolean
 }
 
 export interface MetricPart {
