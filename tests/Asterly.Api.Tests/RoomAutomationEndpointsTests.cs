@@ -187,7 +187,7 @@ public class RoomAutomationEndpointsTests
         Assert.Equal(id, entry.ChatRoomId);
         // The room is still watched, so this is neither "enabled" nor "disabled" but a change.
         Assert.Equal("updated", entry.Outcome);
-        Assert.Contains("heartbeat off", entry.Detail, StringComparison.Ordinal);
+        Assert.Contains("Heartbeat off", entry.Detail, StringComparison.Ordinal);
         Assert.Contains("watchdog on after 10 min idle", entry.Detail, StringComparison.Ordinal);
         Assert.False(view.HeartbeatEnabled);
 
@@ -195,6 +195,6 @@ public class RoomAutomationEndpointsTests
         Assert.Equal(new RoomAutomationView(false, 0, false, 0),
             await PutAsync(client, id, new { watchdogEnabled = false }));
         Assert.Equal("disabled", (await db.AuditEntries.Where(a => a.Action == "room.automation_changed")
-            .OrderByDescending(a => a.At).FirstAsync()).Outcome);
+            .OrderByDescending(a => a.CreatedAt).FirstAsync()).Outcome);
     }
 }
