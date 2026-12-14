@@ -585,7 +585,7 @@ export function ChatPage() {
                 {orchestratorStatus}
               </span>
             )}
-            {activeRoom && <AutomationStatusPill />}
+            {activeRoom && <AutomationStatusPill roomId={activeRoomId} />}
           </div>
 
           <div className="flex min-w-0 flex-wrap items-center gap-2">

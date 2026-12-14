@@ -180,6 +180,11 @@ function setupDefaultFetchMock(overrides?: {
     if (url.endsWith('/api/app-settings') && method === 'GET') {
       return jsonResponse({ keepAwakeEnabled: false, automationEnabled: overrides?.automationEnabled ?? true })
     }
+    // The header indicator also reads this room's own automation (#576); it renders nothing while both
+    // jobs are off, so the default mock answers it instead of falling through to the 404 below.
+    if (url.match(/\/api\/rooms\/[^/?]+\/automation(\?|$)/) && method === 'GET') {
+      return jsonResponse({ heartbeatEnabled: false, heartbeatMinutes: 0, watchdogEnabled: false, stallMinutes: 0 })
+    }
     if (url.includes(`/api/rooms/${ROOM_ID}/messages`) && method === 'GET') {
       return jsonResponse(resolveMessages())
     }
