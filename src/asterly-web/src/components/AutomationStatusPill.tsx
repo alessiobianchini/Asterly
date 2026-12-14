@@ -1,15 +1,21 @@
-import { useEffect, useState } from 'react'
-import { fetchAppSettings } from '../api/client'
+import { Fragment, useEffect, useState } from 'react'
+import { fetchAppSettings, getRoomAutomation } from '../api/client'
+import type { RoomAutomationState } from '../types/api'
 
 /**
- * Room-header status for the app-wide automation master switch (`Automation:Enabled`).
- * Heartbeat and watchdog run for no room while it is off, so a room whose own switches read
- * "on" must not look live (issue 576). The value has no runtime writer, so it is read on mount and
- * re-read only when the operator retries after a failed load.
+ * Room-header status for why a room is quiet (issue 576). Two facts decide it: the app-wide master
+ * switch (`Automation:Enabled`), which stops both jobs for every room, and this room's own heartbeat
+ * and watchdog intervals. The master switch has no runtime writer, so it is read once per mount; the
+ * room state is re-read whenever the selected room changes, because that is the same endpoint the
+ * settings form saves through, so the header cannot contradict the form.
  */
-export function AutomationStatusPill() {
+export function AutomationStatusPill({ roomId }: { roomId?: string | null } = {}) {
   const [automationEnabled, setAutomationEnabled] = useState<boolean | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  // Keyed by the room it was read for, so a slow reply for a room that is no longer open cannot
+  // describe the one on screen.
+  const [roomState, setRoomState] = useState<{ roomId: string; state: RoomAutomationState } | null>(null)
+  const [failedRoomId, setFailedRoomId] = useState<string | null>(null)
+  const [appError, setAppError] = useState<string | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
 
   useEffect(() => {
@@ -18,17 +24,36 @@ export function AutomationStatusPill() {
       .then((settings) => {
         if (cancelled) return
         setAutomationEnabled(settings.automationEnabled)
-        setError(null)
+        setAppError(null)
       })
       .catch(() => {
         // Never fall back to "on": a silent failure would hide the pill and imply the room runs.
-        if (!cancelled) setError('Could not check whether automation is paused.')
+        if (!cancelled) setAppError('Could not check whether automation is paused.')
       })
     return () => {
       cancelled = true
     }
   }, [reloadKey])
 
+  useEffect(() => {
+    if (!roomId) return
+    let cancelled = false
+    getRoomAutomation(roomId)
+      .then((state) => {
+        if (cancelled) return
+        setRoomState({ roomId, state })
+        setFailedRoomId(null)
+      })
+      .catch(() => {
+        // A room whose state failed to load must not read as "no automation configured".
+        if (!cancelled) setFailedRoomId(roomId)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [roomId, reloadKey])
+
+  const error = appError ?? (roomId && failedRoomId === roomId ? "Could not check this room's automation." : null)
   if (error) {
     return (
       <span
@@ -47,14 +72,43 @@ export function AutomationStatusPill() {
     )
   }
 
-  if (automationEnabled !== false) return null
+  // Paused everywhere is the whole explanation, so it wins over the per-room detail.
+  if (automationEnabled === false) {
+    return (
+      <span
+        role="status"
+        aria-label="Automation: Paused app-wide"
+        className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-900"
+      >
+        Paused app-wide
+      </span>
+    )
+  }
+
+  const room = roomId && roomState?.roomId === roomId ? roomState.state : null
+  if (!room) return null
+
+  const jobs = [
+    ...(room.heartbeatEnabled ? [`Heartbeat every ${room.heartbeatMinutes} min`] : []),
+    ...(room.watchdogEnabled ? [`Watchdog after ${room.stallMinutes} min idle`] : []),
+  ]
+  if (jobs.length === 0) return null
 
   return (
     <span
       role="status"
-      className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-900"
+      aria-label={`Room automation: ${jobs.join(', ')}`}
+      className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-medium text-indigo-700"
     >
-      Paused app-wide
+      {jobs.map((job, index) => (
+        <Fragment key={job}>
+          {index > 0 && (
+            // Decorative separator: announced through the label above, not as a character.
+            <span aria-hidden="true">{' · '}</span>
+          )}
+          {job}
+        </Fragment>
+      ))}
     </span>
   )
 }
