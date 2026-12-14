@@ -80,8 +80,9 @@ public class RuntimeMetricsSnapshotTests
     [Fact]
     public void Snapshot_SumsCountersByTagAndCountsHistograms()
     {
-        using var snapshot = new RuntimeMetricsSnapshot();
-        var metrics = new AsterlyMetrics(new TestMeterFactory());
+        var meterFactory = new TestMeterFactory();
+        using var snapshot = new RuntimeMetricsSnapshot(meterFactory);
+        var metrics = new AsterlyMetrics(meterFactory);
 
         metrics.RunStarted();
         metrics.RunStarted();

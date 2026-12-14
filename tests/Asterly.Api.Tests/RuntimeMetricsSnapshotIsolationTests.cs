@@ -18,8 +18,8 @@ public class RuntimeMetricsSnapshotIsolationTests
     public void Snapshot_IgnoresMeasurementsOfAnotherMeterFactory()
     {
         // The snapshot under test and the metrics it is supposed to observe.
-        using var snapshot = new RuntimeMetricsSnapshot();
         using var ownFactory = new TestMeterFactory();
+        using var snapshot = new RuntimeMetricsSnapshot(ownFactory);
         var ownMetrics = new AsterlyMetrics(ownFactory);
 
         // A second factory + metrics pair stands in for another live host in the same test run.

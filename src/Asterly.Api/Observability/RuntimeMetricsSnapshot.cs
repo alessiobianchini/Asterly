@@ -23,11 +23,15 @@ public sealed class RuntimeMetricsSnapshot : IHostedService, IDisposable
     private readonly MeterListener _listener = new();
     private readonly ConcurrentDictionary<Key, Cell> _cells = new();
 
-    public RuntimeMetricsSnapshot()
+    public RuntimeMetricsSnapshot(IMeterFactory meterFactory)
     {
+        // #612: match the factory, not just the meter name. Name-only matching sums the measurements of every
+        // "Asterly" meter in the process, so a second host (a test running in parallel, or the tray) inflated
+        // these counts. IMeterFactory is a DI singleton, so production keeps observing its own meters exactly
+        // as before - the same isolation MetricCapture already uses.
         _listener.InstrumentPublished = (instrument, listener) =>
         {
-            if (instrument.Meter.Name == AsterlyMetrics.MeterName)
+            if (instrument.Meter.Name == AsterlyMetrics.MeterName && ReferenceEquals(instrument.Meter.Scope, meterFactory))
             {
                 listener.EnableMeasurementEvents(instrument);
             }
