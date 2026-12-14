@@ -3,6 +3,7 @@ import type {
   FolderBrowseResponse,
   RoomAutomationRequest,
   RoomAutomationResponse,
+  RoomAutomationState,
   RoomIndexStatus,
   BotResponse,
   AgentSkillsResponse,
@@ -92,7 +93,8 @@ async function toApiError(response: Response): Promise<Error> {
   return new ApiError(errorMessage, response.status)
 }
 
-async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+/** Like {@link requestJson} but also hands back the response's ETag, which names the state the body describes. */
+async function requestWithMeta<T>(path: string, init?: RequestInit): Promise<{ data: T; etag: string | null }> {
   const signal =
     init?.signal ??
     (typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal
@@ -113,11 +115,16 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
     throw await toApiError(response)
   }
 
+  const etag = response.headers.get('ETag')
   if (response.status === 204) {
-    return undefined as T
+    return { data: undefined as T, etag }
   }
 
-  return (await response.json()) as T
+  return { data: (await response.json()) as T, etag }
+}
+
+async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+  return (await requestWithMeta<T>(path, init)).data
 }
 
 export function fetchRooms(): Promise<RoomResponse[]> {
@@ -151,15 +158,26 @@ export function updateRoomTurboMode(roomId: string, enabled: boolean): Promise<R
   })
 }
 
-export function getRoomAutomation(roomId: string): Promise<RoomAutomationResponse> {
-  return requestJson<RoomAutomationResponse>(`/api/rooms/${roomId}/automation`)
+export async function getRoomAutomation(roomId: string): Promise<RoomAutomationState> {
+  const { data, etag } = await requestWithMeta<RoomAutomationResponse>(`/api/rooms/${roomId}/automation`)
+  return { ...data, etag: etag ?? '' }
 }
 
-export function updateRoomAutomation(roomId: string, request: RoomAutomationRequest): Promise<RoomAutomationResponse> {
-  return requestJson<RoomAutomationResponse>(`/api/rooms/${roomId}/automation`, {
+/**
+ * Saves the automation. `ifMatch` is the tag from the load the edit started from: the server refuses the write
+ * with 409 when the state changed in between, so a save cannot silently undo another tab's change (issue 577).
+ */
+export async function updateRoomAutomation(
+  roomId: string,
+  request: RoomAutomationRequest,
+  ifMatch?: string | null,
+): Promise<RoomAutomationState> {
+  const { data, etag } = await requestWithMeta<RoomAutomationResponse>(`/api/rooms/${roomId}/automation`, {
     method: 'PUT',
+    ...(ifMatch ? { headers: { 'If-Match': ifMatch } } : {}),
     body: JSON.stringify(request),
   })
+  return { ...data, etag: etag ?? '' }
 }
 
 export function archiveRoom(roomId: string, isArchived: boolean): Promise<RoomResponse> {

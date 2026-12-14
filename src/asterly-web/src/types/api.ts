@@ -203,6 +203,12 @@ export interface RoomAutomationRequest {
   stallMinutes?: number | null
 }
 
+/**
+ * The same state plus the ETag naming it. A save carries that tag as If-Match, so the server can refuse a write
+ * whose starting state no longer exists instead of letting it silently undo another tab's change (issue 577).
+ */
+export type RoomAutomationState = RoomAutomationResponse & { etag: string }
+
 export interface RoomIndexStatus {
   state: 'Idle' | 'Indexing' | 'Ready' | 'Error' | number
   indexedFileCount: number

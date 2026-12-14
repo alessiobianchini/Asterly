@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Archive, Folder, FolderOpen, Hash, Pencil, Plug, Plus, Trash2 } from 'lucide-react'
 import {
+  ApiError,
   archiveRoom,
   browseFolders,
   createRoom,
@@ -17,6 +18,7 @@ import type {
   FolderBrowseResponse,
   PluginResponse,
   RoomAutomationResponse,
+  RoomAutomationState,
   RoomIndexStatus,
   RoomResponse,
 } from '../../types/api'
@@ -131,8 +133,9 @@ export function RoomsSettingsTab({
   const [isBrowsingFolders, setIsBrowsingFolders] = useState(false)
   const [browseError, setBrowseError] = useState<string | null>(null)
   // Per-room automation (issue 559). null = nothing loaded yet, so the section stays hidden; the baseline is the
-  // value as it was when the form opened, and only a change against it is sent.
-  const [automation, setAutomation] = useState<RoomAutomationResponse | null>(null)
+  // value as it was when the form opened, and only a change against it is sent. The state carries the ETag of the
+  // row it was read from, which the save sends as If-Match (issue 577).
+  const [automation, setAutomation] = useState<RoomAutomationState | null>(null)
   const [automationBaseline, setAutomationBaseline] = useState<RoomAutomationResponse | null>(null)
   // The editor opens from two paths — the Edit button and initialEditRoomId — so the load lives in an effect
   // keyed on the opened room, not in the click handler (issue 559).
@@ -321,14 +324,43 @@ export function RoomsSettingsTab({
         // Saved separately from the room row: a failure here must not pretend the whole edit was lost.
         // The message is set after closeForm(), which clears the error itself (issue 559).
         let automationFailure: string | null = null
+        let automationConflict = false
         if (automationChanged() && automation !== null) {
           try {
-            setAutomationBaseline(await updateRoomAutomation(editingId, automation))
-          } catch {
-            automationFailure = 'The room was saved, but the automation settings were not. Try again.'
+            const { etag, ...payload } = automation
+            const saved = await updateRoomAutomation(editingId, payload, etag || null)
+            setAutomation(saved)
+            setAutomationBaseline(saved)
+          } catch (err) {
+            if (err instanceof ApiError && err.status === 409) {
+              // Another tab's save landed after this form loaded, so this one's edit was refused rather than
+              // silently overwriting it (issue 577). The form stays open and shows the current state, which the
+              // user can re-apply their change onto.
+              automationConflict = true
+              // Awaited, not fired and forgotten: an un-awaited reload could land after the user's next save and
+              // clobber the state that save just wrote (issue 577). If it fails, say so instead of claiming the
+              // current state is on screen, and keep the tag this form loaded with so a retry can still succeed.
+              automationFailure =
+                "Another change to this room's automation landed first, so yours was not saved. Apply your change again and save."
+              try {
+                const latest = await getRoomAutomation(editingId)
+                setAutomation(latest)
+                setAutomationBaseline(latest)
+                automationFailure =
+                  "Another change to this room's automation landed first, so yours was not saved. The current state is shown; apply your change again and save."
+              } catch {
+                // The stale form stays as it is; the message above already tells the truth about it.
+              }
+            } else {
+              automationFailure = 'The room was saved, but the automation settings were not. Try again.'
+            }
           }
         }
         onRoomsChange(rooms.map((r) => (r.id === editingId ? updated : r)))
+        if (automationConflict) {
+          setError(automationFailure)
+          return
+        }
         closeForm()
         if (automationFailure) setError(automationFailure)
         return

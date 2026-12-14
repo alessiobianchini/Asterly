@@ -240,4 +240,216 @@ public class RoomAutomationEndpointsTests
         Assert.Equal("disabled", (await db.AuditEntries.Where(a => a.Action == "room.automation_changed")
             .OrderByDescending(a => a.CreatedAt).FirstAsync()).Outcome);
     }
+
+    // Issue 577: the PUT is a read-merge-write, so it has to know which state the client was editing. Without a
+    // precondition the later save silently discards whatever the earlier one changed.
+    private static async Task<string> VersionAsync(HttpClient client, Guid roomId) =>
+        await ETagAsync(await client.GetAsync($"/api/rooms/{roomId}/automation"));
+
+    private static async Task<string> ETagAsync(HttpResponseMessage response)
+    {
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return response.Headers.ETag!.Tag;
+    }
+
+    private static async Task<HttpResponseMessage> SaveAsync(
+        HttpClient client, Guid roomId, object body, string? ifMatch = null)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Put, $"/api/rooms/{roomId}/automation") { Content = JsonContent.Create(body) };
+        if (ifMatch is not null)
+        {
+            request.Headers.TryAddWithoutValidation("If-Match", ifMatch);
+        }
+
+        return await client.SendAsync(request);
+    }
+
+    [Fact]
+    public async Task TwoTabsSavingDifferentFields_TheLoserIsRefusedInsteadOfOverwriting()
+    {
+        using var factory = Factory(
+            ("Automation:Rooms:0:Name", "automation-room"),
+            ("Automation:Rooms:0:HeartbeatMinutes", "30"),
+            ("Automation:Rooms:0:StallMinutes", "10"));
+        using var tabA = factory.CreateAuthenticatedClient();
+        using var tabB = factory.CreateAuthenticatedClient();
+        var (id, _) = await SeedRoomAsync(factory, "automation-room");
+
+        // Both tabs open the editor and read the same state. The UI posts the whole effective state on every save,
+        // so A's request carries its own (by then stale) copy of the field B is about to change.
+        var seenByA = await VersionAsync(tabA, id);
+        var seenByB = await VersionAsync(tabB, id);
+
+        // Tab B turns the watchdog off.
+        var savedByB = await SaveAsync(tabB, id, new
+        {
+            heartbeatEnabled = true, heartbeatMinutes = 30, watchdogEnabled = false, stallMinutes = 10,
+        }, seenByB);
+        var writtenByB = await ETagAsync(savedByB);
+        Assert.NotEqual(seenByA, writtenByB);
+
+        // Tab A then saves its own change, still holding the state it read before B wrote.
+        var conflict = await SaveAsync(tabA, id, new
+        {
+            heartbeatEnabled = false, heartbeatMinutes = 30, watchdogEnabled = true, stallMinutes = 10,
+        }, seenByA);
+
+        Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
+        Assert.Contains("another", (await conflict.Content.ReadAsStringAsync())!, StringComparison.OrdinalIgnoreCase);
+
+        // Nothing of B's save is lost: the refused write changed no state and logged no audit entry.
+        Assert.Equal(new RoomAutomationView(true, 30, false, 0), await tabA.GetFromJsonAsync<RoomAutomationView>($"/api/rooms/{id}/automation"));
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AsterlyDbContext>();
+        Assert.Single(await db.AuditEntries.Where(a => a.Action == "room.automation_changed").ToListAsync());
+
+        // A reload lets A finish its edit: both changes are then in effect.
+        var retried = await SaveAsync(tabA, id, new
+        {
+            heartbeatEnabled = false, heartbeatMinutes = 0, watchdogEnabled = false, stallMinutes = 10,
+        }, await VersionAsync(tabA, id));
+        Assert.Equal(HttpStatusCode.OK, retried.StatusCode);
+        Assert.Equal(new RoomAutomationView(false, 0, false, 0), await retried.Content.ReadFromJsonAsync<RoomAutomationView>());
+        Assert.Equal(2, await db.AuditEntries.Where(a => a.Action == "room.automation_changed").CountAsync());
+    }
+
+    [Fact]
+    public async Task SavingTheSameStateTwiceIsNotAConflictAndReportsNoSecondTransition()
+    {
+        using var factory = Factory(
+            ("Automation:Rooms:0:Name", "automation-room"),
+            ("Automation:Rooms:0:HeartbeatMinutes", "30"),
+            ("Automation:Rooms:0:StallMinutes", "10"));
+        using var client = factory.CreateAuthenticatedClient();
+        var (id, _) = await SeedRoomAsync(factory, "automation-room");
+        var version = await VersionAsync(client, id);
+
+        var body = new { heartbeatEnabled = true, heartbeatMinutes = 15, watchdogEnabled = true, stallMinutes = 10 };
+        var first = await SaveAsync(client, id, body, version);
+        var second = await SaveAsync(client, id, body, await ETagAsync(first));
+
+        // A client that only ever saves what it just read must not be told it conflicted with itself, and the tag it
+        // ends up with is the one a fresh GET reports.
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+        Assert.Equal(await VersionAsync(client, id), second.Headers.ETag!.Tag);
+    }
+
+    [Fact]
+    public async Task AClientThatNeverReadTheStateStillWrites()
+    {
+        // A script or an older client sends no If-Match: the write is unconditional rather than refused, so the
+        // precondition cannot break a caller that has no tag to offer.
+        using var factory = Factory(("Automation:Rooms:0:Name", "automation-room"));
+        using var client = factory.CreateAuthenticatedClient();
+        var (id, _) = await SeedRoomAsync(factory, "automation-room");
+
+        var response = await SaveAsync(client, id, new { heartbeatEnabled = true, heartbeatMinutes = 20 });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        // StallMinutes is 10 for any room named in appsettings (see AListedRoomKeepsTheDefaultWatchdog...), so only
+        // the heartbeat is a change here.
+        Assert.Equal(new RoomAutomationView(true, 20, true, 10), await response.Content.ReadFromJsonAsync<RoomAutomationView>());
+    }
+
+    [Fact]
+    public async Task SavingBackToTheConfiguredStateDeletesTheRowAndStillAgreesOnItsVersion()
+    {
+        // A save that lands exactly on appsettings drops the override row so the room follows the file again (issue
+        // 559). The precondition has to keep working across that deletion: the tag the save answers with must be the
+        // one a later read computes, or the very next save would be refused out of nowhere.
+        using var factory = Factory(
+            ("Automation:Rooms:0:Name", "automation-room"),
+            ("Automation:Rooms:0:HeartbeatMinutes", "30"),
+            ("Automation:Rooms:0:StallMinutes", "10"));
+        using var client = factory.CreateAuthenticatedClient();
+        var (id, _) = await SeedRoomAsync(factory, "automation-room");
+
+        // First a real override, so there is a row to delete.
+        var overridden = await SaveAsync(client, id, new
+        {
+            heartbeatEnabled = true, heartbeatMinutes = 5, watchdogEnabled = true, stallMinutes = 10,
+        }, await VersionAsync(client, id));
+        var tagWithRow = await ETagAsync(overridden);
+
+        // Back to exactly the configured state: the row goes away.
+        var deleted = await SaveAsync(client, id, new
+        {
+            heartbeatEnabled = true, heartbeatMinutes = 30, watchdogEnabled = true, stallMinutes = 10,
+        }, tagWithRow);
+
+        Assert.Equal(HttpStatusCode.OK, deleted.StatusCode);
+        Assert.Equal(await VersionAsync(client, id), deleted.Headers.ETag!.Tag);
+
+        // The next save, starting from the tag of the now-absent row, is accepted rather than refused.
+        var following = await SaveAsync(client, id, new
+        {
+            heartbeatEnabled = true, heartbeatMinutes = 45, watchdogEnabled = true, stallMinutes = 10,
+        }, deleted.Headers.ETag!.Tag);
+
+        Assert.Equal(HttpStatusCode.OK, following.StatusCode);
+        Assert.Equal(new RoomAutomationView(true, 45, true, 10), await following.Content.ReadFromJsonAsync<RoomAutomationView>());
+    }
+
+    [Fact]
+    public async Task AListedRoomFollowsAppsettingsWithoutEverHavingABaselineConflict()
+    {
+        // A room the file already configures has no override row on its first GET. Saving from that read must work:
+        // the tag of "no row" is a real tag, not a missing precondition.
+        using var factory = Factory(
+            ("Automation:Rooms:0:Name", "automation-room"),
+            ("Automation:Rooms:0:HeartbeatMinutes", "30"),
+            ("Automation:Rooms:0:StallMinutes", "10"));
+        using var client = factory.CreateAuthenticatedClient();
+        var (id, _) = await SeedRoomAsync(factory, "automation-room");
+
+        var response = await SaveAsync(client, id, new
+        {
+            heartbeatEnabled = true, heartbeatMinutes = 12, watchdogEnabled = false, stallMinutes = 10,
+        }, await VersionAsync(client, id));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(new RoomAutomationView(true, 12, false, 0), await response.Content.ReadFromJsonAsync<RoomAutomationView>());
+    }
+
+    [Fact]
+    public async Task ChangingAValueMovesTheVersion()
+    {
+        // The whole precondition rests on this: different state, different tag. Asserted with two saves that differ
+        // from each other rather than one save compared to the baseline, so no value can accidentally equal what
+        // appsettings already configures for this room.
+        using var factory = Factory(("Automation:Rooms:0:Name", "automation-room"));
+        using var client = factory.CreateAuthenticatedClient();
+        var (id, _) = await SeedRoomAsync(factory, "automation-room");
+
+        var first = await SaveAsync(client, id, new
+        {
+            heartbeatEnabled = true, heartbeatMinutes = 21, watchdogEnabled = true, stallMinutes = 10,
+        }, await VersionAsync(client, id));
+        var second = await SaveAsync(client, id, new
+        {
+            heartbeatEnabled = true, heartbeatMinutes = 27, watchdogEnabled = true, stallMinutes = 10,
+        }, await ETagAsync(first));
+
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+        Assert.NotEqual((await ETagAsync(first))!, (await ETagAsync(second))!);
+        // The tag the last save answered with is the one a fresh read computes.
+        Assert.Equal(await ETagAsync(second), await VersionAsync(client, id));
+    }
+
+    [Fact]
+    public async Task AWildcardPreconditionWritesWhateverIsStored()
+    {
+        // If-Match: * means "write regardless of the current state". It can never detect a lost write, so the
+        // behaviour is pinned here instead of falling out of the order the merge happens to run in.
+        using var factory = Factory(("Automation:Rooms:0:Name", "automation-room"));
+        using var client = factory.CreateAuthenticatedClient();
+        var (id, _) = await SeedRoomAsync(factory, "automation-room");
+        await SaveAsync(client, id, new { heartbeatEnabled = true, heartbeatMinutes = 20 });
+
+        var response = await SaveAsync(client, id, new { heartbeatEnabled = true, heartbeatMinutes = 40 }, "*");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(new RoomAutomationView(true, 40, true, 10), await response.Content.ReadFromJsonAsync<RoomAutomationView>());
+    }
 }
