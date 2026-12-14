@@ -31,7 +31,7 @@ public static class AppSettingsApi
         routes.MapGet("/api/app-settings", (IServiceProvider services, CancellationToken ct) => ReadAsync(services, ct));
 
         routes.MapPut("/api/app-settings", async (
-            AppSettingsRequest request, AsterlyDbContext db, AppSettingsNotifier notifier, IConfiguration configuration, CancellationToken ct) =>
+            AppSettingsRequest request, AsterlyDbContext db, AppSettingsNotifier notifier, IConfiguration configuration, HttpContext httpContext, CancellationToken ct) =>
         {
             if (request.KeepAwakeEnabled is not bool keepAwake)
             {
@@ -45,8 +45,14 @@ public static class AppSettingsApi
                 db.AppSettings.Add(row);
             }
 
+            // Issue 583: keep-awake changes when the machine wakes to run rooms, so it is audited like the rest
+            // of the configuration. The entry is added before the value is overwritten, hence the snapshot first.
+            var beforeSetting = ConfigAudit.Snapshot(row);
             row.Value = keepAwake ? "true" : "false";
             row.UpdatedAt = DateTimeOffset.UtcNow;
+            db.AuditEntries.Add(ConfigAudit.Change(
+                "appsettings.updated", KeepAwakeEnabledKey,
+                beforeSetting, ConfigAudit.Snapshot(row), httpContext));
             await db.SaveChangesAsync(ct);
             var saved = new AppSettingsDto(keepAwake, AutomationEnabledOf(configuration));
             notifier.Raise(saved);

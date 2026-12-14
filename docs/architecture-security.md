@@ -109,6 +109,13 @@ Asterly writes approval outcomes, executed tool calls, Turbo Mode on/off changes
 security-relevant changes to the append-only `AuditEntries` table. In a Turbo room the only Turbo entry is
 `turbo.mode_changed`, recorded when the mode is switched on or off; there are no supervisor decisions to record.
 There is no API to edit or delete audit entries.
+Configuration changes are audited too: `bot.created`, `bot.updated` and `bot.deleted` for bot definitions,
+`plugin.created`, `plugin.updated` and `plugin.deleted` for plugins, `endpoint.created`, `endpoint.updated` and
+`endpoint.deleted` for LLM endpoints (a `demoted_default` outcome also records an endpoint that lost the default flag
+because another one took it), `appsettings.updated` for the app settings page, and `settings.imported` for a bundle
+restored through the settings import. Each successful mutating request records one entry naming the fields that
+changed with their old and new values. Key fields are named but never valued (`apikeyoverride: changed`, not the key),
+and a URL or command line is reduced to scheme, host and path, because either can carry a credential.
 Tool arguments are redacted using secret-like key names and audit details are truncated at 4,000 characters;
 approval comments are not necessarily secret-redacted. Entries include timestamps and may include the room/run, bot,
 actor, OS user, or client IP. The table has no room foreign key, so entries survive room deletion and chat-history

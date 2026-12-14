@@ -30,7 +30,7 @@ public static class PluginsEndpoints
             return plugin is null ? Results.NotFound() : Results.Ok(ToResponse(plugin));
         });
 
-        group.MapPost("/", async (PluginUpsertRequest request, AsterlyDbContext db, CancellationToken ct) =>
+        group.MapPost("/", async (PluginUpsertRequest request, AsterlyDbContext db, HttpContext httpContext, CancellationToken ct) =>
         {
             var validationError = await ValidatePluginRequestAsync(db, request, existingId: null, ct);
             if (validationError is not null)
@@ -49,12 +49,18 @@ public static class PluginsEndpoints
             };
 
             db.PluginRegistryEntries.Add(plugin);
+            // Issue 583: a registered plugin can run any executable, so its command line is audited on creation.
+            db.AuditEntries.Add(ConfigAudit.Change(
+                "plugin.created", plugin.Name,
+                before: new Dictionary<string, string?>(),
+                after: ConfigAudit.Snapshot(plugin),
+                httpContext, outcome: "created"));
             await db.SaveChangesAsync(ct);
 
             return Results.Created($"/api/plugins/{plugin.Id}", ToResponse(plugin));
         });
 
-        group.MapPut("/{id:guid}", async (Guid id, PluginUpsertRequest request, AsterlyDbContext db, McpClientPool mcpPool, CancellationToken ct) =>
+        group.MapPut("/{id:guid}", async (Guid id, PluginUpsertRequest request, AsterlyDbContext db, McpClientPool mcpPool, HttpContext httpContext, CancellationToken ct) =>
         {
             var plugin = await db.PluginRegistryEntries.FirstOrDefaultAsync(p => p.Id == id, ct);
             if (plugin is null)
@@ -67,6 +73,8 @@ public static class PluginsEndpoints
             {
                 return validationError;
             }
+
+            var beforePlugin = ConfigAudit.Snapshot(plugin);
 
             plugin.Name = request.Name.Trim();
             if (!string.IsNullOrWhiteSpace(request.Kind))
@@ -88,6 +96,8 @@ public static class PluginsEndpoints
                     string.IsNullOrWhiteSpace(request.ConfigJson) ? "{}" : request.ConfigJson);
             }
 
+            db.AuditEntries.Add(ConfigAudit.Change(
+                "plugin.updated", plugin.Name, beforePlugin, ConfigAudit.Snapshot(plugin), httpContext));
             await db.SaveChangesAsync(ct);
             await mcpPool.InvalidateAsync(id);
             return Results.Ok(ToResponse(plugin));
@@ -124,7 +134,7 @@ public static class PluginsEndpoints
             }
         });
 
-        group.MapDelete("/{id:guid}", async (Guid id, AsterlyDbContext db, McpClientPool mcpPool, CancellationToken ct) =>
+        group.MapDelete("/{id:guid}", async (Guid id, AsterlyDbContext db, McpClientPool mcpPool, HttpContext httpContext, CancellationToken ct) =>
         {
             var plugin = await db.PluginRegistryEntries.FirstOrDefaultAsync(p => p.Id == id, ct);
             if (plugin is null)
@@ -132,7 +142,11 @@ public static class PluginsEndpoints
                 return Results.NotFound();
             }
 
+            var removedPlugin = ConfigAudit.Snapshot(plugin);
+            var removedPluginName = plugin.Name;
+
             db.PluginRegistryEntries.Remove(plugin);
+            db.AuditEntries.Add(ConfigAudit.Removed("plugin.deleted", removedPluginName, removedPlugin, httpContext));
             await db.SaveChangesAsync(ct);
             await mcpPool.InvalidateAsync(id);
             return Results.NoContent();

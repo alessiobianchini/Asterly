@@ -407,6 +407,17 @@ public static partial class SettingsTransferEndpoints
                 roomsImported++;
             }
 
+            // Issue 583: one entry per import request, naming the mode and how many rows of each kind it touched.
+            // Room rules and project context keep writing their own per-room entries (AuditRulesChange /
+            // AuditProjectContextChange above), so a bundle with N rooms produces N of those plus this summary.
+            db.AuditEntries.Add(AuditLog.Create(
+                "settings.imported",
+                roomId: null,
+                botName: null,
+                target: "settings",
+                outcome: "imported",
+                detail: $"mode: {(isReplace ? "replace" : "merge")}; endpoints: {endpointsImported}; plugins: {pluginsImported}; bots: {botsImported}; rooms: {roomsImported}",
+                clientIp: httpContext.Connection.RemoteIpAddress?.ToString()));
             await db.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);
 
