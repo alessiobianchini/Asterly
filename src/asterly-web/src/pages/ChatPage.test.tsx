@@ -149,6 +149,8 @@ function setupDefaultFetchMock(overrides?: {
   runStatus?: unknown | (() => unknown)
   /** Answers the status endpoint from the nth call (1-based), e.g. to fail the probe that opens the room (#570). */
   onStatus?: (callIndex: number) => Response
+  /** Value of the app-wide automation master switch read by the header pill (#615). */
+  automationEnabled?: boolean
 }) {
   let statusCalls = 0
   const resolveRunStatus = () =>
@@ -172,6 +174,11 @@ function setupDefaultFetchMock(overrides?: {
     }
     if (url.endsWith('/api/bots') && method === 'GET') {
       return jsonResponse(seededBots)
+    }
+    // The header automation pill reads the app-wide master switch (#615); it renders nothing while
+    // enabled, so the default mock answers it instead of falling through to the 404 below.
+    if (url.endsWith('/api/app-settings') && method === 'GET') {
+      return jsonResponse({ keepAwakeEnabled: false, automationEnabled: overrides?.automationEnabled ?? true })
     }
     if (url.includes(`/api/rooms/${ROOM_ID}/messages`) && method === 'GET') {
       return jsonResponse(resolveMessages())
