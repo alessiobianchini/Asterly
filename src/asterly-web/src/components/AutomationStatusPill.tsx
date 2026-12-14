@@ -64,7 +64,7 @@ export function AutomationStatusPill({ roomId }: { roomId?: string | null } = {}
         <button
           type="button"
           onClick={() => setReloadKey((key) => key + 1)}
-          className="rounded border border-amber-400 px-1.5 py-0.5 font-semibold hover:bg-amber-100 focus-visible:outline-2 focus-visible:outline-amber-700"
+          className="rounded border border-amber-400 px-1.5 py-0.5 font-semibold hover:bg-amber-100"
         >
           Try again
         </button>
@@ -84,6 +84,11 @@ export function AutomationStatusPill({ roomId }: { roomId?: string | null } = {}
       </span>
     )
   }
+
+  // Say nothing until the master switch resolves: a room reply that lands first would announce
+  // "automation is running" and then flip to "Paused app-wide" — the same never-claim-while-unknown
+  // rule the room branch below applies to its own read.
+  if (automationEnabled === null) return null
 
   const room = roomId && roomState?.roomId === roomId ? roomState.state : null
   if (!room) return null

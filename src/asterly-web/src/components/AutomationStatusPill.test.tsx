@@ -141,4 +141,34 @@ describe('AutomationStatusPill', () => {
     expect(status).toHaveTextContent('Paused app-wide')
     expect(status).not.toHaveTextContent('Heartbeat')
   })
+
+  it('claims nothing about the room before the master switch resolves', async () => {
+    // The room reply arriving first must not announce "running" and then flip to "Paused app-wide".
+    let releaseSettings!: (value: Response) => void
+    const pending = new Promise<Response>((resolve) => { releaseSettings = resolve })
+    let roomResolved = false
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.endsWith('/api/app-settings')) return pending
+      roomResolved = true
+      return appSettingsResponse({ heartbeatEnabled: true, heartbeatMinutes: 30, watchdogEnabled: false, stallMinutes: 0 })
+    })
+    render(<AutomationStatusPill roomId={ROOM} />)
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(roomResolved).toBe(true))
+    expect(screen.queryByRole('status')).toBeNull()
+    releaseSettings(appSettingsResponse({ keepAwakeEnabled: false, automationEnabled: false }))
+    const status = await screen.findByRole('status')
+    expect(status).toHaveTextContent('Paused app-wide')
+  })
+
+  it('leaves the retry button focus ring on the theme token', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(appSettingsResponse({ error: 'nope' }, 500))
+    render(<AutomationStatusPill />)
+    await screen.findByRole('alert')
+    const button = screen.getByRole('button', { name: 'Try again' })
+    // A hard-coded outline colour would fail non-text contrast in the dark theme; the global
+    // focus-visible rule (index.css) supplies a theme-aware ring only if nothing overrides it.
+    expect(button.className).not.toMatch(/outline-/)
+  })
 })
