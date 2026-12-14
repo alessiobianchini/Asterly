@@ -142,6 +142,7 @@ export function ChatPage() {
     runNotice,
     turboEscalation,
     roomBusy,
+    connectionLost,
     replaceRun,
     sendMessage,
     deferredMessages,
@@ -458,6 +459,10 @@ export function ChatPage() {
   const wasStreaming = useRef(false)
   // Ids already on screen when the current run started; the end of a run may only announce a message it wrote.
   const runBaselineIds = useRef<Set<string> | null>(null)
+  // Ids on screen when a reconnect gap starts, with the room they belong to: the run may have ended inside the gap,
+  // so its reply has to stay findable, and a baseline left by another room must never make history announceable (#570).
+  const reconnectBaseline = useRef<{ roomId: string | null; ids: Set<string> } | null>(null)
+  const wasConnectionLost = useRef(false)
   const announcedApprovalIds = useRef<Set<string> | null>(null)
   const announcedRoomId = useRef<string | null>(null)
 
@@ -465,7 +470,12 @@ export function ChatPage() {
     const runStarted = !wasStreaming.current && isStreaming
     // A reply is announced when a run ends (streaming goes from true to false), so loaded history never is.
     const runEnded = wasStreaming.current && !isStreaming
+    // A reconnect gap can hide the end of a run: while it is open the client never streams and isStreaming stays
+    // false (#566), so the edge that announces is the gap closing, not the streaming flag.
+    const reconnectStarted = !wasConnectionLost.current && connectionLost
+    const reconnectEnded = wasConnectionLost.current && !connectionLost
     wasStreaming.current = isStreaming
+    wasConnectionLost.current = connectionLost
     if (runStarted) {
       // A partial turn loaded from a room whose run this client did not start stays announceable, so the
       // baseline holds only the finished history.
@@ -475,9 +485,18 @@ export function ChatPage() {
       setReplyAnnouncement({ roomId: activeRoomId, text: 'Run started' })
       return
     }
-    if (!runEnded) return
-    const baseline = runBaselineIds.current
+    if (reconnectStarted) {
+      // Nothing is announced here: the gap itself is reported by the visible banner, and claiming 'Run started'
+      // would assert a run the client has no evidence of. Snapshot only, so the reply stays findable when it closes.
+      reconnectBaseline.current = { roomId: activeRoomId, ids: new Set(messages.filter((m) => !m.isStreaming).map((m) => m.id)) }
+      return
+    }
+    if (!runEnded && !reconnectEnded) return
+    // The reconnect baseline belongs to the room it was taken in: after a room switch during the gap it must not
+    // make the new room's loaded history announceable, so a mismatch is treated as no baseline at all (#562 rule).
+    const baseline = runEnded ? runBaselineIds.current : reconnectBaseline.current?.roomId === activeRoomId ? reconnectBaseline.current.ids : null
     runBaselineIds.current = null
+    reconnectBaseline.current = null
     // Fail closed: without a baseline from this run's start we cannot tell a fresh reply from loaded history,
     // and announcing stale text is exactly the bug this guard fixes - so announce nothing and clear instead.
     // A room switch ends the run before the new room's messages arrive, so the list can still hold the room
@@ -501,7 +520,7 @@ export function ChatPage() {
     }
     const text = finished.content.trim()
     setReplyAnnouncement({ roomId: activeRoomId, text: `${finished.senderName} replied: ${text.length > 300 ? `${text.slice(0, 300)}...` : text}` })
-  }, [messages, isStreaming, activeRoomId])
+  }, [messages, isStreaming, connectionLost, activeRoomId])
 
   useEffect(() => {
     if (announcedRoomId.current !== activeRoomId) {
