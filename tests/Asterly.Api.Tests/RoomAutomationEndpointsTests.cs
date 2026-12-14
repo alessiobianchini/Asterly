@@ -137,8 +137,8 @@ public class RoomAutomationEndpointsTests
             await client.GetFromJsonAsync<RoomAutomationView>($"/api/rooms/{id}/automation"));
     }
 
+    // 0 is not rejected: it is what a switched-off job reports, so it means "no interval chosen" (issue 575).
     [Theory]
-    [InlineData(0)]
     [InlineData(-1)]
     [InlineData(1441)]
     public async Task AnIntervalOutsideTheAllowedRangeIsRejected(int minutes)
@@ -166,6 +166,49 @@ public class RoomAutomationEndpointsTests
             (await client.GetAsync($"/api/rooms/{Guid.NewGuid()}/automation")).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest,
             (await client.PutAsJsonAsync($"/api/rooms/{directId}/automation", new { heartbeatEnabled = false })).StatusCode);
+    }
+
+    // The UI sends the whole effective state on every save (RoomsSettingsTab.tsx), so a job that is off arrives as
+    // "enabled: false" plus its effective interval, which is 0. Those zeroes are ignored by design and must not 400.
+    [Fact]
+    public async Task TheFullStateTheUiSendsForARoomAppsettingsNeverListedIsAccepted()
+    {
+        using var factory = Factory(("Automation:Rooms:0:Name", "some-other-room"));
+        using var client = factory.CreateAuthenticatedClient();
+        var (id, _) = await SeedRoomAsync(factory, "unlisted-room");
+
+        // Exactly what GET returned (all zeros) with the heartbeat switch ticked on; the interval is the default.
+        var response = await client.PutAsJsonAsync($"/api/rooms/{id}/automation", new
+        {
+            heartbeatEnabled = true,
+            heartbeatMinutes = 15,
+            watchdogEnabled = false,
+            stallMinutes = 0,
+        });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(new RoomAutomationView(true, 15, false, 0), await response.Content.ReadFromJsonAsync<RoomAutomationView>());
+    }
+
+    [Fact]
+    public async Task TurningAJobOnWithoutAnIntervalUsesTheDefaultInsteadOfDoingNothing()
+    {
+        using var factory = Factory(("Automation:Rooms:0:Name", "some-other-room"));
+        using var client = factory.CreateAuthenticatedClient();
+        var (id, _) = await SeedRoomAsync(factory, "unlisted-room");
+
+        var response = await client.PutAsJsonAsync($"/api/rooms/{id}/automation", new
+        {
+            heartbeatEnabled = true,
+            heartbeatMinutes = 0,
+            watchdogEnabled = false,
+            stallMinutes = 0,
+        });
+
+        // A switch that reads "on" has to mean on; an inherited 0 interval would otherwise announce itself and never fire.
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(RoomAutomationOverride.DefaultHeartbeatMinutes,
+            (await response.Content.ReadFromJsonAsync<RoomAutomationView>()!)!.HeartbeatMinutes);
     }
 
     [Fact]

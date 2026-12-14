@@ -85,9 +85,23 @@ public class RoomAutomationTests
         Assert.Equal(RoomAutomationOptions.DefaultHeartbeatPrompt, room.HeartbeatPrompt);
     }
 
+    // Issue 559: the master switch is independent of the room list. A default install lists no room, and a loop
+    // that never started could never see the per-room switches the UI writes, so an empty list must still run.
     [Fact]
-    public void NoRoomsMeansDisabled() =>
-        Assert.False(RoomAutomationOptions.Read(new ConfigurationBuilder().Build()).Enabled);
+    public void NoRoomsStillRunTheLoopSoOverridesAreSeen() =>
+        Assert.True(RoomAutomationOptions.Read(new ConfigurationBuilder().Build()).Enabled);
+
+    [Fact]
+    public void AnExplicitFalseSwitchDisablesTheLoopEvenWithRooms()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Automation:Enabled"] = "false",
+            ["Automation:Rooms:0:Name"] = "MAFBot",
+        }).Build();
+
+        Assert.False(RoomAutomationOptions.Read(config).Enabled);
+    }
 
     // Issue #205: an unreachable LLM endpoint is an outage, not a stall. While the room's endpoint is down the
     // automation must not post heartbeats or nudges and must not spend the nudge budget; it resumes by itself

@@ -72,7 +72,7 @@ source adoption evidence, and licensing.
 ## Room automation
 
 Keeps rooms moving without a human: a scheduled prompt (for example a repository check) and a watchdog for rooms that
-went quiet between runs. It is off until `Automation:Rooms` lists a room. Put the settings in
+went quiet between runs. The loop is on unless `Automation:Enabled` is explicitly `false`; an empty `Automation:Rooms` just means the loop ticks and finds nothing to do, so a per-room switch turned on in the room settings (issue 559) works without listing the room here. Put the settings in
 `appsettings.user.json` next to the database; it is read last and survives upgrades.
 
 ```json
@@ -87,7 +87,7 @@ went quiet between runs. It is off until `Automation:Rooms` lists a room. Put th
 
 | Key | Default | Description |
 | --- | --- | --- |
-| `Automation:Enabled` | `true` | Master switch (still needs at least one room). |
+| `Automation:Enabled` | `true` | Master switch, independent of the room list: `false` stops the loop, an empty `Automation:Rooms` does not. |
 | `Automation:TickSeconds` | `60` | How often rooms are checked. |
 | `Automation:Rooms:N:Name` | required | Room name (case-insensitive). Archived and direct rooms are skipped. |
 | `Automation:Rooms:N:HeartbeatMinutes` | `0` (off) | Post the heartbeat prompt this often while the room is idle. |

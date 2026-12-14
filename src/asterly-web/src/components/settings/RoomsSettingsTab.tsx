@@ -43,6 +43,15 @@ function clampInterval(raw: string): number {
   return Math.min(1440, Math.max(1, Math.floor(parsed)))
 }
 
+/**
+ * A job that is off reports interval 0, so switching it on would otherwise show an empty field and post "on at 0".
+ * Seeding the default keeps what the form displays equal to what the server resolves.
+ */
+function intervalFor(enabled: boolean, minutes: number, fallback: number): number {
+  if (!enabled) return minutes
+  return minutes > 0 ? minutes : fallback
+}
+
 interface RoomFormState {
   name: string
   maxConsecutiveTurns: number
@@ -620,7 +629,7 @@ export function RoomsSettingsTab({
                       type="checkbox"
                       aria-label="Heartbeat: prompt the bots on a schedule"
                       checked={automation.heartbeatEnabled}
-                      onChange={(e) => setAutomation((a) => (a ? { ...a, heartbeatEnabled: e.target.checked } : a))}
+                      onChange={(e) => setAutomation((a) => (a ? { ...a, heartbeatEnabled: e.target.checked, heartbeatMinutes: intervalFor(e.target.checked, a.heartbeatMinutes, 30) } : a))}
                     />
                     Heartbeat: prompt the bots on a schedule
                   </label>
@@ -646,7 +655,7 @@ export function RoomsSettingsTab({
                       type="checkbox"
                       aria-label="Stall watchdog: nudge when the last bot reply stalls"
                       checked={automation.watchdogEnabled}
-                      onChange={(e) => setAutomation((a) => (a ? { ...a, watchdogEnabled: e.target.checked } : a))}
+                      onChange={(e) => setAutomation((a) => (a ? { ...a, watchdogEnabled: e.target.checked, stallMinutes: intervalFor(e.target.checked, a.stallMinutes, 10) } : a))}
                     />
                     Stall watchdog: nudge when a reply stalls
                   </label>

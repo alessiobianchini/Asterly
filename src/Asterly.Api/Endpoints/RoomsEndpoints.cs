@@ -154,8 +154,15 @@ public static class RoomsEndpoints
                 return Results.BadRequest(new { error = "Direct chats have no room automation." });
             }
 
-            if ((request.HeartbeatMinutes is int hb && !IsValidInterval(hb))
-                || (request.StallMinutes is int st && !IsValidInterval(st)))
+            // A job that is off reports interval 0, and the UI posts the whole effective state, so 0 arrives on every
+            // save. It means "no interval chosen", not "run every 0 minutes" and not an out-of-range value: drop it
+            // before validating, otherwise turning a switch on in a quiet room answers with a 400.
+            var requested = RoomAutomationOverride.WithUnsetIntervals(
+                new RoomAutomationOverride(
+                    request.HeartbeatEnabled, request.HeartbeatMinutes, request.WatchdogEnabled, request.StallMinutes));
+
+            if ((requested.HeartbeatEnabled is not false && !IsValidOptional(requested.HeartbeatMinutes))
+                || (requested.WatchdogEnabled is not false && !IsValidOptional(requested.StallMinutes)))
             {
                 return Results.BadRequest(new
                 {
@@ -168,10 +175,10 @@ public static class RoomsEndpoints
             var stored = await RoomAutomationOverride.LoadAsync(db, id, ct);
             var before = RoomAutomationOverride.View(RoomAutomationOverride.Resolve(configured, stored));
             var merged = new RoomAutomationOverride(
-                request.HeartbeatEnabled ?? stored?.HeartbeatEnabled,
-                request.HeartbeatMinutes ?? stored?.HeartbeatMinutes,
-                request.WatchdogEnabled ?? stored?.WatchdogEnabled,
-                request.StallMinutes ?? stored?.StallMinutes);
+                requested.HeartbeatEnabled ?? stored?.HeartbeatEnabled,
+                requested.HeartbeatMinutes ?? stored?.HeartbeatMinutes,
+                requested.WatchdogEnabled ?? stored?.WatchdogEnabled,
+                requested.StallMinutes ?? stored?.StallMinutes);
 
             // A change that resolves to exactly the configured state needs no row: dropping it lets the room keep
             // following appsettings, including future edits there.
@@ -876,6 +883,9 @@ public static class RoomsEndpoints
 
     private static bool IsValidInterval(int minutes) =>
         minutes is >= RoomAutomationOverride.MinIntervalMinutes and <= RoomAutomationOverride.MaxIntervalMinutes;
+
+    /// <summary>An interval that was left unset (null, or 0 normalised away by WithUnsetIntervals) is always valid.</summary>
+    private static bool IsValidOptional(int? minutes) => minutes is null || IsValidInterval(minutes.Value);
 
     private static RoomAutomationOverride EmptyOverride { get; } = new(null, null, null, null);
 

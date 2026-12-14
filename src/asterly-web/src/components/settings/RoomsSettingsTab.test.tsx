@@ -304,6 +304,29 @@ describe('RoomsSettingsTab per-room automation', () => {
     expect(updateRoom).toHaveBeenCalled()
   })
 
+  it('seeds the default interval when a job is switched on in a quiet room', async () => {
+    // Regression for issue 575: an unlisted room reports interval 0, and posting "on at 0" used to answer 400.
+    vi.mocked(getRoomAutomation).mockResolvedValue({
+      heartbeatEnabled: false, heartbeatMinutes: 0, watchdogEnabled: false, stallMinutes: 0,
+    })
+    vi.mocked(updateRoom).mockResolvedValue(groupRoom)
+    vi.mocked(updateRoomBots).mockResolvedValue(groupRoom)
+    vi.mocked(updateRoomAutomation).mockResolvedValue({ heartbeatEnabled: true, heartbeatMinutes: 30, watchdogEnabled: false, stallMinutes: 0 })
+    render(<RoomsSettingsTab rooms={[groupRoom]} bots={[]} plugins={[]} onRoomsChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit release' }))
+    await waitFor(() => expect(getRoomAutomation).toHaveBeenCalledWith('existing'))
+
+    expect(screen.queryByLabelText(/heartbeat interval in minutes/i)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('checkbox', { name: /heartbeat: prompt the bots on a schedule/i }))
+    expect(screen.getByLabelText(/heartbeat interval in minutes/i)).toHaveValue(30)
+
+    fireEvent.click(screen.getByRole('button', { name: /save room/i }))
+    await waitFor(() => expect(updateRoomAutomation).toHaveBeenCalledWith('existing', expect.objectContaining({
+      heartbeatEnabled: true,
+      heartbeatMinutes: 30,
+    })))
+  })
+
   it('hides the interval input while its toggle is off', async () => {
     vi.mocked(getRoomAutomation).mockResolvedValue({ ...automationDefaults, heartbeatEnabled: false })
     render(<RoomsSettingsTab rooms={[groupRoom]} bots={[]} plugins={[]} onRoomsChange={vi.fn()} />)

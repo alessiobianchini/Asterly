@@ -48,8 +48,11 @@ public sealed record RoomAutomationOptions(bool Enabled, TimeSpan TickInterval, 
                 child.GetValue<int?>("WindowHours") is int w and > 0 ? w : 6));
         }
 
+        // The master switch is read on its own, not from the room count: a default install lists no room here, and a
+        // loop that never starts could never see the per-room switches of issue 559. An empty room list simply means
+        // the loop ticks and finds nothing, which is what lets an override turn a job on without a restart.
         return new RoomAutomationOptions(
-            (section?.GetValue<bool?>("Enabled") ?? true) && rooms.Count > 0,
+            section?.GetValue<bool?>("Enabled") ?? true,
             TimeSpan.FromSeconds(tick),
             rooms);
     }

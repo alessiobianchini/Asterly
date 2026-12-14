@@ -40,6 +40,17 @@ public sealed record RoomAutomationOverride(
             ? roomId
             : null;
 
+    /// <summary>
+    /// 0 is not a legal interval, and is what a job that is switched off reports, so it means "no interval chosen":
+    /// the value is dropped and Resolve inherits the configured one or falls back to the default. Without this, a
+    /// switch turned on in a room that never ran the job would read as "on" while firing never.
+    /// </summary>
+    public static RoomAutomationOverride WithUnsetIntervals(RoomAutomationOverride stored) => stored with
+    {
+        HeartbeatMinutes = stored.HeartbeatMinutes == 0 ? null : stored.HeartbeatMinutes,
+        StallMinutes = stored.StallMinutes == 0 ? null : stored.StallMinutes,
+    };
+
     /// <summary>False when the row would change nothing, so an untouched room keeps its appsettings values.</summary>
     public bool IsEmpty =>
         HeartbeatEnabled is null && HeartbeatMinutes is null && WatchdogEnabled is null && StallMinutes is null;
@@ -57,7 +68,14 @@ public sealed record RoomAutomationOverride(
         try
         {
             var stored = JsonSerializer.Deserialize<RoomAutomationOverride>(json, JsonOptions);
-            return stored is { IsEmpty: false } ? stored : null;
+            // Normalise on read as well, so a row written before 0 meant "unset" cannot read as "on, never fires".
+            if (stored is null)
+            {
+                return null;
+            }
+
+            stored = WithUnsetIntervals(stored);
+            return stored.IsEmpty ? null : stored;
         }
         catch (JsonException)
         {
@@ -122,8 +140,11 @@ public sealed record RoomAutomationOverride(
     /// <summary>Loads every override, used once per tick to find rooms that only the UI turned on.</summary>
     public static async Task<Dictionary<Guid, RoomAutomationOverride>> LoadAllAsync(AsterlyDbContext db, CancellationToken ct)
     {
+        // The single-argument StartsWith: EF Core translates it (to LIKE 'prefix%'); the StringComparison.Ordinal
+        // overload cannot be translated and made every tick of OverriddenRoomsAsync throw (issue 559). The keys are
+        // generated here (lowercase prefix + hex GUID "N"), so collation case-folding cannot pick up anything else.
         var rows = await db.AppSettings.AsNoTracking()
-            .Where(s => s.Key.StartsWith(KeyPrefix, StringComparison.Ordinal))
+            .Where(s => s.Key.StartsWith(KeyPrefix))
             .Select(s => new { s.Key, s.Value })
             .ToListAsync(ct);
 
@@ -144,6 +165,7 @@ public sealed record RoomAutomationOverride(
     {
         var key = KeyFor(roomId);
         var row = await db.AppSettings.FindAsync([key], ct);
+        stored = WithUnsetIntervals(stored);
         if (stored.IsEmpty)
         {
             if (row is not null)
