@@ -746,7 +746,7 @@ export function ChatPage() {
           {approvalAnnouncement.roomId === activeRoomId ? approvalAnnouncement.text : ''}
         </div>
 
-        <main id="conversation" aria-label="Conversation" tabIndex={0} ref={viewportRef} onScroll={handleScroll} className="maf-conversation min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6 short:py-1">
+        <main id="conversation" aria-label="Conversation" tabIndex={0} ref={viewportRef} onScroll={handleScroll} className="maf-conversation relative min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6 short:py-1">
           <div ref={contentRef} className="space-y-4">
           {hasOlder && (
             <div className="flex justify-center">
