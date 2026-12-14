@@ -147,7 +147,10 @@ function setupDefaultFetchMock(overrides?: {
   otherRoomMessages?: unknown[]
   /** Server-side run status for the active room; a function is consulted on every poll. */
   runStatus?: unknown | (() => unknown)
+  /** Answers the status endpoint from the nth call (1-based), e.g. to fail the probe that opens the room (#570). */
+  onStatus?: (callIndex: number) => Response
 }) {
+  let statusCalls = 0
   const resolveRunStatus = () =>
     typeof overrides?.runStatus === 'function' ? overrides.runStatus() : (overrides?.runStatus ?? { isRunning: false })
   const resolveMessages = () =>
@@ -177,7 +180,8 @@ function setupDefaultFetchMock(overrides?: {
       return jsonResponse(currentApprovals)
     }
     if (url.includes(`/api/rooms/${ROOM_ID}/status`) && method === 'GET') {
-      return jsonResponse(resolveRunStatus())
+      statusCalls += 1
+      return overrides?.onStatus ? overrides.onStatus(statusCalls) : jsonResponse(resolveRunStatus())
     }
     if (url.includes(`/api/approvals/${APPROVAL_ID}/resolve`) && method === 'POST') {
       overrides?.onResolve?.(url, init)
@@ -926,6 +930,82 @@ describe('ChatPage', () => {
 
       expect(region).toHaveTextContent('Researcher replied: Answer written while this client was away.')
       expect(region).not.toHaveTextContent('I checked the checklist')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('announces a run that finishes inside the reconnect window (issue 570)', async () => {
+    // Reproduction: the status probe that opens the room fails (#566), so recovery becomes 'reconnecting'
+    // (useRoomChat.ts:259-264) - a state the exposed isStreaming never reflects (:948). When the poll then
+    // reports the run finished, the reply is merged into history (:326-329) in the same commit that clears
+    // recovery, so ChatPage sees no streaming edge (:467) and the reply lands silently.
+    let runFinished = false
+    const finishedMessage = {
+      ...seededMessages[1],
+      id: 'msg-reconnect-1',
+      content: 'Answer written during the reconnect gap.',
+      createdAt: '2026-11-27T10:07:30Z',
+    }
+    setupDefaultFetchMock({
+      approvals: [],
+      messages: () => (runFinished ? [...seededMessages, finishedMessage] : seededMessages),
+      // First probe (room open) errors -> status unknown; every poll after it answers.
+      onStatus: (call) => (call === 1 ? jsonResponse({ error: 'boom' }, 500) : jsonResponse({ isRunning: false })),
+    })
+    // Every wait in this test is timer-driven, so nothing may poll the DOM with waitFor/findBy while the
+    // timers are faked: advance them explicitly and assert synchronously (useRoomChat.test.ts pattern).
+    vi.useFakeTimers()
+    try {
+      renderChatPage()
+      const flush = async (ms: number) => {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(ms)
+        })
+      }
+      await flush(0)
+
+      const region = screen.getByRole('status', { name: 'Reply announcements' })
+      // Only the history that was already on screen, and nothing announced for it.
+      expect(screen.getByText('I checked the checklist and all prerequisites are ready.')).toBeInTheDocument()
+      expect(region).toBeEmptyDOMElement()
+
+      // The run ends while the client is only reconnecting; the next poll is what lets it notice.
+      runFinished = true
+      await flush(3000)
+      await flush(0)
+
+      // The reply is on screen, so the poll loaded it: what must not be missing is the announcement.
+      expect(screen.getByText('Answer written during the reconnect gap.')).toBeInTheDocument()
+      expect(region).toHaveTextContent('Researcher replied: Answer written during the reconnect gap.')
+      expect(region).not.toHaveTextContent('I checked the checklist')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('announces nothing for a reconnect blip in a room with no run (issue 570)', async () => {
+    // The negative acceptance criterion: a fixed announcement must stay fail-closed. Here the probe fails and
+    // the poll proves the room is idle, so there is no new reply - the region must not claim anything.
+    setupDefaultFetchMock({
+      approvals: [],
+      onStatus: (call) => (call === 1 ? jsonResponse({ error: 'boom' }, 500) : jsonResponse({ isRunning: false })),
+    })
+    vi.useFakeTimers()
+    try {
+      renderChatPage()
+      const flush = async (ms: number) => {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(ms)
+        })
+      }
+      await flush(0)
+      await flush(3000)
+      await flush(0)
+
+      const region = screen.getByRole('status', { name: 'Reply announcements' })
+      expect(screen.getByText('I checked the checklist and all prerequisites are ready.')).toBeInTheDocument()
+      expect(region).toBeEmptyDOMElement()
     } finally {
       vi.useRealTimers()
     }
