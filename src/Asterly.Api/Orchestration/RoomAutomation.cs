@@ -179,7 +179,9 @@ public sealed class RoomAutomationService(
         using var timer = new PeriodicTimer(options.TickInterval, _time);
         while (await timer.WaitForNextTickAsync(stoppingToken))
         {
-            foreach (var room in options.Rooms)
+            // A room the UI turned on but appsettings never listed has to be ticked too, otherwise a switch that
+            // reads as enabled would do nothing until the next restart (issue 559).
+            foreach (var room in options.Rooms.Concat(await OverriddenRoomsAsync(options, stoppingToken)))
             {
                 try
                 {
@@ -193,23 +195,65 @@ public sealed class RoomAutomationService(
         }
     }
 
+    /// <summary>
+    /// Rooms that appsettings never listed but a per-room override turned on. Both jobs off is a no-op for
+    /// <see cref="RoomAutomation.Decide"/>, so an override of a configured room is never added twice here.
+    /// </summary>
+    private async Task<IReadOnlyList<RoomAutomationRoom>> OverriddenRoomsAsync(RoomAutomationOptions options, CancellationToken ct)
+    {
+        try
+        {
+            await using var scope = scopeFactory.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<AsterlyDbContext>();
+            // For a room appsettings never listed, Resolve only turns a job on when the override says true explicitly.
+            var enabled = (await RoomAutomationOverride.LoadAllAsync(db, ct))
+                .Where(stored => stored.Value.HeartbeatEnabled == true || stored.Value.WatchdogEnabled == true)
+                .Select(stored => stored.Key)
+                .ToHashSet();
+            if (enabled.Count == 0)
+            {
+                return [];
+            }
+
+            var configuredNames = options.Rooms.Select(r => r.Name.ToLowerInvariant()).ToHashSet();
+            var rooms = await db.ChatRooms.AsNoTracking()
+                .Where(r => !r.IsArchived && !r.IsDirect && enabled.Contains(r.Id))
+                .Select(r => r.Name)
+                .ToListAsync(ct);
+
+            return rooms
+                .Where(name => !configuredNames.Contains(name.ToLowerInvariant()))
+                .Select(RoomAutomationOverride.OffBase)
+                .ToList();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "Room automation could not read the per-room overrides; using appsettings only.");
+            return [];
+        }
+    }
+
     internal async Task TickRoomAsync(RoomAutomationRoom config, CancellationToken ct)
     {
         Guid roomId;
+        RoomAutomationRoom room;
         List<(Guid Id, AutomationMessage Message)> recent;
         await using (var scope = scopeFactory.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<AsterlyDbContext>();
-            var room = await db.ChatRooms.AsNoTracking()
+            var row = await db.ChatRooms.AsNoTracking()
                 .Where(r => !r.IsArchived && !r.IsDirect && r.Name.ToLower() == config.Name.ToLower())
                 .Select(r => new { r.Id })
                 .FirstOrDefaultAsync(ct);
-            if (room is null)
+            if (row is null)
             {
                 return;
             }
 
-            roomId = room.Id;
+            roomId = row.Id;
+            // Read the stored override on every tick, so turning a switch in the room settings takes effect without
+            // a restart (issue 559). A damaged or missing row keeps the appsettings values.
+            room = RoomAutomationOverride.Resolve(config, await RoomAutomationOverride.LoadAsync(db, roomId, ct)) ?? config;
             var rows = await db.ChatMessages.AsNoTracking()
                 .Where(m => m.ChatRoomId == roomId && m.Role != "system")
                 .OrderByDescending(m => m.CreatedAt)
@@ -224,7 +268,7 @@ public sealed class RoomAutomationService(
         // source of truth and stops the watchdog from spending the nudge budget while nothing can answer.
         var endpointUnavailable = outages.Enabled && outages.TryGet(roomId, out _);
         var action = RoomAutomation.Decide(
-            config, now, runRegistry.IsRunActive(roomId) || _inFlight.ContainsKey(roomId), recent.Select(r => r.Message).ToList(),
+            room, now, runRegistry.IsRunActive(roomId) || _inFlight.ContainsKey(roomId), recent.Select(r => r.Message).ToList(),
             endpointUnavailable);
 
         switch (action)
@@ -248,7 +292,7 @@ public sealed class RoomAutomationService(
         }
 
         var message = action == AutomationAction.Heartbeat
-            ? RoomAutomation.HeartbeatMessage(config)
+            ? RoomAutomation.HeartbeatMessage(room)
             : RoomAutomation.NudgeMessage(now - recent[0].Message.At);
         logger.LogInformation("Room automation: {Action} in '{Room}'.", action, config.Name);
         _ = RunAsync(roomId, message, ct);

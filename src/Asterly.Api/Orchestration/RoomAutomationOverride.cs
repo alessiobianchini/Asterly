@@ -1,0 +1,176 @@
+using System.Text.Json;
+using Asterly.Api.Data;
+using Microsoft.EntityFrameworkCore;
+
+namespace Asterly.Api.Orchestration;
+
+/// <summary>
+/// A user's per-room change to the automation settings that <see cref="RoomAutomationOptions"/> reads from
+/// configuration ("Automation:Rooms"). Stored as one JSON row per room in <c>AppSettings</c>, so no schema change
+/// is needed and the value survives upgrades (issue 559). A field left null keeps the configured value.
+/// </summary>
+/// <param name="HeartbeatEnabled">Null = inherit: the heartbeat runs when the configured interval is above 0.</param>
+/// <param name="HeartbeatMinutes">Null = inherit the configured interval; ignored while <see cref="HeartbeatEnabled"/> is false.</param>
+/// <param name="WatchdogEnabled">Null = inherit: the watchdog runs when the configured stall is above 0.</param>
+/// <param name="StallMinutes">Null = inherit the configured stall; ignored while <see cref="WatchdogEnabled"/> is false.</param>
+public sealed record RoomAutomationOverride(
+    bool? HeartbeatEnabled,
+    int? HeartbeatMinutes,
+    bool? WatchdogEnabled,
+    int? StallMinutes)
+{
+    /// <summary>Interval used when a switch is turned on for a room that appsettings never configured.</summary>
+    public const int DefaultHeartbeatMinutes = 30;
+    public const int DefaultStallMinutes = 10;
+    public const int MinIntervalMinutes = 1;
+    public const int MaxIntervalMinutes = 1440;
+
+    private const string KeyPrefix = "automation_override:";
+
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
+    {
+        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
+    };
+
+    public static string KeyFor(Guid roomId) => KeyPrefix + roomId.ToString("N");
+
+    public static Guid? RoomIdFor(string key) =>
+        key.StartsWith(KeyPrefix, StringComparison.Ordinal)
+        && Guid.TryParse(key[KeyPrefix.Length..], out var roomId)
+            ? roomId
+            : null;
+
+    /// <summary>False when the row would change nothing, so an untouched room keeps its appsettings values.</summary>
+    public bool IsEmpty =>
+        HeartbeatEnabled is null && HeartbeatMinutes is null && WatchdogEnabled is null && StallMinutes is null;
+
+    public string ToJson() => JsonSerializer.Serialize(this, JsonOptions);
+
+    /// <summary>Null when the row is missing, blank or unreadable: a damaged row must not switch a room off.</summary>
+    public static RoomAutomationOverride? FromJson(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return null;
+        }
+
+        try
+        {
+            var stored = JsonSerializer.Deserialize<RoomAutomationOverride>(json, JsonOptions);
+            return stored is { IsEmpty: false } ? stored : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The room the automation actually runs: <paramref name="configured"/> from appsettings, with the user's
+    /// <paramref name="stored"/> override on top. A null result means the room is not under automation at all.
+    /// </summary>
+    public static RoomAutomationRoom? Resolve(RoomAutomationRoom? configured, RoomAutomationOverride? stored)
+    {
+        if (stored is null)
+        {
+            return configured;
+        }
+
+        // A room appsettings never listed is off until the user turns a switch on, so nothing starts nudging a room
+        // that was only opened in the settings form. A configured room keeps its own values until it is changed.
+        var baseRoom = configured ?? OffBase(string.Empty);
+
+        // Changing only an interval turns the job on: a room appsettings never listed has nothing to inherit, and
+        // "every 20 minutes" cannot mean "off". An explicit switch still wins, including an explicit off.
+        var heartbeatMinutes = (stored.HeartbeatEnabled ?? (stored.HeartbeatMinutes ?? baseRoom.HeartbeatMinutes) > 0)
+            ? stored.HeartbeatMinutes ?? (baseRoom.HeartbeatMinutes > 0 ? baseRoom.HeartbeatMinutes : DefaultHeartbeatMinutes)
+            : 0;
+        var stallMinutes = (stored.WatchdogEnabled ?? (stored.StallMinutes ?? baseRoom.StallMinutes) > 0)
+            ? stored.StallMinutes ?? (baseRoom.StallMinutes > 0 ? baseRoom.StallMinutes : DefaultStallMinutes)
+            : 0;
+
+        return baseRoom with { HeartbeatMinutes = heartbeatMinutes, StallMinutes = stallMinutes };
+    }
+
+    /// <summary>
+    /// A room with no automation of its own: both jobs off, the shared prompts and nudge budget. Used as the base an
+    /// override turns on, so a room appsettings never listed behaves exactly like one configured with 0 intervals.
+    /// </summary>
+    public static RoomAutomationRoom OffBase(string name) => new(
+        Name: name,
+        HeartbeatMinutes: 0,
+        HeartbeatPrompt: RoomAutomationOptions.DefaultHeartbeatPrompt,
+        StallMinutes: 0,
+        MaxNudgesPerWindow: 6,
+        WindowHours: 6);
+
+    /// <summary>The user-visible state of one room: the effective intervals, so a quiet room explains itself.</summary>
+    public static RoomAutomationView View(RoomAutomationRoom? room) => room is null
+        ? new RoomAutomationView(false, 0, false, 0)
+        : new RoomAutomationView(room.HeartbeatMinutes > 0, room.HeartbeatMinutes, room.StallMinutes > 0, room.StallMinutes);
+
+    /// <summary>Loads one room's override, or null when it was never changed.</summary>
+    public static async Task<RoomAutomationOverride?> LoadAsync(AsterlyDbContext db, Guid roomId, CancellationToken ct)
+    {
+        var row = await db.AppSettings.AsNoTracking()
+            .Where(s => s.Key == KeyFor(roomId))
+            .Select(s => s.Value)
+            .FirstOrDefaultAsync(ct);
+        return FromJson(row);
+    }
+
+    /// <summary>Loads every override, used once per tick to find rooms that only the UI turned on.</summary>
+    public static async Task<Dictionary<Guid, RoomAutomationOverride>> LoadAllAsync(AsterlyDbContext db, CancellationToken ct)
+    {
+        var rows = await db.AppSettings.AsNoTracking()
+            .Where(s => s.Key.StartsWith(KeyPrefix, StringComparison.Ordinal))
+            .Select(s => new { s.Key, s.Value })
+            .ToListAsync(ct);
+
+        var result = new Dictionary<Guid, RoomAutomationOverride>();
+        foreach (var row in rows)
+        {
+            if (RoomIdFor(row.Key) is Guid roomId && FromJson(row.Value) is { } stored)
+            {
+                result[roomId] = stored;
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>Writes or clears one room's override; clearing restores the appsettings values.</summary>
+    public static async Task SaveAsync(AsterlyDbContext db, Guid roomId, RoomAutomationOverride stored, CancellationToken ct)
+    {
+        var key = KeyFor(roomId);
+        var row = await db.AppSettings.FindAsync([key], ct);
+        if (stored.IsEmpty)
+        {
+            if (row is not null)
+            {
+                db.AppSettings.Remove(row);
+            }
+        }
+        else if (row is null)
+        {
+            db.AppSettings.Add(new AppSetting { Key = key, Value = stored.ToJson(), UpdatedAt = DateTimeOffset.UtcNow });
+        }
+        else
+        {
+            row.Value = stored.ToJson();
+            row.UpdatedAt = DateTimeOffset.UtcNow;
+        }
+
+        await db.SaveChangesAsync(ct);
+    }
+}
+
+/// <summary>Body of GET/PUT <c>/api/rooms/{id}/automation</c>: the effective per-room automation state.</summary>
+public sealed record RoomAutomationView(
+    bool HeartbeatEnabled,
+    int HeartbeatMinutes,
+    bool WatchdogEnabled,
+    int StallMinutes);
+
+/// <summary>Body of PUT <c>/api/rooms/{id}/automation</c>; a null field keeps the configured value (issue 559).</summary>
+public sealed record RoomAutomationRequest(bool? HeartbeatEnabled, int? HeartbeatMinutes, bool? WatchdogEnabled, int? StallMinutes);

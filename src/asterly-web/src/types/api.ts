@@ -188,6 +188,21 @@ export interface RoomUpsertRequest {
   botModelIdOverrides?: Record<string, string>
 }
 
+/** Effective per-room automation state; a null field in a request means "keep the configured value". */
+export interface RoomAutomationResponse {
+  heartbeatEnabled: boolean
+  heartbeatMinutes: number
+  watchdogEnabled: boolean
+  stallMinutes: number
+}
+
+export interface RoomAutomationRequest {
+  heartbeatEnabled?: boolean | null
+  heartbeatMinutes?: number | null
+  watchdogEnabled?: boolean | null
+  stallMinutes?: number | null
+}
+
 export interface RoomIndexStatus {
   state: 'Idle' | 'Indexing' | 'Ready' | 'Error' | number
   indexedFileCount: number
