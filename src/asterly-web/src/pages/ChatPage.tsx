@@ -460,7 +460,7 @@ export function ChatPage() {
   // Ids already on screen when the current run started; the end of a run may only announce a message it wrote.
   const runBaselineIds = useRef<Set<string> | null>(null)
   // Ids on screen when a reconnect gap starts, with the room they belong to: the run may have ended inside the gap,
-  // so its reply has to stay findable, and a baseline left by another room must never make history announceable (#570).
+  // so its reply has to stay findable, and a baseline left by another room must never make history announceable.
   const reconnectBaseline = useRef<{ roomId: string | null; ids: Set<string> } | null>(null)
   const wasConnectionLost = useRef(false)
   const announcedApprovalIds = useRef<Set<string> | null>(null)
@@ -470,8 +470,8 @@ export function ChatPage() {
     const runStarted = !wasStreaming.current && isStreaming
     // A reply is announced when a run ends (streaming goes from true to false), so loaded history never is.
     const runEnded = wasStreaming.current && !isStreaming
-    // A reconnect gap can hide the end of a run: while it is open the client never streams and isStreaming stays
-    // false (#566), so the edge that announces is the gap closing, not the streaming flag.
+    // A reconnect gap can hide the end of a run: while it is open the client never streams, so isStreaming stays
+    // false even while the bot works; the edge that announces is the gap closing, not the streaming flag.
     const reconnectStarted = !wasConnectionLost.current && connectionLost
     const reconnectEnded = wasConnectionLost.current && !connectionLost
     wasStreaming.current = isStreaming
@@ -493,7 +493,8 @@ export function ChatPage() {
     }
     if (!runEnded && !reconnectEnded) return
     // The reconnect baseline belongs to the room it was taken in: after a room switch during the gap it must not
-    // make the new room's loaded history announceable, so a mismatch is treated as no baseline at all (#562 rule).
+    // make the new room's loaded history announceable, so a mismatch is treated as no baseline at all, which is the
+    // same fail-closed rule the streaming path uses.
     const baseline = runEnded ? runBaselineIds.current : reconnectBaseline.current?.roomId === activeRoomId ? reconnectBaseline.current.ids : null
     runBaselineIds.current = null
     reconnectBaseline.current = null
