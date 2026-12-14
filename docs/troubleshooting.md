@@ -4,7 +4,8 @@ Each entry gives the message, the cause and the fix. The source of the message i
 
 ## "Authentication required" (HTTP 401) or the "Sign-in required" screen
 
-Cause: the browser has no valid access cookie (it expired, or you opened the address from another browser).
+Cause: the browser's session cookie is no longer valid: it expired, the API restarted (sessions are held in memory),
+the access token was rotated, you signed out, or you opened the address from another browser.
 Source: `src/Asterly.Api/Security/AccessControl.cs`.
 
 Fix: open Asterly from the tray icon, which signs you in automatically. Or paste the access token on the sign-in

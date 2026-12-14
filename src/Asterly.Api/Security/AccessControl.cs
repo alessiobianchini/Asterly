@@ -1,6 +1,8 @@
 using System.Net;
 using System.Text.Encodings.Web;
 using System.Threading.RateLimiting;
+using Asterly.Api.Data;
+using Asterly.Api.Orchestration;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 
@@ -228,7 +230,7 @@ public static class AccessControl
         {
             if (gate.TryRedeemLoginCode(code))
             {
-                AppendAccessCookie(context, gate.Token);
+                AppendSessionCookie(context, gate);
                 return Results.Redirect(IsLocalPath(returnUrl) ? returnUrl! : "/");
             }
 
@@ -248,7 +250,7 @@ public static class AccessControl
             var form = await context.Request.ReadFormAsync(context.RequestAborted);
             if (gate.IsValid(form["token"].ToString().Trim()))
             {
-                AppendAccessCookie(context, gate.Token);
+                AppendSessionCookie(context, gate);
                 return Results.Redirect("/");
             }
 
@@ -264,31 +266,58 @@ public static class AccessControl
             return Results.Ok(new { keysFolder = isLocal ? Path.GetDirectoryName(gate.TokenPath) : null });
         });
 
-        app.MapPost("/auth/logout", (HttpContext context) =>
+        app.MapPost("/auth/logout", (AccessGate gate, HttpContext context) =>
         {
+            // Revocation is server-side: deleting the cookie only stops this browser, while a copied value keeps
+            // working until its session is dropped (issue 586).
+            gate.RevokeSession(SessionCookieValue(context));
             context.Response.Cookies.Delete(AccessGate.CookieName, new CookieOptions { Path = "/" });
             context.Response.Cookies.Delete(AccessGate.LegacyCookieName, new CookieOptions { Path = "/" });
             return Results.NoContent();
         });
     }
 
+    /// <summary>
+    /// POST /api/system/rotate-token: replaces the access token and revokes every browser session, so a value that
+    /// was copied out of a backup or a screen share stops granting access without a restart (issue 586).
+    /// </summary>
+    internal static void MapAccessTokenRotationEndpoint(this WebApplication app) =>
+        app.MapPost("/api/system/rotate-token", async (AccessGate gate, AsterlyDbContext db, HttpContext context, CancellationToken ct) =>
+        {
+            gate.RotateToken();
+            db.AuditEntries.Add(AuditLog.Create(
+                "auth.token_rotated",
+                roomId: null,
+                botName: null,
+                target: "access-token",
+                outcome: "success",
+                detail: "The access token was replaced and every browser session was revoked. The token value is never logged.",
+                clientIp: context.Connection.RemoteIpAddress?.ToString()));
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(new { sessionsRevoked = true });
+        });
+
     /// <summary>True for a path on this origin ("/x"), never for "//host" or "/\host", which browsers treat as another site.</summary>
     private static bool IsLocalPath(string? url) =>
         url is ['/'] || url is ['/', not ('/' or '\\'), ..];
 
     private static bool HasValidAccessCookie(HttpRequest request, AccessGate gate) =>
-        (request.Cookies.TryGetValue(AccessGate.CookieName, out var current) && gate.IsValid(current)) ||
-        (request.Cookies.TryGetValue(AccessGate.LegacyCookieName, out var legacy) && gate.IsValid(legacy));
+        (request.Cookies.TryGetValue(AccessGate.CookieName, out var current) && gate.IsValidSession(current)) ||
+        (request.Cookies.TryGetValue(AccessGate.LegacyCookieName, out var legacy) && gate.IsValidSession(legacy));
 
-    private static void AppendAccessCookie(HttpContext context, string token) =>
-        context.Response.Cookies.Append(AccessGate.CookieName, token, new CookieOptions
+    private static string? SessionCookieValue(HttpContext context) =>
+        context.Request.Cookies.TryGetValue(AccessGate.CookieName, out var current) ? current :
+        context.Request.Cookies.TryGetValue(AccessGate.LegacyCookieName, out var legacy) ? legacy : null;
+
+    private static void AppendSessionCookie(HttpContext context, AccessGate gate) =>
+        context.Response.Cookies.Append(AccessGate.CookieName, gate.IssueSession(), new CookieOptions
         {
             HttpOnly = true,
             SameSite = SameSiteMode.Strict,
             Secure = context.Request.IsHttps,
             Path = "/",
             IsEssential = true,
-            Expires = DateTimeOffset.UtcNow.AddDays(30)
+            Expires = DateTimeOffset.UtcNow.Add(AccessGate.SessionLifetime)
         });
 
     private static IResult LoginPage(string? error, int statusCode)

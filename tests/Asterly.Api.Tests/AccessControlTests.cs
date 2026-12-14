@@ -147,10 +147,10 @@ public sealed class AccessControlTests : IDisposable
     {
         await using var factory = CreateHost();
         using var client = factory.CreateClient();
-        var token = factory.Services.GetRequiredService<AccessGate>().Token;
+        var session = factory.Services.GetRequiredService<AccessGate>().IssueSession();
 
         using var request = new HttpRequestMessage(HttpMethod.Post, "/api/rooms") { Content = JsonContent.Create(new { name = $"room-{Guid.NewGuid():N}" }) };
-        request.Headers.Add("Cookie", $"{AccessGate.CookieName}={token}");
+        request.Headers.Add("Cookie", $"{AccessGate.CookieName}={session}");
         if (origin is not null)
         {
             request.Headers.Add("Origin", origin);
@@ -164,10 +164,10 @@ public sealed class AccessControlTests : IDisposable
     {
         await using var factory = CreateHost();
         using var client = factory.CreateClient();
-        var token = factory.Services.GetRequiredService<AccessGate>().Token;
+        var session = factory.Services.GetRequiredService<AccessGate>().IssueSession();
 
         using var request = new HttpRequestMessage(HttpMethod.Delete, $"/api/rooms/{Guid.NewGuid()}");
-        request.Headers.Add("Cookie", $"{AccessGate.CookieName}={token}");
+        request.Headers.Add("Cookie", $"{AccessGate.CookieName}={session}");
         request.Headers.Add("Sec-Fetch-Site", "cross-site");
         Assert.Equal(HttpStatusCode.Forbidden, (await client.SendAsync(request)).StatusCode);
     }
@@ -438,15 +438,194 @@ public sealed class AccessControlTests : IDisposable
     {
         await using var factory = CreateHost();
         using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
-        var token = factory.Services.GetRequiredService<AccessGate>().Token;
+        var session = factory.Services.GetRequiredService<AccessGate>().IssueSession();
 
         using var request = new HttpRequestMessage(HttpMethod.Get, "/api/rooms");
-        request.Headers.Add("Cookie", $"mafbot_access={token}");
+        request.Headers.Add("Cookie", $"{AccessGate.LegacyCookieName}={session}");
         Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(request)).StatusCode);
 
         using var wrong = new HttpRequestMessage(HttpMethod.Get, "/api/rooms");
-        wrong.Headers.Add("Cookie", "mafbot_access=not-the-token");
+        wrong.Headers.Add("Cookie", $"{AccessGate.LegacyCookieName}=not-a-session");
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.SendAsync(wrong)).StatusCode);
+    }
+
+    [Fact]
+    public async Task ACookieFromBeforeTheSessionsChange_IsNoLongerACredential()
+    {
+        await using var factory = CreateHost();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
+        var token = factory.Services.GetRequiredService<AccessGate>().Token;
+
+        // Upgrade note (issue 586): cookies that held the token stop working, and the tray signs the user in again.
+        foreach (var name in new[] { AccessGate.CookieName, AccessGate.LegacyCookieName })
+        {
+            using var replay = new HttpRequestMessage(HttpMethod.Get, "/api/rooms");
+            replay.Headers.Add("Cookie", $"{name}={token}");
+            Assert.Equal(HttpStatusCode.Unauthorized, (await client.SendAsync(replay)).StatusCode);
+        }
+
+        // The token itself still works as a bearer credential, so hosts and scripts are unaffected.
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/rooms")).StatusCode);
+    }
+
+    // ------------------------------------------------- session revocation (issue 586)
+
+    [Fact]
+    public async Task SignIn_CookieCarriesASessionId_InsteadOfTheAccessToken()
+    {
+        await using var factory = CreateHost();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
+        var token = factory.Services.GetRequiredService<AccessGate>().Token;
+
+        var cookie = await SignInAsync(factory, client);
+
+        var value = cookie.Split('=')[1];
+        Assert.NotEqual(token, value);
+        Assert.DoesNotContain(token, value);
+        Assert.Equal(HttpStatusCode.OK, (await GetWithCookieAsync(client, cookie)).StatusCode);
+    }
+
+    [Fact]
+    public async Task SignOut_RevokesTheSessionSoACopiedCookieStopsWorking()
+    {
+        await using var factory = CreateHost();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
+
+        var cookie = await SignInAsync(factory, client);
+        Assert.Equal(HttpStatusCode.OK, (await GetWithCookieAsync(client, cookie)).StatusCode);
+
+        // The attacker replays the value they copied; signing out must kill it server-side, not only in this browser.
+        // The browser presents its cookie with logout, so the test does the same (it has HandleCookies disabled).
+        using var logout = new HttpRequestMessage(HttpMethod.Post, "/auth/logout");
+        logout.Headers.Add("Cookie", cookie);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.SendAsync(logout)).StatusCode);
+
+        using var replay = new HttpRequestMessage(HttpMethod.Get, "/api/rooms");
+        replay.Headers.Add("Cookie", cookie);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.SendAsync(replay)).StatusCode);
+    }
+
+    [Fact]
+    public async Task RotateToken_RefusesTheOldBearerAndEverySession_AndAcceptsTheNewToken()
+    {
+        await using var factory = CreateHost();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
+        var gate = factory.Services.GetRequiredService<AccessGate>();
+        var oldToken = gate.Token;
+        var cookie = await SignInAsync(factory, client);
+
+        var rotated = await RotateTokenAsync(client, oldToken);
+        Assert.Equal(HttpStatusCode.OK, rotated.StatusCode);
+
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", oldToken);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/rooms")).StatusCode);
+
+        using var replay = new HttpRequestMessage(HttpMethod.Get, "/api/rooms");
+        replay.Headers.Add("Cookie", cookie);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.SendAsync(replay)).StatusCode);
+
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", gate.Token);
+        Assert.NotEqual(oldToken, gate.Token);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/rooms")).StatusCode);
+
+        // The file the gate reads is the source of truth, so a restart keeps the new token.
+        Assert.Equal(gate.Token, (await File.ReadAllTextAsync(Path.Combine(KeysPath, "access-token"))).Trim());
+    }
+
+    [Fact]
+    public async Task RotateToken_KeepsSessionsIssuedAfterTheRotation()
+    {
+        await using var factory = CreateHost();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
+        var token = factory.Services.GetRequiredService<AccessGate>().Token;
+
+        Assert.Equal(HttpStatusCode.OK, (await RotateTokenAsync(client, token)).StatusCode);
+
+        var fresh = await SignInAsync(factory, client);
+        Assert.Equal(HttpStatusCode.OK, (await GetWithCookieAsync(client, fresh)).StatusCode);
+    }
+
+    [Fact]
+    public async Task RotateToken_RecordsAnAuditEntry_ThatNamesNoToken()
+    {
+        await using var factory = CreateHost();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
+        var gate = factory.Services.GetRequiredService<AccessGate>();
+        var oldToken = gate.Token;
+
+        Assert.Equal(HttpStatusCode.OK, (await RotateTokenAsync(client, oldToken)).StatusCode);
+
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", gate.Token);
+        var entries = (await client.GetFromJsonAsync<List<JsonElement>>("/api/audit?limit=50"))!;
+        var rotation = Assert.Single(entries, e => e.GetProperty("action").GetString() == "auth.token_rotated");
+        Assert.Equal("success", rotation.GetProperty("outcome").GetString());
+
+        var dump = rotation.GetRawText() + (await File.ReadAllTextAsync(Path.Combine(KeysPath, "access-token")));
+        Assert.DoesNotContain(oldToken, dump);
+        Assert.DoesNotContain(gate.Token, rotation.GetRawText());
+    }
+
+    [Fact]
+    public async Task RotateToken_WithoutCredentials_IsRefusedAndChangesNothing()
+    {
+        await using var factory = CreateHost();
+        using var client = factory.CreateClient();
+        var token = factory.Services.GetRequiredService<AccessGate>().Token;
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.PostAsync("/api/system/rotate-token", content: null)).StatusCode);
+        Assert.Equal(token, factory.Services.GetRequiredService<AccessGate>().Token);
+
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/rooms")).StatusCode);
+    }
+
+    [Fact]
+    public async Task AuthFailuresAndTheRotationResponse_NeverEchoTheTokenOrTheSessionId()
+    {
+        await using var factory = CreateHost();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
+        var gate = factory.Services.GetRequiredService<AccessGate>();
+        var token = gate.Token;
+        var cookie = await SignInAsync(factory, client);
+
+        await RotateTokenAsync(client, token);
+        var rotationBody = await (await RotateTokenAsync(client, gate.Token)).Content.ReadAsStringAsync();
+
+        using var refused = new HttpRequestMessage(HttpMethod.Get, "/api/rooms");
+        refused.Headers.Add("Cookie", cookie);
+        var refusedBody = await (await client.SendAsync(refused)).Content.ReadAsStringAsync();
+
+        foreach (var body in new[] { rotationBody, refusedBody })
+        {
+            Assert.DoesNotContain("access-token", body, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(token, body);
+            Assert.DoesNotContain(gate.Token, body);
+            Assert.DoesNotContain(cookie.Split('=')[1], body);
+        }
+    }
+
+    /// <summary>Signs in through a single-use login code and returns the raw "name=value" cookie the browser received.</summary>
+    private static async Task<string> SignInAsync(WebApplicationFactory<Program> factory, HttpClient client)
+    {
+        var code = factory.Services.GetRequiredService<AccessGate>().IssueLoginCode();
+        var login = await client.GetAsync($"/auth/login?code={Uri.EscapeDataString(code)}");
+        Assert.Equal(HttpStatusCode.Redirect, login.StatusCode);
+        return Assert.Single(login.Headers.GetValues("Set-Cookie")).Split(';')[0];
+    }
+
+    private static async Task<HttpResponseMessage> GetWithCookieAsync(HttpClient client, string cookie)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/rooms");
+        request.Headers.Add("Cookie", cookie);
+        return await client.SendAsync(request);
+    }
+
+    private static async Task<HttpResponseMessage> RotateTokenAsync(HttpClient client, string bearerToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/system/rotate-token");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearerToken);
+        return await client.SendAsync(request);
     }
 
     // ---------------------------------------------------------------- helpers

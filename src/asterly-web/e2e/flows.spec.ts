@@ -133,7 +133,17 @@ test.afterAll(async () => {
 })
 
 test.beforeEach(async ({ context }) => {
-  await context.addCookies([{ name: 'asterly_access', value: token, url: webUrl }])
+  // The cookie carries a server-side session id, never the token (issue 586), so the browser signs in through the
+  // real endpoint. maxRedirects: 0 keeps the answer at the 302 that carries the Set-Cookie.
+  const response = await context.request.post(`${apiUrl}/auth/login`, { form: { token }, maxRedirects: 0 })
+  const setCookie = response.headersArray().find((header) => header.name.toLowerCase() === 'set-cookie')?.value.split(';')[0]
+  if (response.status() !== 302 || !setCookie) throw new Error(`e2e sign-in failed: HTTP ${response.status()}`)
+  const separator = setCookie.indexOf('=')
+  await context.addCookies([{
+    name: setCookie.slice(0, separator).trim(),
+    value: setCookie.slice(separator + 1).trim(),
+    url: webUrl,
+  }])
 })
 
 async function setApprovalPolicy(policy: string) {
