@@ -23,10 +23,11 @@ Asterly is designed for one trusted local user; it does not have user roles or p
   `http://` binding without a trusted proxy, see "Remote access" in `configuration.md`). Forwarded headers are ignored unless their proxy or
   network is explicitly listed in `ForwardedHeaders:KnownProxies` or `ForwardedHeaders:KnownNetworks`.
 - **Authentication:** Each installation creates a random access token in the keys folder beside the database. Protected
-  `/api` routes require that token as a bearer token or the `mafbot_access` cookie; health endpoints are exempt. The
-  desktop sign-in uses a short-lived, single-use code. The cookie is HTTP-only and same-site strict, and state-changing
-  cookie-authenticated requests must pass an origin check. Anyone with the token or a valid cookie has access to all
-  rooms and settings.
+  `/api` routes require the token as a bearer token, or a cookie carrying a random session id issued at sign-in; health
+  endpoints are exempt. Sessions live in memory, so an API restart signs browsers out and rotating the token revokes
+  every session and invalidates every bearer of the old token. Signing out revokes only that browser's session, not
+  bearers or other sessions. The desktop sign-in uses a short-lived, single-use code; the cookie is HTTP-only and same-site strict.
+  State-changing cookie requests must pass an origin check; anyone with the token or a live session has full access.
 - **Browser and request protections:** The API applies a restrictive Content Security Policy and other security
   headers, same-origin checks for cookie-authenticated writes, and per-client-IP rate limits. These controls do not
   make an intentionally remote deployment a multi-user service.
