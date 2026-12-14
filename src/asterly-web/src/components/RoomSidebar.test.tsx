@@ -286,6 +286,19 @@ describe('RoomSidebar room actions', () => {
     expect(approvalsSectionBtn).toBeInTheDocument()
   })
 
+  it('keeps a section count next to its collapse chevron, not floating in the middle of the header', () => {
+    renderSidebar({})
+
+    const header = screen.getByRole('button', { name: /^rooms.*2/i })
+    const count = within(header).getByText('2')
+    const chevron = header.querySelector('svg')!.parentElement!
+
+    // One right-aligned group holds both, so the free space sits between the label and the count.
+    expect(count.parentElement).toBe(chevron.parentElement)
+    expect(count.parentElement!.className).toContain('ml-auto')
+    expect(count.className).not.toContain('ml-auto')
+  })
+
   it('toggles sections open and closed with aria-expanded', () => {
     const archivedRooms = rooms.map((room) =>
       room.id === 'room-1' ? { ...room, isArchived: true } : room,

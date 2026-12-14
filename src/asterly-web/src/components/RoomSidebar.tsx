@@ -121,13 +121,15 @@ function CollapsibleSection({
       >
         {icon}
         <span>{label}</span>
-        {count !== null && (
-          <span className="ml-auto shrink-0 rounded-full border border-[var(--maf-line)] bg-slate-100 px-1.5 py-0.5 text-micro font-medium text-slate-700 dark:border-[var(--maf-line)] dark:bg-slate-800 dark:text-slate-200">
-            {count}
+        <span className="ml-auto flex shrink-0 items-center gap-1.5">
+          {count !== null && (
+            <span className="rounded-full border border-[var(--maf-line)] bg-slate-100 px-1.5 py-0.5 text-micro font-medium text-slate-700 dark:border-[var(--maf-line)] dark:bg-slate-800 dark:text-slate-200">
+              {count}
+            </span>
+          )}
+          <span aria-hidden="true">
+            {isOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
           </span>
-        )}
-        <span className="ml-auto shrink-0" aria-hidden="true">
-          {isOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
         </span>
       </button>
       {isOpen && <div className="mt-0.5">{children}</div>}
