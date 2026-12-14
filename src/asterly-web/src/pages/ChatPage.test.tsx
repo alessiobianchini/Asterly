@@ -413,6 +413,19 @@ describe('ChatPage', () => {
     expect(screen.getByRole('main', { name: 'Conversation' })).toHaveAttribute('tabindex', '0')
   })
 
+  // Visually hidden text (sr-only) is position:absolute. With no positioned ancestor its containing block is the
+  // document, so it escapes the scrolling message list and, in a long history, makes the whole page scrollable
+  // (87103px measured against a 987px window). The list must be the containing block. jsdom has no layout, so the
+  // positioning class is what can be asserted here.
+  it('makes the conversation list the containing block of its visually hidden text', async () => {
+    setupDefaultFetchMock({ approvals: [] })
+    renderChatPage()
+
+    const conversation = await screen.findByRole('main', { name: 'Conversation' })
+    expect(conversation).toHaveClass('relative')
+    expect(conversation).toHaveClass('overflow-y-auto')
+  })
+
   it('shows a stored run failure after a reload, with the reason and a Retry that resends the last message (issue 413)', async () => {
     let chats = 0
     setupDefaultFetchMock({
