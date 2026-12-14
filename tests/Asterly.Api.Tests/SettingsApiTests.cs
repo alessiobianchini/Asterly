@@ -794,18 +794,44 @@ public partial class SettingsApiTests
         Assert.True((await Asterly.Api.Endpoints.AppSettingsApi.ReadAsync(fixture.Services, CancellationToken.None)).KeepAwakeEnabled);
     }
 
+    // #576 AC 1: the room header learns the app-wide master switch from the app-settings contract.
+    [Fact]
+    public async Task AppSettings_AutomationEnabledDefaultsOn()
+    {
+        await using var fixture = CreateFixture();
+        using var client = fixture.CreateClient();
+
+        var initial = await client.GetFromJsonAsync<JsonElement>("/api/app-settings");
+        Assert.True(initial.GetProperty("automationEnabled").GetBoolean());
+    }
+
+    [Fact]
+    public async Task AppSettings_AutomationEnabledReportsTheConfigurationMasterSwitch()
+    {
+        await using var fixture = new TestApiFixture(automationEnabled: false);
+        using var client = fixture.CreateClient();
+
+        var initial = await client.GetFromJsonAsync<JsonElement>("/api/app-settings");
+        Assert.False(initial.GetProperty("automationEnabled").GetBoolean());
+        Assert.False((await Asterly.Api.Endpoints.AppSettingsApi.ReadAsync(fixture.Services, CancellationToken.None)).AutomationEnabled);
+    }
+
     private sealed class TestApiFixture : IAsyncDisposable
     {
         private readonly string _dbPath;
         private readonly WebApplicationFactory<Program> _factory;
 
-        public TestApiFixture(HttpMessageHandler? httpHandler = null)
+        public TestApiFixture(HttpMessageHandler? httpHandler = null, bool? automationEnabled = null)
         {
             _dbPath = Path.Combine(Path.GetTempPath(), $"mafbot-settings-test-{Guid.NewGuid():N}.db");
             _factory = new WebApplicationFactory<Program>()
                 .WithWebHostBuilder(builder =>
                 {
                     builder.UseSetting("ConnectionStrings:DefaultConnection", $"Data Source={_dbPath}");
+                    if (automationEnabled is bool enabled)
+                    {
+                        builder.UseSetting("Automation:Enabled", enabled ? "true" : "false");
+                    }
 
                     if (httpHandler is not null)
                     {
