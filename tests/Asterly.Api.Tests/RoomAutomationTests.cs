@@ -85,9 +85,23 @@ public class RoomAutomationTests
         Assert.Equal(RoomAutomationOptions.DefaultHeartbeatPrompt, room.HeartbeatPrompt);
     }
 
+    // Issue 559: the master switch is independent of the room list. A default install lists no room, and a loop
+    // that never started could never see the per-room switches the UI writes, so an empty list must still run.
     [Fact]
-    public void NoRoomsMeansDisabled() =>
-        Assert.False(RoomAutomationOptions.Read(new ConfigurationBuilder().Build()).Enabled);
+    public void NoRoomsStillRunTheLoopSoOverridesAreSeen() =>
+        Assert.True(RoomAutomationOptions.Read(new ConfigurationBuilder().Build()).Enabled);
+
+    [Fact]
+    public void AnExplicitFalseSwitchDisablesTheLoopEvenWithRooms()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Automation:Enabled"] = "false",
+            ["Automation:Rooms:0:Name"] = "MAFBot",
+        }).Build();
+
+        Assert.False(RoomAutomationOptions.Read(config).Enabled);
+    }
 
     // Issue #205: an unreachable LLM endpoint is an outage, not a stall. While the room's endpoint is down the
     // automation must not post heartbeats or nudges and must not spend the nudge budget; it resumes by itself
@@ -137,4 +151,92 @@ public class RoomAutomationTests
     public void OutageStillReportsAUserBlockedRoom() =>
         Assert.Equal(AutomationAction.Blocked, RoomAutomation.Decide(
             Room(heartbeat: 5), Now, runActive: false, [Msg("assistant", "NEEDS-USER: paste the token", 120)], endpointUnavailable: true));
+
+    // Issue 559: a per-room override sits on top of appsettings instead of replacing it, so a field nobody touched
+    // keeps following the file and the room keeps picking up future edits there.
+    [Fact]
+    public void NoOverrideKeepsTheConfiguredRoomExactly() =>
+        Assert.Equal(Room(), RoomAutomationOverride.Resolve(Room(), null));
+
+    [Fact]
+    public void ATurnedOffHeartbeatLeavesTheWatchdogAlone()
+    {
+        var resolved = RoomAutomationOverride.Resolve(Room(heartbeat: 30, stall: 10), new RoomAutomationOverride(false, null, null, null));
+
+        Assert.Equal(0, resolved!.HeartbeatMinutes);
+        Assert.Equal(10, resolved.StallMinutes);
+    }
+
+    [Fact]
+    public void AChangedIntervalWinsOverTheConfiguredOne()
+    {
+        var resolved = RoomAutomationOverride.Resolve(Room(heartbeat: 30), new RoomAutomationOverride(null, 45, null, null));
+
+        Assert.Equal(45, resolved!.HeartbeatMinutes);
+        Assert.Equal(10, resolved.StallMinutes);
+    }
+
+    [Fact]
+    public void AnIntervalIsIgnoredWhileItsSwitchIsOff()
+    {
+        var resolved = RoomAutomationOverride.Resolve(Room(heartbeat: 30), new RoomAutomationOverride(false, 90, false, 5));
+
+        Assert.Equal(0, resolved!.HeartbeatMinutes);
+        Assert.Equal(0, resolved.StallMinutes);
+    }
+
+    [Fact]
+    public void TurningAJobOnInAnUnconfiguredRoomUsesTheDefaultInterval()
+    {
+        var resolved = RoomAutomationOverride.Resolve(configured: null, new RoomAutomationOverride(true, null, true, null));
+
+        Assert.Equal(RoomAutomationOverride.DefaultHeartbeatMinutes, resolved!.HeartbeatMinutes);
+        Assert.Equal(RoomAutomationOverride.DefaultStallMinutes, resolved.StallMinutes);
+        Assert.Equal(RoomAutomationOptions.DefaultHeartbeatPrompt, resolved.HeartbeatPrompt);
+    }
+
+    [Fact]
+    public void ARoomNeverConfiguredStaysOffUntilASwitchIsTurnedOn()
+    {
+        // Only the stall threshold was changed, so the heartbeat must not start by itself.
+        var resolved = RoomAutomationOverride.Resolve(configured: null, new RoomAutomationOverride(null, null, null, 20));
+
+        Assert.Equal(0, resolved!.HeartbeatMinutes);
+        Assert.Equal(20, resolved.StallMinutes);
+    }
+
+    [Fact]
+    public void ADamagedOrEmptyOverrideRowChangesNothing()
+    {
+        Assert.Null(RoomAutomationOverride.FromJson("{ not json"));
+        Assert.Null(RoomAutomationOverride.FromJson("""{"heartbeatEnabled":null,"heartbeatMinutes":null,"watchdogEnabled":null,"stallMinutes":null}"""));
+        Assert.Null(RoomAutomationOverride.FromJson(null));
+        // An override that changes nothing serialises to nothing, so the room keeps following appsettings.
+        Assert.Null(RoomAutomationOverride.FromJson(new RoomAutomationOverride(null, null, null, null).ToJson()));
+    }
+
+    [Fact]
+    public void TheOverrideRoundTripsThroughItsJson()
+    {
+        var stored = new RoomAutomationOverride(true, 15, false, null);
+
+        Assert.Equal(stored, RoomAutomationOverride.FromJson(stored.ToJson()));
+    }
+
+    [Fact]
+    public void TheViewReportsEachJobByItsInterval()
+    {
+        Assert.Equal(new RoomAutomationView(true, 30, false, 0), RoomAutomationOverride.View(Room(heartbeat: 30, stall: 0)));
+        Assert.Equal(new RoomAutomationView(false, 0, false, 0), RoomAutomationOverride.View(null));
+    }
+
+    [Fact]
+    public void OverrideKeysCarryTheRoomIdAndNothingElse()
+    {
+        var roomId = Guid.NewGuid();
+
+        Assert.Equal(roomId, RoomAutomationOverride.RoomIdFor(RoomAutomationOverride.KeyFor(roomId)));
+        Assert.Null(RoomAutomationOverride.RoomIdFor("automation_override:not-a-guid"));
+        Assert.Null(RoomAutomationOverride.RoomIdFor("turbo_mode"));
+    }
 }

@@ -117,6 +117,97 @@ public static class RoomsEndpoints
             return Results.Ok(ToResponse(updated!));
         });
 
+        // Issue 559: heartbeat and stall watchdog per room, without editing appsettings. The stored value only
+        // overrides the configuration, so a room that was never changed keeps following appsettings.
+        group.MapGet("/{id:guid}/automation", async (
+            Guid id,
+            AsterlyDbContext db,
+            IConfiguration configuration,
+            CancellationToken ct) =>
+        {
+            var room = await db.ChatRooms.AsNoTracking().FirstOrDefaultAsync(r => r.Id == id, ct);
+            if (room is null)
+            {
+                return Results.NotFound();
+            }
+
+            return Results.Ok(RoomAutomationOverride.View(await EffectiveConfigAsync(db, room, configuration, ct)));
+        });
+
+        group.MapPut("/{id:guid}/automation", async (
+            Guid id,
+            RoomAutomationRequest request,
+            AsterlyDbContext db,
+            IConfiguration configuration,
+            HttpContext httpContext,
+            InMemoryRunRegistry runRegistry,
+            CancellationToken ct) =>
+        {
+            var room = await db.ChatRooms.FirstOrDefaultAsync(r => r.Id == id, ct);
+            if (room is null)
+            {
+                return Results.NotFound();
+            }
+
+            if (room.IsDirect)
+            {
+                return Results.BadRequest(new { error = "Direct chats have no room automation." });
+            }
+
+            // A job that is off reports interval 0, and the UI posts the whole effective state, so 0 arrives on every
+            // save. It means "no interval chosen", not "run every 0 minutes" and not an out-of-range value: drop it
+            // before validating, otherwise turning a switch on in a quiet room answers with a 400.
+            var requested = RoomAutomationOverride.WithUnsetIntervals(
+                new RoomAutomationOverride(
+                    request.HeartbeatEnabled, request.HeartbeatMinutes, request.WatchdogEnabled, request.StallMinutes));
+
+            if ((requested.HeartbeatEnabled is not false && !IsValidOptional(requested.HeartbeatMinutes))
+                || (requested.WatchdogEnabled is not false && !IsValidOptional(requested.StallMinutes)))
+            {
+                return Results.BadRequest(new
+                {
+                    error = $"Intervals must be between {RoomAutomationOverride.MinIntervalMinutes} and " +
+                            $"{RoomAutomationOverride.MaxIntervalMinutes} minutes.",
+                });
+            }
+
+            var configured = Configured(room.Name, configuration);
+            var stored = await RoomAutomationOverride.LoadAsync(db, id, ct);
+            var before = RoomAutomationOverride.View(RoomAutomationOverride.Resolve(configured, stored));
+            var merged = new RoomAutomationOverride(
+                requested.HeartbeatEnabled ?? stored?.HeartbeatEnabled,
+                requested.HeartbeatMinutes ?? stored?.HeartbeatMinutes,
+                requested.WatchdogEnabled ?? stored?.WatchdogEnabled,
+                requested.StallMinutes ?? stored?.StallMinutes);
+
+            // A change that resolves to exactly the configured state needs no row: dropping it lets the room keep
+            // following appsettings, including future edits there.
+            var effective = RoomAutomationOverride.Resolve(configured, merged);
+            var wantsNoOverride = merged.IsEmpty
+                || configured is not null
+                && effective is not null
+                && effective.Equals(configured);
+            await RoomAutomationOverride.SaveAsync(db, id, wantsNoOverride ? EmptyOverride : merged, ct);
+
+            var result = RoomAutomationOverride.View(await EffectiveConfigAsync(db, room, configuration, ct));
+            // "disabled"/"enabled" would misreport the common case: turning one job off in a room that keeps the
+            // other running. The audit says whether automation started, stopped or just changed.
+            var anyAfter = result.HeartbeatEnabled || result.WatchdogEnabled;
+            var anyBefore = before.HeartbeatEnabled || before.WatchdogEnabled;
+            db.AuditEntries.Add(AuditLog.Create(
+                "room.automation_changed",
+                room.Id,
+                botName: null,
+                target: "automation",
+                outcome: !anyAfter ? "disabled" : anyBefore ? "updated" : "enabled",
+                detail: $"Heartbeat {(result.HeartbeatEnabled ? $"on every {result.HeartbeatMinutes} min" : "off")}; " +
+                        $"watchdog {(result.WatchdogEnabled ? $"on after {result.StallMinutes} min idle" : "off")}.",
+                clientIp: httpContext.Connection.RemoteIpAddress?.ToString(),
+                runId: runRegistry.ActiveRunId(room.Id)));
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(result);
+        });
+
         group.MapPut("/{id:guid}/archive", async (
             Guid id,
             ArchiveRoomRequest request,
@@ -788,6 +879,27 @@ public static class RoomsEndpoints
         }
 
         return null;
+    }
+
+    private static bool IsValidInterval(int minutes) =>
+        minutes is >= RoomAutomationOverride.MinIntervalMinutes and <= RoomAutomationOverride.MaxIntervalMinutes;
+
+    /// <summary>An interval that was left unset (null, or 0 normalised away by WithUnsetIntervals) is always valid.</summary>
+    private static bool IsValidOptional(int? minutes) => minutes is null || IsValidInterval(minutes.Value);
+
+    private static RoomAutomationOverride EmptyOverride { get; } = new(null, null, null, null);
+
+    /// <summary>The appsettings entry for this room's name, or null when the file never listed it.</summary>
+    private static RoomAutomationRoom? Configured(string roomName, IConfiguration configuration) =>
+        // A renamed room follows the new entry, matching how TickRoomAsync looks rooms up by name.
+        RoomAutomationOptions.Read(configuration).Rooms
+            .FirstOrDefault(r => string.Equals(r.Name, roomName, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>What the automation really does for this room right now: appsettings with the stored override on top.</summary>
+    private static async Task<RoomAutomationRoom> EffectiveConfigAsync(AsterlyDbContext db, ChatRoom room, IConfiguration configuration, CancellationToken ct)
+    {
+        return RoomAutomationOverride.Resolve(Configured(room.Name, configuration), await RoomAutomationOverride.LoadAsync(db, room.Id, ct))
+            ?? RoomAutomationOverride.OffBase(room.Name);
     }
 
     private static Task<ChatRoom?> LoadRoomWithBotsAsync(

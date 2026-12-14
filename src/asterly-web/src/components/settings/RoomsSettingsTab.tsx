@@ -1,19 +1,22 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { Archive, Folder, FolderOpen, Hash, Pencil, Plug, Plus, Trash2 } from 'lucide-react'
 import {
   archiveRoom,
   browseFolders,
   createRoom,
   deleteRoom,
+  getRoomAutomation,
   getRoomIndexStatus,
   refreshRoomIndex,
   updateRoom,
+  updateRoomAutomation,
   updateRoomBots,
 } from '../../api/client'
 import type {
   BotResponse,
   FolderBrowseResponse,
   PluginResponse,
+  RoomAutomationResponse,
   RoomIndexStatus,
   RoomResponse,
 } from '../../types/api'
@@ -31,6 +34,22 @@ function parsePluginBindings(raw?: string): string[] {
   } catch {
     return []
   }
+}
+
+/** Same bounds the API validates (RoomAutomationOverride.Min/MaxIntervalMinutes); blank or NaN falls back to 1. */
+function clampInterval(raw: string): number {
+  const parsed = Number(raw)
+  if (!Number.isFinite(parsed)) return 1
+  return Math.min(1440, Math.max(1, Math.floor(parsed)))
+}
+
+/**
+ * A job that is off reports interval 0, so switching it on would otherwise show an empty field and post "on at 0".
+ * Seeding the default keeps what the form displays equal to what the server resolves.
+ */
+function intervalFor(enabled: boolean, minutes: number, fallback: number): number {
+  if (!enabled) return minutes
+  return minutes > 0 ? minutes : fallback
 }
 
 interface RoomFormState {
@@ -111,6 +130,38 @@ export function RoomsSettingsTab({
   const [folderBrowser, setFolderBrowser] = useState<FolderBrowseResponse | null>(null)
   const [isBrowsingFolders, setIsBrowsingFolders] = useState(false)
   const [browseError, setBrowseError] = useState<string | null>(null)
+  // Per-room automation (issue 559). null = nothing loaded yet, so the section stays hidden; the baseline is the
+  // value as it was when the form opened, and only a change against it is sent.
+  const [automation, setAutomation] = useState<RoomAutomationResponse | null>(null)
+  const [automationBaseline, setAutomationBaseline] = useState<RoomAutomationResponse | null>(null)
+  // The editor opens from two paths — the Edit button and initialEditRoomId — so the load lives in an effect
+  // keyed on the opened room, not in the click handler (issue 559).
+  useEffect(() => {
+    if (!isFormOpen || !editingId) return
+    setAutomation(null)
+    setAutomationBaseline(null)
+    let cancelled = false
+    void getRoomAutomation(editingId)
+      .then((result) => {
+        if (cancelled) return
+        setAutomation(result)
+        setAutomationBaseline(result)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [isFormOpen, editingId])
+
+  function automationChanged() {
+    if (automation === null || automationBaseline === null) return false
+    return (
+      automation.heartbeatEnabled !== automationBaseline.heartbeatEnabled ||
+      automation.heartbeatMinutes !== automationBaseline.heartbeatMinutes ||
+      automation.watchdogEnabled !== automationBaseline.watchdogEnabled ||
+      automation.stallMinutes !== automationBaseline.stallMinutes
+    )
+  }
 
   async function openFolderBrowser(path?: string) {
     setIsBrowsingFolders(true)
@@ -173,6 +224,8 @@ export function RoomsSettingsTab({
     setEditingId(null)
     setForm(emptyRoomForm(bots))
     setIndexStatus(null)
+    setAutomation(null)
+    setAutomationBaseline(null)
     setError(null)
     setIsFormOpen(true)
   }
@@ -181,6 +234,8 @@ export function RoomsSettingsTab({
     setEditingId(room.id)
     setForm(roomToForm(room))
     setIndexStatus(null)
+    setAutomation(null)
+    setAutomationBaseline(null)
     setError(null)
     if (parsePluginBindings(room.allowedFoldersJson).length > 0) {
       void getRoomIndexStatus(room.id)
@@ -193,6 +248,8 @@ export function RoomsSettingsTab({
   function closeForm() {
     setIsFormOpen(false)
     setEditingId(null)
+    setAutomation(null)
+    setAutomationBaseline(null)
     setError(null)
   }
 
@@ -261,7 +318,20 @@ export function RoomsSettingsTab({
           modelIdOverride,
         })
         updated = await updateRoomBots(editingId, form.botIds, botModelIdOverrides)
+        // Saved separately from the room row: a failure here must not pretend the whole edit was lost.
+        // The message is set after closeForm(), which clears the error itself (issue 559).
+        let automationFailure: string | null = null
+        if (automationChanged() && automation !== null) {
+          try {
+            setAutomationBaseline(await updateRoomAutomation(editingId, automation))
+          } catch {
+            automationFailure = 'The room was saved, but the automation settings were not. Try again.'
+          }
+        }
         onRoomsChange(rooms.map((r) => (r.id === editingId ? updated : r)))
+        closeForm()
+        if (automationFailure) setError(automationFailure)
+        return
       } else {
         const created = await createRoom({
           name: trimmedName,
@@ -355,7 +425,7 @@ export function RoomsSettingsTab({
           open
           title={editingId ? `Edit ${editingRoom?.name ?? 'Room'}` : 'Add Chat Room'}
           onClose={closeForm}
-          dirtyValue={serializeForm(form)}
+          dirtyValue={serializeForm({ form, automationChanged: automationChanged() })}
           formKey={editingId ?? 'new'}
           suspendClose={folderBrowser !== null}
           error={error}
@@ -545,6 +615,69 @@ export function RoomsSettingsTab({
               </div>
             )}
           </div>
+
+          {editingId && automation !== null && (
+            <fieldset className="rounded-lg border border-slate-200 p-3">
+              <legend className="px-1 text-sm font-medium text-slate-700">Room automation</legend>
+              <p className="text-xs text-slate-500">
+                Runs without waiting for a message. Defaults come from appsettings; changes apply on the next tick, no restart.
+              </p>
+              <div className="mt-2 space-y-3">
+                <div>
+                  <label className="flex items-center gap-2 text-sm text-slate-700">
+                    <input
+                      type="checkbox"
+                      aria-label="Heartbeat: prompt the bots on a schedule"
+                      checked={automation.heartbeatEnabled}
+                      onChange={(e) => setAutomation((a) => (a ? { ...a, heartbeatEnabled: e.target.checked, heartbeatMinutes: intervalFor(e.target.checked, a.heartbeatMinutes, 30) } : a))}
+                    />
+                    Heartbeat: prompt the bots on a schedule
+                  </label>
+                  {automation.heartbeatEnabled && (
+                    <label className="mt-1 flex items-center gap-2 pl-6 text-xs text-slate-600">
+                      Every
+                      <input
+                        type="number"
+                        min={1}
+                        max={1440}
+                        aria-label="Heartbeat interval in minutes"
+                        value={automation.heartbeatMinutes}
+                        onChange={(e) => setAutomation((a) => (a ? { ...a, heartbeatMinutes: clampInterval(e.target.value) } : a))}
+                        className="w-20 rounded-lg border border-slate-300 px-2 py-1 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+                      />
+                      minutes
+                    </label>
+                  )}
+                </div>
+                <div>
+                  <label className="flex items-center gap-2 text-sm text-slate-700">
+                    <input
+                      type="checkbox"
+                      aria-label="Stall watchdog: nudge when the last bot reply stalls"
+                      checked={automation.watchdogEnabled}
+                      onChange={(e) => setAutomation((a) => (a ? { ...a, watchdogEnabled: e.target.checked, stallMinutes: intervalFor(e.target.checked, a.stallMinutes, 10) } : a))}
+                    />
+                    Stall watchdog: nudge when a reply stalls
+                  </label>
+                  {automation.watchdogEnabled && (
+                    <label className="mt-1 flex items-center gap-2 pl-6 text-xs text-slate-600">
+                      After
+                      <input
+                        type="number"
+                        min={1}
+                        max={1440}
+                        aria-label="Stall watchdog threshold in minutes"
+                        value={automation.stallMinutes}
+                        onChange={(e) => setAutomation((a) => (a ? { ...a, stallMinutes: clampInterval(e.target.value) } : a))}
+                        className="w-20 rounded-lg border border-slate-300 px-2 py-1 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+                      />
+                      minutes idle
+                    </label>
+                  )}
+                </div>
+              </div>
+            </fieldset>
+          )}
 
           <div>
             <span className="block text-sm font-medium text-slate-700">Assigned Bots</span>

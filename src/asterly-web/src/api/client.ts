@@ -1,6 +1,8 @@
 import type {
   AppSettings,
   FolderBrowseResponse,
+  RoomAutomationRequest,
+  RoomAutomationResponse,
   RoomIndexStatus,
   BotResponse,
   AgentSkillsResponse,
@@ -146,6 +148,17 @@ export function updateRoomTurboMode(roomId: string, enabled: boolean): Promise<R
   return requestJson<RoomResponse>(`/api/rooms/${roomId}/turbo-mode`, {
     method: 'PUT',
     body: JSON.stringify({ enabled }),
+  })
+}
+
+export function getRoomAutomation(roomId: string): Promise<RoomAutomationResponse> {
+  return requestJson<RoomAutomationResponse>(`/api/rooms/${roomId}/automation`)
+}
+
+export function updateRoomAutomation(roomId: string, request: RoomAutomationRequest): Promise<RoomAutomationResponse> {
+  return requestJson<RoomAutomationResponse>(`/api/rooms/${roomId}/automation`, {
+    method: 'PUT',
+    body: JSON.stringify(request),
   })
 }
 

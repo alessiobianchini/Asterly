@@ -1,19 +1,58 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { RoomsSettingsTab } from './RoomsSettingsTab'
-import { archiveRoom, createRoom, updateRoom, updateRoomBots } from '../../api/client'
-import type { BotResponse, RoomResponse } from '../../types/api'
+import {
+  archiveRoom,
+  createRoom,
+  getRoomAutomation,
+  updateRoom,
+  updateRoomAutomation,
+  updateRoomBots,
+} from '../../api/client'
+import type { BotResponse, RoomAutomationResponse, RoomResponse } from '../../types/api'
 
 vi.mock('../../api/client', () => ({
   createRoom: vi.fn(),
   archiveRoom: vi.fn(),
   deleteRoom: vi.fn(),
+  getRoomIndexStatus: vi.fn(),
+  getRoomAutomation: vi.fn(),
   updateRoom: vi.fn(),
+  updateRoomAutomation: vi.fn(),
   updateRoomBots: vi.fn(),
 }))
 
+const automationDefaults: RoomAutomationResponse = {
+  heartbeatEnabled: true,
+  heartbeatMinutes: 15,
+  watchdogEnabled: false,
+  stallMinutes: 10,
+}
+
+const groupRoom: RoomResponse = {
+  id: 'existing',
+  name: 'release',
+  maxConsecutiveTurns: 8,
+  createdAt: '2026-11-30T10:00:00Z',
+  bots: [],
+  turboModeEnabled: false,
+}
+
+function automationState() {
+  return {
+    heartbeat: screen.getByRole('checkbox', { name: /heartbeat: prompt the bots on a schedule/i }),
+    heartbeatMinutes: screen.getByLabelText(/heartbeat interval in minutes/i),
+    watchdog: screen.getByRole('checkbox', { name: /stall watchdog/i }),
+  }
+}
+
 afterEach(() => {
   vi.clearAllMocks()
+})
+
+// Opening an editor now fetches the room's automation, so every test needs a resolving stub.
+beforeEach(() => {
+  vi.mocked(getRoomAutomation).mockResolvedValue(automationDefaults)
 })
 
 function openNewRoomForm() {
@@ -194,5 +233,110 @@ describe('RoomsSettingsTab room management', () => {
 
     await waitFor(() => expect(updateRoomBots).toHaveBeenCalledWith('existing', ['bot-1'], { 'bot-1': 'new-model' }))
     expect(updateRoom).toHaveBeenCalledWith('existing', expect.objectContaining({ modelIdOverride: '' }))
+  })
+})
+
+describe('RoomsSettingsTab per-room automation', () => {
+  it('shows the effective state when a room is opened from the list', async () => {
+    vi.mocked(getRoomAutomation).mockResolvedValue(automationDefaults)
+    render(<RoomsSettingsTab rooms={[groupRoom]} bots={[]} plugins={[]} onRoomsChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit release' }))
+
+    await waitFor(() => expect(getRoomAutomation).toHaveBeenCalledWith('existing'))
+    const state = automationState()
+    expect(state.heartbeat).toBeChecked()
+    expect(state.heartbeatMinutes).toHaveValue(15)
+    expect(state.watchdog).not.toBeChecked()
+  })
+
+  it('shows the same section when the form opens from a deep link', async () => {
+    // Regression: the editor opens both from the Edit button and from initialEditRoomId, and the
+    // automation load must not live only in the click handler.
+    vi.mocked(getRoomAutomation).mockResolvedValue(automationDefaults)
+    render(
+      <RoomsSettingsTab rooms={[groupRoom]} bots={[]} plugins={[]} onRoomsChange={vi.fn()} initialEditRoomId="existing" />,
+    )
+
+    await waitFor(() => expect(getRoomAutomation).toHaveBeenCalledWith('existing'))
+    expect(await screen.findByLabelText(/heartbeat interval in minutes/i)).toHaveValue(15)
+  })
+
+  it('saves only the toggle a user actually changed', async () => {
+    vi.mocked(getRoomAutomation).mockResolvedValue(automationDefaults)
+    vi.mocked(updateRoom).mockResolvedValue(groupRoom)
+    vi.mocked(updateRoomBots).mockResolvedValue(groupRoom)
+    vi.mocked(updateRoomAutomation).mockResolvedValue({ ...automationDefaults, watchdogEnabled: true })
+    render(<RoomsSettingsTab rooms={[groupRoom]} bots={[]} plugins={[]} onRoomsChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit release' }))
+    await waitFor(() => expect(getRoomAutomation).toHaveBeenCalledWith('existing'))
+
+    fireEvent.click(screen.getByRole('button', { name: /save room/i }))
+    await waitFor(() => expect(updateRoom).toHaveBeenCalled())
+    expect(updateRoomAutomation).not.toHaveBeenCalled()
+
+    // Saving closes the editor, so the second change needs a fresh open.
+    fireEvent.click(screen.getByRole('button', { name: 'Edit release' }))
+    await waitFor(() => expect(getRoomAutomation).toHaveBeenCalledTimes(2))
+    fireEvent.click(screen.getByRole('checkbox', { name: /stall watchdog/i }))
+    fireEvent.click(screen.getByRole('button', { name: /save room/i }))
+
+    await waitFor(() => expect(updateRoomAutomation).toHaveBeenCalledWith('existing', {
+      heartbeatEnabled: true,
+      heartbeatMinutes: 15,
+      watchdogEnabled: true,
+      stallMinutes: 10,
+    }))
+  })
+
+  it('keeps the room saved and says so when only the automation save fails', async () => {
+    vi.mocked(getRoomAutomation).mockResolvedValue(automationDefaults)
+    vi.mocked(updateRoom).mockResolvedValue(groupRoom)
+    vi.mocked(updateRoomBots).mockResolvedValue(groupRoom)
+    vi.mocked(updateRoomAutomation).mockRejectedValue(new Error('boom'))
+    render(<RoomsSettingsTab rooms={[groupRoom]} bots={[]} plugins={[]} onRoomsChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit release' }))
+    await waitFor(() => expect(getRoomAutomation).toHaveBeenCalledWith('existing'))
+
+    fireEvent.click(screen.getByRole('checkbox', { name: /stall watchdog/i }))
+    fireEvent.click(screen.getByRole('button', { name: /save room/i }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/automation settings were not/i)
+    expect(updateRoom).toHaveBeenCalled()
+  })
+
+  it('seeds the default interval when a job is switched on in a quiet room', async () => {
+    // Regression for issue 575: an unlisted room reports interval 0, and posting "on at 0" used to answer 400.
+    vi.mocked(getRoomAutomation).mockResolvedValue({
+      heartbeatEnabled: false, heartbeatMinutes: 0, watchdogEnabled: false, stallMinutes: 0,
+    })
+    vi.mocked(updateRoom).mockResolvedValue(groupRoom)
+    vi.mocked(updateRoomBots).mockResolvedValue(groupRoom)
+    vi.mocked(updateRoomAutomation).mockResolvedValue({ heartbeatEnabled: true, heartbeatMinutes: 30, watchdogEnabled: false, stallMinutes: 0 })
+    render(<RoomsSettingsTab rooms={[groupRoom]} bots={[]} plugins={[]} onRoomsChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit release' }))
+    await waitFor(() => expect(getRoomAutomation).toHaveBeenCalledWith('existing'))
+
+    expect(screen.queryByLabelText(/heartbeat interval in minutes/i)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('checkbox', { name: /heartbeat: prompt the bots on a schedule/i }))
+    expect(screen.getByLabelText(/heartbeat interval in minutes/i)).toHaveValue(30)
+
+    fireEvent.click(screen.getByRole('button', { name: /save room/i }))
+    await waitFor(() => expect(updateRoomAutomation).toHaveBeenCalledWith('existing', expect.objectContaining({
+      heartbeatEnabled: true,
+      heartbeatMinutes: 30,
+    })))
+  })
+
+  it('hides the interval input while its toggle is off', async () => {
+    vi.mocked(getRoomAutomation).mockResolvedValue({ ...automationDefaults, heartbeatEnabled: false })
+    render(<RoomsSettingsTab rooms={[groupRoom]} bots={[]} plugins={[]} onRoomsChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit release' }))
+
+    await waitFor(() => expect(screen.getByLabelText(/heartbeat: prompt the bots on a schedule/i)).not.toBeChecked())
+    expect(screen.queryByLabelText(/heartbeat interval in minutes/i)).not.toBeInTheDocument()
+    // Both toggles default off here, so both interval inputs are gated; turning one on reveals its field.
+    expect(screen.queryByLabelText(/stall watchdog threshold in minutes/i)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('checkbox', { name: /stall watchdog/i }))
+    expect(screen.getByLabelText(/stall watchdog threshold in minutes/i)).toHaveValue(10)
   })
 })
