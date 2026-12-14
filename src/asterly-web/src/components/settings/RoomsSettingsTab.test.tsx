@@ -1,17 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { RoomsSettingsTab } from './RoomsSettingsTab'
-import {
-  archiveRoom,
-  createRoom,
-  getRoomAutomation,
-  updateRoom,
-  updateRoomAutomation,
-  updateRoomBots,
-} from '../../api/client'
-import type { BotResponse, RoomAutomationResponse, RoomResponse } from '../../types/api'
+import { ApiError, archiveRoom, createRoom, getRoomAutomation, updateRoom, updateRoomAutomation, updateRoomBots } from '../../api/client'
+import type { BotResponse, RoomAutomationState, RoomResponse } from '../../types/api'
 
-vi.mock('../../api/client', () => ({
+// The component branches on `instanceof ApiError`, so the mocked module has to export the real class.
+vi.mock('../../api/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../api/client')>()),
   createRoom: vi.fn(),
   archiveRoom: vi.fn(),
   deleteRoom: vi.fn(),
@@ -22,11 +17,12 @@ vi.mock('../../api/client', () => ({
   updateRoomBots: vi.fn(),
 }))
 
-const automationDefaults: RoomAutomationResponse = {
+const automationDefaults: RoomAutomationState = {
   heartbeatEnabled: true,
   heartbeatMinutes: 15,
   watchdogEnabled: false,
   stallMinutes: 10,
+  etag: 'v1',
 }
 
 const groupRoom: RoomResponse = {
@@ -285,7 +281,7 @@ describe('RoomsSettingsTab per-room automation', () => {
       heartbeatMinutes: 15,
       watchdogEnabled: true,
       stallMinutes: 10,
-    }))
+    }, 'v1'))
   })
 
   it('keeps the room saved and says so when only the automation save fails', async () => {
@@ -304,14 +300,64 @@ describe('RoomsSettingsTab per-room automation', () => {
     expect(updateRoom).toHaveBeenCalled()
   })
 
+  it('keeps the form open and shows the newer state when another tab saved first', async () => {
+    // Issue 577: the save carries the tag of the state the edit started from, so the server can refuse it instead
+    // of letting it silently discard the other tab's change. The refusal must not close the form or keep claiming
+    // the user's own numbers.
+    vi.mocked(getRoomAutomation)
+      .mockResolvedValueOnce(automationDefaults)
+      .mockResolvedValueOnce({ ...automationDefaults, heartbeatMinutes: 5, etag: 'v2' })
+    vi.mocked(updateRoom).mockResolvedValue(groupRoom)
+    vi.mocked(updateRoomBots).mockResolvedValue(groupRoom)
+    vi.mocked(updateRoomAutomation).mockRejectedValue(new ApiError('Another change landed first.', 409))
+    render(<RoomsSettingsTab rooms={[groupRoom]} bots={[]} plugins={[]} onRoomsChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit release' }))
+    await waitFor(() => expect(getRoomAutomation).toHaveBeenCalledTimes(1))
+
+    fireEvent.change(screen.getByLabelText(/heartbeat interval in minutes/i), { target: { value: '20' } })
+    fireEvent.click(screen.getByRole('button', { name: /save room/i }))
+
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/yours was not saved/i))
+    expect(updateRoomAutomation).toHaveBeenCalledWith(
+      'existing',
+      expect.objectContaining({ heartbeatMinutes: 20 }),
+      'v1',
+    )
+    // The reload refetched (2nd call) and the form now shows the newer value, still open so the edit can be redone.
+    await waitFor(() => expect(getRoomAutomation).toHaveBeenCalledTimes(2))
+    expect(screen.getByRole('heading', { name: 'Edit release' })).toBeInTheDocument()
+    expect(screen.getByLabelText(/heartbeat interval in minutes/i)).toHaveValue(5)
+    expect(screen.getByRole('alert')).toHaveTextContent(/current state is shown/i)
+  })
+
+  it('does not claim the current state is shown when the conflict reload fails', async () => {
+    vi.mocked(getRoomAutomation)
+      .mockResolvedValueOnce(automationDefaults)
+      .mockRejectedValueOnce(new Error('offline'))
+    vi.mocked(updateRoom).mockResolvedValue(groupRoom)
+    vi.mocked(updateRoomBots).mockResolvedValue(groupRoom)
+    vi.mocked(updateRoomAutomation).mockRejectedValue(new ApiError('Another change landed first.', 409))
+    render(<RoomsSettingsTab rooms={[groupRoom]} bots={[]} plugins={[]} onRoomsChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit release' }))
+    await waitFor(() => expect(getRoomAutomation).toHaveBeenCalledTimes(1))
+
+    fireEvent.click(screen.getByRole('checkbox', { name: /stall watchdog/i }))
+    fireEvent.click(screen.getByRole('button', { name: /save room/i }))
+
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/yours was not saved/i))
+    expect(screen.getByRole('alert')).not.toHaveTextContent(/current state is shown/i)
+    // The user's own edit stays on screen, so they can retry it once the backend is reachable again.
+    expect(screen.getByRole('checkbox', { name: /stall watchdog/i })).toBeChecked()
+  })
+
   it('seeds the default interval when a job is switched on in a quiet room', async () => {
     // Regression for issue 575: an unlisted room reports interval 0, and posting "on at 0" used to answer 400.
     vi.mocked(getRoomAutomation).mockResolvedValue({
-      heartbeatEnabled: false, heartbeatMinutes: 0, watchdogEnabled: false, stallMinutes: 0,
+      heartbeatEnabled: false, heartbeatMinutes: 0, watchdogEnabled: false, stallMinutes: 0, etag: 'v1',
     })
     vi.mocked(updateRoom).mockResolvedValue(groupRoom)
     vi.mocked(updateRoomBots).mockResolvedValue(groupRoom)
-    vi.mocked(updateRoomAutomation).mockResolvedValue({ heartbeatEnabled: true, heartbeatMinutes: 30, watchdogEnabled: false, stallMinutes: 0 })
+    vi.mocked(updateRoomAutomation).mockResolvedValue({ heartbeatEnabled: true, heartbeatMinutes: 30, watchdogEnabled: false, stallMinutes: 0, etag: 'v2' })
     render(<RoomsSettingsTab rooms={[groupRoom]} bots={[]} plugins={[]} onRoomsChange={vi.fn()} />)
     fireEvent.click(screen.getByRole('button', { name: 'Edit release' }))
     await waitFor(() => expect(getRoomAutomation).toHaveBeenCalledWith('existing'))
@@ -324,7 +370,7 @@ describe('RoomsSettingsTab per-room automation', () => {
     await waitFor(() => expect(updateRoomAutomation).toHaveBeenCalledWith('existing', expect.objectContaining({
       heartbeatEnabled: true,
       heartbeatMinutes: 30,
-    })))
+    }), 'v1'))
   })
 
   it('hides the interval input while its toggle is off', async () => {

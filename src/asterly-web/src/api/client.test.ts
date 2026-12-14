@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, AUTH_REQUIRED_EVENT, BackendUnreachableError, fetchRooms, openRoomChatStream } from './client'
+import { ApiError, AUTH_REQUIRED_EVENT, BackendUnreachableError, fetchRooms, getRoomAutomation, openRoomChatStream, updateRoomAutomation } from './client'
 
 function jsonResponse(status: number, body: unknown, headers: Record<string, string> = {}) {
   // A fresh Response per call: a body can only be read once.
@@ -79,5 +79,51 @@ describe('api client access errors', () => {
       { message: 'hi', replaceActiveRun: false },
       { message: 'hi', replaceActiveRun: true },
     ])
+  })
+})
+
+describe('api client per-room automation concurrency (issue 577)', () => {
+  const automationBody = { heartbeatEnabled: true, heartbeatMinutes: 15, watchdogEnabled: false, stallMinutes: 10 }
+
+  it('hands back the ETag of the automation state it read', async () => {
+    vi.stubGlobal('fetch', vi.fn(jsonResponse(200, automationBody, { ETag: '"v1"' })))
+
+    const state = await getRoomAutomation('room-1')
+    expect(state).toEqual({ ...automationBody, etag: '"v1"' })
+  })
+
+  it('sends the loaded ETag as If-Match and returns the saved state with its new one', async () => {
+    const fetchMock = vi.fn((_url: string, _init?: RequestInit) =>
+      Promise.resolve(new Response(JSON.stringify(automationBody), { status: 200, headers: { 'Content-Type': 'application/json', ETag: '"v2"' } })),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const saved = await updateRoomAutomation('room-1', { heartbeatEnabled: true, heartbeatMinutes: 20 }, '"v1"')
+
+    const [, init] = fetchMock.mock.calls[0]
+    expect(init?.headers).toMatchObject({ 'If-Match': '"v1"' })
+    expect(JSON.parse(String(init?.body))).not.toHaveProperty('etag')
+    expect(saved.etag).toBe('"v2"')
+  })
+
+  it('omits If-Match when no tag was loaded, keeping the save unconditional', async () => {
+    const fetchMock = vi.fn((_url: string, _init?: RequestInit) =>
+      Promise.resolve(new Response(JSON.stringify(automationBody), { status: 200, headers: { 'Content-Type': 'application/json' } })),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const saved = await updateRoomAutomation('room-1', { heartbeatEnabled: true, heartbeatMinutes: 20 })
+
+    const [, init] = fetchMock.mock.calls[0]
+    expect(init?.headers).not.toHaveProperty('If-Match')
+    expect(saved.etag).toBe('')
+  })
+
+  it('reports a refused save (409) with its status code so the form can react', async () => {
+    vi.stubGlobal('fetch', vi.fn(jsonResponse(409, { error: 'The automation changed since it was loaded. Reload it and apply the change again.' })))
+
+    const error = await updateRoomAutomation('room-1', { heartbeatEnabled: true }, '"stale"').catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(ApiError)
+    expect((error as ApiError).status).toBe(409)
   })
 })

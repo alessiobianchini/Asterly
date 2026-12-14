@@ -3,6 +3,7 @@ using Asterly.Api.Data;
 using Asterly.Api.Orchestration;
 using Asterly.Api.Plugins;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Primitives;
 
 namespace Asterly.Api.Endpoints;
 
@@ -121,6 +122,7 @@ public static class RoomsEndpoints
         // overrides the configuration, so a room that was never changed keeps following appsettings.
         group.MapGet("/{id:guid}/automation", async (
             Guid id,
+            HttpContext httpContext,
             AsterlyDbContext db,
             IConfiguration configuration,
             CancellationToken ct) =>
@@ -131,7 +133,11 @@ public static class RoomsEndpoints
                 return Results.NotFound();
             }
 
-            return Results.Ok(RoomAutomationOverride.View(await EffectiveConfigAsync(db, room, configuration, ct)));
+            var (stored, version) = await RoomAutomationOverride.LoadWithVersionAsync(db, room.Id, ct);
+            // The tag names the state this answer describes, so a later save can say which state it edited (issue 577).
+            httpContext.Response.Headers.ETag = QuoteTag(version);
+            return Results.Ok(RoomAutomationOverride.View(RoomAutomationOverride.Resolve(Configured(room.Name, configuration), stored)
+                ?? RoomAutomationOverride.OffBase(room.Name)));
         });
 
         group.MapPut("/{id:guid}/automation", async (
@@ -172,7 +178,22 @@ public static class RoomsEndpoints
             }
 
             var configured = Configured(room.Name, configuration);
-            var stored = await RoomAutomationOverride.LoadAsync(db, id, ct);
+            var (stored, currentVersion) = await RoomAutomationOverride.LoadWithVersionAsync(db, id, ct);
+
+            // The merge below starts from the row it just read, so a client that read a different state would silently
+            // undo whatever happened in between (issue 577). If-Match carries the tag from that read; a client that
+            // sends none has no state to be stale about, so its write stays unconditional.
+            if (httpContext.Request.Headers.IfMatch is { Count: > 0 } ifMatch
+                && !IfMatchAccepts(ifMatch, currentVersion))
+            {
+                // 409 rather than RFC 9110's 412 for a failed If-Match, matching the decision recorded on issue 577
+                // and the client's single "someone else saved first" branch.
+                return Results.Conflict(new
+                {
+                    error = "Another change to this room's automation landed first. Reload the current state and apply your edit again.",
+                });
+            }
+
             var before = RoomAutomationOverride.View(RoomAutomationOverride.Resolve(configured, stored));
             var merged = new RoomAutomationOverride(
                 requested.HeartbeatEnabled ?? stored?.HeartbeatEnabled,
@@ -187,9 +208,12 @@ public static class RoomsEndpoints
                 || configured is not null
                 && effective is not null
                 && effective.Equals(configured);
-            await RoomAutomationOverride.SaveAsync(db, id, wantsNoOverride ? EmptyOverride : merged, ct);
+            var saved = wantsNoOverride ? EmptyOverride : merged;
+            await RoomAutomationOverride.SaveAsync(db, id, saved, ct);
 
             var result = RoomAutomationOverride.View(await EffectiveConfigAsync(db, room, configuration, ct));
+            // The tag of the state just written, so the caller's next save has a precondition that holds.
+            httpContext.Response.Headers.ETag = QuoteTag(RoomAutomationOverride.VersionFor(saved));
             // "disabled"/"enabled" would misreport the common case: turning one job off in a room that keeps the
             // other running. The audit says whether automation started, stopped or just changed.
             var anyAfter = result.HeartbeatEnabled || result.WatchdogEnabled;
@@ -888,6 +912,30 @@ public static class RoomsEndpoints
     private static bool IsValidOptional(int? minutes) => minutes is null || IsValidInterval(minutes.Value);
 
     private static RoomAutomationOverride EmptyOverride { get; } = new(null, null, null, null);
+
+    /// <summary>An ETag header value: the strong form, quoted, of the tag the body and If-Match both use.</summary>
+    private static string QuoteTag(string tag) => $"\"{tag}\"";
+
+    /// <summary>
+    /// Whether an If-Match header accepts the current state. A wildcard and a malformed header accept everything: the
+    /// precondition protects against a lost write, and refusing a save because a client sent a tag we cannot parse
+    /// would break a caller that never touches automation at all.
+    /// </summary>
+    private static bool IfMatchAccepts(StringValues ifMatch, string currentTag)
+    {
+        var quoted = QuoteTag(currentTag);
+        foreach (var candidate in ifMatch.SelectMany(v => (v ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)))
+        {
+            // A weak tag ([W/"x"]) from a proxy still names the state it came from, so compare the value inside it.
+            var value = candidate.StartsWith("W/", StringComparison.OrdinalIgnoreCase) ? candidate[2..] : candidate;
+            if (value == "*" || value == quoted || value.Trim('"') == currentTag)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>The appsettings entry for this room's name, or null when the file never listed it.</summary>
     private static RoomAutomationRoom? Configured(string roomName, IConfiguration configuration) =>
