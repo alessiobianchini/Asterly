@@ -63,7 +63,11 @@ different one in). A system proxy would break that guarantee, because `SocketsHt
 resolved by the proxy instead. `web_fetch` therefore sets `UseProxy = false` (#595) and connects directly. The
 consequence is deliberate: on a network that allows outbound traffic only through a proxy, `web_fetch` fails rather
 than fetching unvetted. `web_search` and the plugin providers address operator-configured endpoints and go through
-`SafeEndpointClient`, where a proxy is still honoured; they are out of scope here.
+`SafeEndpointClient`, where a proxy is still honoured. That assurance differs in kind rather than in strength:
+`SafeEndpointClient` vets each hop's host string through a local name lookup and never pins the address it connects
+to, so with a system proxy the proxy chooses the destination while the check still describes the intended host. Those
+endpoints are configured by the operator rather than chosen by the model, and their redirects are refused across
+origins and on any downgrade to plain HTTP, which is why they stay in scope for a proxy and out of scope here.
 
 ### Local terminal
 
