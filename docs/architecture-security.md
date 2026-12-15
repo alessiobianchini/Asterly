@@ -76,8 +76,13 @@ cannot see. An IPv6 answer is fetched only from global unicast `2000::/3`, and i
 the mechanisms that carry an IPv4 address within themselves are refused anyway: 6to4 `2002::/16`
 (so `2002:7f00:1::` embeds the loopback address `127.0.0.1`), the whole `2001::/23` block — Teredo
 `2001:0000::/32`, ORCHIDv2 `2001:0010::/28` and the 6to4 site prefix `2001:0020::/28` — and the
-documentation block `2001:db8::/32`. The `/23` is refused as a block rather than mechanism by mechanism so
-that a future IETF assignment inside it is already refused instead of needing another issue (#627). NAT64 `64:ff9b::/96` is still unwrapped and its embedded
+documentation block `2001:db8::/32`. The `/23` is refused as a block rather than mechanism
+by mechanism, so a future IETF assignment inside it is already refused instead of needing
+another issue (#627). The same prefix rule also guards the operator-configured endpoints:
+`IsPrivateOrReservedAddress` is shared with `IsPrivateOrLoopbackHost`, which vets every
+redirect hop that `SafeEndpointClient` and `EndpointRedirectPolicy` follow. A private answer
+is therefore refused on the model-chosen path and on the operator path alike. NAT64
+`64:ff9b::/96` is still unwrapped and its embedded
 IPv4 vetted, while the local-traversal prefix `64:ff9b:1::/48` is refused by the `2000::/3` gate,
 since unlike `/96` it does not carry a destination address in its low bytes at all. The non-routable
 IPv4 blocks are refused too: the TEST-NET ranges `192.0.2.0/24`, `198.51.100.0/24` and
