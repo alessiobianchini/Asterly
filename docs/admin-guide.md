@@ -113,7 +113,7 @@ Asterly itself rather than by the framework (`installer` download client `AllowA
 `src/Asterly.Desktop/GitHubUpdateService.cs:39-56`, `src/Asterly.Api/AsterlyHost.cs:65-74`).
 
 For a firewall allowlist you need: `api.github.com`, `github.com` and the release-asset redirect host for updates,
-plus the LLM and plugin hosts your deployment configures (`github.com` is the GitHub plugin's default host,
+plus the LLM and plugin hosts your deployment configures (the GitHub plugin defaults to `https://api.github.com`,
 `src/Asterly.Api/Plugins/GitHubPluginProvider.cs:21`). Blocking the GitHub hosts leaves the app fully working; the
 update check logs and does nothing else (`src/Asterly.Desktop/TrayApplicationContext.cs:384-406`). A host you leave out
 does not produce an admin-facing error: the LLM call or tool call fails inside the run and the message surfaces in that
