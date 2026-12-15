@@ -97,7 +97,20 @@ export function AutomationStatusPill({ roomId }: { roomId?: string | null } = {}
     ...(room.heartbeatEnabled ? [`Heartbeat every ${room.heartbeatMinutes} min`] : []),
     ...(room.watchdogEnabled ? [`Watchdog after ${room.stallMinutes} min idle`] : []),
   ]
-  if (jobs.length === 0) return null
+
+  // Nothing configured for this room, read from the server rather than from a half-filled form, so
+  // the claim that it will not wake up on its own is one we can actually make.
+  if (jobs.length === 0) {
+    return (
+      <span
+        role="status"
+        aria-label="Room automation: none"
+        className="rounded-full bg-slate-50 px-2.5 py-0.5 text-xs font-medium text-slate-600"
+      >
+        No automation: this room will not resume on its own
+      </span>
+    )
+  }
 
   return (
     <span

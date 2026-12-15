@@ -232,6 +232,60 @@ describe('RoomsSettingsTab room management', () => {
   })
 })
 
+describe('RoomsSettingsTab automation in the create form', () => {
+  it('offers the same two switches as the edit form, both off', () => {
+    render(<RoomsSettingsTab rooms={[]} bots={[]} plugins={[]} onRoomsChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: /new room/i }))
+
+    // Same accessible names the edit form uses, so one label describes one job everywhere.
+    expect(screen.getByRole('checkbox', { name: /heartbeat: prompt the bots on a schedule/i })).not.toBeChecked()
+    expect(screen.getByRole('checkbox', { name: /stall watchdog/i })).not.toBeChecked()
+  })
+
+  it('seeds the intervals the server falls back to when a switch is turned on', () => {
+    render(<RoomsSettingsTab rooms={[]} bots={[]} plugins={[]} onRoomsChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: /new room/i }))
+    fireEvent.click(screen.getByRole('checkbox', { name: /heartbeat: prompt the bots on a schedule/i }))
+
+    // RoomAutomationOverride.DefaultHeartbeatMinutes, so the form shows what Resolve would use.
+    expect(screen.getByLabelText(/heartbeat interval in minutes/i)).toHaveValue(30)
+  })
+
+  it('stores a switch turned on at creation through the same endpoint the edit form uses', async () => {
+    const created: RoomResponse = {
+      id: 'room-new', name: 'budgeted', maxConsecutiveTurns: 50, createdAt: '2026-11-30T10:00:00Z', bots: [], turboModeEnabled: false,
+    }
+    vi.mocked(createRoom).mockResolvedValue(created)
+    vi.mocked(updateRoomAutomation).mockResolvedValue({ ...automationDefaults, heartbeatEnabled: true, heartbeatMinutes: 30 })
+    const onRoomsChange = openNewRoomForm()
+
+    fireEvent.click(screen.getByRole('checkbox', { name: /heartbeat: prompt the bots on a schedule/i }))
+    fireEvent.click(screen.getByRole('button', { name: /create room/i }))
+
+    await waitFor(() => expect(updateRoomAutomation).toHaveBeenCalledWith('room-new', { heartbeatEnabled: true, heartbeatMinutes: 30 }))
+    await waitFor(() => expect(onRoomsChange).toHaveBeenCalledWith([created]))
+  })
+
+  it('writes no override when both switches stay off, so appsettings still decides', async () => {
+    const created: RoomResponse = {
+      id: 'room-plain', name: 'budgeted', maxConsecutiveTurns: 50, createdAt: '2026-11-30T10:00:00Z', bots: [], turboModeEnabled: false,
+    }
+    vi.mocked(createRoom).mockResolvedValue(created)
+    openNewRoomForm()
+    fireEvent.click(screen.getByRole('button', { name: /create room/i }))
+
+    await waitFor(() => expect(createRoom).toHaveBeenCalled())
+    expect(updateRoomAutomation).not.toHaveBeenCalled()
+  })
+
+  it('says a room left with both switches off will not resume on its own', () => {
+    render(<RoomsSettingsTab rooms={[]} bots={[]} plugins={[]} onRoomsChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: /new room/i }))
+
+    expect(screen.getByText(/will not resume on its own/i)).toBeInTheDocument()
+  })
+})
+
 describe('RoomsSettingsTab per-room automation', () => {
   it('shows the effective state when a room is opened from the list', async () => {
     vi.mocked(getRoomAutomation).mockResolvedValue(automationDefaults)

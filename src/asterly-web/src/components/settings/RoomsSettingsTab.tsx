@@ -17,6 +17,7 @@ import type {
   BotResponse,
   FolderBrowseResponse,
   PluginResponse,
+  RoomAutomationRequest,
   RoomAutomationResponse,
   RoomAutomationState,
   RoomIndexStatus,
@@ -52,6 +53,32 @@ function clampInterval(raw: string): number {
 function intervalFor(enabled: boolean, minutes: number, fallback: number): number {
   if (!enabled) return minutes
   return minutes > 0 ? minutes : fallback
+}
+
+/**
+ * What a room that has never been configured looks like: both jobs off and no interval chosen. Used as the starting
+ * point of the create form, where there is no stored state to read, so the switches show the same defaults the
+ * server would resolve rather than an empty field.
+ */
+function unsetAutomation(): RoomAutomationState {
+  return { heartbeatEnabled: false, heartbeatMinutes: 0, watchdogEnabled: false, stallMinutes: 0, etag: '' }
+}
+
+/**
+ * The write for a room that has just been created. A job the operator never touched is left out instead of sent as
+ * an explicit false, so it keeps inheriting appsettings: an override row has to say only what was chosen here.
+ */
+function automationForCreate(state: RoomAutomationState): RoomAutomationRequest {
+  const request: RoomAutomationRequest = {}
+  if (state.heartbeatEnabled || state.heartbeatMinutes > 0) {
+    request.heartbeatEnabled = state.heartbeatEnabled
+    request.heartbeatMinutes = state.heartbeatMinutes
+  }
+  if (state.watchdogEnabled || state.stallMinutes > 0) {
+    request.watchdogEnabled = state.watchdogEnabled
+    request.stallMinutes = state.stallMinutes
+  }
+  return request
 }
 
 interface RoomFormState {
@@ -236,7 +263,9 @@ export function RoomsSettingsTab({
     setEditingId(null)
     setForm(emptyRoomForm(bots))
     setIndexStatus(null)
-    setAutomation(null)
+    // Both jobs off is the starting point, not "unknown": there is nothing stored to read yet, and the switches
+    // show what a room with no override row resolves to (issue 635).
+    setAutomation(unsetAutomation())
     setAutomationBaseline(null)
     setAutomationError(null)
     setError(null)
@@ -319,6 +348,10 @@ export function RoomsSettingsTab({
         .filter(([, model]) => model),
     )
 
+    // Declared outside the branches: the create path saves automation after the room row exists, so its failure
+    // has to survive to the message below closeForm() (issue 635).
+    let createAutomationFailure: string | null = null
+
     try {
       if (editingId) {
         let updated = await updateRoom(editingId, {
@@ -390,9 +423,26 @@ export function RoomsSettingsTab({
           modelIdOverride,
           botModelIdOverrides,
         })
+        // A job chosen here is written through the same endpoint the edit form uses, so a room has one way to be
+        // configured; a job left untouched is not sent at all, so appsettings keeps deciding it (issue 635).
+        const automationRequest = automation === null ? {} : automationForCreate(automation)
+        if (Object.keys(automationRequest).length > 0) {
+          try {
+            await updateRoomAutomation(created.id, automationRequest)
+          } catch (err) {
+            // The room exists even though this write failed, so it is added to the list and only the automation
+            // part is reported as lost.
+            createAutomationFailure =
+              err instanceof Error && err.message
+                ? err.message
+                : 'The room was created, but its automation settings were not.'
+          }
+        }
         onRoomsChange([...rooms, created])
       }
       closeForm()
+      // Set after closeForm(), which clears the error itself (same order the edit path uses, issue 559).
+      if (createAutomationFailure !== null) setError(createAutomationFailure)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save room.')
     } finally {
@@ -682,12 +732,19 @@ export function RoomsSettingsTab({
             </div>
           )}
 
-          {editingId && automation !== null && (
+          {automation !== null && (
             <fieldset className="rounded-lg border border-slate-200 p-3">
               <legend className="px-1 text-sm font-medium text-slate-700">Room automation</legend>
               <p className="text-xs text-slate-500">
                 Runs without waiting for a message. Defaults come from appsettings; changes apply on the next tick, no restart.
               </p>
+              {!editingId && !automation.heartbeatEnabled && !automation.watchdogEnabled && (
+                // Conditional, not absolute: neither switch has been sent here, so an appsettings default can still
+                // switch a job on for this room. The header pill makes the absolute claim from resolved state.
+                <p className="mt-1 text-xs text-slate-500">
+                  Left as it is, this room will not resume on its own unless the appsettings defaults turn a job on.
+                </p>
+              )}
               <div className="mt-2 space-y-3">
                 <div>
                   <label className="flex items-center gap-2 text-sm text-slate-700">
