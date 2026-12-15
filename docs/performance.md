@@ -15,7 +15,7 @@ Command:
 dotnet test tests/Asterly.Api.Tests/Asterly.Api.Tests.csproj --filter FullyQualifiedName~LongChatPerformanceBaselineTests --logger "console;verbosity=detailed"
 ```
 
-Machine: Microsoft Windows 10.0.22621, 8 logical CPUs, .NET 11.0.0. Debug build, one run, 2026-08-XX.
+Machine: Microsoft Windows 10.0.22621, 8 logical CPUs, .NET 11. Debug build, one run, 2026-12-15.
 
 | Step | Measured | Bound asserted |
 | --- | --- | --- |
