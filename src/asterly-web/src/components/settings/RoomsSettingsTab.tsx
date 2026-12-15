@@ -738,11 +738,14 @@ export function RoomsSettingsTab({
               <p className="text-xs text-slate-500">
                 Runs without waiting for a message. Defaults come from appsettings; changes apply on the next tick, no restart.
               </p>
-              {!editingId && !automation.heartbeatEnabled && !automation.watchdogEnabled && (
-                // Conditional, not absolute: neither switch has been sent here, so an appsettings default can still
-                // switch a job on for this room. The header pill makes the absolute claim from resolved state.
+              {!automation.heartbeatEnabled && !automation.watchdogEnabled && (
+                // The edit form reads the server's effective state, so it can state the consequence outright. The
+                // create form has sent nothing yet, so an appsettings default can still turn a job on there and the
+                // wording has to stay conditional (issue 635).
                 <p className="mt-1 text-xs text-slate-500">
-                  Left as it is, this room will not resume on its own unless the appsettings defaults turn a job on.
+                  {editingId
+                    ? 'Both jobs are off, so this room will not resume on its own.'
+                    : 'Left as it is, this room will not resume on its own unless the appsettings defaults turn a job on.'}
                 </p>
               )}
               <div className="mt-2 space-y-3">
