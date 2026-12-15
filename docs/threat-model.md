@@ -44,7 +44,8 @@ flowchart LR
 
 | Threat | Mitigation | Evidence |
 |---|---|---|
-| Spoofing | Random per-install token, or an http-only same-site-strict session cookie; sessions are in memory and die with the process | `AccessGate.cs:15`, `architecture-security.md:25-29` |
+| Spoofing | Random per-install token, or a session id that is random and never derived from the token; the cookie is HTTP-only, same-site strict, and `Secure` whenever the request is HTTPS | `AccessGate.cs:62-66`, `AccessControl.cs:331-336`, `architecture-security.md:25-29` |
+| Replay of a stolen session id | Sessions live as long as the cookie that carries them — 30 days (`AccessGate.cs:24`, `AccessControl.cs:336`) — so a copied cookie keeps working until it expires or the API restarts; sign-out revokes that browser, and rotating the token revokes every session | `AccessGate.cs:12-13`, `AccessControl.cs:281-287`, `architecture-security.md:27-29` |
 | Tampering | Origin check on state-changing cookie requests; CSP with `form-action 'self'` and `frame-ancestors 'none'` | `AccessControl.cs:21-23` |
 | Repudiation | Append-only audit rows recording actor, OS user and client IP, kept without foreign keys so room deletion does not erase them | `src/Asterly.Api/Data/Entities.cs:222-252` |
 | Elevation of privilege | There are no roles: one token is full access, which is why the boundary is loopback-only by default | `architecture-security.md:18-24` |
@@ -90,7 +91,7 @@ flowchart LR
 | Threat | Mitigation | Evidence |
 |---|---|---|
 | Tampering (malicious installer) | The published SHA-256 is mandatory: no checksum means the update is refused, and a mismatch throws before any install | `UpdateVerifier.cs:40-56` |
-| Spoofing (signed-by-wrong-party) | Authenticode subject verification runs only when a signer subject is configured; check `release-signing-and-update-verification` in the README before relying on it | `UpdateVerifier.cs:58` |
+| Spoofing (signed-by-wrong-party) | Authenticode subject verification runs **only** when a signer subject is configured; with none pinned, `Verify` returns after the checksum and an unsigned installer passes with no warning | `UpdateVerifier.cs:58-61` |
 
 ## Data at rest
 
@@ -112,7 +113,7 @@ must travel with the database (`architecture-security.md:35-36`), and both shoul
 
 | Risk | Why it is accepted | Tracked in |
 |---|---|---|
-| One token, no roles or per-room authorization | Single-user product; adding identities is an open decision | `architecture-security.md:18`, #605 epic |
+| One token, no roles or per-room authorization | Single-user product; adding identities is an open decision | `architecture-security.md:18`, #602 |
 | Turbo Mode bypasses all approvals | Accepted after an audit removed the tiered supervisor that was never called | `docs/decisions/0008-turbo-mode-full-permissions.md` |
 | Token budget is a soft guard, so a run can overshoot | Check-then-act by design; the guarantee is about starting work, not stopping mid-stream | `docs/decisions/0011-token-budget-is-a-soft-guard.md` |
 | Room content is sent to a third-party LLM | The provider is chosen by the user; no local-only mode exists | `configuration.md` |
