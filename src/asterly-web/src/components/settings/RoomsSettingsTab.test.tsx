@@ -385,4 +385,46 @@ describe('RoomsSettingsTab per-room automation', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: /stall watchdog/i }))
     expect(screen.getByLabelText(/stall watchdog threshold in minutes/i)).toHaveValue(10)
   })
+
+  it('says the automation state could not be read instead of hiding the section', async () => {
+    // Issue 620: the read was swallowed, so a failed GET left the room looking like it had no automation at all.
+    vi.mocked(getRoomAutomation).mockRejectedValue(new Error('offline'))
+    render(<RoomsSettingsTab rooms={[groupRoom]} bots={[]} plugins={[]} onRoomsChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit release' }))
+    await waitFor(() => expect(getRoomAutomation).toHaveBeenCalledWith('existing'))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(/automation/i)
+    expect(alert).toHaveTextContent(/load|saved|state/i)
+    // The controls are not rendered from a state that was never read.
+    expect(screen.queryByRole('checkbox', { name: /heartbeat: prompt the bots on a schedule/i })).not.toBeInTheDocument()
+  })
+
+  it('offers a retry that shows the section once the read succeeds', async () => {
+    vi.mocked(getRoomAutomation).mockRejectedValueOnce(new Error('offline')).mockResolvedValue(automationDefaults)
+    render(<RoomsSettingsTab rooms={[groupRoom]} bots={[]} plugins={[]} onRoomsChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit release' }))
+
+    const retry = await screen.findByRole('button', { name: /try again/i })
+    fireEvent.click(retry)
+
+    await waitFor(() => expect(getRoomAutomation).toHaveBeenCalledTimes(2))
+    expect(await screen.findByLabelText(/heartbeat interval in minutes/i)).toHaveValue(15)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('clears the automation read error when the editor closes', async () => {
+    vi.mocked(getRoomAutomation).mockRejectedValue(new Error('offline'))
+    render(<RoomsSettingsTab rooms={[groupRoom]} bots={[]} plugins={[]} onRoomsChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit release' }))
+    await screen.findByRole('button', { name: /try again/i })
+
+    fireEvent.click(screen.getByRole('button', { name: /cancel/i }))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit release' }))
+    // One read per open, as in the other tests here: closeForm clears the section, so reopening fetches again.
+    await waitFor(() => expect(getRoomAutomation).toHaveBeenCalledTimes(2))
+    expect(await screen.findByRole('button', { name: /try again/i })).toBeInTheDocument()
+  })
 })

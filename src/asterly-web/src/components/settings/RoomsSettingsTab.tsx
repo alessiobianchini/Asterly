@@ -137,12 +137,18 @@ export function RoomsSettingsTab({
   // row it was read from, which the save sends as If-Match (issue 577).
   const [automation, setAutomation] = useState<RoomAutomationState | null>(null)
   const [automationBaseline, setAutomationBaseline] = useState<RoomAutomationResponse | null>(null)
+  const [automationError, setAutomationError] = useState<string | null>(null)
+  // Bumped by "Try again" so the effect below re-runs for the same room; without it the editor would have to be
+  // closed and reopened to retry a read that failed (issue 620).
+  const [automationAttempt, setAutomationAttempt] = useState(0)
   // The editor opens from two paths — the Edit button and initialEditRoomId — so the load lives in an effect
-  // keyed on the opened room, not in the click handler (issue 559).
+  // keyed on the opened room, not in the click handler (issue 559). A rejected read is reported instead of
+  // swallowed, because hiding the section made an unreachable room look like a room with no automation (620).
   useEffect(() => {
     if (!isFormOpen || !editingId) return
     setAutomation(null)
     setAutomationBaseline(null)
+    setAutomationError(null)
     let cancelled = false
     void getRoomAutomation(editingId)
       .then((result) => {
@@ -150,11 +156,14 @@ export function RoomsSettingsTab({
         setAutomation(result)
         setAutomationBaseline(result)
       })
-      .catch(() => {})
+      .catch(() => {
+        if (cancelled) return
+        setAutomationError('The automation state for this room could not be loaded.')
+      })
     return () => {
       cancelled = true
     }
-  }, [isFormOpen, editingId])
+  }, [isFormOpen, editingId, automationAttempt])
 
   function automationChanged() {
     if (automation === null || automationBaseline === null) return false
@@ -229,6 +238,7 @@ export function RoomsSettingsTab({
     setIndexStatus(null)
     setAutomation(null)
     setAutomationBaseline(null)
+    setAutomationError(null)
     setError(null)
     setIsFormOpen(true)
   }
@@ -239,6 +249,7 @@ export function RoomsSettingsTab({
     setIndexStatus(null)
     setAutomation(null)
     setAutomationBaseline(null)
+    setAutomationError(null)
     setError(null)
     if (parsePluginBindings(room.allowedFoldersJson).length > 0) {
       void getRoomIndexStatus(room.id)
@@ -253,6 +264,7 @@ export function RoomsSettingsTab({
     setEditingId(null)
     setAutomation(null)
     setAutomationBaseline(null)
+    setAutomationError(null)
     setError(null)
   }
 
@@ -647,6 +659,22 @@ export function RoomsSettingsTab({
               </div>
             )}
           </div>
+
+          {editingId && automationError !== null && (
+            <div
+              role="alert"
+              className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700"
+            >
+              {automationError}
+              <button
+                type="button"
+                onClick={() => setAutomationAttempt((n) => n + 1)}
+                className="mt-2 block rounded-lg border border-red-300 bg-white px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-100"
+              >
+                Try again
+              </button>
+            </div>
+          )}
 
           {editingId && automation !== null && (
             <fieldset className="rounded-lg border border-slate-200 p-3">
