@@ -102,20 +102,11 @@ describe('AutomationStatusPill', () => {
     )
   })
 
-  it('says a room with neither job configured will not resume on its own', async () => {
+  it('renders nothing when neither room job is on, so a plain room stays quiet', async () => {
     stubAutomation({ automationEnabled: true, heartbeatEnabled: false, heartbeatMinutes: 0, watchdogEnabled: false, stallMinutes: 0 })
     render(<AutomationStatusPill roomId={ROOM} />)
-    const status = await screen.findByRole('status')
-    expect(status).toHaveTextContent('No automation: this room will not resume on its own')
-    // WCAG 2.5.3: whatever name this pill carries must contain the visible text,
-    // so voice control can act on what the operator reads on screen.
-    expect(status).toHaveAccessibleName('No automation: this room will not resume on its own')
-    expect(status.getAttribute('aria-label') ?? status.textContent).toContain(
-      'this room will not resume on its own',
-    )
-    // A read-only indicator, like the paused pill: nothing to toggle from the header.
-    expect(screen.queryByRole('button')).toBeNull()
-    expect(status).not.toHaveAttribute('tabindex')
+    await waitFor(() => expect(screen.queryByRole('status')).toBeNull())
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('claims nothing while the room state is still loading', async () => {
