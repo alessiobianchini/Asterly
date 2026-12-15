@@ -194,6 +194,10 @@ export interface RoomAutomationResponse {
   heartbeatMinutes: number
   watchdogEnabled: boolean
   stallMinutes: number
+  /** The text the heartbeat actually posts: the room's own, else appsettings, else the app default (issue 581). */
+  heartbeatPrompt?: string
+  /** The text the stall watchdog posts, resolved the same way. */
+  watchdogMessage?: string
 }
 
 export interface RoomAutomationRequest {
@@ -201,6 +205,10 @@ export interface RoomAutomationRequest {
   heartbeatMinutes?: number | null
   watchdogEnabled?: boolean | null
   stallMinutes?: number | null
+  /** Omit to keep the stored text; an empty string clears the override so the default applies again (issue 581). */
+  heartbeatPrompt?: string | null
+  /** Omit to keep the stored text; an empty string clears the override so the default applies again. */
+  watchdogMessage?: string | null
 }
 
 /**
