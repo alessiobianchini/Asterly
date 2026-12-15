@@ -13,9 +13,10 @@ namespace Asterly.Desktop.Tests;
 /// <remarks>
 /// The probe runs the assembly's own <see cref="ProcessExitProbe.Main"/> in a child process, not <c>Asterly.exe --watch</c>:
 /// the keeper branch would enter <see cref="RestartSupervisor.RunWatchAsync"/> and contend the machine-global watchdog
-/// mutex, so a test could start the real application. Both modes assert on a marker file rather than an exit code,
-/// because whether an exception raised from a ProcessExit handler changes a process's exit code was not observed here,
-/// while "the handler either ran or it did not" is directly readable.
+/// mutex, so a test could start the real application. Whether the handler ran is read from a marker file, because
+/// whether an exception raised from a ProcessExit handler changes a process's exit code was not observed here,
+/// while "the handler either ran or it did not" is directly readable. Exit code 0 is asserted separately, so a
+/// child that never started cannot pass either test by writing nothing.
 /// </remarks>
 public sealed class ProcessExitBindingTests
 {
@@ -69,6 +70,20 @@ public sealed class ProcessExitBindingTests
             start.Environment[ProcessExitProbe.ModeVariable] = mode;
             start.Environment[ProcessExitProbe.MarkerVariable] = marker;
 
+            // UseShellExecute = false means the child inherits the parent's environment, and the .NET lane runs the
+            // Desktop project under `--collect "XPlat Code Coverage"` (ci.yml), which sets these in the parent. Left
+            // inherited, the probe instruments itself and writes a coverage blob into the directory deleted below -
+            // a second writer in a folder this method is trying to remove. Cleared so a coverage run behaves exactly
+            // like a plain one; neither assertion depends on them.
+            foreach (var profilerVariable in new[]
+            {
+                "COR_ENABLE_PROFILING", "COR_PROFILER", "COR_PROFILER_PATH",
+                "CORECLR_ENABLE_PROFILING", "CORECLR_PROFILER", "CORECLR_PROFILER_PATH",
+            })
+            {
+                start.Environment[profilerVariable] = null;
+            }
+
             using var process = Process.Start(start)
                 ?? throw new InvalidOperationException($"the probe child '{exe}' could not be started");
             var stderr = process.StandardError.ReadToEndAsync();
@@ -90,7 +105,16 @@ public sealed class ProcessExitBindingTests
         }
         finally
         {
-            Directory.Delete(dir, recursive: true);
+            // On the timeout path the child was killed, so its files can still be locked; a delete failure there
+            // would replace the "did not exit within N ms" diagnostic with an unrelated IOException. The real problem
+            // is already asserted above, so cleanup is best-effort and stays quiet.
+            try
+            {
+                Directory.Delete(dir, recursive: true);
+            }
+            catch (IOException)
+            {
+            }
         }
     }
 
