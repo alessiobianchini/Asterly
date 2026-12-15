@@ -109,6 +109,8 @@ Build the frontend, sync static assets into `src/Asterly.Desktop/wwwroot`, and p
 
 The installed app is branded Asterly; legacy executable and installer artifact filenames remain unchanged for update compatibility.
 
+For deploying, configuring, upgrading or removing an installed copy, see the [administrator guide](docs/admin-guide.md).
+
 ## Verification
 
 Run the backend and frontend checks from the repository root:

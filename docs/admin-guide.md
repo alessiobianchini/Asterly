@@ -1,0 +1,213 @@
+# Administrator guide
+
+Deploying, configuring, upgrading and removing Asterly on Windows. Each statement names the file it comes from. For
+what a setting *does*, see [configuration](configuration.md); for retries and the watchdog, see
+[resilience](resilience.md); for the trust model, see [architecture and security](architecture-security.md).
+
+## System requirements
+
+- 64-bit Windows. The published build is a self-contained `win-x64` executable
+  ([README](../README.md#standalone-windows-build)), and the installer is per-user with no administrator rights
+  (`PrivilegesRequired=lowest`, `installer/Asterly.iss:13`).
+- No .NET or Node.js install: the app ships as a self-contained single-file executable
+  ([README](../README.md#architecture)). The .NET 11 SDK, Node 24+ and pnpm 11+ in
+  [README > Prerequisites](../README.md#prerequisites) are for *building*, not for running.
+- Edge or Chrome for the app window, with the default browser as fallback (`src/Asterly.Desktop/Program.cs:250-271`).
+
+## Install
+
+`Asterly-Setup.exe` is an Inno Setup 6 installer (`installer/Asterly.iss:15`), compiled by
+`installer/build-standalone.ps1:84-86,106`.
+
+| Item | Value | Source |
+| --- | --- | --- |
+| Install folder | `%LocalAppData%\Programs\Asterly` | `installer/Asterly.iss:11` |
+| Executable | `Asterly.exe` | `installer/Asterly.iss:4` |
+| Scope | per-user (the signed-in user only) | `installer/Asterly.iss:13` |
+| Start with Windows | optional task `startup`, creates `HKCU\...\CurrentVersion\Run` value `Asterly` | `installer/Asterly.iss:28,31` |
+| Desktop icon | optional task `desktopicon`, **off by default** | `installer/Asterly.iss:27,45` |
+| Launch after install | yes, also in silent mode, as the current user | `installer/Asterly.iss:47-52` |
+
+Silent install (standard Inno Setup switches; `/VERYSILENT` is what the built-in updater already uses, see the comment
+at `installer/Asterly.iss:48-51`):
+
+```powershell
+.\Asterly-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+.\Asterly-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /TASKS="startup"
+.\Asterly-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="D:\Apps\Asterly"
+```
+
+`/VERYSILENT`, `/SUPPRESSMSGBOXES`, `/NORESTART`, `/TASKS` and `/DIR` are the standard Inno Setup switches, not
+Asterly-specific. Leaving `startup` out of `/TASKS` installs no run key; `/TASKS=""` installs neither optional task.
+A silent run still launches the app at the end, by design (`installer/Asterly.iss:47-52`). `/DIR` moves only the
+program files: the data folder stays in the signed-in user's profile
+(`src/Asterly.Desktop/Program.cs:26-28`), so a custom install path does not give you a portable or shared data dir.
+
+## Where settings live
+
+Two files, read in this order (last one wins):
+
+1. `appsettings.json` next to `Asterly.exe` in the install folder — shipped defaults
+   (`src/Asterly.Api/appsettings.json`). **Overwritten by every upgrade.**
+2. Environment variables, using the standard ASP.NET Core double-underscore syntax, for example
+   `Limits__MaxTokensPerRun=2000000` ([configuration](configuration.md#application-settings)).
+3. `appsettings.user.json` **next to the database**, read last so it overrides the other two and survives reinstalls
+   (`src/Asterly.Api/AsterlyHost.cs:486-510`). Put anything site-specific here:
+   `Automation`, `Resilience`, `Support:LogsDirectory`, `Access:AllowRemote`.
+
+The in-memory override in the desktop host (`src/Asterly.Desktop/TrayApplicationContext.cs:181-183`) sets the database
+path last of all, so the connection string in `appsettings.json` does not move the desktop app's data.
+
+## Where data lives
+
+All of it under `%LocalAppData%\MAFBot` — the folder keeps its pre-rename name
+([README](../README.md#getting-started), `src/Asterly.Desktop/Program.cs:26-28`).
+
+| Path | Contents | Source |
+| --- | --- | --- |
+| `%LocalAppData%\MAFBot\mafbot.db` | SQLite database: chat history, bots, rooms, endpoints, plugin settings, approvals, audit entries | `src/Asterly.Desktop/TrayApplicationContext.cs:163` |
+| `%LocalAppData%\MAFBot\mafbot.db.keys` | Data Protection key ring, the access token, and the API's session state | `src/Asterly.Api/AsterlyHost.cs:459-484` |
+| `%LocalAppData%\MAFBot\mafbot.db.backups` | Online `VACUUM INTO` backups, newest 10 per label | `src/Asterly.Api/Data/DatabaseMaintenance.cs:9,12-29,69-79` |
+| `%LocalAppData%\MAFBot\logs` | `desktop.log` (capped at 1 MiB plus one `desktop.log.1` generation) and the API's `api.log` | `src/Asterly.Desktop/Program.cs:32-39`, [configuration](configuration.md) `Support:LogsDirectory` |
+| `%LocalAppData%\MAFBot\wiki` | Workspace wiki Markdown pages | [README](../README.md#workspace-wiki), `Wiki:RootPath` |
+| `%LocalAppData%\MAFBot\active-url.txt` | The loopback URL the tray process is serving | `src/Asterly.Desktop/Program.cs:30` |
+
+**Secrets are encrypted at rest but the database is not.** LLM keys and secret-valued plugin settings are protected
+with ASP.NET Core Data Protection (DPAPI on Windows, `src/Asterly.Api/AsterlyHost.cs:41-51`); everything else — chat
+messages, room configuration, audit entries — is plain SQLite, readable by anyone who can read the file. Treat the
+folder as user-profile-protected, not as encrypted. See [architecture and security](architecture-security.md#security-model).
+
+Anyone running as that Windows user can decrypt the saved secrets, and anyone who can read the profile folder can read
+the database. `src/Asterly.Api/AsterlyHost.cs:50` calls `ProtectKeysWithDpapi()` without the machine flag, so the key
+ring is bound to the current user account rather than to the machine.
+Encrypting at rest is a product decision tracked in [issue 602](https://github.com/alessiobianchini/Asterly/issues/602);
+the model is documented in [architecture and security](architecture-security.md#security-model). Until then, restrict
+the profile folder itself, and note that a non-loopback deployment with `Access:AllowRemote` puts
+chat content on the network.
+
+## Outbound network endpoints
+
+By default Asterly listens on `http://127.0.0.1:5288` and accepts remote connections only from loopback
+(`src/Asterly.Desktop/Program.cs:8`, `Access:AllowRemote=false` in `src/Asterly.Api/appsettings.json:67-69`,
+[architecture and security](architecture-security.md#security-model)).
+
+| Destination | When | Source |
+| --- | --- | --- |
+| `https://api.github.com/repos/alessiobianchini/Asterly/releases/latest` | 10 s after start, then every 6 h, plus the manual "check for updates" | `src/Asterly.Desktop/GitHubUpdateService.cs:22-23`, `src/Asterly.Desktop/TrayApplicationContext.cs:155,367-376` |
+| `https://github.com/alessiobianchini/Asterly/releases` | the browser link on the release page | `src/Asterly.Desktop/GitHubUpdateService.cs:24` |
+| Release asset URLs (`Asterly-Setup.exe`, `SHA256SUMS`) | only during a download the user starts; the installer is refused unless its SHA-256 is listed in `SHA256SUMS` | `src/Asterly.Desktop/GitHubUpdateService.cs:25-28`, [README](../README.md#release-signing-and-update-verification) |
+| Your configured LLM base URLs | every model call | [configuration](configuration.md), `OpenAiCompatible`/`AzureOpenAI`/`Anthropic`/`GoogleGemini`/`Ollama` ([README](../README.md#supported-llm-providers)) |
+| Your configured plugin and webhook targets | tool calls | [configuration](configuration.md) |
+| Any OTLP collector you point it at | telemetry, **only** if `OTEL_EXPORTER_OTLP_ENDPOINT` is set; unset means no exporter is registered and nothing leaves | `src/Asterly.ServiceDefaults/Extensions.cs:84-91` |
+
+There is no telemetry upload by default: the OTLP exporter is added only when `OTEL_EXPORTER_OTLP_ENDPOINT` has a value
+(`src/Asterly.ServiceDefaults/Extensions.cs:86-91`), and `src/Asterly.Api/appsettings.json` defines no telemetry
+endpoint. The in-app dashboard is served from memory and from `api.log`
+([README](../README.md#observability-and-health)). No crash-reporting or analytics service is contacted from the files
+above.
+
+Certificate pinning is **not observed in the files this page cites**, so treat outbound TLS as the system trust store:
+if you need MITM protection, control it at the network or machine level. For updates, redirect hops are walked by
+Asterly itself rather than by the framework (`installer` download client `AllowAutoRedirect` off, capped at
+`MaxRedirectHops = 5`, each hop re-checked against the host allowlist:
+`src/Asterly.Desktop/GitHubUpdateService.cs:39-56`, `src/Asterly.Api/AsterlyHost.cs:65-74`).
+
+For a firewall allowlist you need: `api.github.com`, `github.com` and the release-asset redirect host for updates,
+plus the LLM and plugin hosts your deployment configures (the GitHub plugin defaults to `https://api.github.com`,
+`src/Asterly.Api/Plugins/GitHubPluginProvider.cs:21`). Blocking the GitHub hosts leaves the app fully working; the
+update check logs and does nothing else (`src/Asterly.Desktop/TrayApplicationContext.cs:384-406`). A host you leave out
+does not produce an admin-facing error: the LLM call or tool call fails inside the run and the message surfaces in that
+run's activity or `api.log`, so a silently missing host looks like a model problem, not a firewall problem.
+
+## Upgrades
+
+- **Update checks run on their own; the update does not.** Every 6 h, and once 10 s after start, the tray asks GitHub
+  for the latest release and, if one exists, changes its menu text and shows a balloon (`src/Asterly.Desktop/TrayApplicationContext.cs:367-406`).
+  Nothing is downloaded at that point, and a failed check only logs (`:402-405`).
+- **Installing takes a person.** Clicking the balloon or the tray item (`src/Asterly.Desktop/TrayApplicationContext.cs:144-147,408-419`)
+  opens a Yes/No prompt, then `PromptAndInstallUpdateAsync` (`:460-531`): confirm any active runs are cancelled, download
+  the installer, verify its SHA-256 against `SHA256SUMS` and the Authenticode signature (`GitHubUpdateService.cs:172-204`),
+  write the clean-exit marker, start the setup with `/VERYSILENT` and exit (`:500-515`). So on a shared or kiosk machine
+  the update waits for someone who is logged in.
+- **No setting turns the check off** (there is no `Update:*` key in `src/Asterly.Api/appsettings.json`). A blocked
+  `api.github.com` or an unreachable release page has that effect and only logs. If a release publishes no `SHA256SUMS`
+  asset the download is refused outright (`src/Asterly.Desktop/GitHubUpdateService.cs:188-191`), and when the release has
+  no installer asset the tray just opens the release page in the browser (`TrayApplicationContext.cs:487-491`).
+- **Signing depends on how the release was built, not on your machine.** Every release publishes `SHA256SUMS` and the
+  updater always requires the installer's SHA-256 to be listed there (`src/Asterly.Desktop/UpdateVerifier.cs:40-56`).
+  The Authenticode check is additional and applies only to builds made while both `WINDOWS_SIGNING_CERT_BASE64` and
+  `WINDOWS_SIGNING_CERT_PASSWORD` were configured (`.github/workflows/release-desktop.yml:52-68`): with them, the
+  certificate subject is pinned into `Asterly.exe` and a later installer must be signed by that exact subject
+  (`src/Asterly.Desktop/UpdateVerifier.cs:17-20,58-66`); without them the release is unsigned and only the checksum is
+  checked. A renewed certificate must keep the same subject. Whichever way, a failed check deletes the download,
+  installs nothing and points at the release page
+  ([README > Release signing](../README.md#release-signing-and-update-verification)). To find out which case your fleet
+  is in, run `Get-AuthenticodeSignature Asterly-Setup.exe` on a downloaded installer: `NotSigned` means no pinned
+  signer, `Valid` means the updater also checks the subject.
+- **Manual.** Run the new `Asterly-Setup.exe`; it upgrades in place. Verify with
+  `Get-FileHash Asterly-Setup.exe` against `SHA256SUMS`.
+- **What survives an upgrade:** `mafbot.db`, its keys folder, its backups, logs, wiki, and `appsettings.user.json` —
+  all outside the install folder. **What is replaced:** `appsettings.json`, so keep site overrides in
+  `appsettings.user.json`.
+
+## Uninstall
+
+Uninstall from *Settings > Apps* or:
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\Asterly\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+```
+
+It removes the program folder, the `HKCU\...\Run` entry (`installer/Asterly.iss:31`) and the `AsterlyWatchdog`
+scheduled task, by running `Asterly.exe --unregister-watchdog` before the files go
+(`installer/Asterly.iss:54-58`, `src/Asterly.Desktop/WatchdogTask.cs:16-19`).
+
+**It leaves all data behind.** `installer/Asterly.iss` has no `[UninstallDelete]` section, so
+`%LocalAppData%\MAFBot` — the database with every chat message, the keys folder, the backups folder, logs and wiki —
+stays on the machine after a clean uninstall. On a departing employee's laptop that means the history is still there.
+
+To wipe it deliberately (data loss is permanent, and the backups inside it go too):
+
+```powershell
+Remove-Item -Recurse -Force "$env:LOCALAPPDATA\MAFBot"
+```
+
+Order matters for anything else you want to keep: copy the data first, uninstall last. A silent uninstall also does
+not remove a desktop icon or a scheduled task that was created by an older build; check
+`Get-ScheduledTask -TaskName AsterlyWatchdog` after uninstalling.
+
+## Moving an installation to another machine
+
+Copy these together, or secrets become unreadable and the app starts empty:
+
+- `%LocalAppData%\MAFBot\mafbot.db` (close the app first, or copy the `.db` plus its `-wal`/`-shm` siblings)
+- `%LocalAppData%\MAFBot\mafbot.db.keys`
+- `appsettings.user.json` if you have one
+
+On the target machine install Asterly, stop it, place the files in the same paths, start it. Two caveats you cannot
+work around by copying:
+
+- The key ring is protected with **Windows DPAPI**, which is tied to the original user account and machine. Secrets
+  encrypted on the old machine cannot be decrypted on a new one. The reliable route is **Settings > Export settings**
+  (`/api/settings/export`) on the old machine and **Import** on the new one, then re-enter the LLM keys and secret
+  plugin settings ([configuration](configuration.md)).
+- If you do move the whole `%LocalAppData%\MAFBot` folder to a new path, set `ConnectionStrings:DefaultConnection` in
+  the target's `appsettings.user.json` — the keys and backup folders are derived from the database path
+  (`src/Asterly.Api/AsterlyHost.cs:459-484`), so a mismatch silently starts a fresh, empty database next to the old one.
+
+## First-run checklist for a managed fleet
+
+1. Install silently with the task set you want.
+2. Write `appsettings.user.json` next to the (not yet created) database folder, or let the app create it on first run;
+   it is read last (`src/Asterly.Api/AsterlyHost.cs:486-510`).
+3. Configure the LLM endpoint under **Settings > LLM Endpoints**, or import a settings bundle.
+4. Confirm the doctor is clean: **Settings > Diagnostics** or `GET /api/system/doctor`
+   (`src/Asterly.Api/Endpoints/SystemDoctorEndpoints.cs:31-37`).
+5. Decide the watchdog: `Resilience:AutoRestart:*` controls the `AsterlyWatchdog` scheduled task that runs
+   `Asterly.exe --watch` every minute (`src/Asterly.Desktop/WatchdogTask.cs:16-22`,
+   [resilience](resilience.md#unexpected-exits)); `false` removes the task.
+6. Leave `Access:AllowRemote` at `false` unless you have read the
+   [remote access notes](configuration.md#remote-access) first.
+
+The installer registers no Windows service and no per-machine run key: a per-machine install for managed fleets is
+[issue 603](https://github.com/alessiobianchini/Asterly/issues/603).
