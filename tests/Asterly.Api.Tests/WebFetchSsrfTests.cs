@@ -127,6 +127,19 @@ public class WebFetchSsrfTests
             await SafeWebFetch.ConnectToSafeHostAsync(new DnsEndPoint("attacker.example", 80), Mixed, CancellationToken.None));
     }
 
+    [Fact]
+    public void CreateHandler_NeverDelegatesVettingToASystemProxy()
+    {
+        // A proxy makes the handler hand context.DnsEndPoint, which ConnectCallback vets, the proxy's address
+        // instead of the target's: the guard then passes a trusted internal proxy and the model's URL leaves for
+        // whatever the target resolves to, unvetted. web_fetch must therefore refuse to use one at all.
+        using var handler = SafeWebFetch.CreateHandler();
+
+        Assert.False(handler.UseProxy);
+        Assert.False(handler.AllowAutoRedirect);
+        Assert.NotNull(handler.ConnectCallback);
+    }
+
     [Theory]
     [InlineData("http://224.0.0.1/")]
     [InlineData("http://255.255.255.255/")]

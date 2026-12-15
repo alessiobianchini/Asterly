@@ -54,6 +54,17 @@ exposure and approval policy are computed by the application, not by room instru
 
 `web_fetch` and `web_search` are Tier 0, but for `CriticalOnly` bots outside Turbo Mode they need approval once the run has called any other tool (file, terminal, SQL, MCP and so on; unknown tools count too). This blocks the read-then-exfiltrate pattern: a prompt-injected page cannot make a bot read `.env` and send it in a URL without a human seeing it. A run that only searches or fetches pages is not prompted. The state is per run and is shared by every bot in that run. Each escalation writes an `approval.taint` audit entry. `Always` bots already approve every call; `None` bots and Turbo Mode keep their existing opt-out behaviour.
 
+### Outbound fetches
+
+`web_fetch` reads a URL the model chose, so its guard is connect-time: the host is resolved, any private, loopback or
+link-local answer refuses the request, and the socket connects to that vetted address (DNS rebinding cannot slip a
+different one in). A system proxy would break that guarantee, because `SocketsHttpHandler` then hands
+`ConnectCallback` the *proxy's* endpoint: the check runs against a host the operator configured while the target is
+resolved by the proxy instead. `web_fetch` therefore sets `UseProxy = false` (#595) and connects directly. The
+consequence is deliberate: on a network that allows outbound traffic only through a proxy, `web_fetch` fails rather
+than fetching unvetted. `web_search` and the plugin providers address operator-configured endpoints and go through
+`SafeEndpointClient`, where a proxy is still honoured; they are out of scope here.
+
 ### Local terminal
 
 The terminal plugin supports PowerShell, `pwsh`, `cmd`, `bash`, and `sh`. Its read-only classifier is a conservative
