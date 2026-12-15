@@ -19,6 +19,7 @@ knowledge for the bots) is a different feature.
 - [Room rules](room-rules.md): where the rules go, who can change them, token cost, prompt injection and software-development rooms.
 - [Default skills](default-skills.md): the bundled skills, role profiles, and Agent Skills loaded from folders (`SKILL.md`).
 - [Troubleshooting](troubleshooting.md): the errors users actually hit, with cause and fix.
+- [Performance](performance.md): the long-chat baseline, what each measurement covers and how to re-run it.
 - [Decision notes](decisions/README.md): why non-obvious choices were made.
 
 ## Keeping it accurate
