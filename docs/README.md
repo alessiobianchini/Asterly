@@ -8,11 +8,12 @@ knowledge for the bots) is a different feature.
 | You are | Start with |
 |---|---|
 | A new user | [Project README](../README.md): what Asterly is, the Windows build and the first run. Then [Troubleshooting](troubleshooting.md) if something does not answer. |
-| An operator | [Configuration](configuration.md), [Resilience](resilience.md), [Architecture and security](architecture-security.md), and the release and signing notes in the [README](../README.md#release-signing-and-update-verification). |
+| An operator | [Administrator guide](admin-guide.md) for install, upgrades and uninstall, then [Configuration](configuration.md), [Resilience](resilience.md), [Architecture and security](architecture-security.md), and the release and signing notes in the [README](../README.md#release-signing-and-update-verification). |
 | A contributor | [Room rules](room-rules.md) for how the bots work, [Default skills](default-skills.md), the [decision notes](decisions/README.md) and [AGENTS.md](../AGENTS.md). |
 
 ## Pages
 
+- [Administrator guide](admin-guide.md): system requirements, silent install, where settings and data live, upgrades, uninstall, and moving a machine.
 - [Configuration](configuration.md): every application setting, room automation, memory compaction, the GitHub and CLI plugins, the token budget and remote access.
 - [Resilience](resilience.md): LLM and plugin retries, timeouts, unexpected exits and the watchdog.
 - [Architecture and security](architecture-security.md): components, the security model, approvals, the local terminal, Turbo Mode and the audit log, backup and restore.
@@ -26,4 +27,5 @@ knowledge for the bots) is a different feature.
 
 - A behavior change updates the matching page in the same pull request.
 - A test (`DocsLinksTests`) fails the build on a broken relative link and on a page that is not listed above.
-- Not covered yet: a step-by-step quick start and a full setup guide (install, update, data folder, backup). Until they exist, the [README](../README.md) is the source for those.
+- Not covered yet: a step-by-step quick start. The install / update / data folder / backup material is in the
+  [Administrator guide](admin-guide.md); the [README](../README.md) remains the source for what Asterly is.
