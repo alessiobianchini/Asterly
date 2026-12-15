@@ -16,8 +16,8 @@ what a setting *does*, see [configuration](configuration.md); for retries and th
 
 ## Install
 
-`Asterly-Setup.exe` is an Inno Setup 6 installer (`installer/Asterly.iss:15`, built by
-`installer/build-standalone.ps1`).
+`Asterly-Setup.exe` is an Inno Setup 6 installer (`installer/Asterly.iss:15`), compiled by
+`installer/build-standalone.ps1:84-86,106`.
 
 | Item | Value | Source |
 | --- | --- | --- |
@@ -77,7 +77,9 @@ with ASP.NET Core Data Protection (DPAPI on Windows, `src/Asterly.Api/AsterlyHos
 messages, room configuration, audit entries — is plain SQLite, readable by anyone who can read the file. Treat the
 folder as user-profile-protected, not as encrypted. See [architecture and security](architecture-security.md#security-model).
 
-Any account that has had local access to the profile can read the database and decrypt saved secrets through DPAPI.
+Anyone running as that Windows user can decrypt the saved secrets, and anyone who can read the profile folder can read
+the database. `src/Asterly.Api/AsterlyHost.cs:50` calls `ProtectKeysWithDpapi()` without the machine flag, so the key
+ring is bound to the current user account rather than to the machine.
 Encrypting at rest is a product decision tracked in [issue 602](https://github.com/alessiobianchini/Asterly/issues/602);
 the model is documented in [architecture and security](architecture-security.md#security-model). Until then, restrict
 the profile folder itself, and note that a non-loopback deployment with `Access:AllowRemote` puts
@@ -104,13 +106,18 @@ endpoint. The in-app dashboard is served from memory and from `api.log`
 ([README](../README.md#observability-and-health)). No crash-reporting or analytics service is contacted from the files
 above.
 
-Outbound TLS is not pinned to a CA bundle you configure; redirect hops are walked by Asterly itself, capped at 5 and
-checked against the allowlist policy (`src/Asterly.Desktop/GitHubUpdateService.cs:39-56`,
-`src/Asterly.Api/AsterlyHost.cs:65-74`).
+Certificate pinning is **not observed in the files this page cites**, so treat outbound TLS as the system trust store:
+if you need MITM protection, control it at the network or machine level. For updates, redirect hops are walked by
+Asterly itself rather than by the framework (`installer` download client `AllowAutoRedirect` off, capped at
+`MaxRedirectHops = 5`, each hop re-checked against the host allowlist:
+`src/Asterly.Desktop/GitHubUpdateService.cs:39-56`, `src/Asterly.Api/AsterlyHost.cs:65-74`).
 
 For a firewall allowlist you need: `api.github.com`, `github.com` and the release-asset redirect host for updates,
-plus the LLM and plugin hosts your deployment configures. Blocking the GitHub hosts leaves the app fully working; the
-update check logs and does nothing else (`src/Asterly.Desktop/TrayApplicationContext.cs:384-406`).
+plus the LLM and plugin hosts your deployment configures (`github.com` is the GitHub plugin's default host,
+`src/Asterly.Api/Plugins/GitHubPluginProvider.cs:21`). Blocking the GitHub hosts leaves the app fully working; the
+update check logs and does nothing else (`src/Asterly.Desktop/TrayApplicationContext.cs:384-406`). A host you leave out
+does not produce an admin-facing error: the LLM call or tool call fails inside the run and the message surfaces in that
+run's activity or `api.log`, so a silently missing host looks like a model problem, not a firewall problem.
 
 ## Upgrades
 
