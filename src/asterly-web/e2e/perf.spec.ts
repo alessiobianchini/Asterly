@@ -61,7 +61,6 @@ const room = {
 }
 
 async function seedPagingApi(page: Page) {
-  page.on('pageerror', (error) => console.log('[debug] pageerror:', String(error).slice(0, 300)))
   await page.route('**/api/**', (route) => {
     const url = new URL(route.request().url())
     const path = url.pathname
@@ -113,7 +112,6 @@ test.describe('long-chat transcript baseline (#607)', () => {
     const teardown = await seedPagingApi(page)
     const startedAt = Date.now()
     await page.goto('/')
-    console.log('[debug] rendered:', await page.evaluate(() => document.body.innerText.slice(0, 400)))
     await expect(page.getByRole('heading', { name: '#perf' })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Copy message' }).first()).toBeVisible()
     const interactiveMs = Date.now() - startedAt
@@ -147,9 +145,9 @@ test.describe('long-chat transcript baseline (#607)', () => {
     const loadOlder = page.getByRole('button', { name: 'Load older messages' })
     for (let next = 2; next <= OLDER_PAGES_TO_MEASURE + 1; next++) {
       await loadOlder.click()
-      bubbles = await expect
-        .poll(() => bubbleCount(page), { timeout: 15_000 })
-        .toBe(Math.min(next * 200, TOTAL_MESSAGES))
+      const expected = Math.min(next * 200, TOTAL_MESSAGES)
+      await expect.poll(() => bubbleCount(page), { timeout: 15_000 }).toBe(expected)
+      bubbles = expected
       samples.push({ pages: next, bubbles, nodes: await nodeCount(page) })
     }
 
