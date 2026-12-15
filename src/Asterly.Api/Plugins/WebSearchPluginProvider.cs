@@ -224,9 +224,12 @@ public sealed partial class WebSearchPluginProvider(IHttpClientFactory httpClien
                 return true; // 2002::/16 6to4
             }
 
-            if (bytes[0] == 0x20 && bytes[1] == 0x01 && bytes[2] == 0x00 && bytes[3] == 0x00)
+            // 2001::/23 covers the whole low end of the 2001 allocation: Teredo 2001:0000::/32, ORCHIDv2
+            // 2001:0010::/28 and the 6to4 site prefix 2001:0020::/28. Refusing the block instead of the three
+            // mechanisms inside it means the next IETF assignment under 2001::/23 fails closed on its own (#627).
+            if (bytes[0] == 0x20 && bytes[1] == 0x01 && (bytes[2] & 0xfe) == 0x00)
             {
-                return true; // 2001:0000::/32 Teredo
+                return true; // 2001::/23 Teredo, ORCHIDv2, 6to4 site prefix
             }
 
             if (bytes[0] == 0x20 && bytes[1] == 0x01 && bytes[2] == 0x0d && bytes[3] == 0xb8)

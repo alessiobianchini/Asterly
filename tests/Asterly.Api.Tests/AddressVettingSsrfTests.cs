@@ -21,7 +21,11 @@ public class AddressVettingSsrfTests
     [InlineData("2002:7f00:1::")]                                  // 6to4 -> 127.0.0.1
     [InlineData("2002:0a00:0501::")]                              // 6to4 -> 10.0.5.1
     [InlineData("2002:a9fe:a9fe::")]                              // 6to4 -> 169.254.169.254
-    [InlineData("2001:0000:4136:e378:8000:63bf:3fff:fdd2")]       // Teredo
+    [InlineData("2001:0000:4136:e378:8000:63bf:3fff:fdd2")]       // Teredo 2001:0000::/32
+    [InlineData("2001:0000::1")]                                  // Teredo block, minimal form
+    [InlineData("2001:0010::1")]                                  // ORCHIDv2 2001:0010::/28, locally assigned
+    [InlineData("2001:0020::1")]                                  // 6to4 site prefix (AAP) 2001:0020::/28
+    [InlineData("2001:01ff:ffff::")]                              // top of 2001::/23, still not global unicast
     [InlineData("64:ff9b:1::7f00:1")]                             // NAT64 local-traversal prefix, not /96
     // IPv6 that is not global unicast at all (AC 2).
     [InlineData("::1")]
