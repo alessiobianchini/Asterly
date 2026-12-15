@@ -79,6 +79,17 @@ async function assertContained(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 }
 
+// Moving the reading position by assigning scrollTop is only deterministic if the viewport is already scrollable by
+// that much and the app's own follow-scroll has already committed; otherwise the assignment fires no scroll event and
+// the pause state is never reached (#639). Wait for the geometry, then dispatch the event explicitly.
+async function pauseReadingPosition(viewport: Locator, offsetFromBottom: number) {
+  await expect.poll(() => viewport.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(offsetFromBottom)
+  await viewport.evaluate((el, offset) => {
+    el.scrollTop = el.scrollHeight - el.clientHeight - offset
+    el.dispatchEvent(new Event('scroll'))
+  }, offsetFromBottom)
+}
+
 async function assertSolidContrast(locator: Locator) {
   const ratio = await locator.evaluate((element) => {
     const context = document.createElement('canvas').getContext('2d')
@@ -185,7 +196,7 @@ test('keyboard focus, scroll pause/resume, and reduced motion', async ({ page })
   const viewport = page.getByRole('main', { name: 'Conversation' })
   await expect(page.getByRole('heading', { name: '#release' })).toBeVisible()
   await expect.poll(() => viewport.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(1)
-  await viewport.evaluate((el) => { el.scrollTop -= 200 })
+  await pauseReadingPosition(viewport, 200)
   const jump = page.getByRole('button', { name: 'Scroll to bottom' })
   await expect(jump).toBeVisible()
   await jump.click()
@@ -277,13 +288,13 @@ for (const colorScheme of ['light', 'dark'] as const) {
       expect(await spinner.evaluate((el) => parseFloat(getComputedStyle(el).animationDuration))).toBeLessThan(0.001)
       await assertContained(page)
       await assertAccessible(page)
-      await viewport.evaluate((el) => { el.scrollTop -= 200 })
+      await pauseReadingPosition(viewport, 200)
       await expect(page.getByRole('button', { name: 'Scroll to bottom' })).toBeVisible()
       const readingPosition = await viewport.evaluate((el) => el.scrollTop)
       await push({ type: 'TEXT_MESSAGE_CONTENT', messageId: 'stream-1', delta: 'Tokens while paused. '.repeat(100) })
       await expect(viewport.getByText(/Tokens while paused/)).toBeAttached()
       expect(await viewport.evaluate((el) => el.scrollTop)).toBe(readingPosition)
-      await viewport.evaluate((el) => { el.scrollTop = el.scrollHeight - el.clientHeight - 40 })
+      await pauseReadingPosition(viewport, 40)
       await expect(page.getByRole('button', { name: 'Scroll to bottom' })).toBeHidden()
       await push({ type: 'TEXT_MESSAGE_CONTENT', messageId: 'stream-1', delta: 'Resumed tokens. '.repeat(100) })
       await expect(viewport.getByText(/Resumed tokens/)).toBeVisible()
