@@ -67,6 +67,28 @@ the team, not a way to widen permissions: platform rules, approvals and run limi
   a test passed or a file changed unless you ran it in this session.
 - The search index can be stale. When index and disk disagree, disk on `origin/main` is the truth.
 - If an earlier message of yours was wrong, correct it explicitly.
+- A review or status report names the head SHA and the exact worktree path it looked at. One report called a worktree
+  empty because it checked the wrong one of two; the path in `CONTEXT #<n>` is the one that counts.
+- Open an issue only after reading the file that is supposed to prove it. An issue filed from a grep alone (631) had to
+  be closed minutes later.
+
+## Field notes
+
+Mistakes that repeated during real runs. Each rule is short on purpose.
+
+- **Open a PR with `gh pr create --body-file <file>`, nothing else.** Calling an issue-creating tool to open a PR left
+  three empty placeholder issues (616, 621, 632). If one appears, close it with a comment at once.
+- **Commit early and push.** Commit after every green step and push the branch; open the PR as soon as the red test
+  exists (draft is fine). Issue 553 had six files of work and no commit for hours, which nobody could see or review.
+- **Check before a CLAIM.** `gh issue view <n> --comments` first: issue 620 got two CLAIMs and a stalled branch.
+- **Review before merge.** A verdict posted after the merge changes nothing; put it on the PR while it is open, and
+  open a follow-up issue for what it finds afterwards.
+- **Snapshots are the supervisor's.** The bots' terminal cannot run `pnpm test:browser`. If a change alters visible UI,
+  write `snapshots need regenerating: <files>` in the PR body and stop trying; the supervisor regenerates them, views
+  them and pushes one commit. Do not edit the PNGs by hand.
+- **Stay in your lane.** An unclaimed issue outside the room's lane goes to the ProductOwner, not into your queue.
+- **One question, one tool.** If a lookup needs more than three calls, hand it to `research_subtask` instead of
+  paging through files.
 
 ## Efficiency
 
