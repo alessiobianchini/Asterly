@@ -45,10 +45,37 @@ public class SafeEndpointClientOriginTests
     public async Task Refusal_IsLoggedOnceWithTheOriginButNotTheTarget()
     {
         var log = new ListLogger();
+        using var sink = SafeEndpointClient.UseSink(log);
+
+        var handler = new RedirectHandler("https://8.8.8.8/api", "http://evil.internal:9999/steal?x=1");
+        using var client = new HttpClient(handler);
+
+        using var response = await SafeEndpointClient.GetAsync(client, "https://8.8.8.8/api", CancellationToken.None);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        var line = Assert.Single(log.Lines);
+        Assert.Contains("Refused a redirect from https://8.8.8.8:443", line);
+        Assert.DoesNotContain("evil.internal", line);
+        Assert.DoesNotContain("steal", line);
+    }
+
+    /// <summary>
+    /// #649: the test above used to swap the process-wide <see cref="SafeEndpointClient.Logger"/>, which every host
+    /// start reassigns (<c>AsterlyHost.cs:166</c>). A host boot in a parallel class therefore stole the log lines and
+    /// left an empty collection. The clobber here reproduces that interference deterministically.
+    /// </summary>
+    [Fact]
+    public async Task Refusal_IsStillLoggedWhenAnotherFlowReassignsTheSink()
+    {
+        var log = new ListLogger();
+        var hijacked = new ListLogger();
         var previous = SafeEndpointClient.Logger;
-        SafeEndpointClient.Logger = log;
         try
         {
+            using var sink = SafeEndpointClient.UseSink(log);
+
+            await Task.Run(() => SafeEndpointClient.Logger = hijacked);
+
             var handler = new RedirectHandler("https://8.8.8.8/api", "http://evil.internal:9999/steal?x=1");
             using var client = new HttpClient(handler);
 
@@ -58,7 +85,7 @@ public class SafeEndpointClientOriginTests
             var line = Assert.Single(log.Lines);
             Assert.Contains("Refused a redirect from https://8.8.8.8:443", line);
             Assert.DoesNotContain("evil.internal", line);
-            Assert.DoesNotContain("steal", line);
+            Assert.Equal([], hijacked.Lines);
         }
         finally
         {
