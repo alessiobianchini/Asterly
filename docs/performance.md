@@ -35,18 +35,19 @@ an emergency on the API side.
 
 ## Frontend: long transcript render
 
-**No numbers in this branch.** The browser side of the baseline is a Playwright spec that measures a 5,000-message
-room (bubbles mounted, DOM nodes, milliseconds to first paint) with the API mocked. It lives on the branch
-`test/607-perf-spec` (`e2e/perf.spec.ts` + `playwright.perf.config.ts` + a `test:perf` script) and is deliberately
-kept out of this PR: it has never executed anywhere, so shipping it here would add assertions nothing has run.
+`e2e/perf.spec.ts` mounts a mocked 5,000-message room (API mocked, no backend) and counts the bubbles and DOM nodes.
+It runs in the existing UI Accessibility job: `playwright.audit.config.ts` matches `ui.spec.ts` and `perf.spec.ts`.
+The bound is a node count only, never wall-clock time, so it does not flake on a slow runner. `pnpm test:perf` runs it
+alone. First measured on Windows, Chromium, 2026-12-15:
 
-Locally the run dies inside the config's `webServer` with
-`ERR_PNPM_CMD_SHIM_READ_MANIFEST ... untrusted mount point (os error 448)` — the broken pnpm junction module tree this
-room has hit in several worktrees — and no workflow step invokes `test:perf`, so its green status would prove nothing
-either way. Both blockers are tracked in #657.
+| Step | Bubbles mounted | DOM nodes |
+|---|---|---|
+| Open the room | 200 | 3,060 |
+| After 1 "load older" click | 400 | 5,960 |
+| After 5 clicks | 1,200 | 17,564 |
 
-What the spec is designed to assert, once it can run: the first screen stays capped at one 200-message page
-(`useRoomChat.ts` `MESSAGE_PAGE_SIZE`), and each "load older" click prepends another 200 with no ceiling, so node
-growth is linear in pages loaded.
-
-When the wiring lands, fill this section in from the `[perf]` lines the run prints, with the same hardware line.
+Opening the room is capped at one 200-message page (`useRoomChat.ts` `MESSAGE_PAGE_SIZE`), about 15 nodes per bubble.
+Each "load older" click prepends another 200 with no ceiling, so growth is linear: about 2,900 nodes per click, and a
+fully scrolled 5,000-message room projects to about 72,500 nodes. The test fails if the first screen stops being one
+page or if a bubble costs more than four times what was measured; tightening the bound needs a new measurement here.
+Time to first paint (about 0.8 to 1.1 s locally) is printed but deliberately not asserted.
