@@ -676,6 +676,12 @@ export function RoomsSettingsTab({
             </div>
           )}
 
+          {editingId && automation === null && automationError === null && (
+            <div role="status" aria-busy="true" className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm text-slate-600">
+              Loading the automation state for this room...
+            </div>
+          )}
+
           {editingId && automation !== null && (
             <fieldset className="rounded-lg border border-slate-200 p-3">
               <legend className="px-1 text-sm font-medium text-slate-700">Room automation</legend>

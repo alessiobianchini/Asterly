@@ -427,4 +427,63 @@ describe('RoomsSettingsTab per-room automation', () => {
     await waitFor(() => expect(getRoomAutomation).toHaveBeenCalledTimes(2))
     expect(await screen.findByRole('button', { name: /try again/i })).toBeInTheDocument()
   })
+
+  it('announces that the automation state is loading instead of showing nothing', async () => {
+    // Issue 620, loading state: while the read was in flight the section was simply absent, so opening an editor
+    // briefly looked like a room with no automation — the same failure mode as the swallowed error.
+    let resolveRead: (value: RoomAutomationState) => void = () => {}
+    vi.mocked(getRoomAutomation).mockReturnValue(new Promise<RoomAutomationState>((resolve) => { resolveRead = resolve }))
+    render(<RoomsSettingsTab rooms={[groupRoom]} bots={[]} plugins={[]} onRoomsChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit release' }))
+
+    const status = await screen.findByRole('status')
+    expect(status).toHaveTextContent(/loading the automation state/i)
+    expect(screen.queryByRole('checkbox', { name: /heartbeat: prompt the bots on a schedule/i })).not.toBeInTheDocument()
+
+    resolveRead(automationDefaults)
+    await waitFor(() => expect(screen.getByLabelText(/heartbeat interval in minutes/i)).toHaveValue(15))
+    expect(screen.queryByText(/loading the automation state/i)).not.toBeInTheDocument()
+  })
+
+  it('ignores an automation read that lands after the room was switched', async () => {
+    // Issue 620, mid-flight switch: the first room's response must not paint the second room's editor, and must
+    // not become its save baseline, or saving would send the wrong ETag and the wrong intervals.
+    const otherRoom: RoomResponse = {
+      id: 'other',
+      name: 'archive',
+      maxConsecutiveTurns: 8,
+      createdAt: '2026-11-30T10:00:00Z',
+      bots: [],
+      turboModeEnabled: false,
+    }
+    let resolveFirst: (value: RoomAutomationState) => void = () => {}
+    let resolveSecond: (value: RoomAutomationState) => void = () => {}
+    vi.mocked(getRoomAutomation)
+      .mockReturnValueOnce(new Promise<RoomAutomationState>((resolve) => { resolveFirst = resolve }))
+      .mockReturnValueOnce(new Promise<RoomAutomationState>((resolve) => { resolveSecond = resolve }))
+    render(<RoomsSettingsTab rooms={[groupRoom, otherRoom]} bots={[]} plugins={[]} onRoomsChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit release' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Edit archive' }))
+
+    resolveSecond({ ...automationDefaults, heartbeatMinutes: 7, etag: 'v2' })
+    await waitFor(() => expect(screen.getByLabelText(/heartbeat interval in minutes/i)).toHaveValue(7))
+
+    // The abandoned read lands late; the editor keeps showing the room actually on screen.
+    resolveFirst({ ...automationDefaults, heartbeatMinutes: 99, etag: 'v1' })
+    await waitFor(() => expect(getRoomAutomation).toHaveBeenCalledTimes(2))
+    expect(screen.getByLabelText(/heartbeat interval in minutes/i)).toHaveValue(7)
+
+    vi.mocked(updateRoom).mockResolvedValue(otherRoom)
+    vi.mocked(updateRoomBots).mockResolvedValue(otherRoom)
+    vi.mocked(updateRoomAutomation).mockResolvedValue({ ...automationDefaults, heartbeatMinutes: 20, etag: 'v3' })
+    // An untouched form sends no automation write at all, so edit a value: the room and the tag that reach the
+    // server are the proof the stale read neither painted the field nor replaced the baseline.
+    fireEvent.change(screen.getByLabelText(/heartbeat interval in minutes/i), { target: { value: '20' } })
+    fireEvent.click(screen.getByRole('button', { name: /save room/i }))
+    await waitFor(() => expect(updateRoomAutomation).toHaveBeenCalledWith(
+      'other',
+      expect.objectContaining({ heartbeatMinutes: 20 }),
+      'v2',
+    ))
+  })
 })
