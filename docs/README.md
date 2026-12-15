@@ -17,6 +17,7 @@ knowledge for the bots) is a different feature.
 - [Configuration](configuration.md): every application setting, room automation, memory compaction, the GitHub and CLI plugins, the token budget and remote access.
 - [Resilience](resilience.md): LLM and plugin retries, timeouts, unexpected exits and the watchdog.
 - [Architecture and security](architecture-security.md): components, the security model, approvals, the local terminal, Turbo Mode and the audit log, backup and restore.
+- [Threat model](threat-model.md): the trust boundaries, what crosses them, and which control answers which attack.
 - [Room rules](room-rules.md): where the rules go, who can change them, token cost, prompt injection and software-development rooms.
 - [Default skills](default-skills.md): the bundled skills, role profiles, and Agent Skills loaded from folders (`SKILL.md`).
 - [Troubleshooting](troubleshooting.md): the errors users actually hit, with cause and fix.
