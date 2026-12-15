@@ -107,7 +107,12 @@ describe('AutomationStatusPill', () => {
     render(<AutomationStatusPill roomId={ROOM} />)
     const status = await screen.findByRole('status')
     expect(status).toHaveTextContent('No automation: this room will not resume on its own')
-    expect(status).toHaveAttribute('aria-label', 'Room automation: none')
+    // WCAG 2.5.3: whatever name this pill carries must contain the visible text,
+    // so voice control can act on what the operator reads on screen.
+    expect(status).toHaveAccessibleName('No automation: this room will not resume on its own')
+    expect(status.getAttribute('aria-label') ?? status.textContent).toContain(
+      'this room will not resume on its own',
+    )
     // A read-only indicator, like the paused pill: nothing to toggle from the header.
     expect(screen.queryByRole('button')).toBeNull()
     expect(status).not.toHaveAttribute('tabindex')

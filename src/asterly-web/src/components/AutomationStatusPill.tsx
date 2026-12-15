@@ -98,13 +98,15 @@ export function AutomationStatusPill({ roomId }: { roomId?: string | null } = {}
     ...(room.watchdogEnabled ? [`Watchdog after ${room.stallMinutes} min idle`] : []),
   ]
 
-  // Nothing configured for this room, read from the server rather than from a half-filled form, so
-  // the claim that it will not wake up on its own is one we can actually make.
+  // Nothing configured for this room: read from the server rather than from a half-filled form, so
+  // the claim that it will not wake up on its own is one we can actually make. The label repeats the
+  // visible text verbatim: role="status" computes no name from content, and a shorter label would
+  // fail WCAG 2.5.3 because voice control would not match what the operator sees.
   if (jobs.length === 0) {
     return (
       <span
         role="status"
-        aria-label="Room automation: none"
+        aria-label="No automation: this room will not resume on its own"
         className="rounded-full bg-slate-50 px-2.5 py-0.5 text-xs font-medium text-slate-600"
       >
         No automation: this room will not resume on its own
