@@ -110,7 +110,9 @@ internal static class Program
     /// </summary>
     internal delegate IDisposable BindProcessExit(Action onExit);
 
-    private static IDisposable BindProcessExitReal(Action onExit)
+    // internal, not private, for exactly one caller: ProcessExitProbe in Asterly.Desktop.Tests runs this at a real
+    // process exit, which is the only way to prove the += and -= below are paired (#637).
+    internal static IDisposable BindProcessExitReal(Action onExit)
     {
         var handler = new EventHandler((_, _) => onExit());
         AppDomain.CurrentDomain.ProcessExit += handler;
