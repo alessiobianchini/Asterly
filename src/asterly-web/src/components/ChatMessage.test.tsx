@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { ChatMessage } from './ChatMessage'
+import { MAX_MESSAGE_LENGTH } from '../chatLimits'
 import type { ChatMessageResponse } from '../types/api'
 
 function botMessage(toolCalls: ChatMessageResponse['toolCalls']): ChatMessageResponse {
@@ -211,6 +212,260 @@ describe('ChatMessage accessible names', () => {
     expect(details).toHaveLength(2)
     expect(details[0]).toHaveTextContent('by Dev')
     expect(details[1]).toHaveTextContent('by Critic')
+  })
+})
+
+// Issue 553: a queued message can still be rewritten or dropped until the run reads it.
+function queuedUserMessage(overrides: Partial<ChatMessageResponse> = {}): ChatMessageResponse {
+  return {
+    id: 'q1',
+    chatRoomId: 'r1',
+    role: 'user',
+    botDefinitionId: null,
+    senderName: 'User',
+    content: 'Please redo the release plan with the dates from the wiki.',
+    createdAt: '2026-11-30T10:00:00Z',
+    queued: true,
+    ...overrides,
+  } as ChatMessageResponse
+}
+
+function renderQueued(
+  msg: ChatMessageResponse,
+  props: Partial<Parameters<typeof ChatMessage>[0]> = {},
+) {
+  return render(
+    <ChatMessage
+      msg={msg}
+      isLastUserMessage={false}
+      isStreaming={true}
+      copied={false}
+      onCopy={vi.fn()}
+      onSend={vi.fn()}
+      onResend={vi.fn()}
+      onEditQueued={vi.fn(async () => null)}
+      onDeleteQueued={vi.fn(async () => null)}
+      {...props}
+    />,
+  )
+}
+
+describe('ChatMessage queued message controls', () => {
+  it('offers Edit and Delete on a queued user message, named after its text', () => {
+    const msg = queuedUserMessage()
+    renderQueued(msg)
+
+    // The name carries the first 40 characters, derived here so the rule is stated once instead of hand-counted.
+    const excerpt = msg.content.slice(0, 40)
+    expect(screen.getByRole('button', { name: `Edit queued message: ${excerpt}` })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: `Delete queued message: ${excerpt}` })).toBeInTheDocument()
+  })
+
+  it('keeps the queued controls always visible instead of hiding them behind hover', () => {
+    const { container } = renderQueued(queuedUserMessage())
+
+    // The action bar of a user bubble is opacity-0 until hover/focus, which is invisible on touch and
+    // unannounced for screen readers; the queued controls must not inherit that.
+    const edit = screen.getByRole('button', { name: /^Edit queued message/ })
+    expect(container.querySelector('[aria-label^="Edit queued message"]')).toBe(edit)
+    expect(edit.closest('[class*="opacity-0"]')).toBeNull()
+  })
+
+  it('shows no queued controls on a message that is not queued', () => {
+    renderQueued(queuedUserMessage({ queued: undefined }))
+
+    expect(screen.queryByRole('status', { name: /Queued:/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /queued message/i })).not.toBeInTheDocument()
+  })
+
+  it('opens an editor holding the current text and saves the new one with the text it replaced', async () => {
+    const onEditQueued = vi.fn(async () => null)
+    renderQueued(queuedUserMessage(), { onEditQueued })
+
+    fireEvent.click(screen.getByRole('button', { name: /^Edit queued message/ }))
+    const field = await screen.findByRole('textbox', { name: 'Queued message text' })
+    expect(field).toHaveValue('Please redo the release plan with the dates from the wiki.')
+
+    fireEvent.change(field, { target: { value: '  Cancel the release plan.  ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(onEditQueued).toHaveBeenCalledWith('q1', 'Cancel the release plan.', 'Please redo the release plan with the dates from the wiki.'))
+  })
+
+  it('saves with Cmd+Enter, closes on Escape and returns focus to the Edit button', async () => {
+    const onEditQueued = vi.fn(async () => null)
+    renderQueued(queuedUserMessage(), { onEditQueued })
+
+    fireEvent.click(screen.getByRole('button', { name: /^Edit queued message/ }))
+    const field = await screen.findByRole('textbox', { name: 'Queued message text' })
+    fireEvent.change(field, { target: { value: 'Saved by shortcut.' } })
+    fireEvent.keyDown(field, { key: 'Enter', metaKey: true })
+    await waitFor(() => expect(onEditQueued).toHaveBeenCalledTimes(1))
+
+    fireEvent.click(screen.getByRole('button', { name: /^Edit queued message/ }))
+    const reopened = await screen.findByRole('textbox', { name: 'Queued message text' })
+    fireEvent.keyDown(reopened, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Queued message text' })).not.toBeInTheDocument())
+    expect(screen.getByRole('button', { name: /^Edit queued message/ })).toHaveFocus()
+  })
+
+  it('refuses to save a blank or over-long text, with the same counter rules as the composer', async () => {
+    const onEditQueued = vi.fn(async () => null)
+    renderQueued(queuedUserMessage(), { onEditQueued })
+
+    fireEvent.click(screen.getByRole('button', { name: /^Edit queued message/ }))
+    const field = await screen.findByRole('textbox', { name: 'Queued message text' })
+
+    fireEvent.change(field, { target: { value: '   ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(onEditQueued).not.toHaveBeenCalled()
+    expect(field).toHaveAttribute('aria-invalid', 'true')
+
+    fireEvent.change(field, { target: { value: 'x'.repeat(MAX_MESSAGE_LENGTH + 1) } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(onEditQueued).not.toHaveBeenCalled()
+    expect(field).toHaveAccessibleDescription(/limit of/i)
+  })
+
+  it('cancels the edit without calling anything and leaves the original text on screen', async () => {
+    const onEditQueued = vi.fn(async () => null)
+    renderQueued(queuedUserMessage(), { onEditQueued })
+
+    fireEvent.click(screen.getByRole('button', { name: /^Edit queued message/ }))
+    const field = await screen.findByRole('textbox', { name: 'Queued message text' })
+    fireEvent.change(field, { target: { value: 'Discarded text.' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Queued message text' })).not.toBeInTheDocument())
+    expect(onEditQueued).not.toHaveBeenCalled()
+    expect(screen.getByText('Please redo the release plan with the dates from the wiki.')).toBeInTheDocument()
+  })
+
+  it('marks the row busy while a save or delete is in flight', async () => {
+    let release = () => {}
+    const onEditQueued = vi.fn(
+      () =>
+        new Promise<null>((resolve) => {
+          release = () => resolve(null)
+        }),
+    )
+    renderQueued(queuedUserMessage(), { onEditQueued })
+
+    fireEvent.click(screen.getByRole('button', { name: /^Edit queued message/ }))
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Queued message text' }), { target: { value: 'Pending text.' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    // The busy flag belongs on a container that holds both controls; assert it by containment, not by
+    // hopping up the DOM, so the markup may change shape without breaking the contract.
+    await waitFor(() => expect(document.querySelector('[aria-busy="true"]')).not.toBeNull())
+    expect(screen.getByLabelText(/Edit queued message/).closest('[aria-busy="true"]')).not.toBeNull()
+    expect(screen.getByLabelText(/Delete queued message/).closest('[aria-busy="true"]')).not.toBeNull()
+    expect(screen.getByLabelText(/Edit queued message/)).toBeDisabled()
+    expect(screen.getByLabelText(/Delete queued message/)).toBeDisabled()
+
+    release()
+    await waitFor(() => expect(document.querySelector('[aria-busy="true"]')).toBeNull())
+  })
+
+  it('asks for confirmation before deleting, then deletes once', async () => {
+    const onDeleteQueued = vi.fn(async () => null)
+    renderQueued(queuedUserMessage(), { onDeleteQueued })
+
+    fireEvent.click(screen.getByRole('button', { name: /^Delete queued message/ }))
+    expect(onDeleteQueued).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm delete' }))
+
+    await waitFor(() => expect(onDeleteQueued).toHaveBeenCalledWith('q1'))
+    expect(onDeleteQueued).toHaveBeenCalledTimes(1)
+  })
+
+  it('reverts the delete confirmation on Escape without calling anything', async () => {
+    const onDeleteQueued = vi.fn(async () => null)
+    renderQueued(queuedUserMessage(), { onDeleteQueued })
+
+    fireEvent.click(screen.getByRole('button', { name: /^Delete queued message/ }))
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Confirm delete' }), { key: 'Escape' })
+
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Confirm delete' })).not.toBeInTheDocument())
+    expect(onDeleteQueued).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: /^Delete queued message/ })).toBeInTheDocument()
+  })
+
+  it('explains that the bots already read it and offers to send the text as a new message', async () => {
+    const onEditQueued = vi.fn(async () => 'already-read' as string | null)
+    renderQueued(queuedUserMessage(), { onEditQueued })
+
+    fireEvent.click(screen.getByRole('button', { name: /^Edit queued message/ }))
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Queued message text' }), { target: { value: 'Too late text.' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    const notice = await screen.findByRole('status', { name: 'Queued message not changed' })
+    expect(notice).toHaveTextContent(/The bots already read it\./i)
+    // The text the user typed must survive the conflict, so it can still be sent.
+    expect(notice).toHaveTextContent('Too late text.')
+    fireEvent.click(within(notice).getByRole('button', { name: 'Send as new message' }))
+    expect(onEditQueued).toHaveBeenCalledTimes(1)
+  })
+
+  it('says the message changed elsewhere when another tab won the race', async () => {
+    const onEditQueued = vi.fn(async () => 'changed' as string | null)
+    renderQueued(queuedUserMessage(), { onEditQueued })
+
+    fireEvent.click(screen.getByRole('button', { name: /^Edit queued message/ }))
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Queued message text' }), { target: { value: 'Written by tab 2.' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    const notice = await screen.findByRole('status', { name: 'Queued message not changed' })
+    expect(notice).toHaveTextContent(/changed since you loaded it/i)
+    expect(screen.queryByText(/The bots already read it/i)).not.toBeInTheDocument()
+  })
+
+  it('says it was never delivered when the text was gone after a restart', async () => {
+    const onDeleteQueued = vi.fn(async () => 'not-queued' as string | null)
+    renderQueued(queuedUserMessage(), { onDeleteQueued })
+
+    fireEvent.click(screen.getByRole('button', { name: /^Delete queued message/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm delete' }))
+
+    const notice = await screen.findByRole('status', { name: 'Queued message not changed' })
+    // A row left over from a previous process is neither read nor queued: "already read" would be a lie.
+    expect(notice).toHaveTextContent(/is not queued anymore/i)
+    expect(notice).not.toHaveTextContent(/already read/i)
+  })
+
+  it('shows the new text after a successful edit, same rendering as before', async () => {
+    // Verified premise: user bubbles render content as plain text (whitespace-pre-wrap), not markdown,
+    // so what must hold after an edit is that the bubble re-renders the stored string, not a stale copy.
+    const msg = queuedUserMessage()
+    const { rerender } = render(
+      <ChatMessage
+        msg={msg}
+        isLastUserMessage={false}
+        isStreaming={true}
+        copied={false}
+        onCopy={vi.fn()}
+        onSend={vi.fn()}
+        onResend={vi.fn()}
+        onEditQueued={vi.fn(async () => null)}
+        onDeleteQueued={vi.fn(async () => null)}
+      />,
+    )
+    rerender(
+      <ChatMessage
+        msg={{ ...msg, content: 'Please redo the release plan from the wiki.' }}
+        isLastUserMessage={false}
+        isStreaming={true}
+        copied={false}
+        onCopy={vi.fn()}
+        onSend={vi.fn()}
+        onResend={vi.fn()}
+        onEditQueued={vi.fn(async () => null)}
+        onDeleteQueued={vi.fn(async () => null)}
+      />,
+    )
+
+    expect(screen.getByText('Please redo the release plan from the wiki.')).toBeInTheDocument()
+    expect(screen.queryByText(/dates from the wiki/)).not.toBeInTheDocument()
   })
 })
 

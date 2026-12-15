@@ -3,6 +3,8 @@ import {
   ApiError,
   BackendUnreachableError,
   clearRoomMessages,
+  deleteQueuedMessage as deleteQueuedMessageApi,
+  editQueuedMessage as editQueuedMessageApi,
   fetchRoomApprovals,
   fetchRoomMessages,
   fetchRoomRunStatus,
@@ -11,7 +13,7 @@ import {
   resolveApproval,
   stopRoomRun,
 } from '../api/client'
-import type { ActiveTurn, RoomRunStatus } from '../api/client'
+import type { ActiveTurn, QueuedMessageConflictReason, RoomRunStatus } from '../api/client'
 import type {
   AguiEvent,
   ChatMessageResponse,
@@ -99,6 +101,10 @@ export interface UseRoomChatResult {
   deferredMessages: DeferredMessage[]
   queueForLater: (content: string) => void
   cancelDeferred: (id: string) => void
+  /** Rewrites a still-queued message; null when it took effect, else the server's reason (issue 553). */
+  editQueuedUserMessage: (id: string, content: string, expectedContent: string) => Promise<string | null>
+  /** Drops a still-queued message before the run reads it; same result contract as editQueuedUserMessage. */
+  removeQueuedUserMessage: (id: string) => Promise<string | null>
   /** Sends a message the run ended without reading again, as a new message, and clears its warning. */
   resendUndelivered: (id: string) => Promise<void>
   /** Re-sends the message refused as "room busy", explicitly replacing (cancelling) the active run. */
@@ -802,6 +808,59 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
     await sendMessage(content, true)
   }, [sendMessage])
 
+  /**
+   * Rewrites a message the run has not read yet (issue 553). `expectedContent` is the text the bubble shows, so a
+   * second tab that changed it first wins the conflict instead of being overwritten. Resolves with null when the new
+   * text is in effect, with the server's machine-readable reason when it refused, or with 'failed' for a 400/429/500
+   * or unreachable backend: the bubble says nothing changed, and the transcript-wide error banner stays out of it.
+   */
+  const editQueuedUserMessage = useCallback(
+    async (id: string, content: string, expectedContent: string): Promise<string | null> => {
+      const targetRoomId = roomId
+      if (!targetRoomId) return 'failed'
+
+      try {
+        await editQueuedMessageApi(targetRoomId, id, content, expectedContent)
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 409) {
+          return (err.reason as QueuedMessageConflictReason) ?? 'changed'
+        }
+        if (err instanceof ApiError && err.status === 404) return 'not-queued'
+        return 'failed'
+      }
+
+      if (activeRoomIdRef.current === targetRoomId) {
+        setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, content } : m)))
+      }
+      return null
+    },
+    [roomId],
+  )
+
+  /** Drops a still-queued message so the run never reads it; same result contract as {@link editQueuedUserMessage}. */
+  const removeQueuedUserMessage = useCallback(
+    async (id: string): Promise<string | null> => {
+      const targetRoomId = roomId
+      if (!targetRoomId) return 'failed'
+
+      try {
+        await deleteQueuedMessageApi(targetRoomId, id)
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 409) {
+          return (err.reason as QueuedMessageConflictReason) ?? 'not-queued'
+        }
+        if (err instanceof ApiError && err.status === 404) return 'not-queued'
+        return 'failed'
+      }
+
+      if (activeRoomIdRef.current === targetRoomId) {
+        setMessages((prev) => prev.filter((m) => m.id !== id))
+      }
+      return null
+    },
+    [roomId],
+  )
+
   const stopRun = useCallback(async () => {
     const targetRoomId = roomId
     if (!targetRoomId) return
@@ -957,6 +1016,8 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
     deferredMessages: deferredMessages.filter((m) => m.roomId === roomId),
     queueForLater,
     cancelDeferred,
+    editQueuedUserMessage,
+    removeQueuedUserMessage,
     resendUndelivered,
     replaceRun,
     stopRun,

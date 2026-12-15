@@ -8,6 +8,21 @@ namespace Asterly.Api.Orchestration;
 public sealed record ApprovalResolution(bool Approved, string? Comment, bool Expired = false);
 
 /// <summary>
+/// Outcome of changing a queued message (issue 553). Kept machine-readable so the client never matches on prose.
+/// </summary>
+public enum QueuedMessageEditStatus
+{
+    /// <summary>The queue now holds the new text, or the message was removed.</summary>
+    Applied,
+    /// <summary>The run took the message: the bots already read it.</summary>
+    AlreadyRead,
+    /// <summary>The stored text differs from the one the caller started from (a second tab won).</summary>
+    Changed,
+    /// <summary>Nothing is queued under that id: never queued, already delivered, or the server restarted.</summary>
+    NotQueued,
+}
+
+/// <summary>
 /// Tracks active room orchestration runs for cancellation and pending HITL approval waiters.
 /// </summary>
 public sealed class InMemoryRunRegistry
@@ -117,6 +132,66 @@ public sealed class InMemoryRunRegistry
             return [];
         }
     }
+
+    /// <summary>
+    /// Replaces the content of a still-queued message, on the very instance the run will read, so the bots see the
+    /// new text at their next turn boundary. <paramref name="expectedContent"/> is the lost-update guard: a second
+    /// tab that loaded older text cannot overwrite a change it never saw (issue 553).
+    /// </summary>
+    public QueuedMessageEditStatus TryUpdateQueuedMessage(Guid roomId, Guid messageId, string expectedContent, string newContent)
+    {
+        lock (_runLock)
+        {
+            if (FindQueuedMessage(roomId, messageId) is { } queued)
+            {
+                if (!string.Equals(queued.Content, expectedContent, StringComparison.Ordinal))
+                {
+                    return QueuedMessageEditStatus.Changed;
+                }
+
+                queued.Content = newContent;
+                return QueuedMessageEditStatus.Applied;
+            }
+
+            return QueuedMessageMiss(roomId, messageId);
+        }
+    }
+
+    /// <summary>
+    /// Drops a still-queued message from the queue, so the run never reads it and its final event cannot report it
+    /// as undelivered. Nothing is deleted when the message is not queued anymore (issue 553).
+    /// </summary>
+    public QueuedMessageEditStatus TryRemoveQueuedMessage(Guid roomId, Guid messageId)
+    {
+        lock (_runLock)
+        {
+            if (_queuedMessages.TryGetValue(roomId, out var list) && list.RemoveAll(m => m.Id == messageId) > 0)
+            {
+                return QueuedMessageEditStatus.Applied;
+            }
+
+            return QueuedMessageMiss(roomId, messageId);
+        }
+    }
+
+    /// <summary>
+    /// Why a queued message could not be changed: it was already taken by the run, or it is not in memory at all.
+    /// </summary>
+    private QueuedMessageEditStatus QueuedMessageMiss(Guid roomId, Guid messageId)
+    {
+        // Leftovers of a run that ended are reportable as undelivered, not read: the honest answer is "not queued".
+        if (_unreadAfterEnd.TryGetValue(roomId, out var ended) && ended.MessageIds.Contains(messageId))
+        {
+            return QueuedMessageEditStatus.NotQueued;
+        }
+
+        return _activeRuns.ContainsKey(roomId)
+            ? QueuedMessageEditStatus.AlreadyRead
+            : QueuedMessageEditStatus.NotQueued;
+    }
+
+    private Asterly.Api.Data.ChatMessage? FindQueuedMessage(Guid roomId, Guid messageId) =>
+        _queuedMessages.TryGetValue(roomId, out var list) ? list.Find(m => m.Id == messageId && m.ChatRoomId == roomId) : null;
 
     /// <summary>
     /// Ids of the queued messages the run of <paramref name="roomId"/> ended without reading (stop, rejection, limit,

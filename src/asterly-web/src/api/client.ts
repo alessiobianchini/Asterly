@@ -41,14 +41,20 @@ const API_BASE = import.meta.env.VITE_API_BASE_URL ?? ''
 /** Dispatched on window when the API answers 401: the access cookie is missing or expired. */
 export const AUTH_REQUIRED_EVENT = 'asterly:auth-required'
 
+/** Why the server refused to change a queued message, so the UI never has to match on the wording (issue 553). */
+export type QueuedMessageConflictReason = 'changed' | 'already-read' | 'not-queued'
+
 /** An HTTP error answer from the API; `status` lets callers react to e.g. 409 (room busy). */
 export class ApiError extends Error {
   readonly status: number
+  /** Machine-readable 409 reason, when the endpoint sends one. */
+  readonly reason?: string
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, reason?: string) {
     super(message)
     this.name = 'ApiError'
     this.status = status
+    this.reason = reason
   }
 }
 
@@ -74,9 +80,11 @@ async function fetchOrUnreachable(input: string, init: RequestInit): Promise<Res
 
 async function toApiError(response: Response): Promise<Error> {
   let errorMessage = `HTTP ${response.status}`
+  let reason: string | undefined
   try {
-    const data = (await response.json()) as { error?: string; detail?: string; title?: string }
+    const data = (await response.json()) as { error?: string; detail?: string; title?: string; reason?: string }
     errorMessage = data.error ?? data.detail ?? data.title ?? errorMessage
+    reason = typeof data.reason === 'string' ? data.reason : undefined
   } catch {
     // Ignore JSON parse failures on non-JSON error responses.
   }
@@ -90,7 +98,7 @@ async function toApiError(response: Response): Promise<Error> {
     window.dispatchEvent(new Event(AUTH_REQUIRED_EVENT))
   }
 
-  return new ApiError(errorMessage, response.status)
+  return new ApiError(errorMessage, response.status, reason)
 }
 
 /** Like {@link requestJson} but also hands back the response's ETag, which names the state the body describes. */
@@ -590,6 +598,27 @@ export async function queueRoomMessage(
     return { queued: false, messageId: '', response }
   }
   return (await response.json()) as { queued: boolean; messageId: string }
+}
+
+/**
+ * Rewrites a message the run has not read yet. `expectedContent` is the text shown when the row was loaded, so a
+ * stale tab cannot silently overwrite a change it never saw: a mismatch throws ApiError(409, reason 'changed').
+ */
+export function editQueuedMessage(
+  roomId: string,
+  messageId: string,
+  content: string,
+  expectedContent: string,
+): Promise<void> {
+  return requestJson<void>(`/api/rooms/${roomId}/messages/${messageId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ content, expectedContent }),
+  })
+}
+
+/** Drops a message the run has not read yet, so it never reaches the bots and is not listed as undelivered. */
+export function deleteQueuedMessage(roomId: string, messageId: string): Promise<void> {
+  return requestJson<void>(`/api/rooms/${roomId}/messages/${messageId}`, { method: 'DELETE' })
 }
 
 export function fetchAppSettings(): Promise<AppSettings> {
