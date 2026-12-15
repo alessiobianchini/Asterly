@@ -35,18 +35,18 @@ an emergency on the API side.
 
 ## Frontend: long transcript render
 
-**No numbers yet.** `src/asterly-web/e2e/perf.spec.ts` measures the browser cost of a 5,000-message room (bubbles
-mounted, DOM nodes, milliseconds to first paint) with the API mocked, and its assertions are the regression tripwire:
-the first screen stays capped at one 200-message page (`useRoomChat.ts` `MESSAGE_PAGE_SIZE`), and each
-"load older" click prepends another 200 with no ceiling, so node growth is linear in pages loaded.
+**No numbers in this branch.** The browser side of the baseline is a Playwright spec that measures a 5,000-message
+room (bubbles mounted, DOM nodes, milliseconds to first paint) with the API mocked. It lives on the branch
+`test/607-perf-spec` (`e2e/perf.spec.ts` + `playwright.perf.config.ts` + a `test:perf` script) and is deliberately
+kept out of this PR: it has never executed anywhere, so shipping it here would add assertions nothing has run.
 
-Two things stand between these numbers and this document:
+Locally the run dies inside the config's `webServer` with
+`ERR_PNPM_CMD_SHIM_READ_MANIFEST ... untrusted mount point (os error 448)` — the broken pnpm junction module tree this
+room has hit in several worktrees — and no workflow step invokes `test:perf`, so its green status would prove nothing
+either way. Both blockers are tracked in #657.
 
-1. The spec is not wired into CI. `ci.yml` runs `test:e2e` (`playwright.config.ts`, `testMatch: flows.spec.ts`) and
-   `test:browser` (`playwright.audit.config.ts`, `testMatch: ui.spec.ts`); neither matches `perf.spec.ts`, and
-   `pnpm test:perf` is invoked by no workflow step. Until that changes the spec's green status proves nothing.
-2. It has never executed anywhere. Locally the run dies in the config's `webServer` with
-   `ERR_PNPM_CMD_SHIM_READ_MANIFEST ... untrusted mount point (os error 448)`, the broken pnpm module tree the room
-   has hit in several worktrees, so no frontend figure below is estimated or invented: there simply are none.
+What the spec is designed to assert, once it can run: the first screen stays capped at one 200-message page
+(`useRoomChat.ts` `MESSAGE_PAGE_SIZE`), and each "load older" click prepends another 200 with no ceiling, so node
+growth is linear in pages loaded.
 
 When the wiring lands, fill this section in from the `[perf]` lines the run prints, with the same hardware line.

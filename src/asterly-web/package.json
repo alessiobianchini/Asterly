@@ -11,8 +11,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:browser": "playwright test --config playwright.audit.config.ts",
-    "test:e2e": "playwright test",
-    "test:perf": "playwright test --config playwright.perf.config.ts"
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.5",
