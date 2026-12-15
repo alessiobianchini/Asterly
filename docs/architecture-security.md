@@ -56,7 +56,7 @@ exposure and approval policy are computed by the application, not by room instru
 
 ### Outbound fetches
 
-`web_fetch` reads a URL the model chose, so its guard is connect-time: the host is resolved, any private, loopback or
+`web_fetch` reads a URL the model chose, so its guard is connect-time: the host is resolved, any private, reserved or
 link-local answer refuses the request, and the socket connects to that vetted address (DNS rebinding cannot slip a
 different one in). A system proxy would break that guarantee, because `SocketsHttpHandler` then hands
 `ConnectCallback` the *proxy's* endpoint: the check runs against a host the operator configured while the target is
@@ -69,6 +69,19 @@ the address it connects to, so with a system proxy the proxy chooses the destina
 intended host. Those endpoints are configured by the operator rather than chosen by the model, and their redirects
 are refused across origins and on any downgrade to plain HTTP, which is why they stay in scope for a proxy and out
 of scope here.
+
+What counts as non-public is decided by prefix rather than by reachability (#625), because
+whether a tunnel can actually deliver a packet depends on adapters on the machine that this check
+cannot see. An IPv6 answer is fetched only from global unicast `2000::/3`, and inside that range
+the mechanisms that carry an IPv4 address within themselves are refused anyway: 6to4 `2002::/16`
+(so `2002:7f00:1::` is recognised as the loopback address it embeds), Teredo `2001:0000::/32` and
+the documentation block `2001:db8::/32`. NAT64 `64:ff9b::/96` is still unwrapped and its embedded
+IPv4 vetted, while the local-traversal prefix `64:ff9b:1::/48` is refused by the `2000::/3` gate,
+since unlike `/96` it does not carry a destination address in its low bytes at all. The non-routable
+IPv4 blocks are refused too: the TEST-NET ranges `192.0.2.0/24`, `198.51.100.0/24` and
+`203.0.113.0/24`, the benchmarking range `198.18.0.0/15`, `192.0.0.0/24`, and the deprecated 6to4
+relay anycast `192.88.99.0/24`. A model-chosen URL therefore fails immediately instead of spending
+the 30-second timeout on a destination that can never answer.
 
 ### Local terminal
 

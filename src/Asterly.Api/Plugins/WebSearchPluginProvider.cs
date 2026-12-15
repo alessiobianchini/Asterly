@@ -191,6 +191,7 @@ public sealed partial class WebSearchPluginProvider(IHttpClientFactory httpClien
                    (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) ||
                    (bytes[0] == 192 && bytes[1] == 168) ||
                    (bytes[0] == 169 && bytes[1] == 254) ||
+                   IsNonRoutableIpv4(bytes) ||
                    bytes[0] >= 224; // multicast, reserved and broadcast
         }
 
@@ -207,8 +208,43 @@ public sealed partial class WebSearchPluginProvider(IHttpClientFactory httpClien
             {
                 return true;
             }
+
+            // #625: fail closed on everything that is not plain global unicast. The special-purpose blocks above
+            // are already refused; the ones below LOOK like global unicast, which is why they need naming: 6to4
+            // carries an IPv4 address inside itself, so 2002:7f00:1:: is 127.0.0.1 wearing a public prefix, and a
+            // Teredo or 6to4 stack on the host turns that into a route to the internal network. Reachability
+            // depends on adapters this app cannot see, so vetting must not depend on them either.
+            if ((bytes[0] & 0xe0) != 0x20)
+            {
+                return true; // outside 2000::/3
+            }
+
+            if (bytes[0] == 0x20 && bytes[1] == 0x02)
+            {
+                return true; // 2002::/16 6to4
+            }
+
+            if (bytes[0] == 0x20 && bytes[1] == 0x01 && bytes[2] == 0x00 && bytes[3] == 0x00)
+            {
+                return true; // 2001:0000::/32 Teredo
+            }
+
+            if (bytes[0] == 0x20 && bytes[1] == 0x01 && bytes[2] == 0x0d && bytes[3] == 0xb8)
+            {
+                return true; // 2001:db8::/32 documentation
+            }
         }
 
         return false;
     }
+
+    /// <summary>IPv4 blocks that are reserved by IETF for documentation, testing, benchmarking or protocol
+    /// assignments: never routable, so refusing them saves the fetch timeout instead of spending it (#625).</summary>
+    private static bool IsNonRoutableIpv4(byte[] bytes) =>
+        (bytes[0] == 192 && bytes[1] == 0 && bytes[2] == 0) ||                        // 192.0.0.0/24
+        (bytes[0] == 192 && bytes[1] == 0 && bytes[2] == 2) ||                        // TEST-NET-1
+        (bytes[0] == 192 && bytes[1] == 88 && bytes[2] == 99) ||                      // deprecated 6to4 relay
+        (bytes[0] == 198 && (bytes[1] == 18 || bytes[1] == 19)) ||                    // benchmarking 198.18.0.0/15
+        (bytes[0] == 198 && bytes[1] == 51 && bytes[2] == 100) ||                     // TEST-NET-2
+        (bytes[0] == 203 && bytes[1] == 0 && bytes[2] == 113);                        // TEST-NET-3
 }
