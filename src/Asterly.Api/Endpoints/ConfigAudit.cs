@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Asterly.Api.Data;
 using Asterly.Api.Orchestration;
 using Asterly.Api.Plugins;
@@ -31,6 +32,22 @@ internal static class ConfigAudit
         nameof(LlmEndpoint.BaseUrl),
         nameof(PluginRegistryEntry.EndpointOrCommand)
     };
+
+    /// <summary>
+    /// Keys inside <see cref="PluginRegistryEntry.ConfigJson"/> whose value is a decision worth reading back from
+    /// the audit log, so it is shown as well as named (issue 623). A value that is a URL or a command line is still
+    /// reduced to its target. Every other key — including <c>email</c> and <c>allowedWorkspaces</c> — is named only:
+    /// audit rows live in the database that is unencrypted at rest, and a credential can be parked under any name.
+    /// </summary>
+    internal static readonly HashSet<string> ValuedConfigKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "skipPermissions",
+        "timeoutSeconds",
+        "command"
+    };
+
+    /// <summary>How many key paths one entry may name, so a huge blob cannot outgrow the audit detail column.</summary>
+    private const int MaxConfigKeyEntries = 24;
 
     /// <summary>
     /// <paramref name="after"/> are snapshots of the same field names; a field missing from
@@ -103,7 +120,13 @@ internal static class ConfigAudit
                 continue;
             }
 
-            if (secrets.Contains(field))
+            if (string.Equals(field, nameof(PluginRegistryEntry.ConfigJson), StringComparison.OrdinalIgnoreCase))
+            {
+                // The blob as a whole is masked, but the keys inside it are decisions: name the ones that moved and
+                // value only the allowlisted non-secret ones (issue 623).
+                changes.AddRange(DescribeConfigJson(oldValue, hadValue, newValue));
+            }
+            else if (secrets.Contains(field))
             {
                 var wasSet = !string.IsNullOrEmpty(oldValue);
                 changes.Add($"{field}: {(hadValue && wasSet ? "changed" : "set")}");
@@ -173,6 +196,117 @@ internal static class ConfigAudit
 
     private static string ShowOld(string? value, bool hadValue) =>
         hadValue ? Show(value) : "(new)";
+
+    /// <summary>
+    /// The keys inside a plugin's <c>ConfigJson</c> that differ between two snapshots, named by their path in the
+    /// tree (issue 623). Only <see cref="ValuedConfigKeys"/> carry a value, and even those lose it when the value is
+    /// a URL or a command line, which can be the credential itself.
+    /// </summary>
+    private static List<string> DescribeConfigJson(string? oldValue, bool hadValue, string? newValue)
+    {
+        var before = FlattenConfig(oldValue);
+        var after = FlattenConfig(newValue);
+        if (before.Count == 0 && after.Count == 0)
+        {
+            // Nothing nameable on either side (unreadable or absent blob): say the field moved rather than list keys.
+            return [$"ConfigJson: {(hadValue && !string.IsNullOrEmpty(oldValue) ? "changed" : "set")}"];
+        }
+
+        var changes = new List<string>();
+        foreach (var path in before.Keys.Concat(after.Keys).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
+        {
+            var hadOld = before.TryGetValue(path, out var oldLeaf);
+            var hasNew = after.TryGetValue(path, out var newLeaf);
+            if (hadOld && hasNew && oldLeaf.Equals(newLeaf))
+            {
+                continue;
+            }
+
+            var key = path[(path.LastIndexOf('.') + 1)..];
+            if (ValuedConfigKeys.Contains(key) && !PluginConfigHelper.IsSecretKey(key))
+            {
+                changes.Add($"{path}: {(hadOld ? ConfigValueText(oldLeaf) : "(new)")} -> {(hasNew ? ConfigValueText(newLeaf) : "(none)")}");
+            }
+            else
+            {
+                // Named, never valued: an auditor needs to see that the key moved, and a credential can sit under
+                // any name, so the value stays where it is.
+                changes.Add($"{path}: {(hadOld ? (hasNew ? "changed" : "removed") : "set")}");
+            }
+        }
+
+        if (changes.Count > MaxConfigKeyEntries)
+        {
+            var hidden = changes.Count - MaxConfigKeyEntries;
+            changes = changes[..MaxConfigKeyEntries].ToList();
+            changes.Add($"… {hidden} more keys changed");
+        }
+
+        return changes;
+    }
+
+    /// <summary>Every leaf of a config blob, keyed by its <c>ConfigJson.a.b</c> path; objects recurse, arrays are leaves.</summary>
+    private static Dictionary<string, ConfigLeaf> FlattenConfig(string? configJson)
+    {
+        var leaves = new Dictionary<string, ConfigLeaf>(StringComparer.Ordinal);
+        if (string.IsNullOrWhiteSpace(configJson))
+        {
+            return leaves;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(configJson);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object)
+            {
+                AddConfigLeaves("ConfigJson", doc.RootElement, leaves);
+            }
+        }
+        catch (JsonException)
+        {
+            // Endpoints validate syntax on write; an unreadable blob falls back to the whole-field wording.
+        }
+
+        return leaves;
+    }
+
+    private static void AddConfigLeaves(string prefix, JsonElement obj, Dictionary<string, ConfigLeaf> leaves)
+    {
+        foreach (var property in obj.EnumerateObject())
+        {
+            var path = $"{prefix}.{property.Name}";
+            if (property.Value.ValueKind == JsonValueKind.Object)
+            {
+                AddConfigLeaves(path, property.Value, leaves);
+            }
+            else
+            {
+                // Captured as text so it stays valid after the JsonDocument is disposed.
+                leaves[path] = new ConfigLeaf(property.Value.ValueKind,
+                    property.Value.ValueKind == JsonValueKind.String ? property.Value.GetString() ?? string.Empty : property.Value.GetRawText());
+            }
+        }
+    }
+
+    private static string ConfigValueText(ConfigLeaf leaf) => leaf.Kind switch
+    {
+        JsonValueKind.String => IsAddressShaped(leaf.Text) ? DescribeAddress(leaf.Text) : Show(leaf.Text),
+        JsonValueKind.True => Show("true"),
+        JsonValueKind.False => Show("false"),
+        JsonValueKind.Number => Show(leaf.Text),
+        JsonValueKind.Null => "(none)",
+        _ => PluginConfigHelper.RedactedPlaceholder,
+    };
+
+    /// <summary>True when a value is a URL or a command line, either of which can carry the credential in it.</summary>
+    private static bool IsAddressShaped(string value) =>
+        !string.IsNullOrEmpty(value) &&
+        (Uri.TryCreate(value.Trim(), UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
+         || value.Contains(' ') || value.Contains('='));
+
+    /// <summary>A config leaf reduced to its kind and text, so nothing outlives the parsed document.</summary>
+    private readonly record struct ConfigLeaf(JsonValueKind Kind, string Text);
+
 
     /// <summary>
     /// A URL or command line reduced to the part that identifies the target: scheme, host and path, with the query
