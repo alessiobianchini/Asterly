@@ -9,13 +9,15 @@ namespace Asterly.Api.Orchestration;
 /// <param name="HeartbeatMinutes">Post <see cref="HeartbeatPrompt"/> this often while the room is idle; 0 disables it.</param>
 /// <param name="StallMinutes">Nudge a room that has been idle this long with unfinished work; 0 disables the watchdog.</param>
 /// <param name="MaxNudgesPerWindow">Nudges allowed within <see cref="WindowHours"/> before the room is flagged for the human.</param>
+/// <param name="WatchdogMessage">Text the stall watchdog posts; null means "use the default" (issue 581).</param>
 public sealed record RoomAutomationRoom(
     string Name,
     int HeartbeatMinutes,
     string HeartbeatPrompt,
     int StallMinutes,
     int MaxNudgesPerWindow,
-    int WindowHours);
+    int WindowHours,
+    string? WatchdogMessage = null);
 
 /// <summary>Settings for room automation ("Automation:*"): scheduled prompts and the idle-room stall watchdog.</summary>
 public sealed record RoomAutomationOptions(bool Enabled, TimeSpan TickInterval, IReadOnlyList<RoomAutomationRoom> Rooms)
@@ -24,6 +26,14 @@ public sealed record RoomAutomationOptions(bool Enabled, TimeSpan TickInterval, 
         "Check the repository for news: pull requests that are open, red or waiting for a fix, new or updated issues, " +
         "and merged work that needs a follow-up. Handle what you can per the room rules; if there is nothing to do, " +
         "reply starting with 'IDLE: ' and one line saying why.";
+
+    /// <summary>The nudge a room with no text of its own gets, and what "restore the default" writes back (issue 581).</summary>
+    public const string DefaultWatchdogMessage =
+        "The room has been idle for " + RoomAutomation.IdleMinutesPlaceholder + " minutes with work unfinished. " +
+        "The owner of the last step continues it, or the next teammate takes over; do not wait for the human. " +
+        $"If everything is done, reply starting with '{RoomAutomation.IdleMarker}' and one line saying why. " +
+        "If only the human can unblock you (credentials, a decision, an approval), reply starting with " +
+        $"'{RoomAutomation.NeedsUserMarker}' and what you need.";
 
     public static RoomAutomationOptions Read(IConfiguration? configuration)
     {
@@ -39,13 +49,15 @@ public sealed record RoomAutomationOptions(bool Enabled, TimeSpan TickInterval, 
             }
 
             var prompt = child["HeartbeatPrompt"];
+            var watchdog = child["WatchdogMessage"];
             rooms.Add(new RoomAutomationRoom(
                 name,
                 child.GetValue<int?>("HeartbeatMinutes") is int h and > 0 ? h : 0,
                 string.IsNullOrWhiteSpace(prompt) ? DefaultHeartbeatPrompt : prompt.Trim(),
                 child.GetValue<int?>("StallMinutes") is int st and >= 0 ? st : 10,
                 child.GetValue<int?>("MaxNudgesPerWindow") is int n and > 0 ? n : 6,
-                child.GetValue<int?>("WindowHours") is int w and > 0 ? w : 6));
+                child.GetValue<int?>("WindowHours") is int w and > 0 ? w : 6,
+                string.IsNullOrWhiteSpace(watchdog) ? null : watchdog.Trim()));
         }
 
         // The master switch is read on its own, not from the room count: a default install lists no room here, and a
@@ -91,15 +103,28 @@ public static class RoomAutomation
     public const string IdleMarker = "IDLE:";
     public const string NeedsUserMarker = "NEEDS-USER:";
 
+    /// <summary>Replaced by the minutes the room has been idle, so a custom text can still state the fact (issue 581).</summary>
+    public const string IdleMinutesPlaceholder = "{idle}";
+
     private static readonly TimeSpan MinIdleBeforeHeartbeat = TimeSpan.FromMinutes(1);
 
     public static string HeartbeatMessage(RoomAutomationRoom room) => $"{HeartbeatPrefix} {room.HeartbeatPrompt}";
 
-    public static string NudgeMessage(TimeSpan idle) =>
-        $"{WatchdogPrefix} The room has been idle for {(int)idle.TotalMinutes} minutes with work unfinished. " +
-        "The owner of the last step continues it, or the next teammate takes over; do not wait for the human. " +
-        $"If everything is done, reply starting with '{IdleMarker}' and one line saying why. " +
-        $"If only the human can unblock you (credentials, a decision, an approval), reply starting with '{NeedsUserMarker}' and what you need.";
+    /// <summary>
+    /// The watchdog text of <paramref name="room"/> (or the default) with the idle minutes filled in. The
+    /// "[watchdog]" prefix stays app-added, because Decide counts those lines to budget the nudges.
+    /// </summary>
+    public static string NudgeMessage(RoomAutomationRoom room, TimeSpan idle)
+    {
+        var text = string.IsNullOrWhiteSpace(room.WatchdogMessage) ? RoomAutomationOptions.DefaultWatchdogMessage : room.WatchdogMessage;
+        var minutes = (int)idle.TotalMinutes;
+        // A custom text that dropped the placeholder loses the number, not the nudge: the room's own wording wins,
+        // so an admin who writes a short "wake up" line gets exactly that line.
+        return text.Contains(IdleMinutesPlaceholder, StringComparison.Ordinal)
+            ? $"{WatchdogPrefix} {text.Replace(IdleMinutesPlaceholder, minutes.ToString(System.Globalization.CultureInfo.InvariantCulture))}"
+            : $"{WatchdogPrefix} {text}";
+    }
+
 
     /// <param name="newestFirst">Recent room messages, newest first.</param>
     /// <param name="endpointUnavailable">The room's LLM endpoint is down: silence is an outage, not a stall.</param>
@@ -296,7 +321,7 @@ public sealed class RoomAutomationService(
 
         var message = action == AutomationAction.Heartbeat
             ? RoomAutomation.HeartbeatMessage(room)
-            : RoomAutomation.NudgeMessage(now - recent[0].Message.At);
+            : RoomAutomation.NudgeMessage(room, now - recent[0].Message.At);
         logger.LogInformation("Room automation: {Action} in '{Room}'.", action, config.Name);
         _ = RunAsync(roomId, message, ct);
     }
