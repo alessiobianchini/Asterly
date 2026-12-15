@@ -293,4 +293,26 @@ public sealed class KeeperLaunchTests
         // because the source the callback cancels had already been disposed by the keeper's own using.
         Assert.Empty(exit.Raise());
     }
+
+    [Fact]
+    public void AnExitWhileTheKeeperIsWatchingCancelsItsWatch()
+    {
+        // QA finding on #636: the two tests above only prove nothing is left bound afterwards, so a keeper that never
+        // bound the exit event at all would pass them while losing the shutdown the handler exists for. This is the
+        // case that pins the behaviour itself: the process is asked to stop while the loop is between ticks.
+        var exit = new ExitEvent();
+        var cancelledWhileLive = false;
+
+        Program.TryRunKeeperEntry(
+            [Program.WatchArgument],
+            new LockRecorder().TryAcquireLock,
+            watch: token =>
+            {
+                cancelledWhileLive = exit.Raise().Count == 0 && token.IsCancellationRequested;
+            },
+            bindExit: exit.Bind);
+
+        Assert.True(cancelledWhileLive, "a process exit while the keeper was live did not cancel its watch token");
+        Assert.Equal(0, exit.Live);
+    }
 }
