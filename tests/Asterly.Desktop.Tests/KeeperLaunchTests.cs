@@ -221,4 +221,76 @@ public sealed class KeeperLaunchTests
             watch: _ => watched++);
         Assert.Equal(1, watched);
     }
+
+    /// <summary>
+    /// Stands in for <c>AppDomain.CurrentDomain.ProcessExit</c>, which no test can raise on demand. Like the real event
+    /// it runs every still-bound callback and nothing else, so a keeper that never unsubscribed stays reachable after its
+    /// own scope ends - which is precisely the #628 failure this file needs to be able to show.
+    /// </summary>
+    private sealed class ExitEvent
+    {
+        private readonly List<Action> _bound = [];
+
+        /// <summary>Callbacks bound so far and never released. A leaked binding is the bug.</summary>
+        public int Live => _bound.Count;
+
+        public IDisposable Bind(Action onExit)
+        {
+            _bound.Add(onExit);
+            return new Unbind(this, onExit);
+        }
+
+        /// <summary>Everything the bound callbacks threw, i.e. what would land in desktop.log on a real exit.</summary>
+        public List<Exception> Raise()
+        {
+            var thrown = new List<Exception>();
+            foreach (var callback in _bound.ToArray())
+            {
+                try
+                {
+                    callback();
+                }
+                catch (Exception ex)
+                {
+                    thrown.Add(ex);
+                }
+            }
+
+            return thrown;
+        }
+
+        private sealed class Unbind(ExitEvent owner, Action callback) : IDisposable
+        {
+            public void Dispose() => owner._bound.Remove(callback);
+        }
+    }
+
+    private static ExitEvent RunKeeperWatching(ExitEvent exit)
+    {
+        // The keeper's watch loop is injected as a no-op: what is under test is what it leaves bound behind it.
+        Program.TryRunKeeperEntry(
+            [Program.WatchArgument],
+            new LockRecorder().TryAcquireLock,
+            watch: _ => { },
+            bindExit: exit.Bind);
+        return exit;
+    }
+
+    [Fact]
+    public void TheKeeperReleasesItsProcessExitBindingBeforeItReturns()
+    {
+        var exit = RunKeeperWatching(new ExitEvent());
+
+        Assert.Equal(0, exit.Live);
+    }
+
+    [Fact]
+    public void AProcessExitAfterTheKeeperLoggedNothing()
+    {
+        var exit = RunKeeperWatching(new ExitEvent());
+
+        // The reported symptom: desktop.log gained "Unhandled exception (ObjectDisposedException)" on the exit path,
+        // because the source the callback cancels had already been disposed by the keeper's own using.
+        Assert.Empty(exit.Raise());
+    }
 }

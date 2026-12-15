@@ -103,6 +103,25 @@ internal static class Program
     /// </summary>
     internal delegate bool TryAcquireLock(string name, out IDisposable? guard);
 
+    /// <summary>
+    /// Binds a callback to the process-exit event and hands back the handle that unbinds it. Injectable for exactly one
+    /// reason (#628): the bug lives in the ordering between this binding and the keeper's own <c>CancellationTokenSource</c>,
+    /// and no test can raise <c>AppDomain.ProcessExit</c> on demand. Production uses the real event.
+    /// </summary>
+    internal delegate IDisposable BindProcessExit(Action onExit);
+
+    private static IDisposable BindProcessExitReal(Action onExit)
+    {
+        var handler = new EventHandler((_, _) => onExit());
+        AppDomain.CurrentDomain.ProcessExit += handler;
+        return new ProcessExitBinding(handler);
+    }
+
+    private sealed class ProcessExitBinding(EventHandler handler) : IDisposable
+    {
+        public void Dispose() => AppDomain.CurrentDomain.ProcessExit -= handler;
+    }
+
     internal static bool AcquireProcessLock(string name, out IDisposable? guard)
     {
         var mutex = new Mutex(initiallyOwned: true, name, out var acquired);
@@ -274,7 +293,8 @@ internal static class Program
         string[] args,
         TryAcquireLock? acquire = null,
         Action<CancellationToken>? watch = null,
-        Action? unregister = null)
+        Action? unregister = null,
+        BindProcessExit? bindExit = null)
     {
         ArgumentNullException.ThrowIfNull(args);
         acquire ??= AcquireProcessLock;
@@ -294,7 +314,10 @@ internal static class Program
             using (watchdogLock)
             {
                 using var cancellation = new CancellationTokenSource();
-                AppDomain.CurrentDomain.ProcessExit += (_, _) => cancellation.Cancel();
+                // #628: declared after the source it cancels, because a using block disposes in reverse order - so the
+                // exit handler is unbound before the source is disposed and a late ProcessExit can no longer Cancel()
+                // something already gone, which is what put ObjectDisposedException in desktop.log.
+                using var exitBinding = (bindExit ?? BindProcessExitReal)(cancellation.Cancel);
                 (watch ?? (token => RestartSupervisor.RunWatchAsync(token).GetAwaiter().GetResult()))(cancellation.Token);
             }
 
