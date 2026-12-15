@@ -22,6 +22,26 @@ internal static class SafeEndpointClient
     /// <summary>Where refusals are traced; set once at startup, a no-op logger until then.</summary>
     public static ILogger Logger { get; set; } = Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
 
+    /// <summary>
+    /// Flow-scoped override for <see cref="Logger"/>, set only by tests (#649). The static is reassigned on every
+    /// host start (<c>AsterlyHost.cs:166</c>), so a test that swapped it lost its own log lines whenever a parallel
+    /// class booted a host. Production leaves this null and logs exactly as before.
+    /// </summary>
+    private static readonly AsyncLocal<ILogger?> SinkOverride = new();
+
+    /// <summary>Routes refusals logged by this flow into <paramref name="sink"/> until the returned value is disposed.</summary>
+    internal static IDisposable UseSink(ILogger sink)
+    {
+        var previous = SinkOverride.Value;
+        SinkOverride.Value = sink;
+        return new SinkScope(SinkOverride, previous);
+    }
+
+    private sealed class SinkScope(AsyncLocal<ILogger?> sink, ILogger? previous) : IDisposable
+    {
+        public void Dispose() => sink.Value = previous;
+    }
+
     public static HttpClient Create(IHttpClientFactory httpClientFactory) => httpClientFactory.CreateClient(ClientName);
 
     public static Task<HttpResponseMessage> GetAsync(HttpClient client, string url, CancellationToken ct) =>
@@ -128,7 +148,8 @@ internal static class SafeEndpointClient
     {
         try
         {
-            Logger.LogWarning("Refused a redirect from {EndpointOrigin} at hop {HopIndex}: {Reason}",
+            var sink = SinkOverride.Value ?? Logger;
+            sink.LogWarning("Refused a redirect from {EndpointOrigin} at hop {HopIndex}: {Reason}",
                 origin is null ? "(no address)" : $"{origin.Scheme}://{origin.Host}:{origin.Port}", hop, reason);
         }
         catch (Exception ex) when (ex is ObjectDisposedException or AggregateException)
