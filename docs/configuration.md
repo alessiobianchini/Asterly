@@ -93,8 +93,16 @@ went quiet between runs. The loop is on unless `Automation:Enabled` is explicitl
 | `Automation:Rooms:N:HeartbeatMinutes` | `0` (off) | Post the heartbeat prompt this often while the room is idle. |
 | `Automation:Rooms:N:HeartbeatPrompt` | repository check | Text sent as `[heartbeat] <prompt>`. |
 | `Automation:Rooms:N:StallMinutes` | `10` (`0` = off) | Nudge a room idle this long with unfinished work (`[watchdog] ...`). |
+| `Automation:Rooms:N:WatchdogMessage` | the built-in nudge | Text sent as `[watchdog] <message>`; `{idle}` is replaced with the minutes waited. |
 | `Automation:Rooms:N:MaxNudgesPerWindow` | `6` | Nudges allowed inside the window before the room is flagged for the human. |
 | `Automation:Rooms:N:WindowHours` | `6` | Length of that window. |
+
+Both texts can also be set per room from **Settings > Rooms > Edit** (issue 581), which stores them beside the
+automation switches in the same override row and applies on the next tick, with no restart. A setting there wins over
+the key above; clearing the field stores nothing, so the room follows `appsettings` (or the built-in text) again. The
+`[heartbeat]` and `[watchdog]` prefixes are always added by the app and cannot be edited, and a text is refused if it
+drops a marker the conventions below depend on (`IDLE:` for the heartbeat, `IDLE:` and `NEEDS-USER:` for the watchdog)
+or exceeds 4000 characters.
 
 Bots follow two conventions: a reply starting with `IDLE:` means nothing is left to do (no more nudges until the next
 heartbeat), and one starting with `NEEDS-USER:` means only the human can unblock the work (nothing is sent; a warning
