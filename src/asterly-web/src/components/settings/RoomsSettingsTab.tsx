@@ -78,6 +78,39 @@ function automationForCreate(state: RoomAutomationState): RoomAutomationRequest 
     request.watchdogEnabled = state.watchdogEnabled
     request.stallMinutes = state.stallMinutes
   }
+  // The create form starts with no text at all, so anything in the field was typed here; a job whose text stayed
+  // untouched sends nothing, which is what lets the room keep inheriting appsettings (issue 581).
+  if (state.heartbeatPrompt) request.heartbeatPrompt = state.heartbeatPrompt
+  if (state.watchdogMessage) request.watchdogMessage = state.watchdogMessage
+  return request
+}
+
+/** Ceiling mirrored from RoomAutomationOverride.MaxTextLength; the server rejects a longer text with 400. */
+const AUTOMATION_TEXT_MAX_LENGTH = 4000
+
+/**
+ * The automation write for an existing room (issue 581). The switches always go, because the form shows the
+ * effective state; a text goes only if it actually moved - omitting the key keeps what is stored, so a field the
+ * operator never edited must not pin a copy of the current default into the override row. That would detach the
+ * room from future appsettings edits, which is the whole point of having no row.
+ */
+function automationPayload(
+  state: RoomAutomationResponse,
+  baseline: RoomAutomationResponse | null,
+): RoomAutomationRequest {
+  const request: RoomAutomationRequest = {
+    heartbeatEnabled: state.heartbeatEnabled,
+    heartbeatMinutes: state.heartbeatMinutes,
+    watchdogEnabled: state.watchdogEnabled,
+    stallMinutes: state.stallMinutes,
+  }
+  // Blank is a meaningful write: it clears the stored text so the default applies again.
+  if ((state.heartbeatPrompt ?? '') !== (baseline?.heartbeatPrompt ?? '')) {
+    request.heartbeatPrompt = state.heartbeatPrompt?.trim() ?? ''
+  }
+  if ((state.watchdogMessage ?? '') !== (baseline?.watchdogMessage ?? '')) {
+    request.watchdogMessage = state.watchdogMessage?.trim() ?? ''
+  }
   return request
 }
 
@@ -198,7 +231,11 @@ export function RoomsSettingsTab({
       automation.heartbeatEnabled !== automationBaseline.heartbeatEnabled ||
       automation.heartbeatMinutes !== automationBaseline.heartbeatMinutes ||
       automation.watchdogEnabled !== automationBaseline.watchdogEnabled ||
-      automation.stallMinutes !== automationBaseline.stallMinutes
+      automation.stallMinutes !== automationBaseline.stallMinutes ||
+      // Issue 581: the text is part of the state a save may change; without this an edited prompt would be dropped
+      // on save because the switches still match the baseline.
+      (automation.heartbeatPrompt ?? '') !== (automationBaseline.heartbeatPrompt ?? '') ||
+      (automation.watchdogMessage ?? '') !== (automationBaseline.watchdogMessage ?? '')
     )
   }
 
@@ -370,10 +407,20 @@ export function RoomsSettingsTab({
         // The message is set after closeForm(), which clears the error itself (issue 559).
         let automationFailure: string | null = null
         let automationConflict = false
+        // A rejected text (missing marker, too long) is fixable in place, so the editor must stay open with the
+        // draft and the server's own reason; "the settings were not saved" alone would send the user back to square
+        // one (issue 581).
+        let automationInvalid = false
         if (automationChanged() && automation !== null) {
           try {
-            const { etag, ...payload } = automation
-            const saved = await updateRoomAutomation(editingId, payload, etag || null)
+            const { etag, ...state } = automation
+            // Only the texts that actually moved are sent, so an untouched one keeps inheriting appsettings
+            // instead of being pinned into this room's override row (issue 581).
+            const saved = await updateRoomAutomation(
+              editingId,
+              automationPayload(state, automationBaseline),
+              etag || null,
+            )
             setAutomation(saved)
             setAutomationBaseline(saved)
           } catch (err) {
@@ -396,13 +443,16 @@ export function RoomsSettingsTab({
               } catch {
                 // The stale form stays as it is; the message above already tells the truth about it.
               }
+            } else if (err instanceof ApiError && err.status === 400) {
+              automationInvalid = true
+              automationFailure = err.message
             } else {
               automationFailure = 'The room was saved, but the automation settings were not. Try again.'
             }
           }
         }
         onRoomsChange(rooms.map((r) => (r.id === editingId ? updated : r)))
-        if (automationConflict) {
+        if (automationConflict || automationInvalid) {
           setError(automationFailure)
           return
         }
@@ -774,6 +824,26 @@ export function RoomsSettingsTab({
                       minutes
                     </label>
                   )}
+                  {automation.heartbeatEnabled && (
+                    <div className="mt-2 pl-6">
+                      <label htmlFor="heartbeat-prompt" className="block text-xs text-slate-600">
+                        Heartbeat prompt text
+                      </label>
+                      <textarea
+                        id="heartbeat-prompt"
+                        rows={3}
+                        maxLength={AUTOMATION_TEXT_MAX_LENGTH}
+                        value={automation.heartbeatPrompt ?? ''}
+                        onChange={(e) => setAutomation((a) => (a ? { ...a, heartbeatPrompt: e.target.value } : a))}
+                        placeholder="What the room is asked when nothing is happening. Must contain 'IDLE:'."
+                        className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
+                      />
+                      <p className="mt-1 text-xs text-slate-500">
+                        Needs the marker <code>IDLE:</code>, because the automation reads it back from the replies.
+                        Empty to use the default; the app always adds the <code>[heartbeat]</code> prefix.
+                      </p>
+                    </div>
+                  )}
                 </div>
                 <div>
                   <label className="flex items-center gap-2 text-sm text-slate-700">
@@ -799,6 +869,27 @@ export function RoomsSettingsTab({
                       />
                       minutes idle
                     </label>
+                  )}
+                  {automation.watchdogEnabled && (
+                    <div className="mt-2 pl-6">
+                      <label htmlFor="watchdog-message" className="block text-xs text-slate-600">
+                        Stall watchdog message text
+                      </label>
+                      <textarea
+                        id="watchdog-message"
+                        rows={3}
+                        maxLength={AUTOMATION_TEXT_MAX_LENGTH}
+                        value={automation.watchdogMessage ?? ''}
+                        onChange={(e) => setAutomation((a) => (a ? { ...a, watchdogMessage: e.target.value } : a))}
+                        placeholder="What an idle room is nudged with. Must contain 'IDLE:' and 'NEEDS-USER:'."
+                        className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
+                      />
+                      <p className="mt-1 text-xs text-slate-500">
+                        Needs the markers <code>IDLE:</code> and <code>NEEDS-USER:</code>; <code>{'{idle}'}</code>{' '}
+                        is replaced with the minutes the room has waited. Empty to use the default, and the app always
+                        adds the <code>[watchdog]</code> prefix.
+                      </p>
+                    </div>
                   )}
                 </div>
               </div>

@@ -541,3 +541,128 @@ describe('RoomsSettingsTab per-room automation', () => {
     ))
   })
 })
+
+// Issue 581: the two automation texts become editable per room. The server answers with the text that is actually
+// in effect (room's own, else appsettings, else the app default), so the form prefills with it and only sends a text
+// the operator touched - an untouched field must not silently pin a copy of the default into the override row.
+describe('RoomsSettingsTab automation texts', () => {
+  // Both jobs are on here, because a text field is hidden while its job is off (asserted separately below).
+  const withTexts: RoomAutomationState = {
+    ...automationDefaults,
+    watchdogEnabled: true,
+    heartbeatPrompt: 'check the board and reply IDLE: if clear',
+    watchdogMessage: 'the room is stuck IDLE: NEEDS-USER:',
+  }
+
+  function openWith(state: RoomAutomationState) {
+    vi.mocked(getRoomAutomation).mockResolvedValue(state)
+    vi.mocked(updateRoom).mockResolvedValue(groupRoom)
+    vi.mocked(updateRoomBots).mockResolvedValue(groupRoom)
+    render(<RoomsSettingsTab rooms={[groupRoom]} bots={[]} plugins={[]} onRoomsChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit release' }))
+  }
+
+  it('prefills both texts with what the room would actually send', async () => {
+    openWith(withTexts)
+    await waitFor(() => expect(getRoomAutomation).toHaveBeenCalledWith('existing'))
+
+    expect(screen.getByLabelText(/heartbeat prompt text/i)).toHaveValue('check the board and reply IDLE: if clear')
+    expect(screen.getByLabelText(/stall watchdog message text/i)).toHaveValue('the room is stuck IDLE: NEEDS-USER:')
+  })
+
+  it('hides a text field while its job is off, as it does for the interval', async () => {
+    // automationDefaults has the watchdog off, so its text is not something the room would ever post.
+    openWith({ ...automationDefaults, heartbeatPrompt: 'a prompt IDLE:' })
+    await waitFor(() => expect(getRoomAutomation).toHaveBeenCalledWith('existing'))
+
+    expect(screen.getByLabelText(/heartbeat prompt text/i)).toBeInTheDocument()
+    expect(screen.queryByLabelText(/stall watchdog message text/i)).not.toBeInTheDocument()
+  })
+
+  it('sends only the text the operator changed', async () => {
+    openWith(withTexts)
+    await waitFor(() => expect(getRoomAutomation).toHaveBeenCalledWith('existing'))
+    vi.mocked(updateRoomAutomation).mockResolvedValue(withTexts)
+
+    fireEvent.change(screen.getByLabelText(/heartbeat prompt text/i), {
+      target: { value: 'ask for a status IDLE:' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /save room/i }))
+
+    await waitFor(() => expect(updateRoomAutomation).toHaveBeenCalledWith('existing', {
+      heartbeatEnabled: true,
+      heartbeatMinutes: 15,
+      watchdogEnabled: true,
+      stallMinutes: 10,
+      heartbeatPrompt: 'ask for a status IDLE:',
+    }, 'v1'))
+  })
+
+  it('saves a text change alone, without touching the switches', async () => {
+    openWith(withTexts)
+    await waitFor(() => expect(getRoomAutomation).toHaveBeenCalledWith('existing'))
+    vi.mocked(updateRoomAutomation).mockResolvedValue(withTexts)
+
+    fireEvent.change(screen.getByLabelText(/stall watchdog message text/i), {
+      target: { value: 'still stuck IDLE: NEEDS-USER:' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /save room/i }))
+
+    // The untouched heartbeat text must not be re-sent: sending it would pin today's default into the override row.
+    await waitFor(() => expect(updateRoomAutomation).toHaveBeenCalledWith('existing', {
+      heartbeatEnabled: true,
+      heartbeatMinutes: 15,
+      watchdogEnabled: true,
+      stallMinutes: 10,
+      watchdogMessage: 'still stuck IDLE: NEEDS-USER:',
+    }, 'v1'))
+  })
+
+  it('restores the default text when the field is emptied', async () => {
+    // Blank is the request that means "no text of mine": the server clears the override so appsettings decides
+    // again, which is why the field must send "" rather than omit the key.
+    openWith(withTexts)
+    await waitFor(() => expect(getRoomAutomation).toHaveBeenCalledWith('existing'))
+    vi.mocked(updateRoomAutomation).mockResolvedValue(withTexts)
+
+    fireEvent.change(screen.getByLabelText(/heartbeat prompt text/i), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: /save room/i }))
+
+    await waitFor(() =>
+      expect(updateRoomAutomation).toHaveBeenCalledWith(
+        'existing',
+        expect.objectContaining({ heartbeatPrompt: '' }),
+        'v1',
+      ),
+    )
+  })
+
+  it('says which marker a rejected text lost, instead of a generic save failure', async () => {
+    // A 400 from the marker validation is actionable text the operator can fix; the generic message would hide it.
+    openWith(withTexts)
+    await waitFor(() => expect(getRoomAutomation).toHaveBeenCalledWith('existing'))
+    vi.mocked(updateRoomAutomation).mockRejectedValue(
+      new ApiError('Heartbeat prompt must contain IDLE:, because the automation reads it back from the replies.', 400),
+    )
+
+    fireEvent.change(screen.getByLabelText(/heartbeat prompt text/i), { target: { value: 'do the repo check' } })
+    fireEvent.click(screen.getByRole('button', { name: /save room/i }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/must contain IDLE:/i)
+    // The form stays open with the draft, so the fix is a keystroke away.
+    expect(screen.getByRole('heading', { name: 'Edit release' })).toBeInTheDocument()
+    expect(screen.getByLabelText(/heartbeat prompt text/i)).toHaveValue('do the repo check')
+  })
+
+  it('keeps a generic automation failure message for a non-validation error', async () => {
+    // Regression guard for the branch above: an unreachable backend must still read as "not saved".
+    openWith(withTexts)
+    await waitFor(() => expect(getRoomAutomation).toHaveBeenCalledWith('existing'))
+    vi.mocked(updateRoomAutomation).mockRejectedValue(new Error('boom'))
+
+    fireEvent.change(screen.getByLabelText(/heartbeat prompt text/i), { target: { value: 'a new prompt IDLE:' } })
+    fireEvent.click(screen.getByRole('button', { name: /save room/i }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/automation settings were not/i)
+  })
+})

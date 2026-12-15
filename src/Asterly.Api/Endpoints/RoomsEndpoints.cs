@@ -136,7 +136,7 @@ public static class RoomsEndpoints
             var (stored, version) = await RoomAutomationOverride.LoadWithVersionAsync(db, room.Id, ct);
             // The tag names the state this answer describes, so a later save can say which state it edited (issue 577).
             httpContext.Response.Headers.ETag = QuoteTag(version);
-            return Results.Ok(RoomAutomationOverride.View(RoomAutomationOverride.Resolve(Configured(room.Name, configuration), stored)
+            return Results.Ok(RoomAutomationOverride.State(RoomAutomationOverride.Resolve(Configured(room.Name, configuration), stored)
                 ?? RoomAutomationOverride.OffBase(room.Name)));
         });
 
@@ -165,7 +165,8 @@ public static class RoomsEndpoints
             // before validating, otherwise turning a switch on in a quiet room answers with a 400.
             var requested = RoomAutomationOverride.WithUnsetIntervals(
                 new RoomAutomationOverride(
-                    request.HeartbeatEnabled, request.HeartbeatMinutes, request.WatchdogEnabled, request.StallMinutes));
+                    request.HeartbeatEnabled, request.HeartbeatMinutes, request.WatchdogEnabled, request.StallMinutes,
+                    request.HeartbeatPrompt, request.WatchdogMessage));
 
             if ((requested.HeartbeatEnabled is not false && !IsValidOptional(requested.HeartbeatMinutes))
                 || (requested.WatchdogEnabled is not false && !IsValidOptional(requested.StallMinutes)))
@@ -175,6 +176,21 @@ public static class RoomsEndpoints
                     error = $"Intervals must be between {RoomAutomationOverride.MinIntervalMinutes} and " +
                             $"{RoomAutomationOverride.MaxIntervalMinutes} minutes.",
                 });
+            }
+
+            // Issue 581: the text is what the room is actually asked, so the markers the automation reads back out of
+            // the replies are part of its contract. A blank field is not a text and is not validated: it clears the
+            // stored one, which restores the configured or default text.
+            var heartbeatText = request.HeartbeatPrompt;
+            var watchdogText = request.WatchdogMessage;
+            if (TextError(heartbeatText, "Heartbeat prompt", RoomAutomation.IdleMarker) is { } heartbeatError)
+            {
+                return Results.BadRequest(new { error = heartbeatError });
+            }
+
+            if (TextError(watchdogText, "Watchdog message", RoomAutomation.IdleMarker, RoomAutomation.NeedsUserMarker) is { } watchdogError)
+            {
+                return Results.BadRequest(new { error = watchdogError });
             }
 
             var configured = Configured(room.Name, configuration);
@@ -194,30 +210,47 @@ public static class RoomsEndpoints
                 });
             }
 
-            var before = RoomAutomationOverride.View(RoomAutomationOverride.Resolve(configured, stored));
+            var before = RoomAutomationOverride.State(RoomAutomationOverride.Resolve(configured, stored));
             var merged = new RoomAutomationOverride(
                 requested.HeartbeatEnabled ?? stored?.HeartbeatEnabled,
                 requested.HeartbeatMinutes ?? stored?.HeartbeatMinutes,
                 requested.WatchdogEnabled ?? stored?.WatchdogEnabled,
-                requested.StallMinutes ?? stored?.StallMinutes);
+                requested.StallMinutes ?? stored?.StallMinutes,
+                RoomAutomationOverride.MergeText(heartbeatText, stored?.HeartbeatPrompt),
+                RoomAutomationOverride.MergeText(watchdogText, stored?.WatchdogMessage));
 
             // A change that resolves to exactly the configured state needs no row: dropping it lets the room keep
-            // following appsettings, including future edits there.
+            // following appsettings, including future edits there. The comparison is on the views, not the records: a
+            // configured entry that never mentioned a text and the default it falls back to are the same state to the
+            // user, and comparing records would write a row for a save that changed nothing (issue 581).
             var effective = RoomAutomationOverride.Resolve(configured, merged);
             var wantsNoOverride = merged.IsEmpty
                 || configured is not null
                 && effective is not null
-                && effective.Equals(configured);
+                && RoomAutomationOverride.State(effective).Equals(RoomAutomationOverride.State(configured));
             var saved = wantsNoOverride ? EmptyOverride : merged;
             await RoomAutomationOverride.SaveAsync(db, id, saved, ct);
 
-            var result = RoomAutomationOverride.View(await EffectiveConfigAsync(db, room, configuration, ct));
+            var result = RoomAutomationOverride.State(await EffectiveConfigAsync(db, room, configuration, ct));
             // The tag of the state just written, so the caller's next save has a precondition that holds.
             httpContext.Response.Headers.ETag = QuoteTag(RoomAutomationOverride.VersionFor(saved));
             // "disabled"/"enabled" would misreport the common case: turning one job off in a room that keeps the
             // other running. The audit says whether automation started, stopped or just changed.
             var anyAfter = result.HeartbeatEnabled || result.WatchdogEnabled;
             var anyBefore = before.HeartbeatEnabled || before.WatchdogEnabled;
+            // Issue 581: the text is part of what changed, and an audit reader needs to see that the prompt the bots
+            // act on was rewritten, not just that a switch moved.
+            var changed = new List<string>();
+            if (result.HeartbeatPrompt != before.HeartbeatPrompt)
+            {
+                changed.Add("heartbeat text");
+            }
+
+            if (result.WatchdogMessage != before.WatchdogMessage)
+            {
+                changed.Add("watchdog text");
+            }
+
             db.AuditEntries.Add(AuditLog.Create(
                 "room.automation_changed",
                 room.Id,
@@ -225,7 +258,8 @@ public static class RoomsEndpoints
                 target: "automation",
                 outcome: !anyAfter ? "disabled" : anyBefore ? "updated" : "enabled",
                 detail: $"Heartbeat {(result.HeartbeatEnabled ? $"on every {result.HeartbeatMinutes} min" : "off")}; " +
-                        $"watchdog {(result.WatchdogEnabled ? $"on after {result.StallMinutes} min idle" : "off")}.",
+                        $"watchdog {(result.WatchdogEnabled ? $"on after {result.StallMinutes} min idle" : "off")}" +
+                        (changed.Count > 0 ? $"; changed {string.Join(" and ", changed)}." : "."),
                 clientIp: httpContext.Connection.RemoteIpAddress?.ToString(),
                 runId: runRegistry.ActiveRunId(room.Id)));
             await db.SaveChangesAsync(ct);
@@ -910,6 +944,30 @@ public static class RoomsEndpoints
 
     /// <summary>An interval that was left unset (null, or 0 normalised away by WithUnsetIntervals) is always valid.</summary>
     private static bool IsValidOptional(int? minutes) => minutes is null || IsValidInterval(minutes.Value);
+
+    /// <summary>
+    /// Why an automation text cannot be saved, or null when it can. A text left out of the request or blank is not
+    /// validated, because it stores nothing and the room falls back to the configured or default text (issue 581).
+    /// The markers are required because the idle detection reads them back out of the replies: a text without them
+    /// makes a room that never stops being nudged, and nothing in the UI would explain why.
+    /// </summary>
+    private static string? TextError(string? text, string label, params string[] requiredMarkers)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+
+        if (text.Trim().Length > RoomAutomationOverride.MaxTextLength)
+        {
+            return $"{label} cannot exceed {RoomAutomationOverride.MaxTextLength} characters.";
+        }
+
+        var missing = requiredMarkers.Where(m => !text.Contains(m, StringComparison.OrdinalIgnoreCase)).ToList();
+        return missing.Count > 0
+            ? $"{label} must contain {string.Join(" and ", missing.Select(m => $"'{m}'"))}, because the automation reads it back from the replies."
+            : null;
+    }
 
     private static RoomAutomationOverride EmptyOverride { get; } = new(null, null, null, null);
 

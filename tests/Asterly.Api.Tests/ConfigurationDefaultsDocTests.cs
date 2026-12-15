@@ -231,6 +231,7 @@ public sealed class ConfigurationDefaultsDocTests
         ["ForwardedHeaders:KnownNetworks"] = "No default value: the row says what unset means and appsettings.json does not set it.",
         ["Automation:Rooms:N:Name"] = "Required field of a list entry, no default.",
         ["Automation:Rooms:N:HeartbeatPrompt"] = "Documented in prose; the exact text is pinned by RoomAutomationTests.",
+        ["Automation:Rooms:N:WatchdogMessage"] = "Unset means null, i.e. the built-in nudge; its markers are pinned by RoomAutomationTextTests.",
         ["Compaction:DisableThinkingForEndpoints"] = "Documented as \"empty\"; the code default is an empty list.",
     };
 

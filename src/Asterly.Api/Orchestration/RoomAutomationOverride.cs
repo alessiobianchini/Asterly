@@ -15,17 +15,27 @@ namespace Asterly.Api.Orchestration;
 /// <param name="HeartbeatMinutes">Null = inherit the configured interval; ignored while <see cref="HeartbeatEnabled"/> is false.</param>
 /// <param name="WatchdogEnabled">Null = inherit: the watchdog runs when the configured stall is above 0.</param>
 /// <param name="StallMinutes">Null = inherit the configured stall; ignored while <see cref="WatchdogEnabled"/> is false.</param>
+/// <param name="HeartbeatPrompt">Null = inherit the configured prompt; blank means "no text chosen" (issue 581).</param>
+/// <param name="WatchdogMessage">Null = inherit the configured watchdog text; blank means "no text chosen".</param>
 public sealed record RoomAutomationOverride(
     bool? HeartbeatEnabled,
     int? HeartbeatMinutes,
     bool? WatchdogEnabled,
-    int? StallMinutes)
+    int? StallMinutes,
+    string? HeartbeatPrompt = null,
+    string? WatchdogMessage = null)
 {
     /// <summary>Interval used when a switch is turned on for a room that appsettings never configured.</summary>
     public const int DefaultHeartbeatMinutes = 30;
     public const int DefaultStallMinutes = 10;
     public const int MinIntervalMinutes = 1;
     public const int MaxIntervalMinutes = 1440;
+
+    /// <summary>
+    /// Ceiling for the heartbeat/watchdog texts. They are posted into the room history and straight into the LLM
+    /// context, so an unbounded field is an unbounded prompt; the settings form shows the same number (issue 581).
+    /// </summary>
+    public const int MaxTextLength = 4000;
 
     private const string KeyPrefix = "automation_override:";
 
@@ -53,9 +63,34 @@ public sealed record RoomAutomationOverride(
         StallMinutes = stored.StallMinutes == 0 ? null : stored.StallMinutes,
     };
 
+    /// <summary>
+    /// The stored form of a request: unset intervals and blank text both mean "nothing chosen", so neither is kept
+    /// and <see cref="Resolve"/> inherits instead. A room saved with an emptied prompt must keep sending the default
+    /// text rather than posting nothing (issue 581).
+    /// </summary>
+    public static RoomAutomationOverride Normalized(RoomAutomationOverride stored)
+    {
+        var withIntervals = WithUnsetIntervals(stored);
+        return withIntervals with
+        {
+            HeartbeatPrompt = Unset(withIntervals.HeartbeatPrompt),
+            WatchdogMessage = Unset(withIntervals.WatchdogMessage),
+        };
+    }
+
+    /// <summary>
+    /// The text a save leaves behind: null in the request means "the client did not speak about it", so the stored
+    /// text survives; a blank one means "restore the default", which is no text at all.
+    /// </summary>
+    public static string? MergeText(string? requested, string? stored) =>
+        requested is null ? stored : Unset(requested);
+
+    private static string? Unset(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
+
     /// <summary>False when the row would change nothing, so an untouched room keeps its appsettings values.</summary>
     public bool IsEmpty =>
-        HeartbeatEnabled is null && HeartbeatMinutes is null && WatchdogEnabled is null && StallMinutes is null;
+        HeartbeatEnabled is null && HeartbeatMinutes is null && WatchdogEnabled is null && StallMinutes is null
+        && HeartbeatPrompt is null && WatchdogMessage is null;
 
     public string ToJson() => JsonSerializer.Serialize(this, JsonOptions);
 
@@ -76,7 +111,7 @@ public sealed record RoomAutomationOverride(
                 return null;
             }
 
-            stored = WithUnsetIntervals(stored);
+            stored = Normalized(stored);
             return stored.IsEmpty ? null : stored;
         }
         catch (JsonException)
@@ -109,7 +144,15 @@ public sealed record RoomAutomationOverride(
             ? stored.StallMinutes ?? (baseRoom.StallMinutes > 0 ? baseRoom.StallMinutes : DefaultStallMinutes)
             : 0;
 
-        return baseRoom with { HeartbeatMinutes = heartbeatMinutes, StallMinutes = stallMinutes };
+        return baseRoom with
+        {
+            HeartbeatMinutes = heartbeatMinutes,
+            StallMinutes = stallMinutes,
+            // Text follows the same inherit rule as the intervals: a room that chose none keeps what appsettings or
+            // the app default says, so clearing a field restores the default instead of sending nothing.
+            HeartbeatPrompt = stored.HeartbeatPrompt ?? baseRoom.HeartbeatPrompt,
+            WatchdogMessage = stored.WatchdogMessage ?? baseRoom.WatchdogMessage ?? RoomAutomationOptions.DefaultWatchdogMessage,
+        };
     }
 
     /// <summary>
@@ -122,12 +165,21 @@ public sealed record RoomAutomationOverride(
         HeartbeatPrompt: RoomAutomationOptions.DefaultHeartbeatPrompt,
         StallMinutes: 0,
         MaxNudgesPerWindow: 6,
-        WindowHours: 6);
+        WindowHours: 6,
+        WatchdogMessage: RoomAutomationOptions.DefaultWatchdogMessage);
 
     /// <summary>The user-visible state of one room: the effective intervals, so a quiet room explains itself.</summary>
     public static RoomAutomationView View(RoomAutomationRoom? room) => room is null
         ? new RoomAutomationView(false, 0, false, 0)
         : new RoomAutomationView(room.HeartbeatMinutes > 0, room.HeartbeatMinutes, room.StallMinutes > 0, room.StallMinutes);
+
+    /// <summary>The state with the text the jobs will send, so the settings form can prefill what is in effect.</summary>
+    public static RoomAutomationStateView State(RoomAutomationRoom? room) => room is null
+        ? new RoomAutomationStateView(false, 0, false, 0, RoomAutomationOptions.DefaultHeartbeatPrompt, RoomAutomationOptions.DefaultWatchdogMessage)
+        : new RoomAutomationStateView(
+            room.HeartbeatMinutes > 0, room.HeartbeatMinutes, room.StallMinutes > 0, room.StallMinutes,
+            string.IsNullOrWhiteSpace(room.HeartbeatPrompt) ? RoomAutomationOptions.DefaultHeartbeatPrompt : room.HeartbeatPrompt,
+            string.IsNullOrWhiteSpace(room.WatchdogMessage) ? RoomAutomationOptions.DefaultWatchdogMessage : room.WatchdogMessage);
 
     /// <summary>Loads one room's override, or null when it was never changed.</summary>
     public static async Task<RoomAutomationOverride?> LoadAsync(AsterlyDbContext db, Guid roomId, CancellationToken ct)
@@ -158,7 +210,7 @@ public sealed record RoomAutomationOverride(
     /// the precondition for its own result without reading the row back.
     /// </summary>
     public static string VersionFor(RoomAutomationOverride? stored) =>
-        TagFor(stored is null || WithUnsetIntervals(stored).IsEmpty ? null : WithUnsetIntervals(stored).ToJson());
+        TagFor(stored is null || Normalized(stored).IsEmpty ? null : Normalized(stored).ToJson());
 
     private static string TagFor(string? value) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value ?? "<no override>"))[..8]).ToLowerInvariant();
@@ -191,7 +243,7 @@ public sealed record RoomAutomationOverride(
     {
         var key = KeyFor(roomId);
         var row = await db.AppSettings.FindAsync([key], ct);
-        stored = WithUnsetIntervals(stored);
+        stored = Normalized(stored);
         if (stored.IsEmpty)
         {
             if (row is not null)
@@ -220,5 +272,26 @@ public sealed record RoomAutomationView(
     bool WatchdogEnabled,
     int StallMinutes);
 
+/// <summary>
+/// The same state plus the text the jobs will actually send (issue 581). Kept separate from
+/// <see cref="RoomAutomationView"/>, which many tests compare as a whole value, so adding the text here cannot
+/// silently change what an existing comparison means.
+/// </summary>
+public sealed record RoomAutomationStateView(
+    bool HeartbeatEnabled,
+    int HeartbeatMinutes,
+    bool WatchdogEnabled,
+    int StallMinutes,
+    string HeartbeatPrompt,
+    string WatchdogMessage);
+
 /// <summary>Body of PUT <c>/api/rooms/{id}/automation</c>; a null field keeps the configured value (issue 559).</summary>
-public sealed record RoomAutomationRequest(bool? HeartbeatEnabled, int? HeartbeatMinutes, bool? WatchdogEnabled, int? StallMinutes);
+/// <param name="HeartbeatPrompt">Null keeps the stored text; an empty string restores the default (issue 581).</param>
+/// <param name="WatchdogMessage">Null keeps the stored text; an empty string restores the default (issue 581).</param>
+public sealed record RoomAutomationRequest(
+    bool? HeartbeatEnabled,
+    int? HeartbeatMinutes,
+    bool? WatchdogEnabled,
+    int? StallMinutes,
+    string? HeartbeatPrompt = null,
+    string? WatchdogMessage = null);
