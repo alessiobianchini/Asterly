@@ -46,7 +46,7 @@ public static class LlmEndpointsApi
             return endpoint is null ? Results.NotFound() : Results.Ok(ToResponse(endpoint));
         });
 
-        group.MapPost("/", async (LlmEndpointUpsertRequest request, AsterlyDbContext db, CancellationToken ct) =>
+        group.MapPost("/", async (LlmEndpointUpsertRequest request, AsterlyDbContext db, HttpContext httpContext, CancellationToken ct) =>
         {
             var validationError = await ValidateEndpointRequestAsync(db, request, existingId: null, ct);
             if (validationError is not null)
@@ -56,7 +56,7 @@ public static class LlmEndpointsApi
 
             if (request.IsDefault == true)
             {
-                await ClearExistingDefaultsAsync(db, exceptId: null, ct);
+                await ClearExistingDefaultsAsync(db, exceptId: null, ct, httpContext);
             }
 
             var provider = request.Provider ?? LlmProviderKind.OpenAiCompatible;
@@ -76,12 +76,18 @@ public static class LlmEndpointsApi
             };
 
             db.LlmEndpoints.Add(endpoint);
+            // Issue 583: pointing the app at another host or model is a security-relevant change.
+            db.AuditEntries.Add(ConfigAudit.Change(
+                "endpoint.created", endpoint.Name,
+                before: new Dictionary<string, string?>(),
+                after: ConfigAudit.Snapshot(endpoint),
+                httpContext, outcome: "created"));
             await db.SaveChangesAsync(ct);
 
             return Results.Created($"/api/endpoints/{endpoint.Id}", ToResponse(endpoint));
         });
 
-        group.MapPut("/{id:guid}", async (Guid id, LlmEndpointUpsertRequest request, AsterlyDbContext db, CancellationToken ct) =>
+        group.MapPut("/{id:guid}", async (Guid id, LlmEndpointUpsertRequest request, AsterlyDbContext db, HttpContext httpContext, CancellationToken ct) =>
         {
             var endpoint = await db.LlmEndpoints.FirstOrDefaultAsync(e => e.Id == id, ct);
             if (endpoint is null)
@@ -97,8 +103,10 @@ public static class LlmEndpointsApi
 
             if (request.IsDefault == true)
             {
-                await ClearExistingDefaultsAsync(db, exceptId: id, ct);
+                await ClearExistingDefaultsAsync(db, exceptId: id, ct, httpContext);
             }
+
+            var beforeEndpoint = ConfigAudit.Snapshot(endpoint);
 
             endpoint.Name = request.Name.Trim();
             if (request.Provider.HasValue)
@@ -128,11 +136,13 @@ public static class LlmEndpointsApi
                 endpoint.MaxTokensPerRun = request.MaxTokensPerRun >= 0 ? request.MaxTokensPerRun : null;
             }
 
+            db.AuditEntries.Add(ConfigAudit.Change(
+                "endpoint.updated", endpoint.Name, beforeEndpoint, ConfigAudit.Snapshot(endpoint), httpContext));
             await db.SaveChangesAsync(ct);
             return Results.Ok(ToResponse(endpoint));
         });
 
-        group.MapDelete("/{id:guid}", async (Guid id, AsterlyDbContext db, CancellationToken ct) =>
+        group.MapDelete("/{id:guid}", async (Guid id, AsterlyDbContext db, HttpContext httpContext, CancellationToken ct) =>
         {
             var endpoint = await db.LlmEndpoints.FirstOrDefaultAsync(e => e.Id == id, ct);
             if (endpoint is null)
@@ -140,7 +150,11 @@ public static class LlmEndpointsApi
                 return Results.NotFound();
             }
 
+            var removedEndpoint = ConfigAudit.Snapshot(endpoint);
+            var removedEndpointName = endpoint.Name;
+
             db.LlmEndpoints.Remove(endpoint);
+            db.AuditEntries.Add(ConfigAudit.Removed("endpoint.deleted", removedEndpointName, removedEndpoint, httpContext));
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
         });
@@ -268,7 +282,7 @@ public static class LlmEndpointsApi
         return null;
     }
 
-    private static async Task ClearExistingDefaultsAsync(AsterlyDbContext db, Guid? exceptId, CancellationToken ct)
+    private static async Task ClearExistingDefaultsAsync(AsterlyDbContext db, Guid? exceptId, CancellationToken ct, HttpContext httpContext)
     {
         var currentDefaults = await db.LlmEndpoints
             .Where(e => e.IsDefault && (exceptId == null || e.Id != exceptId.Value))
@@ -276,7 +290,15 @@ public static class LlmEndpointsApi
 
         foreach (var existing in currentDefaults)
         {
+            // Issue 583 F1: demoting another endpoint is a change to that row, so it needs its own entry;
+            // without it the log cannot answer "which endpoint silently stopped being the default".
+            var before = ConfigAudit.Snapshot(existing);
             existing.IsDefault = false;
+            db.AuditEntries.Add(ConfigAudit.Change(
+                "endpoint.updated", existing.Name,
+                before: before,
+                after: ConfigAudit.Snapshot(existing),
+                httpContext, outcome: "demoted_default"));
         }
     }
 

@@ -42,7 +42,7 @@ public static partial class BotsEndpoints
             return bot is null ? Results.NotFound() : Results.Ok(ToResponse(bot));
         });
 
-        group.MapPost("/", async (BotUpsertRequest request, AsterlyDbContext db, CancellationToken ct) =>
+        group.MapPost("/", async (BotUpsertRequest request, AsterlyDbContext db, HttpContext httpContext, CancellationToken ct) =>
         {
             var validationError = await ValidateBotRequestAsync(db, request, existingId: null, ct);
             if (validationError is not null)
@@ -81,12 +81,18 @@ public static partial class BotsEndpoints
             };
 
             db.Bots.Add(bot);
+            // Issue 583: creating a bot can grant it tools with no approval, so the entry carries the whole row.
+            db.AuditEntries.Add(ConfigAudit.Change(
+                "bot.created", bot.Name,
+                before: new Dictionary<string, string?>(),
+                after: ConfigAudit.Snapshot(bot),
+                httpContext, outcome: "created"));
             await db.SaveChangesAsync(ct);
 
             return Results.Created($"/api/bots/{bot.Id}", ToResponse(bot));
         });
 
-        group.MapPut("/{id:guid}", async (Guid id, BotUpsertRequest request, AsterlyDbContext db, CancellationToken ct) =>
+        group.MapPut("/{id:guid}", async (Guid id, BotUpsertRequest request, AsterlyDbContext db, HttpContext httpContext, CancellationToken ct) =>
         {
             var bot = await db.Bots.FirstOrDefaultAsync(b => b.Id == id, ct);
             if (bot is null)
@@ -99,6 +105,9 @@ public static partial class BotsEndpoints
             {
                 return validationError;
             }
+
+            // Issue 583: the audit detail lists only the fields this request actually changed.
+            var beforeBot = ConfigAudit.Snapshot(bot);
 
             bot.Name = request.Name;
             bot.RoleDescription = request.RoleDescription ?? bot.RoleDescription;
@@ -154,17 +163,22 @@ public static partial class BotsEndpoints
                 directRoom.Name = bot.Name;
             }
 
+            db.AuditEntries.Add(ConfigAudit.Change(
+                "bot.updated", bot.Name, beforeBot, ConfigAudit.Snapshot(bot), httpContext, botName: bot.Name));
             await db.SaveChangesAsync(ct);
             return Results.Ok(ToResponse(bot));
         });
 
-        group.MapDelete("/{id:guid}", async (Guid id, AsterlyDbContext db, CancellationToken ct) =>
+        group.MapDelete("/{id:guid}", async (Guid id, AsterlyDbContext db, HttpContext httpContext, CancellationToken ct) =>
         {
             var bot = await db.Bots.FirstOrDefaultAsync(b => b.Id == id, ct);
             if (bot is null)
             {
                 return Results.NotFound();
             }
+
+            var removedBot = ConfigAudit.Snapshot(bot);
+            var removedBotName = bot.Name;
 
             var directRooms = await db.ChatRooms
                 .Where(r => r.IsDirect && r.DirectBotId == id)
@@ -175,6 +189,7 @@ public static partial class BotsEndpoints
             }
 
             db.Bots.Remove(bot);
+            db.AuditEntries.Add(ConfigAudit.Removed("bot.deleted", removedBotName, removedBot, httpContext));
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
         });
