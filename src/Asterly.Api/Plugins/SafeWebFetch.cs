@@ -16,15 +16,28 @@ internal static class SafeWebFetch
 
     public static HttpClient CreateClient()
     {
-        var handler = new SocketsHttpHandler
+        var client = new HttpClient(CreateHandler(), disposeHandler: true) { Timeout = TimeSpan.FromSeconds(30) };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("Asterly/1.0");
+        return client;
+    }
+
+    /// <summary>
+    /// The handler behind <see cref="CreateClient"/>: manual redirects plus a connect-time re-check of the address.
+    /// Exposed so the settings that make that re-check authoritative can be asserted directly (#595).
+    /// </summary>
+    public static SocketsHttpHandler CreateHandler()
+    {
+        return new SocketsHttpHandler
         {
+            // #595: with a system proxy in play the handler hands ConnectCallback the proxy's endpoint, so the
+            // guard below vetts a host the operator configured instead of the host the model named, and the
+            // address check passes on the proxy while the payload leaves for anywhere. web_fetch is a public
+            // page reader, so it never delegates vetting to a proxy.
+            UseProxy = false,
             AllowAutoRedirect = false,
             ConnectCallback = async (context, ct) =>
                 await ConnectToSafeHostAsync(context.DnsEndPoint, null, ct).ConfigureAwait(false)
         };
-        var client = new HttpClient(handler, disposeHandler: true) { Timeout = TimeSpan.FromSeconds(30) };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("Asterly/1.0");
-        return client;
     }
 
     /// <summary>Resolves the host once, refuses any private/reserved answer and connects to the vetted address.</summary>
