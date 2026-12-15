@@ -401,15 +401,15 @@ public sealed class LlmChatClientSsrfTests : IDisposable
     /// <summary>
     /// Acceptance 1: the credential-protection refusal (EndpointRedirectPolicy.cs:85-86) is the reason #261 exists,
     /// and no test executed it - every redirect test so far aims at loopback, which is refused three lines earlier by
-    /// the private-address check at :80. A TEST-NET address (RFC 5737, reserved and unroutable) is public for
-    /// IsPrivateOrLoopbackHost (192.0.2.1 matches none of the private ranges), so the hop falls through to the
+    /// the private-address check at :80. A public literal address is public for IsPrivateOrLoopbackHost (93.184.216.34
+    /// matches none of the private or reserved ranges), so the hop falls through to the
     /// different-origin branch. The veto happens before any connect, so the test needs no network and resolves nothing.
     /// </summary>
     [Fact]
     public async Task RedirectToPublicNonLoopbackHost_Refused_WithoutContactingTheTarget()
     {
         var logs = new ScopeCapturingLoggerProvider();
-        await using var provider = await StartProviderAsync(_ => "http://192.0.2.1/admin");
+        await using var provider = await StartProviderAsync(_ => "http://93.184.216.34/admin");
 
         await using var host = CreateHostWithLogs(logs);
         var outcome = await DriveOneChatTurnAsync(
@@ -422,7 +422,7 @@ public sealed class LlmChatClientSsrfTests : IDisposable
         var refusal = Assert.Single(logs.Entries, e => e.Category.Contains(nameof(EndpointRedirectPolicy), StringComparison.Ordinal));
         Assert.Equal(LogLevel.Warning, refusal.Level);
         Assert.Contains("different origin", refusal.Message);
-        Assert.DoesNotContain("192.0.2.1", refusal.Message);
+        Assert.DoesNotContain("93.184.216.34", refusal.Message);
         Assert.DoesNotContain(ApiKey, refusal.Message);
     }
 

@@ -137,10 +137,11 @@ public class ModelDiscoverySsrfTests
     [Fact]
     public async Task DiscoverModels_RedirectStaysOnPublicHost_IsFollowedAndDoesNotLeakKeyIntoResponse()
     {
-        // 192.0.2.10 is RFC 5737 documentation space: a literal public address, so the vetting decision
-        // never depends on a DNS lookup the test machine may or may not answer.
+        // A public literal address, so the vetting decision never depends on a DNS lookup the test machine
+        // may or may not answer. #625 made the RFC 5737 documentation blocks refuse-worthy, so TEST-NET can no
+        // longer stand in for "public" here.
         var handler = new StubHandler(url => url.Host.Equals("provider.example", StringComparison.OrdinalIgnoreCase)
-            ? new HttpResponseMessage(HttpStatusCode.Found) { Headers = { Location = new Uri("http://192.0.2.10/v1/models") } }
+            ? new HttpResponseMessage(HttpStatusCode.Found) { Headers = { Location = new Uri("http://93.184.216.34/v1/models") } }
             : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"data":[{"id":"served"}]}""") },
             followRedirects: false);
 
