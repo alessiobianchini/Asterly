@@ -40,6 +40,13 @@ public static class ChatAguiEndpoints
             return Results.Ok(new RoomRunStatusResponse(running, running ? liveTurns.Get(roomId) : null));
         });
 
+        // A queued message belongs to the user until the run reads it: it can be rewritten or dropped (issue 553).
+        routes.MapPatch("/api/rooms/{roomId:guid}/messages/{messageId:guid}", EditQueuedMessageAsync)
+            .RequireRateLimiting(Security.AccessControl.ChatRateLimitPolicy);
+
+        routes.MapDelete("/api/rooms/{roomId:guid}/messages/{messageId:guid}", RemoveQueuedMessageAsync)
+            .RequireRateLimiting(Security.AccessControl.ChatRateLimitPolicy);
+
         routes.MapPost("/api/approvals/{approvalId:guid}/resolve", async (
             Guid approvalId,
             ResolveApprovalRequest request,
@@ -189,6 +196,180 @@ public static class ChatAguiEndpoints
         }
     }
 
+    /// <summary>
+    /// Rewrites a message that is still waiting for the run to read it. The queue instance is updated first, under
+    /// the registry lock, so a concurrent drain either wins (we get a conflict and write nothing) or reads the new
+    /// text; the stored row follows. If the row cannot be saved the queue is put back, unless the run has already
+    /// read it, in which case the 500 says so instead of pretending nothing happened (issue 553).
+    /// </summary>
+    private static async Task EditQueuedMessageAsync(
+        Guid roomId,
+        Guid messageId,
+        EditQueuedMessageRequest request,
+        InMemoryRunRegistry runRegistry,
+        AsterlyDbContext db,
+        HttpContext httpContext,
+        CancellationToken ct)
+    {
+        if (request.Content is null)
+        {
+            await WriteErrorAsync(httpContext, StatusCodes.Status400BadRequest, "Message is required.", ct);
+            return;
+        }
+
+        var content = request.Content.Trim();
+        if (content.Length == 0)
+        {
+            await WriteErrorAsync(httpContext, StatusCodes.Status400BadRequest, "Message is required.", ct);
+            return;
+        }
+
+        if (content.Length > MaxMessageLength)
+        {
+            await WriteErrorAsync(httpContext, StatusCodes.Status400BadRequest,
+                $"Message is too long: the maximum is {MaxMessageLength} characters.", ct);
+            return;
+        }
+
+        // A stale tab must not overwrite a change it never saw, so the caller states what it was editing (issue 553).
+        if (request.ExpectedContent is null)
+        {
+            await WriteErrorAsync(httpContext, StatusCodes.Status400BadRequest,
+                "expectedContent is required: send the text you are replacing.", ct);
+            return;
+        }
+
+        if (!await db.ChatRooms.AnyAsync(r => r.Id == roomId, ct))
+        {
+            await WriteErrorAsync(httpContext, StatusCodes.Status404NotFound, "Room was not found.", ct);
+            return;
+        }
+
+        var stored = await db.ChatMessages.FirstOrDefaultAsync(m => m.Id == messageId && m.ChatRoomId == roomId, ct);
+        if (stored is null || stored.Role != "user")
+        {
+            await WriteErrorAsync(httpContext, StatusCodes.Status404NotFound, "Message was not found in this room.", ct);
+            return;
+        }
+
+        var status = runRegistry.TryUpdateQueuedMessage(roomId, messageId, request.ExpectedContent, content);
+        if (status != QueuedMessageEditStatus.Applied)
+        {
+            await WriteConflictAsync(httpContext, status, ct);
+            return;
+        }
+
+        stored.Content = content;
+        // One save for both the new text and its audit row: splitting them could 500 an edit that did persist.
+        db.AuditEntries.Add(AuditLog.Create(
+            "chat.queued_message_edited",
+            roomId,
+            botName: null,
+            target: messageId.ToString(),
+            outcome: "updated",
+            detail: $"Replaced a queued message of {request.ExpectedContent.Length} characters with one of {content.Length} characters before the run read it.",
+            clientIp: httpContext.Connection.RemoteIpAddress?.ToString()));
+
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            // Undo the queue change only while the message is still there; if the run took it in the meantime the
+            // bots read the new text and a revert would make the transcript lie about what they saw.
+            var restored = runRegistry.TryUpdateQueuedMessage(roomId, messageId, content, request.ExpectedContent);
+            var outcome = restored == QueuedMessageEditStatus.Applied
+                ? "The change was rolled back."
+                : "The run may already have read the new text, so it was not rolled back.";
+            await WriteErrorAsync(httpContext, StatusCodes.Status500InternalServerError,
+                $"The message could not be saved: {outcome}", ct);
+            return;
+        }
+
+        httpContext.Response.StatusCode = StatusCodes.Status200OK;
+        await httpContext.Response.WriteAsJsonAsync(new { updated = true, messageId, content }, SseJsonOptions, ct);
+    }
+
+    /// <summary>
+    /// Drops a still-queued message so the run never reads it and its final event cannot report it as undelivered.
+    /// </summary>
+    private static async Task RemoveQueuedMessageAsync(
+        Guid roomId,
+        Guid messageId,
+        InMemoryRunRegistry runRegistry,
+        AsterlyDbContext db,
+        HttpContext httpContext,
+        CancellationToken ct)
+    {
+        if (!await db.ChatRooms.AnyAsync(r => r.Id == roomId, ct))
+        {
+            await WriteErrorAsync(httpContext, StatusCodes.Status404NotFound, "Room was not found.", ct);
+            return;
+        }
+
+        var stored = await db.ChatMessages.FirstOrDefaultAsync(m => m.Id == messageId && m.ChatRoomId == roomId, ct);
+        if (stored is null || stored.Role != "user")
+        {
+            await WriteErrorAsync(httpContext, StatusCodes.Status404NotFound, "Message was not found in this room.", ct);
+            return;
+        }
+
+        var status = runRegistry.TryRemoveQueuedMessage(roomId, messageId);
+        if (status != QueuedMessageEditStatus.Applied)
+        {
+            await WriteConflictAsync(httpContext, status, ct);
+            return;
+        }
+
+        // Deliberately no rollback of the removal if the save fails: the message is out of the queue (so the bots
+        // will not act on text the user withdrew) and still visible in the transcript, which is the safe half of
+        // the split. Re-adding it to the queue could make the run read deleted text.
+        var removedLength = stored.Content.Length;
+        db.ChatMessages.Remove(stored);
+        db.AuditEntries.Add(AuditLog.Create(
+            "chat.queued_message_deleted",
+            roomId,
+            botName: null,
+            target: messageId.ToString(),
+            outcome: "deleted",
+            detail: $"Removed a queued message of {removedLength} characters before the run read it.",
+            clientIp: httpContext.Connection.RemoteIpAddress?.ToString()));
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            await WriteErrorAsync(httpContext, StatusCodes.Status500InternalServerError,
+                "The message could not be removed from the history, but it is no longer queued: the bots will not read it.", ct);
+            return;
+        }
+
+        httpContext.Response.StatusCode = StatusCodes.Status200OK;
+        await httpContext.Response.WriteAsJsonAsync(new { removed = true, messageId }, SseJsonOptions, ct);
+    }
+
+    private static Task WriteErrorAsync(HttpContext httpContext, int statusCode, string error, CancellationToken ct)
+    {
+        httpContext.Response.StatusCode = statusCode;
+        return httpContext.Response.WriteAsJsonAsync(new { error }, SseJsonOptions, ct);
+    }
+
+    /// <summary>409 with a machine-readable reason, so the UI never has to match on the wording.</summary>
+    private static Task WriteConflictAsync(HttpContext httpContext, QueuedMessageEditStatus status, CancellationToken ct)
+    {
+        var (reason, error) = status switch
+        {
+            QueuedMessageEditStatus.Changed => ("changed", "The message changed since you loaded it."),
+            QueuedMessageEditStatus.AlreadyRead => ("already-read", "The bots already read this message."),
+            _ => ("not-queued", "This message is not queued anymore."),
+        };
+
+        httpContext.Response.StatusCode = StatusCodes.Status409Conflict;
+        return httpContext.Response.WriteAsJsonAsync(new { reason, error }, SseJsonOptions, ct);
+    }
+
     internal static object? MapToAguiPayload(OrchestratorEvent evt, Guid currentRunId, IReadOnlyList<Guid>? unreadQueuedMessageIds = null) => evt switch
     {
         RunStartedEvent e => new
@@ -312,6 +493,9 @@ public static class ChatAguiEndpoints
 
     /// <param name="ReplaceActiveRun">True cancels a run already active in the room; otherwise such a request gets 409.</param>
     public sealed record ChatTurnRequest(string Message, bool ReplaceActiveRun = false);
+    /// <param name="Content">The new text of the queued message.</param>
+    /// <param name="ExpectedContent">The text the caller started from; a stale tab cannot overwrite a change it never saw (issue 553).</param>
+    public sealed record EditQueuedMessageRequest(string? Content, string? ExpectedContent);
     public sealed record StopRunResponse(bool Cancelled);
     /// <param name="ActiveTurn">The turn streaming right now (agent and partial output), so a reloaded client can reattach.</param>
     public sealed record RoomRunStatusResponse(bool IsRunning, LiveTurn? ActiveTurn = null);
