@@ -80,6 +80,15 @@ Each tool call is a slow LLM round trip.
   files it reads never enter yours. Its tokens count against the run budget, so one lookup per question, not a loop.
 - Do not re-run a passing build or test without a code change.
 - Never commit scratch notes such as `.story-*.md`.
+- **One worktree per issue, shared.** The bot that claims the issue creates the worktree; the Tester writes the red test
+  and the Developer the fix in that same worktree. Two worktrees for one issue cost a copy step and two sets of reads
+  (issue 553 had both).
+- **Context pack.** The first bot that explores an issue posts one comment `CONTEXT #<n>` on it: the files with the line
+  ranges that matter, the test file to copy as a model, and the exact commands that run in this worktree. Every later
+  bot reads that comment (`gh issue view <n> --comments`) before opening any file, and edits it when a fact changes.
+  Tool results are not shared between bots, so what one bot read is lost to the next unless it is written down.
+- Read large files in one `room_read_file` call with `maxLines` 500 instead of several 200-line windows, and run
+  `git status` or `git diff` once after a batch of edits, not after each one.
 
 ## Decisions
 
