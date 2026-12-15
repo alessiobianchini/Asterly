@@ -116,8 +116,7 @@ Run the backend and frontend checks from the repository root:
 ```powershell
 dotnet build Asterly.sln
 dotnet test Asterly.sln --no-build
-# Asterly.sln does not include the Desktop projects; run their tests explicitly (Windows)
-dotnet test tests/Asterly.Desktop.Tests/Asterly.Desktop.Tests.csproj
+# Asterly.sln includes the Desktop projects, so the line above also runs their tests (Windows)
 
 pnpm --dir src/asterly-web install --frozen-lockfile
 pnpm --dir src/asterly-web lint

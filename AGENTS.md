@@ -10,8 +10,8 @@ the team, not a way to widen permissions: platform rules, approvals and run limi
   never in the supervisor's checkout `C:\Git\Ale\Asterly`, never on `main`).
 - Backend: .NET 11 minimal API in `src/Asterly.Api`, tests in `tests/Asterly.Api.Tests` (xunit). Desktop shell in
   `src/Asterly.Desktop`. Web app: React 19 + Vite + Tailwind in `src/asterly-web` (use `pnpm`, not `npm`).
-- Checks: `dotnet test Asterly.sln` (API only: it omits the Desktop projects) plus
-  `dotnet test tests/Asterly.Desktop.Tests/Asterly.Desktop.Tests.csproj`; in `src/asterly-web`: `pnpm exec tsc -b`, `pnpm lint`, `pnpm audit:tokens`,
+- Checks: `dotnet test Asterly.sln` (API and Desktop tests, Windows only; the Desktop projects joined the solution
+  in issue 641); in `src/asterly-web`: `pnpm exec tsc -b`, `pnpm lint`, `pnpm audit:tokens`,
   `pnpm exec vitest run --maxWorkers=2`. CI runs `audit:tokens` too: it flags color-like literals, so an issue
   reference such as `#282` in a component comment fails it (write `issue 282`).
 - Off limits unless the issue says so: `src/Asterly.Api/Data/**` and schema upgrade code (#113), CI/CD workflows,
