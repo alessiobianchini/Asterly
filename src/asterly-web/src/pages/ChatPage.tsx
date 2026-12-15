@@ -1,7 +1,7 @@
 import { KeyboardShortcutsDialog } from '../components/KeyboardShortcutsDialog'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { Activity, ArrowDown, BookOpen, Download, Eraser, Paperclip, Search, Send, Settings, ShieldAlert, Square, X, Zap } from 'lucide-react'
+import { Activity, ArrowDown, BookOpen, Download, Eraser, Paperclip, Pencil, Search, Send, Settings, ShieldAlert, Square, X, Zap } from 'lucide-react'
 import {
   fetchAuditEntries,
   fetchBots,
@@ -149,6 +149,8 @@ export function ChatPage() {
     deferredMessages,
     queueForLater,
     cancelDeferred,
+    editQueuedUserMessage,
+    removeQueuedUserMessage,
     resendUndelivered,
     stopRun,
     resolveApprovalItem,
@@ -896,6 +898,8 @@ export function ChatPage() {
                 onCopy={copyMessage}
                 onSend={sendMessage}
                 onResend={resendUndelivered}
+                onEditQueued={editQueuedUserMessage}
+                onDeleteQueued={removeQueuedUserMessage}
               />
             )
           })}
@@ -1017,6 +1021,22 @@ export function ChatPage() {
               {deferredMessages.map((m) => (
                 <li key={m.id} className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-700">
                   <span className="min-w-0 flex-1 truncate">{m.content}</span>
+                  <button
+                    type="button"
+                    title="Edit queued message"
+                    aria-label={`Edit queued message: ${m.content.slice(0, 40)}`}
+                    onClick={() => {
+                      // No second editor: the text goes back to the composer, and an unsent draft is kept by appending.
+                      cancelDeferred(m.id)
+                      setInputValue((current) =>
+                        current.trim() === '' ? m.content : `${current.trimEnd()}\n\n${m.content}`,
+                      )
+                      inputRef.current?.focus()
+                    }}
+                    className="rounded p-0.5 text-slate-500 hover:bg-slate-200 hover:text-slate-800"
+                  >
+                    <Pencil className="h-3 w-3" />
+                  </button>
                   <button
                     type="button"
                     aria-label={`Cancel queued message: ${m.content.slice(0, 40)}`}

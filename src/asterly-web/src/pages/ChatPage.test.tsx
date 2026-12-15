@@ -1719,4 +1719,67 @@ describe('ChatPage', () => {
     expect(safeLink).toHaveAttribute('rel', 'noopener noreferrer')
     expect(screen.queryByRole('link', { name: 'XSS' })).not.toBeInTheDocument()
   })
+
+  // Issue 553: messages held with "Queue for later" are client-side only, so editing one must hand its
+  // text back to the composer instead of opening a second editor the user has to learn about.
+  async function holdAMessage(text: string) {
+    setupDefaultFetchMock({ approvals: [], runStatus: { isRunning: true } })
+    renderChatPage()
+    const composer = await screen.findByRole('button', { name: 'Queue for later' })
+    const field = screen.getByRole('textbox', { name: 'Message' })
+    fireEvent.change(field, { target: { value: text } })
+    fireEvent.click(composer)
+    expect(await screen.findByLabelText(`Cancel queued message: ${text.slice(0, 40)}`)).toBeInTheDocument()
+    return field
+  }
+
+  it('edits a held message by moving its text back into the composer and dropping the row', async () => {
+    const field = await holdAMessage('Summarise the open approvals.')
+
+    fireEvent.click(await screen.findByRole('button', { name: `Edit queued message: ${'Summarise the open approvals.'.slice(0, 40)}` }))
+
+    await waitFor(() => expect(field).toHaveValue('Summarise the open approvals.'))
+    expect(screen.queryByLabelText(/queued message: Summarise/)).not.toBeInTheDocument()
+  })
+
+  it('keeps an unsent draft when a held message is edited into a dirty composer', async () => {
+    const field = await holdAMessage('Summarise the open approvals.')
+    fireEvent.change(field, { target: { value: 'My half-written note.' } })
+
+    fireEvent.click(screen.getByRole('button', { name: /^Edit queued message/ }))
+
+    // The draft is the user's own unsent work: appending is recoverable, overwriting it silently is not.
+    await waitFor(() =>
+      expect(field).toHaveValue('My half-written note.\n\nSummarise the open approvals.'),
+    )
+  })
+
+  it('names the held message controls after their text, next to the existing Cancel button', async () => {
+    await holdAMessage('Summarise the open approvals.')
+
+    const excerpt = 'Summarise the open approvals.'.slice(0, 40)
+    expect(screen.getByRole('button', { name: `Edit queued message: ${excerpt}` })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: `Cancel queued message: ${excerpt}` })).toBeInTheDocument()
+  })
+
+  it('drops a held message without sending it and never calls the chat endpoint for it', async () => {
+    const fetchMock = setupDefaultFetchMock({ approvals: [], runStatus: { isRunning: true } })
+    renderChatPage()
+    const field = await screen.findByRole('textbox', { name: 'Message' })
+    await screen.findByRole('button', { name: 'Queue for later' })
+    fireEvent.change(field, { target: { value: 'Delete me before it is sent.' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Queue for later' }))
+    await screen.findByLabelText(/Cancel queued message: Delete me before/)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel queued message: Delete me before it is sent.' }))
+
+    await waitFor(() => expect(screen.queryByLabelText(/queued message/i)).not.toBeInTheDocument())
+
+    // The row must disappear without being delivered: nothing may POST to the room's /chat endpoint.
+    const posted = fetchMock.mock.calls.filter(([input, init]) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      return url.includes('/chat') && (init?.method ?? 'GET').toUpperCase() === 'POST'
+    })
+    expect(posted).toHaveLength(0)
+  })
 })
