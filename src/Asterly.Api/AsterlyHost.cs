@@ -505,14 +505,21 @@ public static class AsterlyHost
             }
 
             // This file sits next to the database where the local user can write it, and it is read last, so it must
-            // not be able to lift an administrator's TurboMode:Allowed (#680). Whatever the sources added before it
-            // already agreed on - "appsettings.json", the environment, the command line - is pinned by one final
-            // in-memory source, so precedence still has a single owner here and the rest of the file keeps applying.
-            var policyValue = configuration[TurboModePolicy.AllowedKey] ?? configuration[TurboModePolicy.SectionKey];
+            // not be able to lift an administrator's TurboMode:Allowed (#680, #691). What is pinned is the answer the
+            // earlier sources gave - "appsettings.json", the environment, the command line - resolved through
+            // TurboModePolicy.IsAllowed itself, so a policy that is mentioned without a readable value fails closed
+            // here exactly as it does everywhere else. Pinning the resolved answer also keeps a child path out of the
+            // value, which is all a raw read of the section could have produced.
+            var policyAllowed = TurboModePolicy.IsAllowed(configuration);
             configuration.AddJsonFile(Path.Combine(dir, "appsettings.user.json"), optional: true, reloadOnChange: false);
-            if (policyValue is not null)
+            if (!policyAllowed || TurboModePolicy.IsAllowed(configuration))
             {
-                configuration.AddInMemoryCollection(new Dictionary<string, string?> { [TurboModePolicy.AllowedKey] = policyValue });
+                // Pin when the admin forbade it, and when the user file forbade itself. Never in the other case:
+                // that would let a value the earlier sources agreed on be overwritten by the file's own "true".
+                configuration.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    [TurboModePolicy.AllowedKey] = policyAllowed ? "true" : "false",
+                });
             }
         }
         catch (ArgumentException)

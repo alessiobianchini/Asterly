@@ -15,7 +15,7 @@ public static class TurboModePolicy
     /// <summary>The configuration key. Named in every refusal so the operator can find it without reading source.</summary>
     public const string AllowedKey = "TurboMode:Allowed";
 
-    /// <summary>The section the key sits under, named so the composition root can pin the policy after the user file.</summary>
+    /// <summary>The section the key sits under, so a scalar written in place of the object can still be read.</summary>
     internal const string SectionKey = "TurboMode";
 
     /// <summary>
