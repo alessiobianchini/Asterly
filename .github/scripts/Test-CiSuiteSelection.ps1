@@ -25,6 +25,7 @@ Assert-SuiteSelection 'API change' @('src/Asterly.Api/Endpoints/RoomsEndpoints.c
 Assert-SuiteSelection 'Windows API path' @('src\Asterly.Api\Endpoints\RoomsEndpoints.cs') @('backend', 'e2e', 'desktop')
 Assert-SuiteSelection 'Frontend component change' @('src/asterly-web/src/pages/ChatPage.tsx') @('web', 'e2e', 'uiAudit')
 Assert-SuiteSelection 'Browser flow change' @('src/asterly-web/e2e/flows.spec.ts') @('e2e')
+Assert-SuiteSelection 'Performance spec change' @('src/asterly-web/e2e/perf.spec.ts') @('e2e', 'uiAudit')
 Assert-SuiteSelection 'Visual baseline change' @('src/asterly-web/e2e/snapshots/ChatPage.png') @('uiAudit')
 Assert-SuiteSelection 'Frontend unit test change' @('src/asterly-web/src/api/client.test.ts') @('web')
 Assert-SuiteSelection 'Service defaults change' @('src/Asterly.ServiceDefaults/Extensions.cs') @('backend', 'e2e', 'desktop')
