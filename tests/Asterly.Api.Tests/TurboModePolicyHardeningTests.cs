@@ -227,6 +227,27 @@ public class TurboModePolicyHardeningTests
         addUserFile!.Invoke(null, new object[] { configuration, $"Data Source={Path.Combine(directory, "mafbot.db")}" });
     }
 
+    // The other shape of "unreadable": a directory left under the file's name (a sync or restore accident). It is not
+    // an exception - the provider reports the path as missing - so this pins the behaviour instead of crashing: the
+    // administrator's answer still holds and startup survives.
+    [Fact]
+    public void ADirectoryInTheUserFilePathDoesNotBreakTheComposition()
+    {
+        var configuration = FromJson("""{ "TurboMode": { "Allowed": false } }""");
+        var dir = Directory.CreateTempSubdirectory("asterly-698-dir-").FullName;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(dir, "appsettings.user.json"));
+            InvokeAddUserConfigurationFile(configuration, dir);
+
+            Assert.False(TurboModePolicy.IsAllowed(configuration));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
     // Runs AsterlyHost's real composition-root seam against a user file with the given contents.
     private static void LayerUserFile(ConfigurationManager configuration, string userFileJson)
     {

@@ -523,11 +523,13 @@ public static class AsterlyHost
                 // The file is optional and hand-edited, so any failure to read it is skipped rather than fatal: every
                 // administrator source is already composed, and a desktop install must not fail to start because of a
                 // file the local user can create. AddJsonFile opens the file while the source is added, so this covers
-                // both ways it fails - unparseable content (InvalidDataException) and a file that cannot be opened
-                // (IOException when another process holds it, UnauthorizedAccessException when the path is a directory
-                // or denied; #696 review, #698). The cost is that the file's other settings are ignored with no
-                // message - this runs before any logging provider exists, see #697. The catch is local so that the pin
-                // below still runs: the security property must not depend on how far reading the file got.
+                // both ways it can fail: unparseable content (InvalidDataException) and a file that exists but cannot
+                // be opened (IOException when another process holds it, UnauthorizedAccessException when access to it
+                // is denied; #696 review, #698). A path that is not a file at all - a directory left under that name -
+                // is not an exception: the provider reports the file as missing and skips it. The cost is that the
+                // file's other settings are ignored with no message, since this runs before any logging provider
+                // exists (#697). The catch is local so the pin below still runs: the security property must not depend
+                // on how far reading the file got.
             }
 
             if (adminForbidsTurboMode)
