@@ -511,7 +511,19 @@ public static class AsterlyHost
             // here exactly as it does everywhere else. Pinning the resolved answer also keeps a child path out of the
             // value, which is all a raw read of the section could have produced.
             var adminForbidsTurboMode = !TurboModePolicy.IsAllowed(configuration);
-            configuration.AddJsonFile(Path.Combine(dir, "appsettings.user.json"), optional: true, reloadOnChange: false);
+            try
+            {
+                configuration.AddJsonFile(Path.Combine(dir, "appsettings.user.json"), optional: true, reloadOnChange: false);
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidDataException or FormatException)
+            {
+                // The file is optional and hand-edited, so a malformed one is skipped rather than fatal: every
+                // administrator source is already composed, and a desktop install must not fail to start because of
+                // it. The cost is that the file's other settings are ignored with no message - this runs before any
+                // logging provider exists. The catch is local so that the pin below still runs: the security
+                // property must not depend on whether the file's provider was registered before it failed to parse.
+            }
+
             if (adminForbidsTurboMode)
             {
                 // Only ever in the restrictive direction. Pinning "true" would write a policy key no administrator
@@ -525,10 +537,7 @@ public static class AsterlyHost
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidDataException or FormatException)
         {
-            // An invalid connection string is reported by EF Core at startup. A malformed user file is skipped
-            // rather than fatal: it is optional and hand-edited, the administrator's sources are already composed,
-            // and a desktop install must not fail to start because of it. The cost is that the file's other
-            // settings are ignored with no message, since this runs before any logging provider exists.
+            // An invalid connection string is reported by EF Core at startup.
         }
     }
 

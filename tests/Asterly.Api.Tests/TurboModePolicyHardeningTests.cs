@@ -175,6 +175,20 @@ public class TurboModePolicyHardeningTests
         Assert.False(TurboModePolicy.IsAllowed(configuration));
     }
 
+    // The two residuals combined: the base source forbids by *mention without a value* (so the pin is the only
+    // thing that can enforce it) and the user file is malformed *while containing* the lift. The pin is computed
+    // before AddJsonFile and applied after it, so if adding the file throws after registering its source, the
+    // catch swallows the throw and the pin is skipped - and the file's "true" wins (#696 review).
+    [Fact]
+    public void AMalformedUserFileCannotLiftAValuelessNullSectionMentionInTheBaseSource()
+    {
+        var configuration = FromJson("""{ "TurboMode": null }""");
+
+        LayerUserFile(configuration, """{ "TurboMode": { "Allowed": true }, "Transfer": { "Note": "unclosed""");
+
+        Assert.False(TurboModePolicy.IsAllowed(configuration));
+    }
+
     // Runs AsterlyHost's real composition-root seam against a user file with the given contents.
     private static void LayerUserFile(ConfigurationManager configuration, string userFileJson)
     {
