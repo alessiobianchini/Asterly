@@ -159,12 +159,16 @@ public sealed class GroupChatOrchestrator(
                 return;
             }
 
-            approvalMode = room.TurboModeEnabled ? "turbo" : "normal";
-            TurboSupervisor? turboSupervisor = room.TurboModeEnabled
+            // #584: the room's own flag is clamped by the policy before anything else reads it, so a room that
+            // enabled Turbo Mode before an admin forbade it cannot run in Turbo Mode, instead of only being
+            // *reported* as off. Every Turbo decision below uses this local, never room.TurboModeEnabled.
+            var turboMode = TurboModePolicy.Effective(room.TurboModeEnabled, configuration);
+            approvalMode = turboMode ? "turbo" : "normal";
+            TurboSupervisor? turboSupervisor = turboMode
                 ? new TurboSupervisor(TurboSupervisorOptions.Read(configuration))
                 : null;
             var tier3Options = Tier3SupervisorOptions.Read(configuration);
-            var tier3Supervisor = room.TurboModeEnabled && tier3Options.Enabled
+            var tier3Supervisor = turboMode && tier3Options.Enabled
                 ? scope.ServiceProvider.GetService<ITier3Supervisor>()
                 : null;
 
@@ -488,13 +492,13 @@ public sealed class GroupChatOrchestrator(
                     ? []
                     : JsonSerializer.Deserialize<List<string>>(room.AllowedFoldersJson) ?? [];
                 var roomBotModelIdOverride = room.RoomBots.FirstOrDefault(rb => rb.BotDefinitionId == nextBot.Id)?.ModelIdOverride;
-                await agentFactory.PrepareAsync(nextBot, enabledPlugins, roomPluginBindings, room.TurboModeEnabled, runCt);
+                await agentFactory.PrepareAsync(nextBot, enabledPlugins, roomPluginBindings, turboMode, runCt);
                 var agent = agentFactory.CreateAgent(
                     nextBot,
                     botEndpoint,
                     enabledPlugins,
                     roomPluginBindings,
-                    turboMode: room.TurboModeEnabled,
+                    turboMode: turboMode,
                     allowedFolders: roomAllowedFolders,
                     roomId: roomId,
                     roomBotModelIdOverride: roomBotModelIdOverride,
@@ -526,7 +530,7 @@ public sealed class GroupChatOrchestrator(
                     roomProjectContext: room.ProjectContext,
                     roomAllowedFolders: roomAllowedFolders,
                     agentsMdContext: AgentsMdContext.Compose(roomAllowedFolders, agentsMdGlobalPath),
-                    turboMode: room.TurboModeEnabled);
+                    turboMode: turboMode);
                 if (watchdogNudge is not null)
                 {
                     turnMessages.Add(new MeaiChatMessage(ChatRole.User, watchdogNudge));
@@ -748,7 +752,7 @@ public sealed class GroupChatOrchestrator(
                             rationale = $"This run already read private data (first via {runTaint.Source}); " +
                                 $"approve only if this outbound request cannot leak it.\n\n{rationale}";
                         }
-                        if (room.TurboModeEnabled && turboSupervisor is not null)
+                        if (turboMode && turboSupervisor is not null)
                         {
                             var functionCall = request.ToolCall as FunctionCallContent;
                             var decision = turboSupervisor.Evaluate(

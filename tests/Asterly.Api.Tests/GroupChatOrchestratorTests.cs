@@ -1809,6 +1809,61 @@ public partial class GroupChatOrchestratorTests
         Assert.NotNull(completedCall);
     }
 
+    /// <summary>
+    /// #584 AC2: the policy must clamp the run, not only the API response. The bot asks for approval on every call
+    /// (<see cref="ApprovalPolicy.Always"/>), which Turbo Mode suppresses entirely
+    /// (RuntimeAgentFactory.cs:175 <c>!turboMode &amp;&amp;</c>). With the room flag left on from before the policy and
+    /// Turbo Mode forbidden in configuration, the run must be in normal mode and that call must reach a human.
+    /// </summary>
+    [Fact]
+    public async Task RunRoomTurnAsync_TurboModeForbiddenByPolicy_AsksAHumanAndKeepsTheRoomFlag()
+    {
+        var (db, conn) = await CreateSqliteDbAsync();
+        await using var _ = conn;
+        await using var __ = db;
+
+        var endpoint = CreateDefaultEndpoint();
+        var bot = CreateBot("BotA", endpoint, policy: ApprovalPolicy.Always);
+        var room = await SeedRoomAsync(db, endpoint, 1, bot);
+        room.TurboModeEnabled = true;
+        var plugin = new PluginRegistryEntry
+        {
+            Id = Guid.NewGuid(),
+            Name = "echo",
+            Kind = EchoToolProvider.PluginKind,
+            IsEnabled = true,
+            ConfigJson = "{}"
+        };
+        db.PluginRegistryEntries.Add(plugin);
+        room.PluginBindingsJson = $$"""["{{plugin.Id}}"]""";
+        await db.SaveChangesAsync();
+
+        var call = new FunctionCallContent("call-echo-policy", EchoToolProvider.ToolName, new Dictionary<string, object?>
+        {
+            ["query"] = "check build status",
+            ["apiKey"] = "secret"
+        });
+        var fakeClient = new ScriptedChatClient(
+            selectorResponses: [],
+            botResponses: new Dictionary<string, Queue<string>> { ["BotA"] = new(["Status checked."]) },
+            botToolCalls: new Dictionary<string, Queue<FunctionCallContent>> { ["BotA"] = new([call]) });
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["TurboMode:Allowed"] = "false"
+        }).Build();
+        var orchestrator = CreateOrchestrator(db, fakeClient, pluginProviders: [new EchoToolProvider()], configuration: configuration);
+        await using var enumerator = orchestrator.RunRoomTurnAsync(room.Id, "@BotA check status").GetAsyncEnumerator();
+        ApprovalRequiredEvent? escalation = null;
+        while (escalation is null && await enumerator.MoveNextAsync())
+        {
+            escalation = enumerator.Current as ApprovalRequiredEvent;
+        }
+
+        Assert.NotNull(escalation);
+        // The clamp is read-only: the room keeps what its owner chose, so lifting the policy restores it.
+        Assert.True((await db.ChatRooms.AsNoTracking().SingleAsync(r => r.Id == room.Id)).TurboModeEnabled);
+    }
+
     [Fact]
     public async Task ResolveApprovalAsync_RecordsDecisionWithClientIpInAuditLog()
     {

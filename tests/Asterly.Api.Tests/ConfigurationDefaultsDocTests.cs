@@ -122,6 +122,7 @@ public sealed class ConfigurationDefaultsDocTests
             ["TurboMode:Supervisor:MaxToolCallsPerRun"] = N(turbo.MaxToolCallsPerRun),
             ["TurboMode:Supervisor:MaxRepeatedCalls"] = N(turbo.MaxRepeatedCalls),
             ["TurboMode:Supervisor:RepeatedCallWindowSeconds"] = N(turbo.RepeatedCallWindowSeconds),
+            ["TurboMode:Allowed"] = B(TurboModePolicy.IsAllowed(null)),
             ["Automation:Enabled"] = B(automation.Enabled),
             ["Automation:TickSeconds"] = N(automation.TickInterval.TotalSeconds),
             ["Automation:Rooms:N:HeartbeatMinutes"] = N(automationRoom.HeartbeatMinutes),

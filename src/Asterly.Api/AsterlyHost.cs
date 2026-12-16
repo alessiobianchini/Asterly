@@ -486,6 +486,8 @@ public static class AsterlyHost
     /// <summary>
     /// Optional "appsettings.user.json" next to the database: settings that survive reinstalls and upgrades, which
     /// replace the "appsettings.json" in the install folder. It is read last, so it overrides the other sources.
+    /// Because it is user-writable, an administrator policy that must hold against the local user - such as
+    /// <c>TurboMode:Allowed</c> (#584) - belongs in "appsettings.json" or an environment variable, never only here.
     /// </summary>
     private static void AddUserConfigurationFile(ConfigurationManager configuration, string connectionString)
     {

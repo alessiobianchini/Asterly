@@ -379,7 +379,10 @@ public static partial class SettingsTransferEndpoints
                 }
                 if (item.TurboModeEnabled is { } turboModeEnabled)
                 {
-                    entity.TurboModeEnabled = turboModeEnabled;
+                    // Issue 584: import is the other write path for this flag, so a bundle cannot grant Turbo that the
+                    // policy forbids. Writing false rather than leaving the stored value alone is deliberate here -
+                    // unlike a flag that predates the policy, this one is a fresh grant arriving through the bundle.
+                    entity.TurboModeEnabled = TurboModePolicy.Effective(turboModeEnabled, configuration);
                 }
                 if (item.IsArchived is { } isArchived)
                 {
