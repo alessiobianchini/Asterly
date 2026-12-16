@@ -55,7 +55,9 @@ pre-#675 measurement, kept as the "before" of the change.
 
 `src/asterly-web/src/transcriptWindow.ts` bounds what the transcript mounts to
 `TRANSCRIPT_MOUNTED_PAGE_LIMIT` (2) pages, i.e. 400 bubbles, and moves that window instead of growing it: each
-"load older" click reveals the page the fetch prepended and releases an equal page at the other end. The DOM size
+"load older" click reveals the page the fetch prepended and releases an equal page at the other end. The slide
+happens only once that page has arrived (#687), so a failed history request leaves the reading position where it
+was instead of moving it a page into messages that never loaded. The DOM size
 therefore stops rising once the ceiling is reached, however far the user pages back. A search is a jump to specific
 text, so it reads the whole loaded history rather than the window.
 
