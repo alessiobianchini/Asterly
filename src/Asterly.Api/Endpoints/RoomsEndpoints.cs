@@ -94,19 +94,32 @@ public static class RoomsEndpoints
                 return Results.BadRequest(new { error = "Enabled is required." });
             }
 
-            // Issue 584: turning Turbo Mode on is refused when the administrator forbids it, before anything is
-            // written or audited - a refusal is not a change. Turning it off is always allowed, otherwise the policy
-            // would itself lock a room into the state it forbids.
-            if (enabled && !TurboModePolicy.IsAllowed(configuration))
-            {
-                return Results.Json(new { error = $"Turbo Mode is disabled by policy ({TurboModePolicy.AllowedKey})." },
-                    statusCode: StatusCodes.Status403Forbidden);
-            }
-
             var room = await db.ChatRooms.FirstOrDefaultAsync(r => r.Id == id, ct);
             if (room is null)
             {
                 return Results.NotFound();
+            }
+
+            // Issue 584: turning Turbo Mode on is refused when the administrator forbids it, and nothing about the
+            // room is written - a refusal is not a change. Turning it off is always allowed, otherwise the policy
+            // would itself lock a room into the state it forbids. Issue 680 AC3: the refusal is still recorded, so an
+            // operator can see who tried, under its own action; never as turbo.mode_changed, which would look like a
+            // change that happened. The room is resolved first so a probe against an unknown id cannot grow the table.
+            if (enabled && !TurboModePolicy.IsAllowed(configuration))
+            {
+                db.AuditEntries.Add(AuditLog.Create(
+                    "turbo.policy_denied",
+                    room.Id,
+                    botName: null,
+                    target: "turbo-mode",
+                    outcome: "denied",
+                    detail: $"Refused: {TurboModePolicy.AllowedKey} is off in configuration. The stored flag was not changed.",
+                    clientIp: httpContext.Connection.RemoteIpAddress?.ToString(),
+                    runId: runRegistry.ActiveRunId(room.Id)));
+                await db.SaveChangesAsync(ct);
+
+                return Results.Json(new { error = $"Turbo Mode is disabled by policy ({TurboModePolicy.AllowedKey})." },
+                    statusCode: StatusCodes.Status403Forbidden);
             }
 
             if (room.TurboModeEnabled != enabled)

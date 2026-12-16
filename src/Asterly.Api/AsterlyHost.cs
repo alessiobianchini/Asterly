@@ -485,9 +485,8 @@ public static class AsterlyHost
 
     /// <summary>
     /// Optional "appsettings.user.json" next to the database: settings that survive reinstalls and upgrades, which
-    /// replace the "appsettings.json" in the install folder. It is read last, so it overrides the other sources.
-    /// Because it is user-writable, an administrator policy that must hold against the local user - such as
-    /// <c>TurboMode:Allowed</c> (#584) - belongs in "appsettings.json" or an environment variable, never only here.
+    /// replace the "appsettings.json" in the install folder. It is read last, so it overrides the other sources,
+    /// except that <see cref="TurboModePolicy.AllowedKey"/> keeps whatever the sources added before it said (#680).
     /// </summary>
     private static void AddUserConfigurationFile(ConfigurationManager configuration, string connectionString)
     {
@@ -500,9 +499,20 @@ public static class AsterlyHost
             }
 
             var dir = Path.GetDirectoryName(Path.GetFullPath(dataSource));
-            if (!string.IsNullOrWhiteSpace(dir))
+            if (string.IsNullOrWhiteSpace(dir))
             {
-                configuration.AddJsonFile(Path.Combine(dir, "appsettings.user.json"), optional: true, reloadOnChange: false);
+                return;
+            }
+
+            // This file sits next to the database where the local user can write it, and it is read last, so it must
+            // not be able to lift an administrator's TurboMode:Allowed (#680). Whatever the sources added before it
+            // already agreed on - "appsettings.json", the environment, the command line - is pinned by one final
+            // in-memory source, so precedence still has a single owner here and the rest of the file keeps applying.
+            var policyValue = configuration[TurboModePolicy.AllowedKey] ?? configuration[TurboModePolicy.SectionKey];
+            configuration.AddJsonFile(Path.Combine(dir, "appsettings.user.json"), optional: true, reloadOnChange: false);
+            if (policyValue is not null)
+            {
+                configuration.AddInMemoryCollection(new Dictionary<string, string?> { [TurboModePolicy.AllowedKey] = policyValue });
             }
         }
         catch (ArgumentException)

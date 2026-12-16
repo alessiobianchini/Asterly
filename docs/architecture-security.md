@@ -143,8 +143,10 @@ a future gated mode; changing them cannot weaken or strengthen a Turbo room. See
 for the normal-mode tier matrix and limitations.
 
 Asterly writes approval outcomes, executed tool calls, Turbo Mode on/off changes, run-limit events, and room
-security-relevant changes to the append-only `AuditEntries` table. In a Turbo room the only Turbo entry is
-`turbo.mode_changed`, recorded when the mode is switched on or off; there are no supervisor decisions to record.
+security-relevant changes to the append-only `AuditEntries` table. The Turbo entries are `turbo.mode_changed`,
+recorded when the mode is switched on or off, and `turbo.policy_denied`, recorded when an enable is refused because
+`TurboMode:Allowed` is off (issue 680) - the denial is a separate action so it can never be read as a change that
+happened, and the room's stored flag is still untouched. In a Turbo room there are no supervisor decisions to record.
 There is no API to edit or delete audit entries.
 Configuration changes are audited too: `bot.created`, `bot.updated` and `bot.deleted` for bot definitions,
 `plugin.created`, `plugin.updated` and `plugin.deleted` for plugins, `endpoint.created`, `endpoint.updated` and
