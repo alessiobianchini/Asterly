@@ -1906,5 +1906,31 @@ describe('ChatPage', () => {
         expect(screen.queryByRole('button', { name: 'Jump to newest messages' })).not.toBeInTheDocument(),
       )
     })
+
+    // A click after the last older page is fetched has nothing left to fetch, so `slides` grows while `loaded`
+    // does not. This is the state that would strand the reader mid-history with no affordance back; it asserts
+    // the button retires itself at the top of history and that "Jump to newest messages" is there instead.
+    it('retires "load older" at the top of history without stranding the reader away from the newest page', async () => {
+      setupPagingFetchMock()
+      renderChatPage()
+      await screen.findByRole('button', { name: 'Load older messages' })
+      // Four clicks load all five pages; the window is already pinned to the oldest loaded page.
+      await pageOlder(4)
+      expect(mountedBubbles()).toHaveLength(CEILING)
+      expect(screen.queryByText(labelFor(TOTAL - 1))).not.toBeInTheDocument()
+
+      // Fifth click: every older message is loaded, so the fetch returns nothing and `hasOlder` turns false.
+      fireEvent.click(loadOlderButton())
+      await waitFor(() =>
+        expect(screen.queryByRole('button', { name: 'Load older messages' })).not.toBeInTheDocument(),
+      )
+
+      // The newest loaded messages are released but not lost: the jump control returns them.
+      fireEvent.click(screen.getByRole('button', { name: 'Jump to newest messages' }))
+
+      expect(await screen.findByText(labelFor(TOTAL - 1))).toBeInTheDocument()
+      // The jump returns to the newest page at the window's tail: the full two-page window is mounted again.
+      await waitFor(() => expect(mountedBubbles()).toHaveLength(CEILING))
+    })
   })
 })
