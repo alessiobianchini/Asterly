@@ -82,7 +82,8 @@ export interface UseRoomChatResult {
   /** True while the server has messages older than the ones loaded. */
   hasOlder: boolean
   isLoadingOlder: boolean
-  loadOlder: () => Promise<void>
+  /** Fetches one page of older history; resolves true only when that request added messages to `messages`. */
+  loadOlder: () => Promise<boolean>
   approvals: PendingApprovalResponse[]
   isLoading: boolean
   isStreaming: boolean
@@ -979,20 +980,25 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
   const loadOlder = useCallback(async () => {
     const targetRoomId = roomId
     const oldest = messages[0]
-    if (!targetRoomId || !oldest || isLoadingOlder) return
+    if (!targetRoomId || !oldest || isLoadingOlder) return false
     setIsLoadingOlder(true)
     try {
       const older = await fetchRoomMessages(targetRoomId, undefined, { limit: MESSAGE_PAGE_SIZE, before: oldest.createdAt })
-      if (activeRoomIdRef.current !== targetRoomId) return
+      // The reader moved on to another room, so nothing was added to what they are looking at.
+      if (activeRoomIdRef.current !== targetRoomId) return false
+      const loadedIds = new Set(messages.map((m) => m.id))
+      const added = older.filter((m) => !loadedIds.has(m.id)).length
       setMessages((prev) => {
         const known = new Set(prev.map((m) => m.id))
         return [...toViewMessages(older).filter((m) => !known.has(m.id)), ...prev]
       })
       setHasOlder(older.length >= MESSAGE_PAGE_SIZE)
+      return added > 0
     } catch (err: unknown) {
       if (activeRoomIdRef.current === targetRoomId) {
         setError(err instanceof Error ? err.message : 'Failed to load older messages.')
       }
+      return false
     } finally {
       setIsLoadingOlder(false)
     }
