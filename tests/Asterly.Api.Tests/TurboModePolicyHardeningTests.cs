@@ -18,7 +18,9 @@ namespace Asterly.Api.Tests;
 /// </summary>
 public class TurboModePolicyHardeningTests
 {
-    private static IConfiguration FromJson(params string[] jsonDocuments)
+    // ConfigurationManager, not IConfigurationRoot: it is the type startup passes to AddUserConfigurationFile
+    // (AsterlyHost.cs:39), and the seam rejects anything else.
+    private static ConfigurationManager FromJson(params string[] jsonDocuments)
     {
         var builder = new ConfigurationManager();
         foreach (var json in jsonDocuments)
@@ -119,6 +121,57 @@ public class TurboModePolicyHardeningTests
             // The rest of the user file must still apply: the fix strips the key, it does not ignore
             // the file (AppSettingsNotifier, settings transfer and future readers rely on it).
             Assert.Equal("from-user", configuration["Transfer:Note"]);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    // Same rule for a base source that mentions the policy without storing a readable value. The pin in
+    // AsterlyHost.AddUserConfigurationFile decides whether to add the in-memory source by reading the key,
+    // so a mention that yields null - "TurboMode": null - pins nothing and the user file wins, even though
+    // TurboModePolicy.IsAllowed forbids that exact shape (#691).
+    [Fact]
+    public void TheUserFileCannotLiftAValuelessNullSectionMentionInTheBaseSource()
+    {
+        AssertUserFileLiftIsForbidden(baseJson: """{ "TurboMode": null }""");
+    }
+
+    // An empty environment variable (<add key="TurboMode:Allowed" value="" /> is how it composes) reads as
+    // forbidden on its own, and must stay forbidden against the user file.
+    [Fact]
+    public void TheUserFileCannotLiftAnEmptyAllowedValueInTheBaseSource()
+    {
+        var builder = new ConfigurationManager();
+        builder.AddInMemoryCollection(new Dictionary<string, string?> { [TurboModePolicy.AllowedKey] = "" });
+        AssertUserFileLiftIsForbidden(builder);
+    }
+
+    private static void AssertUserFileLiftIsForbidden(string baseJson) =>
+        AssertUserFileLiftIsForbidden(FromJson(baseJson));
+
+    // The seam needs the concrete ConfigurationManager that startup uses (AsterlyHost.cs:39), so every base
+    // above is built with one rather than ConfigurationBuilder.
+    private static void AssertUserFileLiftIsForbidden(ConfigurationManager configuration)
+    {
+        var dir = Directory.CreateTempSubdirectory("asterly-691-userfile-").FullName;
+        try
+        {
+            File.WriteAllText(
+                Path.Combine(dir, "appsettings.user.json"),
+                """{ "TurboMode": { "Allowed": true } }""");
+
+            // IsAllowed must have said "forbidden" before the file was layered on, otherwise the test proves
+            // nothing about precedence.
+            Assert.False(TurboModePolicy.IsAllowed(configuration));
+
+            var addUserFile = typeof(AsterlyHost).GetMethod(
+                "AddUserConfigurationFile", BindingFlags.NonPublic | BindingFlags.Static);
+            Assert.NotNull(addUserFile);
+            addUserFile!.Invoke(null, new object[] { configuration, $"Data Source={Path.Combine(dir, "mafbot.db")}" });
+
+            Assert.False(TurboModePolicy.IsAllowed(configuration));
         }
         finally
         {
