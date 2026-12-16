@@ -1807,6 +1807,9 @@ describe('ChatPage', () => {
     function labelFor(index: number) {
       return `Transcript message ${String(index).padStart(4, '0')}`
     }
+    const OLDER_REQUEST_FAILURE_MESSAGE = 'The older messages request failed.'
+    // Flips the history endpoint's `before` pages to 500, so a test can exercise a failed "load older".
+    let failOlderRequests = false
 
     /**
      * Answers the history endpoint the way the server does (`?limit=&before=`, client.ts:248-257), so the page the
@@ -1833,6 +1836,9 @@ describe('ChatPage', () => {
           const query = new URL(url, 'http://localhost').searchParams
           const limit = Number(query.get('limit') ?? TOTAL)
           const before = query.get('before')
+          if (before && failOlderRequests) {
+            return jsonResponse({ error: OLDER_REQUEST_FAILURE_MESSAGE }, 500)
+          }
           const eligible = before ? pagedMessages.filter((m) => m.createdAt < before) : pagedMessages
           return jsonResponse(eligible.slice(Math.max(0, eligible.length - limit)))
         }
@@ -1907,9 +1913,9 @@ describe('ChatPage', () => {
       )
     })
 
-    // A click after the last older page is fetched has nothing left to fetch, so `slides` grows while `loaded`
-    // does not. This is the state that would strand the reader mid-history with no affordance back; it asserts
-    // the button retires itself at the top of history and that "Jump to newest messages" is there instead.
+    // A click after the last older page is fetched has nothing left to fetch, so the slide reveals already-loaded
+    // history instead of a new page. This asserts the button retires itself at the top of history (start pinned
+    // at 0 makes `atOldest` true) and that "Jump to newest messages" is there instead.
     it('retires "load older" at the top of history without stranding the reader away from the newest page', async () => {
       setupPagingFetchMock()
       renderChatPage()
@@ -1930,6 +1936,38 @@ describe('ChatPage', () => {
 
       expect(await screen.findByText(labelFor(TOTAL - 1))).toBeInTheDocument()
       // The jump returns to the newest page at the window's tail: the full two-page window is mounted again.
+      await waitFor(() => expect(mountedBubbles()).toHaveLength(CEILING))
+    })
+
+    // Issue 687: a click commits its slide before the request is made, so a failed history page used to move the
+    // reading position a page into messages that never arrived. After a jump to the newest page the window is at
+    // its tail, which is where that slide is visible: the mounted count stays at the ceiling either way, so only
+    // the mounted *labels* tell the two behaviours apart.
+    it('keeps the reading position when a "load older" fetch fails, and reveals the page on a successful retry', async () => {
+      setupPagingFetchMock()
+      renderChatPage()
+      await screen.findByRole('button', { name: 'Load older messages' })
+      await pageOlder(2)
+      // Back to the tail of what is loaded: 3 pages loaded, the newest two mounted.
+      fireEvent.click(screen.getByRole('button', { name: 'Jump to newest messages' }))
+      await screen.findByText(labelFor(TOTAL - 1))
+
+      failOlderRequests = true
+      fireEvent.click(loadOlderButton())
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(OLDER_REQUEST_FAILURE_MESSAGE)
+      // Nothing was added, so nothing may be released: the reader is still looking at the same page.
+      expect(mountedBubbles()).toHaveLength(CEILING)
+      expect(screen.getByText(labelFor(TOTAL - 1))).toBeInTheDocument()
+      expect(screen.queryByText(labelFor(TOTAL - PAGE * 3))).not.toBeInTheDocument()
+
+      // The affordance survives the failure, so the reader can ask for the same page again.
+      expect(loadOlderButton()).toBeEnabled()
+      failOlderRequests = false
+      fireEvent.click(loadOlderButton())
+
+      // The retry lands the page and the window slides one page older onto it: 4 pages loaded, still 2 mounted.
+      await screen.findByText(labelFor(TOTAL - PAGE * 3))
       await waitFor(() => expect(mountedBubbles()).toHaveLength(CEILING))
     })
   })
