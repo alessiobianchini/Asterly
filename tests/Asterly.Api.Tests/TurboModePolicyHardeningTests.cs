@@ -189,6 +189,44 @@ public class TurboModePolicyHardeningTests
         Assert.False(TurboModePolicy.IsAllowed(configuration));
     }
 
+    // A file that exists but cannot be opened is the other way an optional file can break startup, and the
+    // likeliest one on a desktop install: another process holding it, a sync folder mid-conflict, or a path
+    // the owner denied. AddJsonFile reads the file while the source is added (AsterlyHost.cs:516 - which is why
+    // the malformed-file test above fails at that line, not later), so the throw leaves this seam here and, with
+    // a filter that lists only the parse errors, takes the app down (#698).
+    [Fact]
+    public void AnUnreadableUserFileDoesNotBreakTheComposition()
+    {
+        // A mention without a readable value, so the pin is the only thing that can enforce it.
+        var configuration = FromJson("""{ "TurboMode": null }""");
+        var dir = Directory.CreateTempSubdirectory("asterly-698-unreadable-").FullName;
+        try
+        {
+            using (File.Open(Path.Combine(dir, "appsettings.user.json"), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
+            {
+                Assert.False(TurboModePolicy.IsAllowed(configuration)); // forbidden before the seam, so the pin is what must apply
+                InvokeAddUserConfigurationFile(configuration, dir);
+            }
+
+            Assert.False(TurboModePolicy.IsAllowed(configuration));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    // The seam needs the concrete ConfigurationManager that startup uses (AsterlyHost.cs:39), and it is reached by
+    // reflection because it is private: renaming or moving it fails these tests on purpose, as startup is the
+    // only caller.
+    private static void InvokeAddUserConfigurationFile(ConfigurationManager configuration, string directory)
+    {
+        var addUserFile = typeof(AsterlyHost).GetMethod(
+            "AddUserConfigurationFile", BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.NotNull(addUserFile);
+        addUserFile!.Invoke(null, new object[] { configuration, $"Data Source={Path.Combine(directory, "mafbot.db")}" });
+    }
+
     // Runs AsterlyHost's real composition-root seam against a user file with the given contents.
     private static void LayerUserFile(ConfigurationManager configuration, string userFileJson)
     {
@@ -196,10 +234,7 @@ public class TurboModePolicyHardeningTests
         try
         {
             File.WriteAllText(Path.Combine(dir, "appsettings.user.json"), userFileJson);
-            var addUserFile = typeof(AsterlyHost).GetMethod(
-                "AddUserConfigurationFile", BindingFlags.NonPublic | BindingFlags.Static);
-            Assert.NotNull(addUserFile);
-            addUserFile!.Invoke(null, new object[] { configuration, $"Data Source={Path.Combine(dir, "mafbot.db")}" });
+            InvokeAddUserConfigurationFile(configuration, dir);
         }
         finally
         {
