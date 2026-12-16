@@ -510,21 +510,25 @@ public static class AsterlyHost
             // TurboModePolicy.IsAllowed itself, so a policy that is mentioned without a readable value fails closed
             // here exactly as it does everywhere else. Pinning the resolved answer also keeps a child path out of the
             // value, which is all a raw read of the section could have produced.
-            var policyAllowed = TurboModePolicy.IsAllowed(configuration);
+            var adminForbidsTurboMode = !TurboModePolicy.IsAllowed(configuration);
             configuration.AddJsonFile(Path.Combine(dir, "appsettings.user.json"), optional: true, reloadOnChange: false);
-            if (!policyAllowed || TurboModePolicy.IsAllowed(configuration))
+            if (adminForbidsTurboMode)
             {
-                // Pin when the admin forbade it, and when the user file forbade itself. Never in the other case:
-                // that would let a value the earlier sources agreed on be overwritten by the file's own "true".
+                // Only ever in the restrictive direction. Pinning "true" would write a policy key no administrator
+                // set - the state #584 AC3 promises a never-mentioned install never enters - and a user file that
+                // forbids itself needs no pin to be obeyed.
                 configuration.AddInMemoryCollection(new Dictionary<string, string?>
                 {
-                    [TurboModePolicy.AllowedKey] = policyAllowed ? "true" : "false",
+                    [TurboModePolicy.AllowedKey] = "false",
                 });
             }
         }
-        catch (ArgumentException)
+        catch (Exception ex) when (ex is ArgumentException or InvalidDataException or FormatException)
         {
-            // Invalid connection strings are reported by EF Core at startup.
+            // An invalid connection string is reported by EF Core at startup. A malformed user file is skipped
+            // rather than fatal: it is optional and hand-edited, the administrator's sources are already composed,
+            // and a desktop install must not fail to start because of it. The cost is that the file's other
+            // settings are ignored with no message, since this runs before any logging provider exists.
         }
     }
 
