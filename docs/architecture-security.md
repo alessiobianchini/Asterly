@@ -15,7 +15,8 @@ Asterly is a single-user Windows desktop application with an embedded ASP.NET Co
 
 ## Security model
 
-Asterly is designed for one trusted local user; it does not have user roles or per-room authorization.
+Asterly is designed for one trusted local user; it does not have user roles or per-room authorization
+([decision 0013](decisions/0013-identity-model-single-local-user.md)).
 
 - **Network boundary:** The API binds to and accepts connections only from loopback by default. It checks both the
   socket peer and the `Host` header. Set `Access:AllowRemote` to `true` to permit remote access; this disables those
