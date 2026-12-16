@@ -89,6 +89,14 @@ function Get-CiSuiteSelection {
             continue
         }
 
+        # perf.spec.ts is matched by playwright.audit.config.ts, so the UI audit job is the one that executes it.
+        if ($path -match '^src/asterly-web/e2e/perf\.spec\.[cm]?[jt]s$') {
+            $e2e = $true
+            $uiAudit = $true
+            $reasons.Add("Performance spec path '$path'; running the end-to-end and UI audit suites.")
+            continue
+        }
+
         if ($path -match '^src/asterly-web/e2e/' -or $path -match '^src/asterly-web/playwright\.config\.[^/]+$') {
             $e2e = $true
             $reasons.Add("End-to-end test path '$path'; running the end-to-end suite.")
