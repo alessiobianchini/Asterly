@@ -181,7 +181,8 @@ by an unlimited token budget.
 ## Remote access
 
 `Access:AllowRemote=true` lets other machines reach the API, and the single access token gives full control of every
-room and tool (there are no roles: do not share it). So it is only accepted over HTTPS:
+room and tool (there are no roles: do not share it, see [decision 0013](decisions/0013-identity-model-single-local-user.md)).
+It means "this install, reached from another device of yours", not team sharing. So it is only accepted over HTTPS:
 
 - Startup refuses a non-loopback `http://` binding unless a trusted TLS-terminating proxy is listed in
   `ForwardedHeaders:KnownProxies` or `ForwardedHeaders:KnownNetworks` (the proxy must send `X-Forwarded-Proto: https`).
