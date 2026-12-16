@@ -148,6 +148,51 @@ public class TurboModePolicyHardeningTests
         AssertUserFileLiftIsForbidden(builder);
     }
 
+    // ---- Residuals of the pin, found in review of #692 ----
+
+    // An install where nobody mentions the policy must stay that way. Pinning in the *allowed* direction writes a
+    // TurboMode:Allowed value no administrator set, which is the state #584 AC3 promises local installs never enter.
+    [Fact]
+    public void ThePinDoesNotInventAnAllowedKeyNobodySet()
+    {
+        var configuration = FromJson("{}");
+        LayerUserFile(configuration, """{ "Transfer": { "Note": "from-user" } }""");
+
+        Assert.True(TurboModePolicy.IsAllowed(configuration));
+        Assert.DoesNotContain(configuration.AsEnumerable(), entry =>
+            entry.Key.Equals(TurboModePolicy.AllowedKey, StringComparison.OrdinalIgnoreCase));
+    }
+
+    // A malformed user file is the more likely failure than an invalid connection string, and it must not take the
+    // process down: the file is optional and user-edited, while every admin source is already composed.
+    [Fact]
+    public void AMalformedUserFileDoesNotBreakTheComposition()
+    {
+        var configuration = FromJson("""{ "TurboMode": { "Allowed": false } }""");
+
+        LayerUserFile(configuration, """{ "Transfer": { "Note": "unclosed""");
+
+        Assert.False(TurboModePolicy.IsAllowed(configuration));
+    }
+
+    // Runs AsterlyHost's real composition-root seam against a user file with the given contents.
+    private static void LayerUserFile(ConfigurationManager configuration, string userFileJson)
+    {
+        var dir = Directory.CreateTempSubdirectory("asterly-692-pin-").FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "appsettings.user.json"), userFileJson);
+            var addUserFile = typeof(AsterlyHost).GetMethod(
+                "AddUserConfigurationFile", BindingFlags.NonPublic | BindingFlags.Static);
+            Assert.NotNull(addUserFile);
+            addUserFile!.Invoke(null, new object[] { configuration, $"Data Source={Path.Combine(dir, "mafbot.db")}" });
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
     private static void AssertUserFileLiftIsForbidden(string baseJson) =>
         AssertUserFileLiftIsForbidden(FromJson(baseJson));
 
