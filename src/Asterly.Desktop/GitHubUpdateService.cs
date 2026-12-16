@@ -40,6 +40,16 @@ internal static class GitHubUpdateService
     internal const int MaxRedirectHops = 5;
 
     /// <summary>
+    /// Where installers land on a real machine: <c>%LOCALAPPDATA%\MAFBot\updates</c>. Issue #672: it is a property and not
+    /// an inline <c>Path.Combine</c> so <see cref="DownloadSetupAsync(HttpClient,string,string?,string,CancellationToken,long,TimeSpan?,string?)"/>
+    /// can take an override - a test that resolved this folder itself deleted a live app's setup.exe.
+    /// </summary>
+    internal static string UpdatesDirectory => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "MAFBot",
+        "updates");
+
+    /// <summary>
     /// The one way the update client is built. Issue #302: the framework's own redirect handling has to be off, because
     /// <see cref="SendVettedRequestAsync"/> is what checks every hop - and a hop it follows silently is a hop that never
     /// reaches the host allowlist, which is how a <c>*.github.com</c> response could probe loopback.
@@ -176,6 +186,9 @@ internal static class GitHubUpdateService
     /// <param name="maxBytes">Hard ceiling on the installer body; <see cref="MaxInstallerBytes"/> when not overridden.</param>
     /// <param name="deadline">Wall-clock budget for both fetches. The <see cref="HttpClient.Timeout"/> only covers the
     /// headers, so a body that trickles one chunk at a time used to hold the tray open indefinitely (#302).</param>
+    /// <param name="updatesDirectory">Where the installer and its <c>.part</c> file are written; <see cref="UpdatesDirectory"/>
+    /// when not overridden. Tests must pass a temporary folder: writing into the real one collides with a live app that is
+    /// downloading at the same time, and its cleanup pass can delete a real setup.exe (#672).</param>
     public static async Task<string> DownloadSetupAsync(
         HttpClient httpClient,
         string downloadUrl,
@@ -183,7 +196,8 @@ internal static class GitHubUpdateService
         string tag,
         CancellationToken ct,
         long maxBytes = MaxInstallerBytes,
-        TimeSpan? deadline = null)
+        TimeSpan? deadline = null,
+        string? updatesDirectory = null)
     {
         if (string.IsNullOrWhiteSpace(checksumsUrl))
         {
@@ -205,10 +219,7 @@ internal static class GitHubUpdateService
             ?? UpdateVerifier.FindChecksum(checksums, LegacySetupAssetName);
 
         var safeTag = new string(tag.Where(c => char.IsLetterOrDigit(c) || c == '.' || c == '-').ToArray());
-        var updatesDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "MAFBot",
-            "updates");
+        var updatesDir = string.IsNullOrWhiteSpace(updatesDirectory) ? UpdatesDirectory : updatesDirectory;
         Directory.CreateDirectory(updatesDir);
         var targetPath = Path.Combine(updatesDir, $"Asterly-Setup-{safeTag}.exe");
         var partPath = targetPath + ".part";
