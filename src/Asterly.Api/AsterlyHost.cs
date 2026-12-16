@@ -36,6 +36,8 @@ public static class AsterlyHost
             : configuredConnection;
 
         EnsureSqliteDirectoryExists(connectionString);
+        // Must stay the last configuration source added: the policy pin inside it is an override source, and one
+        // added after it would win over the administrator policy it exists to protect (#698).
         AddUserConfigurationFile(builder.Configuration, connectionString);
 
         // Secrets at rest: Data Protection keyring next to the database, in a folder restricted to the
@@ -515,13 +517,17 @@ public static class AsterlyHost
             {
                 configuration.AddJsonFile(Path.Combine(dir, "appsettings.user.json"), optional: true, reloadOnChange: false);
             }
-            catch (Exception ex) when (ex is ArgumentException or InvalidDataException or FormatException)
+            catch (Exception ex) when (ex is ArgumentException or InvalidDataException or FormatException
+                or IOException or UnauthorizedAccessException)
             {
-                // The file is optional and hand-edited, so a malformed one is skipped rather than fatal: every
-                // administrator source is already composed, and a desktop install must not fail to start because of
-                // it. The cost is that the file's other settings are ignored with no message - this runs before any
-                // logging provider exists. The catch is local so that the pin below still runs: the security
-                // property must not depend on whether the file's provider was registered before it failed to parse.
+                // The file is optional and hand-edited, so any failure to read it is skipped rather than fatal: every
+                // administrator source is already composed, and a desktop install must not fail to start because of a
+                // file the local user can create. AddJsonFile opens the file while the source is added, so this covers
+                // both ways it fails - unparseable content (InvalidDataException) and a file that cannot be opened
+                // (IOException when another process holds it, UnauthorizedAccessException when the path is a directory
+                // or denied; #696 review, #698). The cost is that the file's other settings are ignored with no
+                // message - this runs before any logging provider exists, see #697. The catch is local so that the pin
+                // below still runs: the security property must not depend on how far reading the file got.
             }
 
             if (adminForbidsTurboMode)
