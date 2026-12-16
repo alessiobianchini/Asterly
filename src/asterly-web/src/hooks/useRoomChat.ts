@@ -38,7 +38,8 @@ function parseToolCallsJson(raw?: string): ChatMessageToolCall[] | undefined {
 const CONNECTION_LOST_MESSAGE = 'Lost connection to the Asterly backend. Reconnecting...'
 const RECOVERY_POLL_MS = 3000
 
-const MESSAGE_PAGE_SIZE = 200
+/** Bubbles per history page: the initial load, and every "load older" click. */
+export const MESSAGE_PAGE_SIZE = 200
 
 /**
  * A refetch returns only the newest page. When it is a full page the history may be longer, so the older messages

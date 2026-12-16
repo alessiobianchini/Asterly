@@ -20,6 +20,7 @@ import { RoomBotStack } from '../components/RoomBotStack'
 import { TurboBanner } from '../components/TurboBanner'
 import { useTurboBannerHidden } from '../hooks/useTurboBannerHidden'
 import { MAX_MESSAGE_LENGTH, MESSAGE_COUNTER_THRESHOLD } from '../chatLimits'
+import { transcriptWindow } from '../transcriptWindow'
 import { RoomSidebar } from '../components/RoomSidebar'
 import { usePendingApprovals } from '../hooks/usePendingApprovals'
 import { useRoomChat } from '../hooks/useRoomChat'
@@ -427,13 +428,48 @@ export function ChatPage() {
     await runRoomAction(clearMessages, 'Failed to clear room messages.')
   }
 
+  // A search is a jump, so it reads the whole loaded history; the plain transcript shows a window of it.
+  const isSearching = searchQuery.trim() !== ''
+  // How many pages the window is offset from the newest loaded message; 0 shows the newest page. The room it belongs
+  // to is part of the state rather than reset from an effect, so switching rooms restarts the reading position on the
+  // render that switches them: no second render, and no offset carried over from the room that was just left.
+  const [transcriptOffset, setTranscriptOffset] = useState<{ roomId: string; pages: number }>({
+    roomId: activeRoomId ?? '',
+    pages: 0,
+  })
+  const transcriptSlides = transcriptOffset.roomId === (activeRoomId ?? '') ? transcriptOffset.pages : 0
+
+  // Every click moves the window one page older: that reveals the page the fetch just prepended while keeping the
+  // page the user was reading in view, which is what lets the browser preserve the scroll position. `start` stays
+  // pinned at 0 while history is being fetched, so paging never jumps away from the reading position.
+  const handleLoadOlder = useCallback(async () => {
+    if (isLoadingOlder) return
+    setTranscriptOffset((current) => ({
+      roomId: activeRoomId ?? '',
+      pages: (current.roomId === (activeRoomId ?? '') ? current.pages : 0) + 1,
+    }))
+    if (hasOlder) await loadOlder()
+  }, [activeRoomId, hasOlder, isLoadingOlder, loadOlder])
+
+  const jumpToNewest = useCallback(() => {
+    setTranscriptOffset({ roomId: activeRoomId ?? '', pages: 0 })
+    scrollToBottom()
+  }, [activeRoomId, scrollToBottom])
+
+  const transcriptWindowBounds = useMemo(
+    () => transcriptWindow({ loaded: messages.length, slides: transcriptSlides }),
+    [messages.length, transcriptSlides],
+  )
+
   const timeline = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
+    // The window bounds what is mounted; a search reads the whole loaded history because it is a jump.
+    const mountedMessages = q ? messages : messages.slice(transcriptWindowBounds.start, transcriptWindowBounds.end)
     const filteredMessages = q
-      ? messages.filter(
+      ? mountedMessages.filter(
           (m) => m.content.toLowerCase().includes(q) || m.senderName.toLowerCase().includes(q),
         )
-      : messages
+      : mountedMessages
 
     const items = [
       ...filteredMessages.map((msg, idx) => ({
@@ -453,7 +489,7 @@ export function ChatPage() {
     ]
     items.sort((a, b) => (a.timestamp !== b.timestamp ? a.timestamp - b.timestamp : a.order - b.order))
     return items
-  }, [messages, approvals, searchQuery])
+  }, [messages, transcriptWindowBounds, approvals, searchQuery])
 
   // Screen readers: announce a finished bot reply (never every streamed token) and each new pending approval once.
   // History that was already on screen when the room opened is not announced.
@@ -752,16 +788,27 @@ export function ChatPage() {
 
         <main id="conversation" aria-label="Conversation" tabIndex={0} ref={viewportRef} onScroll={handleScroll} className="maf-conversation relative min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6 short:py-1">
           <div ref={contentRef} className="space-y-4">
-          {hasOlder && (
+          {(hasOlder || !transcriptWindowBounds.atOldest) && (
             <div className="flex justify-center">
               <button
                 type="button"
-                onClick={() => void loadOlder()}
+                onClick={() => void handleLoadOlder()}
                 disabled={isLoadingOlder}
                 aria-busy={isLoadingOlder}
                 className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
               >
                 {isLoadingOlder ? 'Loading older messages...' : 'Load older messages'}
+              </button>
+            </div>
+          )}
+          {!transcriptWindowBounds.atNewest && !isSearching && (
+            <div className="flex justify-center">
+              <button
+                type="button"
+                onClick={jumpToNewest}
+                className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Jump to newest messages
               </button>
             </div>
           )}

@@ -47,7 +47,21 @@ alone. First measured on Windows, Chromium, 2026-12-15:
 | After 5 clicks | 1,200 | 17,564 |
 
 Opening the room is capped at one 200-message page (`useRoomChat.ts` `MESSAGE_PAGE_SIZE`), about 15 nodes per bubble.
-Each "load older" click prepends another 200 with no ceiling, so growth is linear: about 2,900 nodes per click, and a
-fully scrolled 5,000-message room projects to about 72,500 nodes. The test fails if the first screen stops being one
-page or if a bubble costs more than four times what was measured; tightening the bound needs a new measurement here.
+Until #675 each "load older" click prepended another 200 with no ceiling, so growth was linear: about 2,900 nodes per
+click, and a fully scrolled 5,000-message room projected to about 72,500 nodes. Those two rows above are the
+pre-#675 measurement, kept as the "before" of the change.
+
+## Frontend: mount ceiling (#675)
+
+`src/asterly-web/src/transcriptWindow.ts` bounds what the transcript mounts to
+`TRANSCRIPT_MOUNTED_PAGE_LIMIT` (2) pages, i.e. 400 bubbles, and moves that window instead of growing it: each
+"load older" click reveals the page the fetch prepended and releases an equal page at the other end. The DOM size
+therefore stops rising once the ceiling is reached, however far the user pages back. A search is a jump to specific
+text, so it reads the whole loaded history rather than the window.
+
+The 5,000-message room that used to project to ~72,500 nodes now stays at the 400-bubble window; the test prints the
+node count and the per-bubble cost at that ceiling. `e2e/perf.spec.ts` asserts the ceiling rather than the old slope:
+mounted bubbles equal `200 * 2` after paging, mounted nodes stay inside the same per-bubble budget as the first page,
+and paging past the newest page leaves a "Jump to newest messages" control. Tightening these bounds needs a new
+measurement here, written with the command, machine and date.
 Time to first paint (about 0.8 to 1.1 s locally) is printed but deliberately not asserted.

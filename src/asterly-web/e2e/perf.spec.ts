@@ -5,17 +5,19 @@ import { expect, test, type Page } from '@playwright/test'
 // costs the browser - which is what "the transcript is not virtualised" is about.
 //
 // Premise this documents (observed in src/asterly-web/src/hooks/useRoomChat.ts): the initial history load is capped at
-// one page (MESSAGE_PAGE_SIZE = 200, :39 and :892/:237), so opening a 5,000-message room renders 200 bubbles, not
-// 5,000. Unbounded growth comes from `loadOlder` (:919-939): each "Load older messages" click prepends another 200
-// (:925, cursor `before: oldest.createdAt`) with no ceiling, and :931 keeps the control visible while pages are full.
-// So scrolling to the top of a long room accumulates the whole history in the DOM. Virtualisation is a follow-up
-// issue; this PR only records the numbers and keeps a generous regression bound.
+// one page (MESSAGE_PAGE_SIZE = 200, :42), so opening a 5,000-message room renders 200 bubbles, not 5,000.
+// Historically the unbounded growth came from `loadOlder`: each click prepended another 200 with no ceiling, so
+// scrolling to the top of a long room accumulated the whole history in the DOM. #675 added a mount ceiling -
+// src/transcriptWindow.ts keeps TRANSCRIPT_MOUNTED_PAGE_LIMIT pages (400 bubbles) in the DOM and releases what the
+// user pages past - so the numbers below measure that ceiling instead of a slope.
 
 const ROOM_ID = 'perf-room-1'
 const BOT_ID = 'perf-bot-1'
 const TOTAL_MESSAGES = 5_000
-/** Pages pulled by the "load older" measurement. Full 25-page scroll is not run: it would mount 5,000 bubbles. */
+/** Pages pulled by the "load older" measurement. Full 25-page scroll is not run: the window never mounts it all. */
 const OLDER_PAGES_TO_MEASURE = 5
+/** Mirrors TRANSCRIPT_MOUNTED_PAGE_LIMIT in src/transcriptWindow.ts - the mounted window, in pages. */
+const MOUNTED_PAGE_LIMIT = 2
 /** A rough sentence-length payload, so a bubble's node count resembles a real chat turn. */
 function messageBody(index: number): string {
   return `Release message ${index}. Review the checklist and deployment plan, then confirm the rollback path. \`fn_${index}()\``
@@ -132,7 +134,7 @@ test.describe('long-chat transcript baseline (#607)', () => {
     await teardown()
   })
 
-  test('each "load older" page adds a full page of mounted messages (no ceiling today)', async ({ page }) => {
+  test('"load older" pages stay inside the mount ceiling (#675)', async ({ page }) => {
     test.slow()
     const teardown = await seedPagingApi(page)
     await page.goto('/')
@@ -147,7 +149,9 @@ test.describe('long-chat transcript baseline (#607)', () => {
     const loadOlder = page.getByRole('button', { name: 'Load older messages' })
     for (let next = 2; next <= OLDER_PAGES_TO_MEASURE + 1; next++) {
       await loadOlder.click()
-      const expected = Math.min(next * 200, TOTAL_MESSAGES)
+      // The window holds TRANSCRIPT_MOUNTED_PAGE_LIMIT pages, so growth stops at the ceiling no matter how many
+      // pages were fetched. A client that mounted everything it loads breaks here, not in the node bound.
+      const expected = Math.min(next * 200, 200 * MOUNTED_PAGE_LIMIT, TOTAL_MESSAGES)
       await expect.poll(() => bubbleCount(page), { timeout: 15_000 }).toBe(expected)
       bubbles = expected
       samples.push({ pages: next, bubbles, nodes: await nodeCount(page) })
@@ -156,19 +160,22 @@ test.describe('long-chat transcript baseline (#607)', () => {
     for (const s of samples) {
       console.log(`[perf] ${s.pages} page(s) loaded: ${s.bubbles} bubbles, ${s.nodes} DOM nodes`)
     }
-    const perNodePerPage = (samples.at(-1)!.nodes - nodesAfterOpen) / (samples.at(-1)!.pages - 1)
+    // Paging is now flat, so the useful number is the cost of one mounted bubble at the ceiling.
+    const nodesPerBubble = samples.at(-1)!.nodes / samples.at(-1)!.bubbles
     console.log(
-      `[perf] growth: ${perNodePerPage.toFixed(0)} DOM nodes per extra page of 200 messages; ` +
-        `a fully scrolled ${TOTAL_MESSAGES}-message room projects to ~${Math.round(
-          (TOTAL_MESSAGES / 200) * perNodePerPage,
-        )} nodes`,
+      `[perf] ceiling holds: ${samples.at(-1)!.bubbles} bubbles after ${samples.at(-1)!.pages} pages loaded; ` +
+        `${nodesPerBubble.toFixed(0)} DOM nodes per bubble at the ceiling; a fully scrolled ` +
+        `${TOTAL_MESSAGES}-message room stays at ~${Math.round(200 * MOUNTED_PAGE_LIMIT * nodesPerBubble)} nodes`,
     )
 
-    // Documents the unaccumulated-to-a-ceiling behaviour: growth is linear in pages loaded. A virtualised transcript
-    // would change this assertion, which is the point of recording it here.
-    expect(samples[1]!.bubbles - samples[0]!.bubbles, 'page 2 prepends a full page').toBe(200)
-    expect(perNodePerPage, 'node growth per page stays linear, not quadratic').toBeLessThan(200 * NODES_PER_BUBBLE_BOUND)
-    expect(samples.at(-1)!.nodes, 'mounted nodes after 6 pages').toBeLessThan(6 * 200 * NODES_PER_BUBBLE_BOUND)
+    expect(samples.at(-1)!.bubbles, 'mounted bubbles never exceed the window').toBe(200 * MOUNTED_PAGE_LIMIT)
+    expect(samples.at(-1)!.nodes, 'mounted nodes stay at the ceiling budget').toBeLessThan(
+      200 * MOUNTED_PAGE_LIMIT * NODES_PER_BUBBLE_BOUND,
+    )
+    // Paging past the newest page has to leave a way back, or the newest messages become unreachable.
+    await expect(page.getByRole('button', { name: 'Jump to newest messages' })).toBeVisible()
+    await loadOlder.click()
+    await expect.poll(() => bubbleCount(page)).toBe(200 * MOUNTED_PAGE_LIMIT)
 
     await teardown()
   })
