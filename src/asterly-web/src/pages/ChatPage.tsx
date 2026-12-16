@@ -441,7 +441,7 @@ export function ChatPage() {
 
   // Every click that brings in a page moves the window one page older: that reveals the page the fetch just
   // prepended while keeping the page the user was reading in view, which is what lets the browser preserve the
-  // scroll position. The slide waits for the request (#687): a failed fetch added nothing, so sliding would have
+  // scroll position. The slide waits for the request (issue 687): a failed fetch added nothing, so sliding would have
   // moved the reader a page into messages that never arrived, behind an error banner. When there is nothing left
   // to fetch the click is a pure slide over already-loaded history, so it applies at once.
   const handleLoadOlder = useCallback(async () => {
