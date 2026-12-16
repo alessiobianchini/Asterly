@@ -1,9 +1,12 @@
 namespace Asterly.Api.Orchestration;
 
 /// <summary>
-/// Whether Turbo Mode may be used at all, decided from configuration so an administrator can forbid it where no
-/// access-token holder can reach it (issue 584). The key is read-only at runtime: it is not stored in the database
-/// and not writable through the settings API, otherwise the policy could revoke itself.
+/// Whether Turbo Mode may be used at all, decided from configuration so an administrator can forbid it (issues 584,
+/// 680). The channels that hold against the local user are "appsettings.json" in the install folder and the
+/// environment; <see cref="AsterlyHost.AddUserConfigurationFile"/> pins <see cref="AllowedKey"/> against the
+/// user-writable "appsettings.user.json" beside the database, so that file cannot lift the policy. The key is
+/// read-only at runtime as well: it is not stored in the database and not writable through the settings API,
+/// otherwise the policy could revoke itself.
 /// A room's own <see cref="Data.ChatRoom.TurboModeEnabled"/> flag stays untouched, so removing the policy restores
 /// what the user had chosen before it.
 /// </summary>
@@ -12,16 +15,67 @@ public static class TurboModePolicy
     /// <summary>The configuration key. Named in every refusal so the operator can find it without reading source.</summary>
     public const string AllowedKey = "TurboMode:Allowed";
 
+    /// <summary>The section the key sits under, named so the composition root can pin the policy after the user file.</summary>
+    internal const string SectionKey = "TurboMode";
+
     /// <summary>
     /// Allowed unless the configuration says otherwise: an install that never mentions the key behaves exactly as
-    /// before. A value that is present but cannot be read as a bool is treated as forbidden, because an operator
-    /// who typo'd the key meant to restrict Turbo Mode and must not be silently granted full access.
+    /// before (#584 AC3). A policy that is mentioned but cannot be read as a bool - a null value, or
+    /// <c>"TurboMode"</c> written where the object belongs - is forbidden, because whoever wrote it meant to
+    /// restrict Turbo Mode and must not be silently granted full access (#680 AC1).
     /// </summary>
-    public static bool IsAllowed(IConfiguration? configuration) =>
-        configuration?[AllowedKey] is not string value
-            || (bool.TryParse(value.Trim(), out var allowed) && allowed);
+    public static bool IsAllowed(IConfiguration? configuration)
+    {
+        if (configuration is null)
+        {
+            return true;
+        }
+
+        // The exact key first: a readable value is the only thing that decides the policy.
+        if (configuration[AllowedKey] is string value)
+        {
+            return ReadsAsAllowed(value);
+        }
+
+        // "TurboMode": false|true is a scalar where the object belongs. Reading the boolean keeps the likeliest
+        // typo working as written instead of granting full access to an install that asked to be restricted.
+        if (configuration[SectionKey] is string sectionValue)
+        {
+            return ReadsAsAllowed(sectionValue);
+        }
+
+        return !IsMentioned(configuration);
+    }
 
     /// <summary>What a room actually does: its own flag, clamped off when the policy forbids Turbo Mode.</summary>
     public static bool Effective(bool roomTurboModeEnabled, IConfiguration? configuration) =>
         roomTurboModeEnabled && IsAllowed(configuration);
+
+    private static bool ReadsAsAllowed(string value) => bool.TryParse(value.Trim(), out var allowed) && allowed;
+
+    /// <summary>
+    /// True when a source stores the policy key or the section with no value at all: an empty
+    /// <c>&lt;add key="TurboMode:Allowed" /&gt;</c>, or <c>"TurboMode": null</c>. <see cref="IConfigurationSection.Exists"/>
+    /// cannot see those (it requires a non-empty value or children), and <c>"TurboMode"</c> is deliberately not
+    /// treated as a mention when it only holds the sections every install ships, so the #584 "absent means allowed"
+    /// promise holds.
+    /// </summary>
+    private static bool IsMentioned(IConfiguration configuration) =>
+        HasValuelessEntry(configuration, AllowedKey)
+        // "TurboMode" appears as a valueless section key in every install that ships the TurboMode object, so it
+        // is a mention only when nothing sits under it; a real section is not a statement about the policy.
+        || (HasValuelessEntry(configuration, SectionKey) && !configuration.GetSection(SectionKey).GetChildren().Any());
+
+    private static bool HasValuelessEntry(IConfiguration configuration, string key)
+    {
+        foreach (var entry in configuration.AsEnumerable())
+        {
+            if (entry.Value is null && entry.Key.Equals(key, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 }

@@ -76,6 +76,53 @@ public class TurboModePolicyEndpointsTests
         Assert.Equal(0, await TurboAuditCountAsync(factory, room.Id));
     }
 
+    // Issue 680 AC3: the refusal itself must be visible to the operator, under its own action so it can never be
+    // mistaken for a change that happened, and without any value that could carry a secret.
+    [Fact]
+    public async Task ARefusedEnableWritesItsOwnAuditAction()
+    {
+        using var factory = Factory((TurboModeAllowedKey, "false"));
+        using var client = factory.CreateAuthenticatedClient();
+        var room = await SeedRoomAsync(factory, "policy-denied-audit-room", turboMode: false);
+
+        var response = await client.PutAsJsonAsync($"/api/rooms/{room.Id}/turbo-mode", new { enabled = true });
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AsterlyDbContext>();
+            var entry = Assert.Single(await db.AuditEntries.AsNoTracking()
+                .Where(a => a.ChatRoomId == room.Id)
+                .ToListAsync());
+            Assert.Equal("turbo.policy_denied", entry.Action);
+            Assert.NotEqual("turbo.mode_changed", entry.Action);
+            Assert.Equal("denied", entry.Outcome);
+            Assert.Equal("turbo-mode", entry.Target);
+            // No secrets: the detail names the key and the fact nothing changed, and holds no configuration value.
+            Assert.DoesNotContain("apikey", entry.Detail, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("Bearer", entry.Detail, StringComparison.Ordinal);
+        }
+
+        // And a refusal still changes nothing about the room (#584 AC1 invariant, restated here so the audit change
+        // cannot quietly become a write path).
+        Assert.False(await StoredFlagAsync(factory, room.Id));
+    }
+
+    // A probe against an unknown room must not grow the audit table; the room is resolved before the refusal.
+    [Fact]
+    public async Task ARefusedEnableForAnUnknownRoomWritesNoAuditRow()
+    {
+        using var factory = Factory((TurboModeAllowedKey, "false"));
+        using var client = factory.CreateAuthenticatedClient();
+
+        var response = await client.PutAsJsonAsync($"/api/rooms/{Guid.NewGuid()}/turbo-mode", new { enabled = true });
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AsterlyDbContext>();
+        Assert.Equal(0, await db.AuditEntries.CountAsync(a => a.Action == "turbo.policy_denied"));
+    }
+
     // AC1 again through the read path, because the UI renders GET and must not show a room as Turbo-enabled.
     [Fact]
     public async Task TheRoomListAlsoReportsTurboOffWhenThePolicyDisallowsIt()
