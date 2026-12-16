@@ -13,13 +13,23 @@ public sealed class UpdateDownloadGuardsTests : IDisposable
 {
     private readonly string _previousToken = Environment.GetEnvironmentVariable("MAFBOT_GITHUB_TOKEN") ?? string.Empty;
 
+    // Issue #672: every installer this file downloads goes here instead of the real updates folder, so the suite can
+    // neither collide with a live app's .part file nor delete a setup.exe the user is about to run.
+    private readonly string _updatesDir = Directory.CreateTempSubdirectory("asterly-updates-tests-").FullName;
+
     public UpdateDownloadGuardsTests()
     {
         // Keeps ResolveGitHubTokenAsync from shelling out to `gh` (3s per call, and a real token on a dev machine).
         Environment.SetEnvironmentVariable("MAFBOT_GITHUB_TOKEN", "test-token");
     }
 
-    public void Dispose() => Environment.SetEnvironmentVariable("MAFBOT_GITHUB_TOKEN", _previousToken);
+    public void Dispose()
+    {
+        Environment.SetEnvironmentVariable("MAFBOT_GITHUB_TOKEN", _previousToken);
+        try { Directory.Delete(_updatesDir, recursive: true); }
+        catch (IOException) { }      // a lingering handle must not fail the run: the OS reclaims %TEMP%
+        catch (UnauthorizedAccessException) { }
+    }
 
     [Fact]
     public async Task TheReleaseCheckAsksTheActualRepository()
@@ -228,7 +238,7 @@ public sealed class UpdateDownloadGuardsTests : IDisposable
     /// which is also the only hop that carries the bearer. A download URL on github.com would prove nothing about the
     /// credential surviving a hop, because it never travels in the first place.
     /// </summary>
-    private static Task<string> DownloadFromAssetApiAsync(InstallerHandler handler, long maxBytes = 1 << 20) =>
+    private Task<string> DownloadFromAssetApiAsync(InstallerHandler handler, long maxBytes = 1 << 20) =>
         GitHubUpdateService.DownloadSetupAsync(
             new HttpClient(handler),
             "https://api.github.com/repos/alessiobianchini/Asterly/releases/assets/12345",
@@ -236,15 +246,12 @@ public sealed class UpdateDownloadGuardsTests : IDisposable
             "v9.9.9",
             CancellationToken.None,
             maxBytes,
-            TimeSpan.FromMinutes(5));
+            TimeSpan.FromMinutes(5),
+            _updatesDir);
 
-    private string PartPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "MAFBot",
-        "updates",
-        "Asterly-Setup-v9.9.9.exe.part");
+    private string PartPath => Path.Combine(_updatesDir, "Asterly-Setup-v9.9.9.exe.part");
 
-    private static Task<string> DownloadAsync(
+    private Task<string> DownloadAsync(
         HttpClient client,
         long maxBytes,
         TimeSpan? deadline = null) =>
@@ -255,7 +262,8 @@ public sealed class UpdateDownloadGuardsTests : IDisposable
             "v9.9.9",
             CancellationToken.None,
             maxBytes,
-            deadline ?? TimeSpan.FromMinutes(5));
+            deadline ?? TimeSpan.FromMinutes(5),
+            _updatesDir);
 
     private static async Task<TimeSpan> MeasureAsync(Func<Task> action)
     {
