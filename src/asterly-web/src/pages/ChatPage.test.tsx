@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { ChatPage } from './ChatPage'
+import { MESSAGE_PAGE_SIZE } from '../hooks/useRoomChat'
+import { TRANSCRIPT_MOUNTED_PAGE_LIMIT } from '../transcriptWindow'
 import type { PendingApprovalResponse } from '../types/api'
 
 const ROOM_ID = '11111111-1111-1111-1111-111111111111'
@@ -1781,5 +1783,128 @@ describe('ChatPage', () => {
       return url.includes('/chat') && (init?.method ?? 'GET').toUpperCase() === 'POST'
     })
     expect(posted).toHaveLength(0)
+  })
+
+  // Issue 682: the #675 mount ceiling was asserted only in e2e/perf.spec.ts, which needs a real browser and so
+  // runs only in CI. These cover the same contracts in jsdom against the code that does the slicing
+  // (ChatPage.tsx:459-467), not the pure window math, which src/transcriptWindow.test.ts already covers.
+  describe('transcript mount ceiling (#675, #682)', () => {
+    const PAGE = MESSAGE_PAGE_SIZE
+    const TOTAL = PAGE * 5
+    /** What may be mounted at once: the window, in messages. */
+    const CEILING = PAGE * TRANSCRIPT_MOUNTED_PAGE_LIMIT
+    // Strictly increasing createdAt, oldest first: `loadOlder` pages by the oldest mounted message's timestamp.
+    const pagedMessages = Array.from({ length: TOTAL }, (_, index) => ({
+      id: `paged-${index}`,
+      chatRoomId: ROOM_ID,
+      role: index % 2 ? 'assistant' : 'user',
+      botDefinitionId: index % 2 ? BOT_RESEARCHER_ID : null,
+      senderName: index % 2 ? 'Researcher' : 'User',
+      content: labelFor(index),
+      createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, 0) + index * 60_000).toISOString(),
+    }))
+    // Zero-padded, so filtering for one message can never match another.
+    function labelFor(index: number) {
+      return `Transcript message ${String(index).padStart(4, '0')}`
+    }
+
+    /**
+     * Answers the history endpoint the way the server does (`?limit=&before=`, client.ts:248-257), so the page the
+     * hook has loaded is decided by the hook's own queries rather than by a call counter.
+     */
+    function setupPagingFetchMock() {
+      return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+        const url = typeof input === 'string' ? input : input.toString()
+        const method = (init?.method ?? 'GET').toUpperCase()
+        if (url.endsWith('/api/rooms') && method === 'GET') return jsonResponse(seededRooms)
+        if (url.endsWith('/api/bots') && method === 'GET') return jsonResponse(seededBots)
+        if (url.endsWith('/api/app-settings') && method === 'GET') {
+          return jsonResponse({ keepAwakeEnabled: false, automationEnabled: true })
+        }
+        if (url.match(/\/api\/audit(\?|$)/)) return jsonResponse([])
+        if (url.match(/\/api\/rooms\/[^/?]+\/automation(\?|$)/) && method === 'GET') {
+          return jsonResponse({ heartbeatEnabled: false, heartbeatMinutes: 0, watchdogEnabled: false, stallMinutes: 0 })
+        }
+        if (url.match(/\/api\/rooms\/[^/?]+\/(approvals|status)(\?|$)/) && method === 'GET') {
+          return jsonResponse(url.includes('/status') ? { isRunning: false } : [])
+        }
+        const historyCall = url.match(/\/api\/rooms\/([^/?]+)\/messages(\?|$)/)
+        if (historyCall && method === 'GET') {
+          const query = new URL(url, 'http://localhost').searchParams
+          const limit = Number(query.get('limit') ?? TOTAL)
+          const before = query.get('before')
+          const eligible = before ? pagedMessages.filter((m) => m.createdAt < before) : pagedMessages
+          return jsonResponse(eligible.slice(Math.max(0, eligible.length - limit)))
+        }
+        return jsonResponse({ error: `Unhandled mock request: ${method} ${url}` }, 404)
+      })
+    }
+
+    // One "Copy message" button per stored bubble and nothing else in the page (ChatMessage.tsx:303-306), which
+    // is the same per-message marker e2e/perf.spec.ts counts.
+    const mountedBubbles = () => screen.getAllByRole('button', { name: 'Copy message' })
+    const loadOlderButton = () => screen.getByRole('button', { name: 'Load older messages' })
+
+    /** Pages back `clicks` times, waiting for each click's fetch to settle. */
+    async function pageOlder(clicks: number) {
+      for (let click = 0; click < clicks; click++) {
+        // After click n the hook has loaded n+1 pages; the window mounts the smaller of that and the ceiling.
+        const expected = Math.min(CEILING, PAGE * (click + 2))
+        fireEvent.click(loadOlderButton())
+        await waitFor(() => expect(mountedBubbles()).toHaveLength(expected), { timeout: 10_000 })
+      }
+    }
+
+    it('mounts the newest page on opening a room, not the whole history', async () => {
+      setupPagingFetchMock()
+      renderChatPage()
+
+      await screen.findByText(labelFor(TOTAL - 1))
+      expect(mountedBubbles()).toHaveLength(PAGE)
+      expect(screen.queryByText(labelFor(TOTAL - PAGE - 1))).not.toBeInTheDocument()
+    })
+
+    it('stops growing at the ceiling while "load older" keeps fetching pages', async () => {
+      setupPagingFetchMock()
+      renderChatPage()
+      await screen.findByRole('button', { name: 'Load older messages' })
+
+      await pageOlder(1)
+      expect(mountedBubbles()).toHaveLength(CEILING)
+      // Further clicks keep fetching (there are older pages: hasOlder is still true) yet mount nothing new.
+      await pageOlder(2)
+      // Regression to the pre-#675 behaviour - mounting every page the hook loads - is what this catches.
+      expect(mountedBubbles()).toHaveLength(CEILING)
+    })
+
+    it('reads the whole loaded history for a search, including messages the window released', async () => {
+      setupPagingFetchMock()
+      renderChatPage()
+      await screen.findByRole('button', { name: 'Load older messages' })
+      // 3 pages loaded, 2 mounted: the newest loaded message sits outside the window.
+      await pageOlder(2)
+      const outsideWindow = labelFor(TOTAL - 1)
+      expect(screen.queryByText(outsideWindow)).not.toBeInTheDocument()
+
+      fireEvent.change(screen.getByRole('searchbox', { name: 'Filter messages' }), { target: { value: outsideWindow } })
+
+      expect(await screen.findByText(outsideWindow)).toBeInTheDocument()
+    })
+
+    it('returns to the newest page with "Jump to newest messages"', async () => {
+      setupPagingFetchMock()
+      renderChatPage()
+      await screen.findByRole('button', { name: 'Load older messages' })
+      await pageOlder(2)
+      const newest = labelFor(TOTAL - 1)
+      expect(screen.queryByText(newest)).not.toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Jump to newest messages' }))
+
+      expect(await screen.findByText(newest)).toBeInTheDocument()
+      await waitFor(() =>
+        expect(screen.queryByRole('button', { name: 'Jump to newest messages' })).not.toBeInTheDocument(),
+      )
+    })
   })
 })
