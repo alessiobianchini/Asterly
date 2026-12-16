@@ -61,7 +61,7 @@ public static class RoomsEndpoints
             return Results.Ok(new FolderBrowseResponse(fullPath, parent, entries));
         });
 
-        group.MapGet("/", async (AsterlyDbContext db, CancellationToken ct) =>
+        group.MapGet("/", async (AsterlyDbContext db, IConfiguration configuration, CancellationToken ct) =>
         {
             var rooms = await db.ChatRooms
                 .AsNoTracking()
@@ -71,13 +71,13 @@ public static class RoomsEndpoints
                 .ThenBy(r => r.Name)
                 .ToListAsync(ct);
 
-            return Results.Ok(rooms.Select(ToResponse).ToList());
+            return Results.Ok(rooms.Select(room => ToResponse(room, configuration)).ToList());
         });
 
-        group.MapGet("/{id:guid}", async (Guid id, AsterlyDbContext db, CancellationToken ct) =>
+        group.MapGet("/{id:guid}", async (Guid id, AsterlyDbContext db, IConfiguration configuration, CancellationToken ct) =>
         {
             var room = await LoadRoomWithBotsAsync(db, id, asNoTracking: true, ct);
-            return room is null ? Results.NotFound() : Results.Ok(ToResponse(room));
+            return room is null ? Results.NotFound() : Results.Ok(ToResponse(room, configuration));
         });
 
         group.MapPut("/{id:guid}/turbo-mode", async (
@@ -86,11 +86,21 @@ public static class RoomsEndpoints
             AsterlyDbContext db,
             HttpContext httpContext,
             InMemoryRunRegistry runRegistry,
+            IConfiguration configuration,
             CancellationToken ct) =>
         {
             if (request.Enabled is not bool enabled)
             {
                 return Results.BadRequest(new { error = "Enabled is required." });
+            }
+
+            // Issue 584: turning Turbo Mode on is refused when the administrator forbids it, before anything is
+            // written or audited - a refusal is not a change. Turning it off is always allowed, otherwise the policy
+            // would itself lock a room into the state it forbids.
+            if (enabled && !TurboModePolicy.IsAllowed(configuration))
+            {
+                return Results.Json(new { error = $"Turbo Mode is disabled by policy ({TurboModePolicy.AllowedKey})." },
+                    statusCode: StatusCodes.Status403Forbidden);
             }
 
             var room = await db.ChatRooms.FirstOrDefaultAsync(r => r.Id == id, ct);
@@ -115,7 +125,7 @@ public static class RoomsEndpoints
             }
 
             var updated = await LoadRoomWithBotsAsync(db, id, asNoTracking: true, ct);
-            return Results.Ok(ToResponse(updated!));
+            return Results.Ok(ToResponse(updated!, configuration));
         });
 
         // Issue 559: heartbeat and stall watchdog per room, without editing appsettings. The stored value only
@@ -270,6 +280,7 @@ public static class RoomsEndpoints
             Guid id,
             ArchiveRoomRequest request,
             AsterlyDbContext db,
+            IConfiguration configuration,
             CancellationToken ct) =>
         {
             if (request.IsArchived is not bool isArchived)
@@ -290,7 +301,7 @@ public static class RoomsEndpoints
 
             room.IsArchived = isArchived;
             await db.SaveChangesAsync(ct);
-            return Results.Ok(ToResponse(room));
+            return Results.Ok(ToResponse(room, configuration));
         });
 
         group.MapPost("/", async (RoomUpsertRequest request, AsterlyDbContext db, IConfiguration configuration, HttpContext httpContext, CancellationToken ct) =>
@@ -360,10 +371,10 @@ public static class RoomsEndpoints
             await db.SaveChangesAsync(ct);
 
             var created = await LoadRoomWithBotsAsync(db, room.Id, asNoTracking: true, ct);
-            return Results.Created($"/api/rooms/{room.Id}", ToResponse(created!));
+            return Results.Created($"/api/rooms/{room.Id}", ToResponse(created!, configuration));
         });
 
-        group.MapPost("/direct/{botId:guid}", async (Guid botId, AsterlyDbContext db, CancellationToken ct) =>
+        group.MapPost("/direct/{botId:guid}", async (Guid botId, AsterlyDbContext db, IConfiguration configuration, CancellationToken ct) =>
         {
             var bot = await db.Bots.AsNoTracking().FirstOrDefaultAsync(b => b.Id == botId, ct);
             if (bot is null)
@@ -379,7 +390,7 @@ public static class RoomsEndpoints
 
             if (existing is not null)
             {
-                return Results.Ok(ToResponse(existing));
+                return Results.Ok(ToResponse(existing, configuration));
             }
 
             var room = new ChatRoom
@@ -401,7 +412,7 @@ public static class RoomsEndpoints
             await db.SaveChangesAsync(ct);
 
             var created = await LoadRoomWithBotsAsync(db, room.Id, asNoTracking: true, ct);
-            return Results.Created($"/api/rooms/{room.Id}", ToResponse(created!));
+            return Results.Created($"/api/rooms/{room.Id}", ToResponse(created!, configuration));
         });
 
         group.MapPut("/{id:guid}", async (Guid id, RoomUpsertRequest request, AsterlyDbContext db, IConfiguration configuration, HttpContext httpContext, CancellationToken ct) =>
@@ -481,7 +492,7 @@ public static class RoomsEndpoints
             }
 
             await db.SaveChangesAsync(ct);
-            return Results.Ok(ToResponse(room));
+            return Results.Ok(ToResponse(room, configuration));
         });
 
         group.MapGet("/{id:guid}/index", async (
@@ -524,6 +535,7 @@ public static class RoomsEndpoints
             UpdateRoomPluginsRequest request,
             AsterlyDbContext db,
             HttpContext httpContext,
+            IConfiguration configuration,
             CancellationToken ct) =>
         {
             var room = await LoadRoomWithBotsAsync(db, id, asNoTracking: false, ct);
@@ -543,7 +555,7 @@ public static class RoomsEndpoints
             room.PluginBindingsJson = newBindings;
             await db.SaveChangesAsync(ct);
 
-            return Results.Ok(ToResponse(room));
+            return Results.Ok(ToResponse(room, configuration));
         });
 
         group.MapDelete("/{id:guid}", async (Guid id, AsterlyDbContext db, InMemoryRunRegistry runRegistry, HttpContext httpContext, CancellationToken ct) =>
@@ -573,6 +585,7 @@ public static class RoomsEndpoints
             Guid id,
             UpdateRoomBotsRequest request,
             AsterlyDbContext db,
+            IConfiguration configuration,
             CancellationToken ct) =>
         {
             var room = await db.ChatRooms
@@ -640,7 +653,7 @@ public static class RoomsEndpoints
             await db.SaveChangesAsync(ct);
 
             var updated = await LoadRoomWithBotsAsync(db, id, asNoTracking: true, ct);
-            return Results.Ok(ToResponse(updated!));
+            return Results.Ok(ToResponse(updated!, configuration));
         });
 
         group.MapGet("/{id:guid}/messages", async (Guid id, int? limit, string? before, AsterlyDbContext db, CancellationToken ct) =>
@@ -1027,7 +1040,7 @@ public static class RoomsEndpoints
         return query.FirstOrDefaultAsync(r => r.Id == roomId, ct);
     }
 
-    private static RoomResponse ToResponse(ChatRoom room) => new(
+    private static RoomResponse ToResponse(ChatRoom room, IConfiguration configuration) => new(
         room.Id,
         room.Name,
         room.MaxConsecutiveTurns,
@@ -1052,7 +1065,8 @@ public static class RoomsEndpoints
         room.MentionOnly,
         room.MaxTokensPerRun,
         room.Rules,
-        room.TurboModeEnabled,
+        // The effective state, not the stored one: a room whose flag predates the policy must not render as Turbo-on.
+        TurboModePolicy.Effective(room.TurboModeEnabled, configuration),
         room.IsArchived,
         room.ProjectContext,
         room.AllowedFoldersJson,
