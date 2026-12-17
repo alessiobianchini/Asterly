@@ -683,7 +683,7 @@ describe('room delete against a list refreshed while the dialog is open (issue 7
   const tab = (rooms: RoomResponse[], onRoomsChange: (rooms: RoomResponse[]) => void) => (
     <ConfirmProvider>
       <RoomsSettingsTab rooms={rooms} bots={[]} plugins={[]} onRoomsChange={onRoomsChange} />
-    </ConfirmProvider>,
+    </ConfirmProvider>
   )
 
   it('writes back the refreshed list instead of the one from the render that opened the dialog', async () => {
