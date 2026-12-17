@@ -115,7 +115,14 @@ describe('ConfirmDialog', () => {
 
     const confirmButton = await screen.findByRole('button', { name: 'Delete…' })
     expect(confirmButton).toHaveAttribute('aria-disabled', 'true')
-    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveAttribute('aria-disabled', 'true')
+    expect(confirmButton).toHaveClass('bg-slate-400')
+    // Cancel is the way out of this state, so it must not be announced as disabled, and
+    // it no longer cancels: while the request runs the default label says Close.
+    const cancelButton = screen.getByRole('button', { name: 'Close' })
+    expect(cancelButton).not.toHaveAttribute('aria-disabled')
+    expect(screen.getByRole('alertdialog')).toHaveAttribute('aria-busy', 'true')
+    // The state is announced in words, not only by a glyph the user cannot rely on.
+    expect(screen.getByRole('status')).toHaveTextContent("closing this won't stop the request")
     expect(screen.queryByRole('alertdialog')).toBeInTheDocument()
 
     // A second click while pending must not delete twice.
@@ -155,7 +162,28 @@ describe('ConfirmDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
     await screen.findByRole('button', { name: 'Delete…' })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(results).toEqual([true])
+    // The announcement is tied to the pending state, so it leaves with the dialog.
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('keeps a custom cancel label while the action runs', async () => {
+    // A site that named the way out ("Keep bot") must not have its wording rewritten.
+    const action = () => new Promise<void>(() => {})
+    renderWithProvider(
+      <Trigger options={{ action, confirmLabel: 'Delete', cancelLabel: 'Keep bot' }} />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'delete' }))
+    await screen.findByRole('alertdialog')
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    await screen.findByRole('button', { name: 'Delete…' })
+
+    const keepBot = screen.getByRole('button', { name: 'Keep bot' })
+    expect(keepBot).not.toHaveAttribute('aria-disabled')
+    fireEvent.click(keepBot)
 
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
     expect(results).toEqual([true])
