@@ -30,6 +30,7 @@ import type {
   PluginResponse,
 } from '../../types/api'
 import { BotAvatar } from '../BotAvatar'
+import { useConfirm } from '../ui/ConfirmDialog/ConfirmDialog'
 import { SecretUnreadableBadge } from './SecretUnreadableBadge'
 import { findDuplicateName, getDuplicateNameIds } from './settingsValidation'
 import useFieldError, { fieldErrorProps, type FieldErrorRule } from './settingsFieldError'
@@ -269,6 +270,7 @@ export function BotsSettingsTab({
   plugins,
   onBotsChange,
 }: BotsSettingsTabProps) {
+  const confirm = useConfirm()
   const [editingId, setEditingId] = useState<string | null>(null)
   const [isFormOpen, setIsFormOpen] = useState(false)
   const [form, setForm] = useState<BotFormState>(() => emptyFormState())
@@ -410,20 +412,24 @@ export function BotsSettingsTab({
   }
 
   async function handleDelete(bot: BotResponse) {
-    if (!window.confirm(`Delete bot "@${bot.name}"?`)) {
-      return
-    }
     setError(null)
-    try {
-      await deleteBot(bot.id)
-      onBotsChange(bots.filter((b) => b.id !== bot.id))
-      setSelectedIds((prev) => prev.filter((id) => id !== bot.id))
-      if (editingId === bot.id) {
-        closeForm()
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to delete bot.')
-    }
+    await confirm({
+      title: `Delete the bot @${bot.name}?`,
+      message: `@${bot.name} is removed, and any direct chat room with it is deleted too.`,
+      confirmLabel: 'Delete bot',
+      action: async () => {
+        try {
+          await deleteBot(bot.id)
+          onBotsChange(bots.filter((b) => b.id !== bot.id))
+          setSelectedIds((prev) => prev.filter((id) => id !== bot.id))
+          if (editingId === bot.id) {
+            closeForm()
+          }
+        } catch (err) {
+          setError(err instanceof Error ? err.message : 'Failed to delete bot.')
+        }
+      },
+    })
   }
 
   async function handleBulkSetEnabled(ids: string[], isEnabled: boolean) {
@@ -475,13 +481,21 @@ export function BotsSettingsTab({
     if (targetBots.length === 0) {
       return
     }
-    const promptMessage =
-      targetBots.length === 1
-        ? `Delete bot "@${targetBots[0].name}"?`
-        : `Delete ${targetBots.length} selected bots?`
-    if (!window.confirm(promptMessage)) {
-      return
-    }
+    const isSingle = targetBots.length === 1
+    await confirm({
+      title: isSingle ? `Delete the bot @${targetBots[0].name}?` : `Delete ${targetBots.length} selected bots?`,
+      message: isSingle
+        ? `@${targetBots[0].name} is removed, and any direct chat room with it is deleted too.`
+        : `${targetBots.length} bots are removed, and any direct chat room with them is deleted too.`,
+      details: isSingle ? undefined : targetBots.map((bot) => `@${bot.name}`),
+      confirmLabel: isSingle ? 'Delete bot' : 'Delete bots',
+      action: () => deleteSelectedBots(ids, targetBots),
+    })
+  }
+
+  // Body kept as-is from the window.confirm version, so a failed delete still surfaces
+  // through setError rather than through the dialog.
+  async function deleteSelectedBots(ids: string[], targetBots: BotResponse[]) {
     setError(null)
     setBulkLoadingIds(ids)
     try {

@@ -22,6 +22,7 @@ import { useTurboBannerHidden } from '../hooks/useTurboBannerHidden'
 import { MAX_MESSAGE_LENGTH, MESSAGE_COUNTER_THRESHOLD } from '../chatLimits'
 import { transcriptWindow } from '../transcriptWindow'
 import { RoomSidebar } from '../components/RoomSidebar'
+import { useConfirm } from '../components/ui/ConfirmDialog/ConfirmDialog'
 import { usePendingApprovals } from '../hooks/usePendingApprovals'
 import { useRoomChat } from '../hooks/useRoomChat'
 import { useChatAutoScroll } from '../hooks/useChatAutoScroll'
@@ -43,6 +44,7 @@ function mentionsAnyBot(text: string, botNames: string[]): boolean {
 
 export function ChatPage() {
   const navigate = useNavigate()
+  const confirm = useConfirm()
   const [searchParams] = useSearchParams()
   // Read once on mount: ?room= comes from links opened by the desktop tray notifications.
   const requestedRoomId = useRef(searchParams.get('room'))
@@ -276,13 +278,13 @@ export function ChatPage() {
     if (!activeRoom) return
     const enabling = !activeRoom.turboModeEnabled
     // Turbo removes every approval gate (decision 0008): turning it on takes a deliberate yes, turning it off does not.
-    if (
-      enabling &&
-      !window.confirm(
-        `Turn on Turbo Mode in ${activeRoom.name}?\n\nEvery tool call (terminal commands, file edits, GitHub actions) will run without approval.`,
-      )
-    ) {
-      return
+    if (enabling) {
+      const enabled = await confirm({
+        title: `Turn on Turbo Mode in ${activeRoom.name}?`,
+        message: 'Every tool call (terminal commands, file edits, GitHub actions) will run without approval.',
+        confirmLabel: 'Turn on Turbo Mode',
+      })
+      if (!enabled) return
     }
     setPageError(null)
     try {
@@ -294,7 +296,7 @@ export function ChatPage() {
     } catch (err: unknown) {
       setPageError(err instanceof Error ? err.message : 'Failed to update Turbo Mode.')
     }
-  }, [activeRoom, showTurboBanner])
+  }, [activeRoom, confirm, showTurboBanner])
 
   useEffect(() => {
     function handleHelpShortcut(event: globalThis.KeyboardEvent) {
@@ -419,13 +421,18 @@ export function ChatPage() {
   }
 
   async function handleClearRoom() {
-    if (
-      !activeRoom ||
-      !window.confirm(
-        `Delete the history of ${activeRoom.name}? This removes all its messages, its pending approvals and the room memory (summary and indexed chunks). It cannot be undone.`,
-      )
-    ) return
-    await runRoomAction(clearMessages, 'Failed to clear room messages.')
+    if (!activeRoom) return
+    await confirm({
+      title: `Delete the history of ${activeRoom.name}?`,
+      message: 'It cannot be undone.',
+      details: [
+        'All its messages',
+        'Its pending approvals',
+        'The room memory (summary and indexed chunks)',
+      ],
+      confirmLabel: 'Delete history',
+      action: () => runRoomAction(clearMessages, 'Failed to clear room messages.'),
+    })
   }
 
   // A search is a jump, so it reads the whole loaded history; the plain transcript shows a window of it.

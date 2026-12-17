@@ -28,6 +28,7 @@ import { SlideOver } from '../ui/SlideOver/SlideOver'
 import { SettingsFormDialog } from './SettingsFormDialog'
 import { serializeForm } from './settingsFormDirty'
 import { findDuplicateName, getDuplicateNameIds } from './settingsValidation'
+import { useConfirm } from '../ui/ConfirmDialog/ConfirmDialog'
 
 function parsePluginBindings(raw?: string): string[] {
   if (!raw) return []
@@ -178,6 +179,7 @@ export function RoomsSettingsTab({
   onRoomsChange,
   initialEditRoomId,
 }: RoomsSettingsTabProps) {
+  const confirm = useConfirm()
   const initialRoom = initialEditRoomId
     ? rooms.find((room) => room.id === initialEditRoomId && !room.isDirect) ?? null
     : null
@@ -501,19 +503,23 @@ export function RoomsSettingsTab({
   }
 
   async function handleDelete(room: RoomResponse) {
-    if (!window.confirm(`Delete room "${room.name}" and its message history?`)) {
-      return
-    }
-    setError(null)
-    try {
-      await deleteRoom(room.id)
-      onRoomsChange(rooms.filter((r) => r.id !== room.id))
-      if (editingId === room.id) {
-        closeForm()
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to delete room.')
-    }
+    await confirm({
+      title: `Delete the room ${room.name}?`,
+      message: 'The room and its message history are removed.',
+      confirmLabel: 'Delete room',
+      action: async () => {
+        setError(null)
+        try {
+          await deleteRoom(room.id)
+          onRoomsChange(rooms.filter((r) => r.id !== room.id))
+          if (editingId === room.id) {
+            closeForm()
+          }
+        } catch (err) {
+          setError(err instanceof Error ? err.message : 'Failed to delete room.')
+        }
+      },
+    })
   }
 
   async function handleArchive(room: RoomResponse) {

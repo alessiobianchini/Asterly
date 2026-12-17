@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import type { BotResponse, PendingApprovalResponse, RoomResponse } from '../types/api'
 import { BotAvatar } from './BotAvatar'
+import { useConfirm } from './ui/ConfirmDialog/ConfirmDialog'
 
 export interface RoomSidebarProps {
   rooms: RoomResponse[]
@@ -158,6 +159,7 @@ function RoomNavigationItem({
   onArchive,
   onDelete,
 }: RoomNavigationItemProps) {
+  const confirm = useConfirm()
   const [isMenuOpen, setIsMenuOpen] = useState(false)
   const menuButtonRef = useRef<HTMLButtonElement | null>(null)
   const containerRef = useRef<HTMLDivElement | null>(null)
@@ -277,11 +279,15 @@ function RoomNavigationItem({
             type="button"
             disabled={!canDelete}
             title={canDelete ? undefined : 'Keep at least one group room.'}
-            onClick={() => {
+            onClick={async () => {
               closeMenu()
-              if (canDelete && window.confirm(`Delete room "${room.name}" and its message history?${isRunning ? ' Its active run will be cancelled.' : ''}`)) {
-                onDelete(room.id)
-              }
+              if (!canDelete) return
+              await confirm({
+                title: `Delete the room ${room.name}?`,
+                message: `The room and its message history are removed.${isRunning ? ' Its active run will be cancelled.' : ''}`,
+                confirmLabel: 'Delete room',
+                action: () => onDelete(room.id),
+              })
             }}
             className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
           >
