@@ -1,0 +1,51 @@
+name: CodeQL
+
+# Report-only scanner (owner-approved scope in #593): alerts are uploaded to Security > Code scanning
+# and never fail this job, and the check is not in branch protection, so it cannot block a merge.
+# Turning it into a gate is a separate decision, not a edit to this file.
+on:
+  pull_request:
+    branches: [main]
+  schedule:
+    # Weekly, one day off the ci.yml Monday run, so a scan always covers main even between PRs.
+    - cron: '0 5 * * 2'
+
+permissions:
+  contents: read
+  security-events: write
+  # Read-only workflow metadata that the SARIF upload needs to attribute alerts to a run.
+  actions: read
+
+concurrency:
+  group: codeql-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  analyze:
+    name: Analyze
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      # fetch-depth 0 so the C# and JS extraction sees the whole tree rather than a single commit.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      # Pinned to the commit behind tag v3.39.7 (verified with `git ls-remote --tags`, dereferenced
+      # with ^{} so it is a commit SHA and not the annotated-tag object SHA). Dependabot's
+      # github-actions ecosystem updates it; see README 'CI'.
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@107d1bed955603d0450c957e04541fd3660ec063 # v3.39.7
+        with:
+          languages: csharp, javascript-typescript
+          # No build step: C# no-build mode and TS/JS static extraction, so this job cannot fail
+          # because of a toolchain (.NET 11 / pnpm) and stays independent of ci.yml's suites.
+          build-mode: none
+
+      - name: Perform CodeQL analysis
+        uses: github/codeql-action/analyze@107d1bed955603d0450c957e04541fd3660ec063 # v3.39.7
+        if: ${{ !cancelled() }}
