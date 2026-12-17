@@ -114,6 +114,65 @@ describe('endpoint delete against a list refreshed while the dialog is open (iss
   })
 })
 
+// Issue 731: the dialog names the bots that lose their endpoint, and the action clears
+// exactly the ones still bound when the user answers. A bot deleted in the meantime is
+// reported instead of silently dropping out of the list the dialog promised.
+describe('endpoint delete versus bots removed while the dialog is open (issue 731)', () => {
+  const boundBot = (id: string, name: string): BotResponse =>
+    ({ id, name, llmEndpointId: 'e-1' }) as BotResponse
+
+  const tab = (bots: BotResponse[], onBotsChange: (bots: BotResponse[]) => void) => (
+    <ConfirmProvider>
+      <EndpointsSettingsTab
+        endpoints={[endpoint()]}
+        onEndpointsChange={vi.fn()}
+        bots={bots}
+        onBotsChange={onBotsChange}
+      />
+    </ConfirmProvider>
+  )
+
+  it('names both bound bots and unbinds both when neither disappeared', async () => {
+    vi.mocked(deleteEndpoint).mockResolvedValue(undefined)
+    const onBotsChange = vi.fn()
+    render(tab([boundBot('b-1', 'Developer'), boundBot('b-2', 'Tester')], onBotsChange))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete gw' }))
+    const dialog = await screen.findByRole('alertdialog')
+    expect(dialog).toHaveTextContent('Developer')
+    expect(dialog).toHaveTextContent('Tester')
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete endpoint' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+
+    expect(onBotsChange).toHaveBeenCalledWith([
+      { ...boundBot('b-1', 'Developer'), llmEndpointId: null },
+      { ...boundBot('b-2', 'Tester'), llmEndpointId: null },
+    ])
+    expect(screen.queryByText(/already deleted elsewhere/)).not.toBeInTheDocument()
+  })
+
+  it('reports the bot that was deleted elsewhere while the dialog was open', async () => {
+    vi.mocked(deleteEndpoint).mockResolvedValue(undefined)
+    const onBotsChange = vi.fn()
+    const { rerender } = render(tab([boundBot('b-1', 'Developer'), boundBot('b-2', 'Tester')], onBotsChange))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete gw' }))
+    const dialog = await screen.findByRole('alertdialog')
+    expect(dialog).toHaveTextContent('Developer')
+    expect(dialog).toHaveTextContent('Tester')
+
+    // Another window deleted Tester after this dialog was built.
+    rerender(tab([boundBot('b-1', 'Developer')], onBotsChange))
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete endpoint' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+
+    expect(onBotsChange).toHaveBeenCalledWith([{ ...boundBot('b-1', 'Developer'), llmEndpointId: null }])
+    expect(screen.getByText(/1 of the 2 bots named had already been deleted elsewhere/)).toBeInTheDocument()
+  })
+})
+
 describe('endpoint token budget', () => {
   function openNewForm() {
     render(<EndpointsSettingsTab endpoints={[]} onEndpointsChange={vi.fn()} />)

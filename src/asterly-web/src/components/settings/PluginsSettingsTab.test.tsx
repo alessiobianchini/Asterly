@@ -180,3 +180,63 @@ describe('plugin delete against a list refreshed while the dialog is open (issue
     expect(onPluginsChange).toHaveBeenCalledWith([expect.objectContaining({ id: 'pl-3' })])
   })
 })
+
+// Issue 731: the dialog lists the enabled bots that lose this plugin. If that set changed
+// before the user answered, the delete still happens but the list is reported, because the
+// names in the dialog were not the bots that actually lost it.
+describe('plugin delete versus bound bots changed while the dialog is open (issue 731)', () => {
+  const boundBots = (entries: [string, string][]): BotResponse[] =>
+    entries.map(([id, name]) => bot({ id, name }))
+
+  const tab = (bots: BotResponse[]) => (
+    <ConfirmProvider>
+      <PluginsSettingsTab
+        plugins={[plugin({ id: 'pl-1', name: 'github' })]}
+        bots={bots}
+        onPluginsChange={vi.fn()}
+      />
+    </ConfirmProvider>
+  )
+
+  const openDeleteDialog = async () => {
+    vi.mocked(deletePlugin).mockResolvedValue(undefined)
+    fireEvent.click(screen.getByRole('button', { name: 'Delete github' }))
+    return screen.findByRole('alertdialog')
+  }
+
+  it('names both bound bots and reports nothing when neither changed', async () => {
+    render(tab(boundBots([['b-1', 'Coder'], ['b-2', 'Sweeper']])))
+    const dialog = await openDeleteDialog()
+    expect(within(dialog).getByText(/enabled bots are bound to it/)).toBeInTheDocument()
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete plugin' }))
+    await vi.waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+
+    expect(screen.queryByText(/deleted elsewhere/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/after this dialog opened/)).not.toBeInTheDocument()
+  })
+
+  it('reports a bot that was deleted elsewhere while the dialog was open', async () => {
+    const { rerender } = render(tab(boundBots([['b-1', 'Coder'], ['b-2', 'Sweeper']])))
+    const dialog = await openDeleteDialog()
+    expect(within(dialog).getByText(/enabled bots are bound to it/)).toBeInTheDocument()
+
+    // Another window deleted Sweeper after this dialog was built.
+    rerender(tab(boundBots([['b-1', 'Coder']])))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete plugin' }))
+    await vi.waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+
+    expect(screen.getByText(/1 of the 2 bots named had already been deleted elsewhere/)).toBeInTheDocument()
+  })
+
+  it('reports a bot bound to the plugin after the dialog opened', async () => {
+    const { rerender } = render(tab(boundBots([['b-1', 'Coder']])))
+    const dialog = await openDeleteDialog()
+
+    rerender(tab(boundBots([['b-1', 'Coder'], ['b-2', 'Sweeper']])))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete plugin' }))
+    await vi.waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+
+    expect(screen.getByText(/1 more bot was bound to it after this dialog opened/)).toBeInTheDocument()
+  })
+})
