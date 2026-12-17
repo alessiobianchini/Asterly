@@ -31,6 +31,7 @@ import type {
 } from '../../types/api'
 import { BotAvatar } from '../BotAvatar'
 import { useConfirm } from '../ui/ConfirmDialog/ConfirmDialog'
+import { useLatestValue } from '../../hooks/useLatestValue'
 import { SecretUnreadableBadge } from './SecretUnreadableBadge'
 import { findDuplicateName, getDuplicateNameIds } from './settingsValidation'
 import useFieldError, { fieldErrorProps, type FieldErrorRule } from './settingsFieldError'
@@ -271,6 +272,9 @@ export function BotsSettingsTab({
   onBotsChange,
 }: BotsSettingsTabProps) {
   const confirm = useConfirm()
+  // Issue 717: the confirm `action` runs whenever the user answers, possibly after a
+  // refresh replaced `bots`; the write-back must resolve against the latest list.
+  const botsRef = useLatestValue(bots)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [isFormOpen, setIsFormOpen] = useState(false)
   const [form, setForm] = useState<BotFormState>(() => emptyFormState())
@@ -420,7 +424,7 @@ export function BotsSettingsTab({
       action: async () => {
         try {
           await deleteBot(bot.id)
-          onBotsChange(bots.filter((b) => b.id !== bot.id))
+          onBotsChange(botsRef.current.filter((b) => b.id !== bot.id))
           setSelectedIds((prev) => prev.filter((id) => id !== bot.id))
           if (editingId === bot.id) {
             closeForm()
@@ -489,7 +493,9 @@ export function BotsSettingsTab({
         : `${targetBots.length} bots are removed, and any direct chat room with them is deleted too.`,
       details: isSingle ? undefined : targetBots.map((bot) => `@${bot.name}`),
       confirmLabel: isSingle ? 'Delete bot' : 'Delete bots',
-      action: () => deleteSelectedBots(ids, targetBots),
+      // Recomputed at answer time: a refresh while the dialog was open may have added or
+      // removed rows, so the render-time `targetBots` can be stale.
+      action: () => deleteSelectedBots(ids, botsRef.current.filter((b) => ids.includes(b.id))),
     })
   }
 
@@ -516,7 +522,7 @@ export function BotsSettingsTab({
         }
       }
       if (deletedIds.size > 0) {
-        onBotsChange(bots.filter((b) => !deletedIds.has(b.id)))
+        onBotsChange(botsRef.current.filter((b) => !deletedIds.has(b.id)))
         setSelectedIds((prev) => prev.filter((id) => !deletedIds.has(id)))
         if (editingId && deletedIds.has(editingId)) {
           closeForm()

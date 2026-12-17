@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { EndpointsSettingsTab } from './EndpointsSettingsTab'
-import { createEndpoint } from '../../api/client'
+import { createEndpoint, deleteEndpoint } from '../../api/client'
 import type { BotResponse, LlmEndpointResponse } from '../../types/api'
 import { ConfirmProvider } from '../ui/ConfirmDialog/ConfirmDialog'
 
@@ -77,6 +77,40 @@ describe('endpoint delete confirmation', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete endpoint' }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
     await waitFor(() => expect(onBotsChange).toHaveBeenCalledWith([{ ...bot, llmEndpointId: null }, other]))
+  })
+})
+
+// Issue 717: the action resolves at answer time, so the write-back must use the current
+// lists. A refresh while the dialog was open must not be undone by the delete.
+describe('endpoint delete against a list refreshed while the dialog is open (issue 717)', () => {
+  it('writes back the refreshed endpoint list instead of the one from the opening render', async () => {
+    vi.mocked(deleteEndpoint).mockResolvedValue(undefined)
+    const onEndpointsChange = vi.fn()
+    const opened = [endpoint({ id: 'e-1', name: 'gw' }), endpoint({ id: 'e-2', name: 'local' })]
+    const { rerender } = render(
+      <ConfirmProvider>
+        <EndpointsSettingsTab endpoints={opened} onEndpointsChange={onEndpointsChange} />
+      </ConfirmProvider>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete gw' }))
+    const dialog = await screen.findByRole('alertdialog')
+
+    // Another window deleted `local` and created `vllm` while this dialog was open.
+    rerender(
+      <ConfirmProvider>
+        <EndpointsSettingsTab
+          endpoints={[endpoint({ id: 'e-1', name: 'gw' }), endpoint({ id: 'e-3', name: 'vllm' })]}
+          onEndpointsChange={onEndpointsChange}
+        />
+      </ConfirmProvider>,
+    )
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete endpoint' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+
+    expect(deleteEndpoint).toHaveBeenCalledWith('e-1')
+    expect(onEndpointsChange).toHaveBeenCalledWith([expect.objectContaining({ id: 'e-3' })])
   })
 })
 

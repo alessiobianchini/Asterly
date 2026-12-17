@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { RoomsSettingsTab } from './RoomsSettingsTab'
-import { ApiError, archiveRoom, createRoom, getRoomAutomation, updateRoom, updateRoomAutomation, updateRoomBots } from '../../api/client'
+import { ApiError, archiveRoom, createRoom, deleteRoom, getRoomAutomation, updateRoom, updateRoomAutomation, updateRoomBots } from '../../api/client'
+import { ConfirmProvider } from '../ui/ConfirmDialog/ConfirmDialog'
 import type { BotResponse, RoomAutomationState, RoomResponse } from '../../types/api'
 
 // The component branches on `instanceof ApiError`, so the mocked module has to export the real class.
@@ -664,5 +665,42 @@ describe('RoomsSettingsTab automation texts', () => {
     fireEvent.click(screen.getByRole('button', { name: /save room/i }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/automation settings were not/i)
+  })
+})
+
+// Issue 717: the action resolves at answer time, so the write-back must use the current
+// list. A room created in another window while the dialog was open must survive.
+describe('room delete against a list refreshed while the dialog is open (issue 717)', () => {
+  const room = (id: string, name: string): RoomResponse => ({
+    id,
+    name,
+    maxConsecutiveTurns: 6,
+    createdAt: '2026-11-30T10:00:00Z',
+    bots: [],
+    turboModeEnabled: false,
+  })
+
+  const tab = (rooms: RoomResponse[], onRoomsChange: (rooms: RoomResponse[]) => void) => (
+    <ConfirmProvider>
+      <RoomsSettingsTab rooms={rooms} bots={[]} plugins={[]} onRoomsChange={onRoomsChange} />
+    </ConfirmProvider>
+  )
+
+  it('writes back the refreshed list instead of the one from the render that opened the dialog', async () => {
+    vi.mocked(deleteRoom).mockResolvedValue(undefined)
+    const onRoomsChange = vi.fn()
+    const { rerender } = render(tab([room('r-1', 'release'), room('r-2', 'archive')], onRoomsChange))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete release' }))
+    const dialog = await screen.findByRole('alertdialog')
+
+    // Another window deleted `archive` and created `audit` while this dialog was open.
+    rerender(tab([room('r-1', 'release'), room('r-3', 'audit')], onRoomsChange))
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete room' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+
+    expect(deleteRoom).toHaveBeenCalledWith('r-1')
+    expect(onRoomsChange).toHaveBeenCalledWith([expect.objectContaining({ id: 'r-3' })])
   })
 })

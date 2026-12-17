@@ -8,6 +8,7 @@ import { SettingsFormDialog } from './SettingsFormDialog'
 import { serializeForm } from './settingsFormDirty'
 import { findDuplicateName, getDuplicateNameIds } from './settingsValidation'
 import { useConfirm } from '../ui/ConfirmDialog/ConfirmDialog'
+import { useLatestValue } from '../../hooks/useLatestValue'
 
 function parseConfigObject(configJson: string): Record<string, unknown> | null {
   try {
@@ -149,6 +150,9 @@ function PluginStatusDot({ plugin, result }: { plugin: PluginResponse; result?: 
 
 export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: PluginsSettingsTabProps) {
   const confirm = useConfirm()
+  // Issue 717: the confirm `action` runs whenever the user answers, possibly after a
+  // refresh replaced `plugins`; the write-back must resolve against the latest list.
+  const pluginsRef = useLatestValue(plugins)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [isFormOpen, setIsFormOpen] = useState(false)
   const [form, setForm] = useState<PluginFormState>(() => emptyPluginForm())
@@ -312,7 +316,7 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
         setError(null)
         try {
           await deletePlugin(plugin.id)
-          onPluginsChange(plugins.filter((p) => p.id !== plugin.id))
+          onPluginsChange(pluginsRef.current.filter((p) => p.id !== plugin.id))
           if (editingId === plugin.id) {
             closeForm()
           }
