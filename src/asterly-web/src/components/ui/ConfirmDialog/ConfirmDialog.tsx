@@ -297,9 +297,20 @@ function ConfirmDialogView({ entry, onSettle }: ConfirmDialogViewProps) {
     onSettle(entry.id, true)
   }
 
+  // The pointer has to respect the layer stack exactly like `handleKeyDown` does:
+  // with a SlideOver or a second confirm on top of this one, a click that reaches
+  // this backdrop settles the wrong dialog. That is worse than a stray close,
+  // because `cancel()` resolves true while an action is pending - a misclick would
+  // read as consent for a confirmation the user was not answering.
+  function handleBackdropClick() {
+    const node = panelRef.current
+    if (!node || !isTopDialogLayer(node)) return
+    cancel()
+  }
+
   return createPortal(
     <>
-      <div className="fixed inset-0 z-50 bg-slate-900/40" aria-hidden="true" onClick={cancel} />
+      <div className="fixed inset-0 z-50 bg-slate-900/40" aria-hidden="true" onClick={handleBackdropClick} />
       <div
         ref={panelRef}
         role="alertdialog"
