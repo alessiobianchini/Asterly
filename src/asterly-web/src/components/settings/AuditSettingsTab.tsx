@@ -53,10 +53,25 @@ export function AuditSettingsTab() {
           To
           <input type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} className={inputClass} />
         </label>
-        <label className="block text-sm font-medium text-slate-700">
-          Actor
-          <input type="text" value={actor} placeholder="e.g. alice" onChange={(e) => setActor(e.target.value)} className={inputClass} />
-        </label>
+        <div className="block text-sm font-medium text-slate-700">
+          <label htmlFor="settings-audit-actor">Actor</label>
+          <input
+            id="settings-audit-actor"
+            type="text"
+            value={actor}
+            placeholder="system, or blank"
+            aria-describedby="settings-audit-actor-hint"
+            onChange={(e) => setActor(e.target.value)}
+            className={inputClass}
+          />
+          {/* ADR 0013: one local user, so no UI may imply per-person attribution. The backend compares this
+              value exactly (AuditEndpoints.cs:70) against a column that only ever holds null or 'system'
+              (AuditLog.cs:13, :22) — a user name here would silently export zero rows. */}
+          <p id="settings-audit-actor-hint" className="mt-1 text-xs font-normal text-slate-500">
+            Matches entries recorded by the system automation; blank exports every entry. Asterly is one local
+            user, so it does not filter by person.
+          </p>
+        </div>
       </div>
       {rangeInvalid && <p role="alert" className="text-sm text-red-700">The start date must not be after the end date.</p>}
       <div className="flex flex-wrap gap-2">
