@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { MemoryRouter } from 'react-router-dom'
 import { WikiPageView } from './WikiPage'
 import type { WikiPage, WikiPageSummary } from '../types/api'
+import { ConfirmProvider } from '../components/ui/ConfirmDialog/ConfirmDialog'
 
 const api = vi.hoisted(() => ({
   createWikiPage: vi.fn(),
@@ -35,9 +36,11 @@ const startPage: WikiPage = {
 
 function renderWiki(initialEntry = '/wiki') {
   return render(
-    <MemoryRouter initialEntries={[initialEntry]}>
-      <WikiPageView />
-    </MemoryRouter>,
+    <ConfirmProvider>
+      <MemoryRouter initialEntries={[initialEntry]}>
+        <WikiPageView />
+      </MemoryRouter>
+    </ConfirmProvider>,
   )
 }
 
@@ -184,16 +187,16 @@ describe('WikiPageView', () => {
   it('keeps the draft when the Chat link is cancelled', async () => {
     api.fetchWikiWorkspace.mockResolvedValue({ pages: [startSummary], recent: [] })
     api.fetchWikiPage.mockResolvedValue(startPage)
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     renderWiki('/wiki?page=guides%2Fstart.md')
 
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
     fireEvent.change(screen.getByRole('textbox', { name: 'Markdown content' }), { target: { value: 'changed' } })
     fireEvent.click(screen.getByRole('link', { name: 'Chat' }))
 
-    expect(confirm).toHaveBeenCalled()
+    const dialog = await screen.findByRole('alertdialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
     expect(screen.getByRole('textbox', { name: 'Markdown content' })).toHaveValue('changed')
-    confirm.mockRestore()
   })
 
   it('shows a loading state, not the empty workspace, while a requested page loads', async () => {

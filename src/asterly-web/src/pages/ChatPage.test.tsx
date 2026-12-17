@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { ChatPage } from './ChatPage'
+import { ConfirmProvider } from '../components/ui/ConfirmDialog/ConfirmDialog'
 import { MESSAGE_PAGE_SIZE } from '../hooks/useRoomChat'
 import { TRANSCRIPT_MOUNTED_PAGE_LIMIT } from '../transcriptWindow'
 import type { PendingApprovalResponse } from '../types/api'
@@ -278,10 +279,19 @@ function setupDefaultFetchMock(overrides?: {
 
 function renderChatPage(initialEntry = '/') {
   return render(
-    <MemoryRouter initialEntries={[initialEntry]}>
-      <ChatPage />
-    </MemoryRouter>,
+    <ConfirmProvider>
+      <MemoryRouter initialEntries={[initialEntry]}>
+        <ChatPage />
+      </MemoryRouter>
+    </ConfirmProvider>,
   )
+}
+
+/** Answers the in-app confirm dialog (#700) by clicking the named button, then waits for it to close. */
+async function answerConfirm(button: string) {
+  const dialog = await screen.findByRole('alertdialog')
+  fireEvent.click(within(dialog).getByRole('button', { name: button }))
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
 }
 
 describe('ChatPage', () => {
@@ -340,11 +350,11 @@ describe('ChatPage', () => {
   })
 
   it('toggles Turbo Mode and persists the room preference', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
     const fetchMock = setupDefaultFetchMock({ approvals: [] })
     renderChatPage()
 
     fireEvent.click(await screen.findByRole('button', { name: 'Turbo OFF' }))
+    await answerConfirm('Turn on Turbo Mode')
 
     expect(await screen.findByRole('button', { name: 'Turbo ON' })).toHaveAttribute('aria-pressed', 'true')
     expect(fetchMock).toHaveBeenCalledWith(
@@ -357,12 +367,12 @@ describe('ChatPage', () => {
   })
 
   it('shows a banner above the composer while Turbo Mode is on and turns it off from there (issue 415)', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
     const fetchMock = setupDefaultFetchMock({ approvals: [] })
     renderChatPage()
     expect(screen.queryByRole('region', { name: 'Turbo Mode is on' })).not.toBeInTheDocument()
 
     fireEvent.click(await screen.findByRole('button', { name: 'Turbo OFF' }))
+    await answerConfirm('Turn on Turbo Mode')
 
     const banner = await screen.findByRole('region', { name: 'Turbo Mode is on' })
     expect(banner).toHaveTextContent('Turbo Mode: tools run without approval')
@@ -466,7 +476,6 @@ describe('ChatPage', () => {
   })
 
   it('renders Turbo Mode toggle with a single label and clear visible on/off state text', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
     setupDefaultFetchMock({ approvals: [] })
     renderChatPage()
 
@@ -476,6 +485,7 @@ describe('ChatPage', () => {
     expect(toggleOff.textContent).not.toMatch(/Turbo.*Turbo/i)
 
     fireEvent.click(toggleOff)
+    await answerConfirm('Turn on Turbo Mode')
 
     const toggleOn = await screen.findByRole('button', { name: 'Turbo ON' })
     expect(toggleOn).toHaveAttribute('aria-pressed', 'true')
@@ -495,7 +505,6 @@ describe('ChatPage', () => {
   })
 
   it('warns that Clear deletes messages, pending approvals and room memory permanently, and does nothing when declined', async () => {
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
     const fetchMock = setupDefaultFetchMock({ approvals: [] })
     renderChatPage()
 
@@ -503,11 +512,15 @@ describe('ChatPage', () => {
     await waitFor(() => expect(clear).toBeEnabled())
     fireEvent.click(clear)
 
-    const text = String(confirmSpy.mock.calls[0][0])
-    expect(text).toMatch(/messages/i)
-    expect(text).toMatch(/pending approvals/i)
-    expect(text).toMatch(/memory/i)
-    expect(text).toMatch(/cannot be undone/i)
+    const dialog = await screen.findByRole('alertdialog')
+    expect(dialog).toHaveAccessibleName(/Delete the history of/i)
+    expect(within(dialog).getByText(/cannot be undone/i)).toBeInTheDocument()
+    expect(within(dialog).getByText('All its messages')).toBeInTheDocument()
+    expect(within(dialog).getByText('Its pending approvals')).toBeInTheDocument()
+    expect(within(dialog).getByText(/room memory/i)).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+
     expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining('/messages'), expect.objectContaining({ method: 'DELETE' }))
   })
 
@@ -524,37 +537,37 @@ describe('ChatPage', () => {
   })
 
   it('asks for confirmation before enabling Turbo Mode and does nothing when it is declined', async () => {
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
     const fetchMock = setupDefaultFetchMock({ approvals: [] })
     renderChatPage()
 
     fireEvent.click(await screen.findByRole('button', { name: 'Turbo OFF' }))
 
-    expect(confirmSpy).toHaveBeenCalledTimes(1)
-    expect(confirmSpy.mock.calls[0][0]).toMatch(/without approval/i)
+    const dialog = await screen.findByRole('alertdialog')
+    expect(within(dialog).getByText(/without approval/i)).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+
     expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining('/turbo-mode'), expect.anything())
     expect(screen.getByRole('button', { name: 'Turbo OFF' })).toHaveAttribute('aria-pressed', 'false')
   })
 
   it('does not ask for confirmation when Turbo Mode is turned off, and announces the change', async () => {
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
     setupDefaultFetchMock({ approvals: [] })
     renderChatPage()
 
     fireEvent.click(await screen.findByRole('button', { name: 'Turbo OFF' }))
+    await answerConfirm('Turn on Turbo Mode')
     expect(await screen.findByRole('button', { name: 'Turbo ON' })).toBeInTheDocument()
     expect(await screen.findByText('Turbo Mode is on: tools run without approval.')).toHaveAttribute('role', 'status')
 
-    confirmSpy.mockClear()
     fireEvent.click(screen.getByRole('button', { name: 'Turbo ON' }))
 
     expect(await screen.findByRole('button', { name: 'Turbo OFF' })).toBeInTheDocument()
-    expect(confirmSpy).not.toHaveBeenCalled()
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
     expect(await screen.findByText('Turbo Mode is off.')).toHaveAttribute('role', 'status')
   })
 
   it('ignores Ctrl+Shift+T while the user is typing in a text field', async () => {
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
     const fetchMock = setupDefaultFetchMock({ approvals: [] })
     renderChatPage()
     await screen.findByRole('button', { name: 'Turbo OFF' })
@@ -566,13 +579,12 @@ describe('ChatPage', () => {
       await new Promise((resolve) => setTimeout(resolve, 50))
     })
 
-    expect(confirmSpy).not.toHaveBeenCalled()
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
     expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining('/turbo-mode'), expect.anything())
     expect(screen.getByRole('button', { name: 'Turbo OFF' })).toHaveAttribute('aria-pressed', 'false')
   })
 
   it('toggles Turbo Mode with Ctrl+Shift+T', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
     setupDefaultFetchMock({ approvals: [] })
     renderChatPage()
 
@@ -587,6 +599,7 @@ describe('ChatPage', () => {
       observer.observe(document.body, { childList: true, subtree: true, attributes: true })
     })
 
+    await answerConfirm('Turn on Turbo Mode')
     expect(await screen.findByRole('button', { name: 'Turbo ON' })).toHaveAttribute('aria-pressed', 'true')
   })
 
