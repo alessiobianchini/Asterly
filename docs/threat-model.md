@@ -92,7 +92,7 @@ flowchart LR
 | Threat | Mitigation | Evidence |
 |---|---|---|
 | Tampering (malicious installer) | The published SHA-256 is mandatory: no checksum means the update is refused, and a mismatch throws before any install | `UpdateVerifier.cs:40-56` |
-| Spoofing (signed-by-wrong-party) | Authenticode subject verification runs **only** when a signer subject is configured; with none pinned, `Verify` returns after the checksum and an unsigned installer passes with no warning | `UpdateVerifier.cs:58-61` |
+| Spoofing (signed-by-wrong-party) | Authenticode subject verification runs **only** when a signer subject is configured; with none pinned, `Verify` returns after the checksum. A `v*` tag release can no longer reach that state — it fails before publishing when the signing secrets or the pin are missing (only a manual `workflow_dispatch` build is unsigned, and is not published) | `UpdateVerifier.cs:58-61`, `.github/scripts/Assert-ReleaseSigningSecrets.ps1`, `.github/scripts/Assert-ReleaseSignerPinned.ps1` |
 
 ## Data at rest
 

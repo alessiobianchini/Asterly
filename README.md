@@ -168,8 +168,10 @@ To Authenticode-sign `Asterly.exe` and `Asterly-Setup.exe`, the maintainer adds 
 | `WINDOWS_SIGNING_CERT_BASE64` | The code-signing certificate as a password-protected PFX, base64-encoded (`[Convert]::ToBase64String([IO.File]::ReadAllBytes('cert.pfx'))`). |
 | `WINDOWS_SIGNING_CERT_PASSWORD` | The PFX password. |
 
-Without both secrets the release still builds, unsigned, and the workflow logs an "Unsigned release" warning. With
-them, the workflow signs (SHA-256 digest, RFC 3161 timestamp) and pins the certificate subject into `Asterly.exe`: from
+A `v*` tag run **fails** if either secret is missing: it refuses to publish binaries that clients would
+trust with only a checksum (issue #588). An unsigned build is allowed only for a manually triggered
+`workflow_dispatch` run, which logs an "Unsigned test build" warning and must not be published. With both
+secrets set, the workflow signs (SHA-256 digest, RFC 3161 timestamp) and pins the certificate subject into `Asterly.exe`: from
 then on the updater also requires a valid Authenticode signature from that exact subject, so a renewed certificate
 must keep the same subject. When any check fails the updater deletes the download, installs nothing and points the
 user to the release page. Users can check a manual download with `Get-FileHash Asterly-Setup.exe` against `SHA256SUMS`.

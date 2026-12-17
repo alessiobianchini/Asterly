@@ -65,17 +65,20 @@ jobs:
           SIGNING_CERT_BASE64: ${{ secrets.WINDOWS_SIGNING_CERT_BASE64 }}
           SIGNING_CERT_PASSWORD: ${{ secrets.WINDOWS_SIGNING_CERT_PASSWORD }}
         run: |
-          if ([string]::IsNullOrWhiteSpace($env:SIGNING_CERT_BASE64) -or [string]::IsNullOrWhiteSpace($env:SIGNING_CERT_PASSWORD)) {
-            Write-Host "::warning title=Unsigned release::WINDOWS_SIGNING_CERT_BASE64 and WINDOWS_SIGNING_CERT_PASSWORD are not set. MAFBot.exe and MAFBot-Setup.exe are NOT Authenticode-signed and the updater will only check SHA256SUMS. See README 'Release signing'."
-            exit 0
+          $missingSigningSecrets = [string]::IsNullOrWhiteSpace($env:SIGNING_CERT_BASE64) -or [string]::IsNullOrWhiteSpace($env:SIGNING_CERT_PASSWORD)
+          if ($missingSigningSecrets) {
+            # Fails the run on a v* tag (issue 588); only a workflow_dispatch build may stay unsigned.
+            & ./.github/scripts/Assert-ReleaseSigningSecrets.ps1
           }
-          $pfx = Join-Path $env:RUNNER_TEMP 'release-signing.pfx'
-          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGNING_CERT_BASE64))
-          $cert = [System.Security.Cryptography.X509Certificates.X509CertificateLoader]::LoadPkcs12FromFile($pfx, $env:SIGNING_CERT_PASSWORD)
-          Write-Host "Signing with '$($cert.Subject)' (expires $($cert.NotAfter.ToString('yyyy-MM-dd')))."
-          "SIGNING_CERT_PATH=$pfx" >> $env:GITHUB_ENV
-          # Pinned into Asterly.exe: the updater only runs installers signed by this subject.
-          "ASTERLY_UPDATE_SIGNER_SUBJECT=$($cert.Subject)" >> $env:GITHUB_ENV
+          if (-not $missingSigningSecrets) {
+            $pfx = Join-Path $env:RUNNER_TEMP 'release-signing.pfx'
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGNING_CERT_BASE64))
+            $cert = [System.Security.Cryptography.X509Certificates.X509CertificateLoader]::LoadPkcs12FromFile($pfx, $env:SIGNING_CERT_PASSWORD)
+            Write-Host "Signing with '$($cert.Subject)' (expires $($cert.NotAfter.ToString('yyyy-MM-dd')))."
+            "SIGNING_CERT_PATH=$pfx" >> $env:GITHUB_ENV
+            # Pinned into Asterly.exe: the updater only runs installers signed by this subject.
+            "ASTERLY_UPDATE_SIGNER_SUBJECT=$($cert.Subject)" >> $env:GITHUB_ENV
+          }
 
       - name: Build standalone Windows binary and single-file setup
         shell: pwsh
@@ -115,6 +118,17 @@ jobs:
           }
           [IO.File]::WriteAllText((Join-Path $PWD 'publish\SHA256SUMS'), ($lines -join "`n") + "`n")
           Get-Content publish\SHA256SUMS
+
+      - name: Assert release signer pin
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          # The pin and the signatures come from GITHUB_ENV / the built files, so no secret is read
+          # here. Only the two executables are checked: the zip and SHA256SUMS are not signed.
+          & ./.github/scripts/Assert-ReleaseSignerPinned.ps1 -FilePaths @(
+            'publish\Asterly-Setup.exe',
+            'publish\MAFBot-Setup.exe'
+          )
 
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
