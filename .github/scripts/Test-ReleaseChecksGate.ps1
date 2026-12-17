@@ -54,10 +54,46 @@ foreach ($conclusion in @('cancelled', 'timed_out', 'skipped', 'neutral', 'actio
     Assert-GateBlocks "Non-success $conclusion" (Get-GreenRuns 'UI Accessibility & Visual Regression' 'completed' $conclusion) 'is not green'
 }
 
-# Fail closed on duplicates: if any run of a name is not green, the release is blocked.
-Assert-GateBlocks 'Duplicate with one failed run' (
-    (@($required | ForEach-Object { New-CheckRun $_ 'completed' 'success' })) + @(New-CheckRun 'Desktop Build' 'completed' 'failure')
+# Several attempts of one job on the same commit (a re-run, or a second workflow run such as the
+# weekly schedule): the newest attempt decides, so an older red attempt cannot wedge a tag forever.
+$others = @($required | Where-Object { $_ -ne 'Desktop Build' } | ForEach-Object { New-CheckRun $_ 'completed' 'success' })
+
+Assert-GateBlocks 'Older attempt failed, newest not green' (
+    $others + @(
+        (New-CheckRun 'Desktop Build' 'completed' 'failure'),
+        (New-CheckRun 'Desktop Build' 'completed' 'cancelled')
+    )
 ) 'Desktop Build'
+
+Assert-GatePasses 'Older attempt failed, newest green' (
+    $others + @(
+        (New-CheckRun 'Desktop Build' 'completed' 'failure'),
+        (New-CheckRun 'Desktop Build' 'completed' 'success')
+    )
+)
+
+# Order in the payload must not matter: newest means highest run_attempt, not last listed.
+Assert-GateBlocks 'Newest attempt listed first and still running' (
+    $others + @(
+        [pscustomobject]@{ name = 'Desktop Build'; status = 'in_progress'; conclusion = $null; run_attempt = 2 },
+        [pscustomobject]@{ name = 'Desktop Build'; status = 'completed'; conclusion = 'success'; run_attempt = 1 }
+    )
+) 'in_progress'
+
+Assert-GatePasses 'Newest attempt listed first and green' (
+    $others + @(
+        [pscustomobject]@{ name = 'Desktop Build'; status = 'completed'; conclusion = 'success'; run_attempt = 3 },
+        [pscustomobject]@{ name = 'Desktop Build'; status = 'completed'; conclusion = 'failure'; run_attempt = 2 }
+    )
+)
+
+# A re-run that has not finished yet is not a pass, even when the superseded attempt was green.
+Assert-GateBlocks 'Green attempt superseded by a queued re-run' (
+    $others + @(
+        [pscustomobject]@{ name = 'Desktop Build'; status = 'completed'; conclusion = 'success'; run_attempt = 1 },
+        [pscustomobject]@{ name = 'Desktop Build'; status = 'queued'; conclusion = $null; run_attempt = 2 }
+    )
+) 'queued'
 
 # Parsing: the API payload shape the gate consumes (one object per line, as `gh api --jq` emits).
 $payload = @(
@@ -69,10 +105,22 @@ $payload = @(
 Assert-GatePasses 'Green check-run payload' @($payload)
 
 # The gate is driven by the CI job names, so a rename must be caught here rather than in a release run.
-$workflow = Get-Content -Raw (Join-Path (Join-Path $PSScriptRoot '..') 'workflows\ci.yml')
+$ciWorkflow = [IO.Path]::Combine($PSScriptRoot, '..', 'workflows', 'ci.yml')
+$workflow = Get-Content -Raw $ciWorkflow
+$jobNames = @([regex]::Matches($workflow, '(?m)^    name:\s*(.+?)\s*$') | ForEach-Object { $_.Groups[1].Value })
+if ($jobNames.Count -eq 0) { throw "No jobs found in $ciWorkflow; the coverage check below cannot prove anything." }
 foreach ($name in $required) {
     $escaped = [regex]::Escape($name)
     if ($workflow -notmatch "(?m)^\s+name:\s*$escaped\s*$") { throw "Required check '$name' is no longer a job name in ci.yml." }
 }
 
-Write-Output 'Release CI gate tests passed: green proceeds; failed, missing, pending, queued, non-success and duplicate-not-green block.'
+# Coverage: a job added to ci.yml must join RequiredChecks, or releases would run un-gated while CI
+# still reads green. Set equality (not just 'every required name exists') is what keeps the gate honest.
+if ($jobNames.Count -ne $required.Count) {
+    throw "ci.yml has $($jobNames.Count) jobs ($($jobNames -join ', ')) but the release gate requires $($required.Count) ($($required -join ', ')). Keep both lists identical."
+}
+foreach ($name in $jobNames) {
+    if ($required -cnotcontains $name) { throw "The ci.yml job '$name' is not required by the release gate; add it to RequiredChecks in Assert-ReleaseChecksGreen.ps1 and here." }
+}
+
+Write-Output 'Release CI gate tests passed: green proceeds; failed, missing, pending, queued, non-success and not-green newest attempts block; the required set must equal the ci.yml job set.'
