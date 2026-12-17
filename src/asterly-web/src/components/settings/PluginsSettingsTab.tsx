@@ -7,6 +7,7 @@ import { SecretUnreadableBadge } from './SecretUnreadableBadge'
 import { SettingsFormDialog } from './SettingsFormDialog'
 import { serializeForm } from './settingsFormDirty'
 import { findDuplicateName, getDuplicateNameIds } from './settingsValidation'
+import { useConfirm } from '../ui/ConfirmDialog/ConfirmDialog'
 
 function parseConfigObject(configJson: string): Record<string, unknown> | null {
   try {
@@ -147,6 +148,7 @@ function PluginStatusDot({ plugin, result }: { plugin: PluginResponse; result?: 
 }
 
 export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: PluginsSettingsTabProps) {
+  const confirm = useConfirm()
   const [editingId, setEditingId] = useState<string | null>(null)
   const [isFormOpen, setIsFormOpen] = useState(false)
   const [form, setForm] = useState<PluginFormState>(() => emptyPluginForm())
@@ -293,19 +295,32 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
   }
 
   async function handleDelete(plugin: PluginResponse) {
-    if (!window.confirm(`Delete plugin "${plugin.name}"?`)) {
-      return
-    }
-    setError(null)
-    try {
-      await deletePlugin(plugin.id)
-      onPluginsChange(plugins.filter((p) => p.id !== plugin.id))
-      if (editingId === plugin.id) {
-        closeForm()
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to delete plugin.')
-    }
+    const dependents = dependentBots(plugin)
+    await confirm({
+      title: `Delete the plugin ${plugin.name}?`,
+      message: `${plugin.name} is removed, and bots that bind to it lose it from their pipeline.`,
+      details:
+        dependents.length > 0
+          ? [
+              `${dependents.length} ${dependents.length === 1 ? 'enabled bot is' : 'enabled bots are'} bound to it: ${
+                dependents.map((bot) => `@${bot.name}`).join(', ')
+              }.`,
+            ]
+          : undefined,
+      confirmLabel: 'Delete plugin',
+      action: async () => {
+        setError(null)
+        try {
+          await deletePlugin(plugin.id)
+          onPluginsChange(plugins.filter((p) => p.id !== plugin.id))
+          if (editingId === plugin.id) {
+            closeForm()
+          }
+        } catch (err) {
+          setError(err instanceof Error ? err.message : 'Failed to delete plugin.')
+        }
+      },
+    })
   }
 
   async function handleTestConnection(plugin: PluginResponse) {

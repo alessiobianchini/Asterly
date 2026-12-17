@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { RoomSidebar } from './RoomSidebar'
+import { ConfirmProvider } from './ui/ConfirmDialog/ConfirmDialog'
 import type { BotResponse, PendingApprovalResponse, RoomResponse } from '../types/api'
 
 const rooms: RoomResponse[] = [
@@ -49,22 +50,24 @@ function renderSidebar({
   runningRoomId?: string | null
 } = {}) {
   render(
-    <MemoryRouter>
-      <RoomSidebar
-        rooms={roomList}
-        activeRoomId="room-1"
-        allBots={allBots}
-        onSelectRoom={onSelectRoom}
-        onSelectBot={vi.fn()}
-        pendingApprovals={pendingApprovals}
-        onEditRoom={onEditRoom}
-        onArchiveRoom={onArchiveRoom}
-        onDeleteRoom={onDeleteRoom}
-        workspaceStatus={workspaceStatus}
-        onRetryWorkspace={onRetryWorkspace}
-        runningRoomId={runningRoomId}
-      />
-    </MemoryRouter>,
+    <ConfirmProvider>
+      <MemoryRouter>
+        <RoomSidebar
+          rooms={roomList}
+          activeRoomId="room-1"
+          allBots={allBots}
+          onSelectRoom={onSelectRoom}
+          onSelectBot={vi.fn()}
+          pendingApprovals={pendingApprovals}
+          onEditRoom={onEditRoom}
+          onArchiveRoom={onArchiveRoom}
+          onDeleteRoom={onDeleteRoom}
+          workspaceStatus={workspaceStatus}
+          onRetryWorkspace={onRetryWorkspace}
+          runningRoomId={runningRoomId}
+        />
+      </MemoryRouter>
+    </ConfirmProvider>,
   )
   return onSelectRoom
 }
@@ -155,7 +158,7 @@ describe('RoomSidebar pending approvals', () => {
 })
 
 describe('RoomSidebar room actions', () => {
-  it('opens the room menu on right-click and exposes edit, archive, and delete actions', () => {
+  it('opens the room menu on right-click and exposes edit, archive, and delete actions', async () => {
     const onEditRoom = vi.fn()
     const onArchiveRoom = vi.fn()
     const onDeleteRoom = vi.fn()
@@ -172,11 +175,14 @@ describe('RoomSidebar room actions', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Archive room' }))
     expect(onArchiveRoom).toHaveBeenCalledWith('room-2', true)
 
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
     fireEvent.contextMenu(screen.getByRole('button', { name: /^release/i }), { button: 2 })
     fireEvent.click(screen.getByRole('button', { name: 'Delete room' }))
-    expect(window.confirm).toHaveBeenCalledWith('Delete room "release" and its message history?')
-    expect(onDeleteRoom).toHaveBeenCalledWith('room-1')
+
+    const dialog = await screen.findByRole('alertdialog')
+    expect(within(dialog).getByText('Delete the room release?')).toBeInTheDocument()
+    expect(within(dialog).getByText(/message history are removed/)).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete room' }))
+    await waitFor(() => expect(onDeleteRoom).toHaveBeenCalledWith('room-1'))
   })
 
   it('offers unarchive from the archived room list and supports the overflow button', () => {
@@ -238,14 +244,16 @@ describe('RoomSidebar room actions', () => {
     expect(menu()).not.toBeInTheDocument()
   })
 
-  it('does not delete a room when confirmation is declined', () => {
+  it('does not delete a room when confirmation is declined', async () => {
     const onDeleteRoom = vi.fn()
-    vi.spyOn(window, 'confirm').mockReturnValue(false)
     renderSidebar({ onDeleteRoom })
 
     fireEvent.contextMenu(screen.getByRole('button', { name: /^release/i }), { button: 2 })
     fireEvent.click(screen.getByRole('button', { name: 'Delete room' }))
 
+    const dialog = await screen.findByRole('alertdialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
     expect(onDeleteRoom).not.toHaveBeenCalled()
   })
 
@@ -374,24 +382,24 @@ describe('RoomSidebar before the workspace is loaded', () => {
 })
 
 describe('RoomSidebar delete confirmation during a run', () => {
-  it('warns that deleting the room cancels its active run', () => {
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  it('warns that deleting the room cancels its active run', async () => {
     renderSidebar({ runningRoomId: 'room-1' })
 
     fireEvent.contextMenu(screen.getByRole('button', { name: /^release/i }), { button: 2 })
     fireEvent.click(screen.getByRole('button', { name: 'Delete room' }))
 
-    expect(confirm.mock.calls[0][0]).toContain('active run')
+    const dialog = await screen.findByRole('alertdialog')
+    expect(within(dialog).getByText(/active run will be cancelled/)).toBeInTheDocument()
   })
 
-  it('keeps the plain message for a room that is not running', () => {
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  it('keeps the plain message for a room that is not running', async () => {
     renderSidebar({ runningRoomId: 'room-2' })
 
     fireEvent.contextMenu(screen.getByRole('button', { name: /^release/i }), { button: 2 })
     fireEvent.click(screen.getByRole('button', { name: 'Delete room' }))
 
-    expect(confirm.mock.calls[0][0]).not.toContain('active run')
+    const dialog = await screen.findByRole('alertdialog')
+    expect(within(dialog).getByText('The room and its message history are removed.')).toBeInTheDocument()
   })
 })
 

@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { EndpointsSettingsTab } from './EndpointsSettingsTab'
 import { createEndpoint } from '../../api/client'
 import type { BotResponse, LlmEndpointResponse } from '../../types/api'
+import { ConfirmProvider } from '../ui/ConfirmDialog/ConfirmDialog'
 
 vi.mock('../../api/client', () => ({
   createEndpoint: vi.fn(),
@@ -59,18 +60,23 @@ describe('endpoint key status', () => {
 
 describe('endpoint delete confirmation', () => {
   it('names the bots that lose their endpoint and clears them locally after the delete', async () => {
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
     const onBotsChange = vi.fn()
     const bot = { id: 'b1', name: 'Developer', llmEndpointId: 'e-1' } as BotResponse
     const other = { id: 'b2', name: 'Tester', llmEndpointId: 'e-2' } as BotResponse
-    render(<EndpointsSettingsTab endpoints={[endpoint()]} onEndpointsChange={vi.fn()} bots={[bot, other]} onBotsChange={onBotsChange} />)
+    render(
+      <ConfirmProvider>
+        <EndpointsSettingsTab endpoints={[endpoint()]} onEndpointsChange={vi.fn()} bots={[bot, other]} onBotsChange={onBotsChange} />
+      </ConfirmProvider>,
+    )
 
     fireEvent.click(screen.getByRole('button', { name: /delete/i }))
 
-    expect(confirm.mock.calls[0][0]).toContain('Developer')
-    expect(confirm.mock.calls[0][0]).not.toContain('Tester')
+    const dialog = await screen.findByRole('alertdialog')
+    expect(dialog).toHaveTextContent('Developer')
+    expect(dialog).not.toHaveTextContent('Tester')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete endpoint' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
     await waitFor(() => expect(onBotsChange).toHaveBeenCalledWith([{ ...bot, llmEndpointId: null }, other]))
-    confirm.mockRestore()
   })
 })
 

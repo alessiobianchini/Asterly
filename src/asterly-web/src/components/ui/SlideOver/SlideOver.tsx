@@ -16,7 +16,7 @@ export interface SlideOverProps {
   contentClassName?: string
 }
 
-const FOCUSABLE_SELECTOR = [
+export const FOCUSABLE_SELECTOR = [
   "button:not(:disabled)",
   "[href]",
   "input:not(:disabled)",
@@ -35,6 +35,28 @@ let scrollLockCount = 0
 
 function isTopmost(panel: HTMLElement) {
   return panelStack[panelStack.length - 1] === panel
+}
+
+// Dialogs that are not SlideOvers (the confirm dialog, for example) still have to
+// join the same stack: a confirmation opened on top of a form panel is the layer
+// that owns the keyboard, and one Escape must close only it.
+export function pushDialogLayer(panel: HTMLElement) {
+  panelStack.push(panel)
+  scrollLockCount += 1
+  document.body.style.overflow = 'hidden'
+}
+
+export function popDialogLayer(panel: HTMLElement) {
+  const index = panelStack.indexOf(panel)
+  if (index >= 0) panelStack.splice(index, 1)
+  scrollLockCount = Math.max(0, scrollLockCount - 1)
+  if (scrollLockCount === 0) {
+    document.body.style.overflow = ''
+  }
+}
+
+export function isTopDialogLayer(panel: HTMLElement) {
+  return isTopmost(panel)
 }
 
 export function SlideOver({
@@ -74,7 +96,7 @@ export function SlideOver({
     const panel = panelRef.current
     // Save current focus before opening
     previousActiveElement.current = document.activeElement as HTMLElement
-    panelStack.push(panel)
+    pushDialogLayer(panel)
 
     const updateFocusableElements = () => {
       focusableElementsRef.current = Array.from(
@@ -129,20 +151,13 @@ export function SlideOver({
 
     keydownHandlerRef.current = handleKeyDown
     document.addEventListener("keydown", handleKeyDown)
-    scrollLockCount += 1
-    document.body.style.overflow = "hidden"
 
     return () => {
       if (keydownHandlerRef.current) {
         document.removeEventListener("keydown", keydownHandlerRef.current)
         keydownHandlerRef.current = null
       }
-      scrollLockCount = Math.max(0, scrollLockCount - 1)
-      if (scrollLockCount === 0) {
-        document.body.style.overflow = ""
-      }
-      const stackedIndex = panelStack.indexOf(panel)
-      if (stackedIndex >= 0) panelStack.splice(stackedIndex, 1)
+      popDialogLayer(panel)
       if (previousActiveElement.current?.focus) {
         previousActiveElement.current.focus()
       }

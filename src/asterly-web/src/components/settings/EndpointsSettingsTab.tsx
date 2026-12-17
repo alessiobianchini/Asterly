@@ -12,6 +12,7 @@ import { serializeForm } from './settingsFormDirty'
 import { findDuplicateName, getDuplicateNameIds } from './settingsValidation'
 import useFieldError, { fieldErrorProps, type FieldErrorRule } from './settingsFieldError'
 import { FieldErrorText } from './FieldErrorText'
+import { useConfirm } from '../ui/ConfirmDialog/ConfirmDialog'
 import type {
   BotResponse,
   LlmEndpointResponse,
@@ -156,6 +157,7 @@ export function EndpointsSettingsTab({
   bots = [],
   onBotsChange,
 }: EndpointsSettingsTabProps) {
+  const confirm = useConfirm()
   const [editingId, setEditingId] = useState<string | null>(null)
   const [isFormOpen, setIsFormOpen] = useState(false)
   const [form, setForm] = useState<EndpointFormState>(() => emptyEndpointForm())
@@ -248,27 +250,34 @@ export function EndpointsSettingsTab({
 
   async function handleDelete(endpoint: LlmEndpointResponse) {
     const dependents = bots.filter((bot) => bot.llmEndpointId === endpoint.id)
-    const warning = dependents.length > 0
-      ? `Delete LLM endpoint "${endpoint.name}"?
-
-${dependents.length} bot(s) use it and will be left without an endpoint: ${dependents.map((bot) => bot.name).join(', ')}.`
-      : `Delete LLM endpoint "${endpoint.name}"?`
-    if (!window.confirm(warning)) {
-      return
-    }
-    setError(null)
-    try {
-      await deleteEndpoint(endpoint.id)
-      onEndpointsChange(endpoints.filter((ep) => ep.id !== endpoint.id))
-      if (dependents.length > 0) {
-        onBotsChange?.(bots.map((bot) => (bot.llmEndpointId === endpoint.id ? { ...bot, llmEndpointId: null } : bot)))
-      }
-      if (editingId === endpoint.id) {
-        closeForm()
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to delete endpoint.')
-    }
+    await confirm({
+      title: `Delete the endpoint ${endpoint.name}?`,
+      message: `${endpoint.name} is removed and its stored key is lost with it.`,
+      details:
+        dependents.length > 0
+          ? [
+              `${dependents.length} ${dependents.length === 1 ? 'bot is' : 'bots are'} left without an endpoint: ${
+                dependents.map((bot) => `@${bot.name}`).join(', ')
+              }.`,
+            ]
+          : undefined,
+      confirmLabel: 'Delete endpoint',
+      action: async () => {
+        setError(null)
+        try {
+          await deleteEndpoint(endpoint.id)
+          onEndpointsChange(endpoints.filter((ep) => ep.id !== endpoint.id))
+          if (dependents.length > 0) {
+            onBotsChange?.(bots.map((bot) => (bot.llmEndpointId === endpoint.id ? { ...bot, llmEndpointId: null } : bot)))
+          }
+          if (editingId === endpoint.id) {
+            closeForm()
+          }
+        } catch (err) {
+          setError(err instanceof Error ? err.message : 'Failed to delete endpoint.')
+        }
+      },
+    })
   }
 
   async function handleDiscoverModels(endpoint: LlmEndpointResponse) {

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, ChevronDown, ChevronRight, FileText, Folder, Plus, Search, Save, Trash2, WandSparkles } from 'lucide-react'
 import {
   createWikiPage,
@@ -13,6 +13,7 @@ import {
   updateWikiPage,
 } from '../api/client'
 import { MarkdownContent } from '../components/MarkdownContent'
+import { useConfirm, type ConfirmOptions } from '../components/ui/ConfirmDialog/ConfirmDialog'
 import { useDocumentTitle } from '../hooks/useDocumentTitle'
 import type { WikiPage, WikiPageSummary } from '../types/api'
 
@@ -134,8 +135,17 @@ function TreeItems({
   )
 }
 
+/** Three ways to lose an unsaved wiki draft (switch page, new page, Cancel) all ask the same question. */
+const DISCARD_DRAFT: ConfirmOptions = {
+  title: 'Discard your unsaved wiki changes?',
+  message: 'What you typed in this page is lost; the saved version stays.',
+  confirmLabel: 'Discard changes',
+}
+
 export function WikiPageView() {
   const [searchParams, setSearchParams] = useSearchParams()
+  const navigate = useNavigate()
+  const confirm = useConfirm()
   const selectedPath = searchParams.get('page')
   const [pages, setPages] = useState<WikiPageSummary[]>([])
   const [recent, setRecent] = useState<WikiPageSummary[]>([])
@@ -268,16 +278,14 @@ export function WikiPageView() {
       .slice(0, 12)
   }, [pages, quickQuery])
 
-  function choosePath(path: string) {
+  async function choosePath(path: string) {
     setSidebarOpen(false)
     const hasUnsavedChanges = isEditing && (
       page
         ? draftTitle !== page.title || draftContent !== page.content || draftPath !== page.path.replace(/\.md$/i, '')
         : draftTitle.trim().length > 0 || draftContent.length > 0
     )
-    if (hasUnsavedChanges) {
-      if (!window.confirm('Discard your unsaved wiki changes?')) return
-    }
+    if (hasUnsavedChanges && !(await confirm(DISCARD_DRAFT))) return
     setIsEditing(false)
     setPage(null)
     setBacklinks([])
@@ -305,11 +313,17 @@ export function WikiPageView() {
   }, [hasUnsavedDraft])
 
   function confirmLeave(event: { preventDefault: () => void }) {
-    if (hasUnsavedDraft && !window.confirm('Discard your unsaved wiki changes?')) event.preventDefault()
+    if (!hasUnsavedDraft) return
+    // The click must be held open across the dialog, so the navigation is replayed
+    // instead of prevented: preventDefault here would cancel the link for good.
+    event.preventDefault()
+    void confirm(DISCARD_DRAFT).then((discard) => {
+      if (discard) navigate('/')
+    })
   }
 
-  function startNewPage(title = '') {
-    if (isEditing && (draftTitle.trim() || draftContent) && !window.confirm('Discard your unsaved wiki changes?')) return
+  async function startNewPage(title = '') {
+    if (isEditing && (draftTitle.trim() || draftContent) && !(await confirm(DISCARD_DRAFT))) return
     setPage(null)
     setIsEditing(true)
     setDraftTitle(title)
@@ -335,9 +349,9 @@ export function WikiPageView() {
   function selectWikiTarget(target: string) {
     const match = pages.find((item) => linkMatchesPage(target, item))
     if (match) {
-      choosePath(match.path)
+      void choosePath(match.path)
     } else {
-      startNewPage(target)
+      void startNewPage(target)
     }
   }
 
@@ -407,10 +421,15 @@ export function WikiPageView() {
     setPageError(null)
     try {
       const references = await fetchWikiBacklinks(page.path)
-      const warning = references.length
-        ? `Delete “${page.title}”? ${references.length} page(s) will have broken links: ${references.map((item) => item.title).join(', ')}.`
-        : `Delete “${page.title}”?`
-      if (!window.confirm(warning)) return
+      const confirmed = await confirm({
+        title: `Delete “${page.title}”?`,
+        message: references.length
+          ? `Links from ${references.length} other page(s) will stop working.`
+          : 'The page is removed from the workspace.',
+        details: references.map((item) => `Linked from ${item.title}`),
+        confirmLabel: 'Delete page',
+      })
+      if (!confirmed) return
 
       const result = await deleteWikiPage(page.path)
       setIsEditing(false)
@@ -581,7 +600,7 @@ export function WikiPageView() {
                 className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50">
                 <Save className="h-4 w-4" /> {isSaving ? 'Saving...' : 'Save'}
               </button>
-              <button type="button" onClick={() => {
+              <button type="button" onClick={async () => {
                 if (!page) {
                   setIsEditing(false)
                 } else if (
@@ -590,7 +609,7 @@ export function WikiPageView() {
                   draftContent === page.content
                 ) {
                   setIsEditing(false)
-                } else if (window.confirm('Discard your unsaved wiki changes?')) {
+                } else if (await confirm(DISCARD_DRAFT)) {
                   setIsEditing(false)
                   setDraftTitle(page.title)
                   setDraftPath(page.path.replace(/\.md$/i, ''))
