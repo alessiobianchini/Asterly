@@ -6,8 +6,11 @@ on:
       - 'v*.*.*'
   workflow_dispatch:
 
+# Issue 591: the build job maps the signing secrets, so the workflow default is read-only;
+# only publish-release below is granted contents: write.
 permissions:
-  contents: write
+  contents: read
+  checks: read
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
