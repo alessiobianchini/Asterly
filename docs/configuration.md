@@ -109,6 +109,22 @@ Bots follow two conventions: a reply starting with `IDLE:` means nothing is left
 heartbeat), and one starting with `NEEDS-USER:` means only the human can unblock the work (nothing is sent; a warning
 is logged once). Nothing is added to the database: the state is derived from the room's messages.
 
+## Scheduled backups
+
+Automatic online backups next to the manual `POST /api/system/backup` (#601). Each run writes a consistent copy with
+SQLite `VACUUM INTO` labelled `scheduled`, in `<database>.backups`, readable only by the current user. The newest
+copy's own write time is the schedule, so a machine that was switched off past the interval backs up on start instead
+of waiting another interval. Only `scheduled` copies are pruned; manual and pre-encryption backups are untouched.
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `Backup:Scheduled:Enabled` | `false` | Runs a backup every `Backup:Scheduled:IntervalHours`. Off by default because it means new disk usage on every install. |
+| `Backup:Scheduled:IntervalHours` | `24` | Hours between scheduled copies; `0` or an invalid value turns the schedule off even when it is enabled. |
+| `Backup:Scheduled:Keep` | `7` | Scheduled copies kept before the oldest is deleted; a value below 1 falls back to 7 so a mistake cannot delete every backup. |
+
+The doctor (`/api/system/doctor`) reports the last scheduled backup and warns when none has ever been written or the
+newest is older than twice the interval. See [backup and restore](architecture-security.md#backup-and-restore).
+
 ## Room memory compaction
 
 Every run folds old room messages into the room memory summary through the room's default LLM endpoint. Reasoning models can need well over a minute for it, so it is configurable:

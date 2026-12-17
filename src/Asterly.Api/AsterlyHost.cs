@@ -139,6 +139,7 @@ public static class AsterlyHost
         builder.Services.AddSingleton<ITier3Supervisor, LlmTier3Supervisor>();
         builder.Services.AddSingleton<AsterlyMetrics>();
         builder.Services.AddHostedService<AuditRetentionService>();
+        builder.Services.AddHostedService<ScheduledBackupService>();
         builder.Services.AddSingleton(_ => new LlmOutageRegistry(enabled: LlmOutageRecoveryOptions.Read(builder.Configuration).Enabled));
         builder.Services.AddHostedService<LlmOutageRecoveryService>();
         builder.Services.AddHostedService<RoomAutomationService>();

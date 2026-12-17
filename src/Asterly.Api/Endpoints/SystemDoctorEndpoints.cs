@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Text.Json;
 using Asterly.Api.Data;
+using Asterly.Api.Orchestration;
 using Asterly.Api.Plugins;
 using Microsoft.EntityFrameworkCore;
 
@@ -34,19 +35,27 @@ public static class SystemDoctor
             SecretProtector protector,
             IHttpClientFactory httpClientFactory,
             IEnumerable<IBotPluginProvider> providers,
-            CancellationToken ct) => Results.Ok(await RunAsync(db, protector, httpClientFactory, providers, ct)));
+            IConfiguration configuration,
+            CancellationToken ct) => Results.Ok(await RunAsync(db, protector, httpClientFactory, providers, configuration, ct)));
 
     internal static async Task<DoctorReport> RunAsync(
         AsterlyDbContext db,
         SecretProtector protector,
         IHttpClientFactory httpClientFactory,
         IEnumerable<IBotPluginProvider> providers,
-        CancellationToken ct)
+        IConfiguration? configuration = null,
+        CancellationToken ct = default)
     {
         var checks = new List<DoctorCheck>();
         var databaseOk = await db.Database.CanConnectAsync(ct);
         checks.Add(new DoctorCheck("database", "database", "Database", databaseOk ? Ok : Error,
             databaseOk ? "SQLite database is reachable." : "Cannot open the SQLite database. Check the connection string and file permissions."));
+
+        var scheduled = ScheduledBackup.CheckStatus(
+            ScheduledBackupOptions.Read(configuration),
+            (db.Database.GetDbConnection() as Microsoft.Data.Sqlite.SqliteConnection)?.DataSource,
+            DateTimeOffset.UtcNow);
+        checks.Add(new DoctorCheck("backup:scheduled", "backup", "Scheduled backups", scheduled.Status, scheduled.Message));
 
         var keyringOk = Observability.KeyringStatus(protector) == "ok";
         checks.Add(new DoctorCheck("keyring", "security", "Data protection keyring", keyringOk ? Ok : Error,
