@@ -140,8 +140,43 @@ jobs:
             publish\Asterly-win-x64.zip
             publish\SHA256SUMS
 
+  # Issue 591: the release is written by a job that never maps a WINDOWS_SIGNING_* secret, so one
+  # leaked workflow token or one compromised action cannot reach both the signing key and the
+  # public release. `gh run download` is the preinstalled CLI, not a new third-party action.
+  publish-release:
+    name: Publish GitHub Release
+    needs: build-standalone
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download built release files
+        shell: pwsh
+        env:
+          # The automatic job token; without it `gh` refuses to authenticate in a runner.
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # The artifact keeps the 'publish\' prefix it was uploaded with, so the stage tree is
+          # flattened instead of downloaded straight into publish/; a missing or empty file must
+          # fail here rather than ship a release with no installer.
+          gh run download "$env:GITHUB_RUN_ID" --name Asterly-win-x64-setup --destination artifact-stage
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force publish | Out-Null
+          Get-ChildItem artifact-stage -Recurse -File | ForEach-Object {
+            Copy-Item $_.FullName -Destination (Join-Path 'publish' $_.Name) -Force
+          }
+          foreach ($name in 'Asterly-Setup.exe', 'MAFBot-Setup.exe', 'Asterly-win-x64.zip', 'SHA256SUMS') {
+            $file = Get-Item (Join-Path 'publish' $name) -ErrorAction SilentlyContinue
+            if (-not $file -or $file.Length -eq 0) { throw "Release file '$name' is missing or empty after the artifact download." }
+            Write-Host "$name: $($file.Length) bytes"
+          }
+
       - name: Create GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           files: |
