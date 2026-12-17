@@ -47,6 +47,10 @@ runs:
         & .github/scripts/Test-CiWorkflowTriggers.ps1
         # Guards the release gate: its required check names must stay real job names in ci.yml.
         & .github/scripts/Test-ReleaseChecksGate.ps1
+        & .github/scripts/Test-ActionPins.ps1
+        # Runs in every job, so a workflow that reintroduces a mutable action ref fails on all lanes
+        # whatever the path selection decides.
+        & .github/scripts/Assert-ActionPins.ps1
 
         if ($env:EVENT_NAME -eq 'pull_request') {
           $base = $env:PULL_REQUEST_BASE_SHA
