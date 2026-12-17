@@ -115,7 +115,10 @@ describe('ConfirmDialog', () => {
 
     const confirmButton = await screen.findByRole('button', { name: 'Delete…' })
     expect(confirmButton).toHaveAttribute('aria-disabled', 'true')
-    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveAttribute('aria-disabled', 'true')
+    // Cancel is the way out of this state, so it must not be announced as disabled.
+    const cancelButton = screen.getByRole('button', { name: 'Cancel' })
+    expect(cancelButton).not.toHaveAttribute('aria-disabled')
+    expect(screen.getByRole('alertdialog')).toHaveAttribute('aria-busy', 'true')
     expect(screen.queryByRole('alertdialog')).toBeInTheDocument()
 
     // A second click while pending must not delete twice.
