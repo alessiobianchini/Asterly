@@ -140,6 +140,56 @@ public sealed class AccessControlTests : IDisposable
         Assert.Contains(AccessGate.CookieName, Assert.Single(ok.Headers.GetValues("Set-Cookie")));
     }
 
+    // Issue 715: the tray and notification links carry a returnUrl. When the login code has expired the user has to
+    // paste the token, and that page used to drop the destination, so a deep link landed on / instead.
+    [Fact]
+    public async Task LoginForm_KeepsReturnUrlWhenTheLoginCodeExpired()
+    {
+        await using var factory = CreateHost();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
+
+        var page = await client.GetAsync($"/auth/login?code=expired&returnUrl={Uri.EscapeDataString("/rooms/42?tab=sources")}");
+
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        Assert.Contains("value=\"/rooms/42?tab=sources\"", await page.Content.ReadAsStringAsync());
+    }
+
+    [Theory]
+    [InlineData("/rooms/42", "/rooms/42")]
+    [InlineData("//evil.example", "/")]
+    [InlineData("/\\evil.example", "/")]
+    [InlineData("https://evil.example", "/")]
+    [InlineData(null, "/")]
+    public async Task LoginForm_PostsReturnUrlAndRedirectsOnlyToLocalPaths(string? returnUrl, string expected)
+    {
+        await using var factory = CreateHost();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
+        var token = factory.Services.GetRequiredService<AccessGate>().Token;
+
+        var fields = new List<KeyValuePair<string, string>> { new("token", token) };
+        if (returnUrl is not null)
+        {
+            fields.Add(new("returnUrl", returnUrl));
+        }
+
+        var post = await client.PostAsync("/auth/login", new FormUrlEncodedContent(fields));
+
+        Assert.Equal(HttpStatusCode.Redirect, post.StatusCode);
+        Assert.Equal(expected, post.Headers.Location?.OriginalString);
+    }
+
+    [Fact]
+    public async Task LoginForm_KeepsReturnUrlAfterAnInvalidToken()
+    {
+        await using var factory = CreateHost();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
+
+        var wrong = await client.PostAsync("/auth/login", new FormUrlEncodedContent([new("token", "wrong"), new("returnUrl", "/rooms/42")]));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, wrong.StatusCode);
+        Assert.Contains("value=\"/rooms/42\"", await wrong.Content.ReadAsStringAsync());
+    }
+
     [Theory]
     [InlineData("https://evil.example", HttpStatusCode.Forbidden)]
     [InlineData("http://localhost", HttpStatusCode.Created)]

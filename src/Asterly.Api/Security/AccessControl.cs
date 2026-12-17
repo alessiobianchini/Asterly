@@ -234,7 +234,7 @@ public static class AccessControl
                 return Results.Redirect(IsLocalPath(returnUrl) ? returnUrl! : "/");
             }
 
-            return LoginPage(code is null ? null : "This sign-in link has expired or was already used.", StatusCodes.Status200OK);
+            return LoginPage(code is null ? null : "This sign-in link has expired or was already used.", StatusCodes.Status200OK, returnUrl);
         }).RequireRateLimiting(ChatRateLimitPolicy);
 
         app.MapPost("/auth/login", async (AccessGate gate, HttpContext context) =>
@@ -248,13 +248,15 @@ public static class AccessControl
             }
 
             var form = await context.Request.ReadFormAsync(context.RequestAborted);
+            // A form field, so the destination the user arrived with survives the manual token entry (#715).
+            var returnUrl = form["returnUrl"].ToString();
             if (gate.IsValid(form["token"].ToString().Trim()))
             {
                 AppendSessionCookie(context, gate);
-                return Results.Redirect("/");
+                return Results.Redirect(IsLocalPath(returnUrl) ? returnUrl : "/");
             }
 
-            return LoginPage("Invalid access token.", StatusCodes.Status401Unauthorized);
+            return LoginPage("Invalid access token.", StatusCodes.Status401Unauthorized, returnUrl);
         }).DisableAntiforgery().RequireRateLimiting(ChatRateLimitPolicy);
 
         // Names the folder that holds the access-token file, for the sign-in screen. Local peers only: the path is
@@ -336,9 +338,14 @@ public static class AccessControl
             Expires = DateTimeOffset.UtcNow.Add(AccessGate.SessionLifetime)
         });
 
-    private static IResult LoginPage(string? error, int statusCode)
+    private static IResult LoginPage(string? error, int statusCode, string? returnUrl = null)
     {
         var errorHtml = error is null ? string.Empty : $"<p role=\"alert\"><strong>{HtmlEncoder.Default.Encode(error)}</strong></p>";
+        // The destination survives the manual token entry (#715). IsLocalPath drops anything a browser would read as
+        // another site, and the attribute is encoded and double-quoted so the value cannot escape the input tag.
+        var returnUrlHtml = IsLocalPath(returnUrl)
+            ? $"<input type=\"hidden\" name=\"returnUrl\" value=\"{HtmlEncoder.Default.Encode(returnUrl!)}\">"
+            : string.Empty;
         var html = $$"""
             <!doctype html>
             <html lang="en">
@@ -350,6 +357,7 @@ public static class AccessControl
             <p>Open Asterly from the tray icon to sign in automatically, or paste the access token stored in the
             <code>access-token</code> file of the Asterly keys folder (next to the database).</p>
             <form method="post" action="/auth/login">
+            {{returnUrlHtml}}
             <label for="token">Access token</label>
             <input id="token" name="token" type="password" autocomplete="off" required autofocus>
             <button type="submit">Sign in</button>
