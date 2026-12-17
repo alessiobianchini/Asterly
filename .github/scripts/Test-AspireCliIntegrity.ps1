@@ -43,6 +43,13 @@ Assert-True ($positions[0] -lt $positions[2] -and $positions[1] -lt $positions[2
 $installLine = ($installer -split "`n" | Where-Object { $_ -match 'dotnet tool install' } | Select-Object -First 1)
 Assert-True ($installLine -match '--source') "The install line lost its hermetic source ($($installLine.Trim())): without --source a cached or fallback-feed package can be installed unverified."
 
+# 2b. 'aspire setup' reads ASPIRE_HOME from the process environment and fails its own layout validation
+#     (exit 6) if it is only exported afterwards through GITHUB_ENV. It must be set before setup runs.
+$setupIndex = $installer.IndexOf('setup --install-path')
+$envIndex = $installer.IndexOf('$env:ASPIRE_HOME')
+Assert-True ($setupIndex -ge 0) 'Install-AspireCli.ps1 no longer runs aspire setup; the backend job needs the extracted bundle.'
+Assert-True ($envIndex -ge 0 -and $envIndex -lt $setupIndex) 'Install-AspireCli.ps1 sets ASPIRE_HOME only after aspire setup, which then fails layout validation with exit 6; export it into the process environment before the setup call.'
+
 # 3. The committed record is exact: pinned version, 64-hex hashes, and it agrees with the tool manifest.
 $record = Get-Content -Raw -LiteralPath $recordPath | ConvertFrom-Json
 $manifest = Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json

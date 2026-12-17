@@ -54,7 +54,19 @@ $names = @($discovered | ForEach-Object { $_.Name })
 foreach ($expected in @('ci.yml', 'release-desktop.yml', 'action.yml')) {
     if ($names -cnotcontains $expected) { throw "Discovery missed '$expected'; it found: $($names -join ', ')" }
 }
-if ($discovered.Count -ne 3) { throw "Discovery expected the 3 workflow/action files, found $($discovered.Count): $($names -join ', ')" }
+# Not a fixed count: a workflow added later (for example codeql.yml) must not break this test, and a
+# count alone would not notice a file that discovery skipped. Instead discovery is compared with an
+# independent enumeration, so every YAML file under .github/workflows and .github/actions is covered.
+foreach ($directory in @('workflows', 'actions')) {
+    $expected = [IO.Path]::Combine($repoRoot, '.github', $directory)
+    if (-not (Test-Path -LiteralPath $expected)) { continue }
+    $all = @(Get-ChildItem -LiteralPath $expected -Recurse -File -Include '*.yml', '*.yaml')
+    $missing = @($all | Where-Object { $discovered.FullName -notcontains $_.FullName })
+    if ($missing.Count -gt 0) {
+        throw "Discovery skipped $(($missing | ForEach-Object { $_.Name }) -join ', '); those action refs are unpoliced."
+    }
+}
+if ($discovered.Count -lt 3) { throw "Discovery found only $($discovered.Count) workflow/action files: $($names -join ', ')" }
 
 # Path reporting is normalised to '/' on both runners. The Linux form is exercised as data here, so
 # no temp tree is created and nothing is written outside this repo.

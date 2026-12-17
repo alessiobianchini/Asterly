@@ -60,6 +60,10 @@ if ($MyInvocation.InvocationName -ne '.') {
     if ([string]::IsNullOrWhiteSpace($AspireHome)) { $AspireHome = Join-Path $env:RUNNER_TEMP 'aspire-home' }
     New-Item -ItemType Directory -Force -Path $PackageRoot | Out-Null
 
+    # 'aspire setup' validates the bundle layout against ASPIRE_HOME in its own process environment and
+    # exits 6 if it is missing, so export it here - writing it to GITHUB_ENV afterwards is too late.
+    $env:ASPIRE_HOME = $AspireHome
+
     $observed = @{}
     foreach ($package in @($record.packages)) {
         $id = "$($package.id)"
@@ -91,8 +95,8 @@ if ($MyInvocation.InvocationName -ne '.') {
     & (Join-Path $ToolPath 'aspire.cmd') setup --install-path $AspireHome
     if ($LASTEXITCODE -ne 0) { throw "aspire setup failed with exit $LASTEXITCODE." }
 
-    # In CI the job reads ASPIRE_HOME from the environment; outside CI GITHUB_ENV does not exist, so
-    # say so instead of writing to a path resolved from an empty variable.
+    # Already exported for this step above; also persist it so the later aspire steps see the same value.
+    # Outside CI GITHUB_ENV does not exist, so say so instead of writing to an empty-resolved path.
     if ([string]::IsNullOrWhiteSpace($env:GITHUB_ENV)) {
         Write-Warning "GITHUB_ENV is not set (not a GitHub Actions run); ASPIRE_HOME is '$AspireHome' - export it yourself before running 'aspire'."
     } else {
