@@ -281,6 +281,7 @@ export function BotsSettingsTab({
   const [isSaving, setIsSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [notice, setNotice] = useState<string | null>(null)
   const [bulkLoadingIds, setBulkLoadingIds] = useState<string[]>([])
 
   const editingBot = editingId ? bots.find((b) => b.id === editingId) ?? null : null
@@ -485,6 +486,7 @@ export function BotsSettingsTab({
     if (targetBots.length === 0) {
       return
     }
+    const promised = targetBots.length
     const isSingle = targetBots.length === 1
     await confirm({
       title: isSingle ? `Delete the bot @${targetBots[0].name}?` : `Delete ${targetBots.length} selected bots?`,
@@ -493,9 +495,24 @@ export function BotsSettingsTab({
         : `${targetBots.length} bots are removed, and any direct chat room with them is deleted too.`,
       details: isSingle ? undefined : targetBots.map((bot) => `@${bot.name}`),
       confirmLabel: isSingle ? 'Delete bot' : 'Delete bots',
-      // Recomputed at answer time: a refresh while the dialog was open may have added or
-      // removed rows, so the render-time `targetBots` can be stale.
-      action: () => deleteSelectedBots(ids, botsRef.current.filter((b) => ids.includes(b.id))),
+      // Issue 731: recomputed at answer time from the live list, so a bot deleted in
+      // another window is not DELETEd again (a 404 that would hide the real outcome).
+      // The copy above can then promise more rows than disappear, which the action
+      // reports instead of swallowing.
+      action: async () => {
+        const current = botsRef.current.filter((b) => ids.includes(b.id))
+        const gone = promised - current.length
+        if (gone > 0) {
+          setNotice(
+            `${gone} of ${promised} ${gone === 1 ? 'was' : 'were'} already deleted elsewhere, so ${
+              current.length === 0 ? 'nothing was deleted' : `only ${current.length} ${current.length === 1 ? 'bot is' : 'bots are'} removed`
+            }.`,
+          )
+        } else {
+          setNotice(null)
+        }
+        await deleteSelectedBots(ids, current)
+      },
     })
   }
 
@@ -609,6 +626,17 @@ export function BotsSettingsTab({
           className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700"
         >
           {error}
+        </div>
+      )}
+
+      {/* Issue 731: a bulk delete that skipped rows removed elsewhere must say so here,
+          in a polite status region separate from the error above. */}
+      {!isFormOpen && notice && (
+        <div
+          role="status"
+          className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-900"
+        >
+          {notice}
         </div>
       )}
 
