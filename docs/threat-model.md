@@ -13,7 +13,8 @@ any text the model reads — is treated as hostile.
 
 ```mermaid
 flowchart LR
-  OSB[Other OS accounts and machines] -.->|rejected at the socket| WEB
+  MACH[Other machines] -.->|rejected at the socket| WEB
+  ACCT[Other OS accounts] -.->|accepted, then 401 without the token| WEB
   WEB[Browser client on loopback] -->|bearer token or session cookie| API[Embedded ASP.NET Core API]
   API -->|prompts and tool results| LLM[Configured LLM provider]
   API -->|approved calls| TOOLS[Terminal, filesystem, SQL, MCP tools]
@@ -113,7 +114,7 @@ must travel with the database (`architecture-security.md:35-36`), and both shoul
 
 | Risk | Why it is accepted | Tracked in |
 |---|---|---|
-| One token, no roles or per-room authorization | Single-user product; adding identities is an open decision | `architecture-security.md:18`, #602 |
+| One token, no roles or per-room authorization | Single-user product, and the identity model is decided: one trusted local user, no identity provider, no RBAC | `architecture-security.md:18-19`, [decision 0013](decisions/0013-identity-model-single-local-user.md) |
 | Turbo Mode bypasses all approvals | Accepted after an audit removed the tiered supervisor that was never called | `docs/decisions/0008-turbo-mode-full-permissions.md` |
 | Token budget is a soft guard, so a run can overshoot | Check-then-act by design; the guarantee is about starting work, not stopping mid-stream | `docs/decisions/0011-token-budget-is-a-soft-guard.md` |
 | Room content is sent to a third-party LLM | The provider is chosen by the user; no local-only mode exists | `configuration.md` |
