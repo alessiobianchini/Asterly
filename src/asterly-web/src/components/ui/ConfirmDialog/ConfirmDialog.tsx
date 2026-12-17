@@ -1,0 +1,274 @@
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import {
+  FOCUSABLE_SELECTOR,
+  isTopDialogLayer,
+  popDialogLayer,
+  pushDialogLayer,
+} from '../SlideOver/SlideOver'
+
+export interface ConfirmOptions {
+  /** Headline of the dialog, and part of its accessible name. */
+  title: string
+  /** What the action costs, naming the object the user is about to lose. */
+  message: string
+  /** Consequences that do not fit in one sentence, e.g. the bots left without an endpoint. */
+  details?: string[]
+  confirmLabel?: string
+  cancelLabel?: string
+  /** Danger is the default: the primitive exists for destructive actions. */
+  tone?: 'danger' | 'primary'
+  /**
+   * Runs when the user confirms. The dialog stays open and both buttons lock until
+   * the returned promise settles, so a double click cannot act twice and a failure
+   * keeps the consequences on screen. Resolving closes the dialog and fulfils
+   * `confirm()` with true; rejecting closes it and fulfils with false.
+   */
+  action?: () => void | Promise<void>
+}
+
+type ConfirmFn = (options: ConfirmOptions) => Promise<boolean>
+
+const CONFIRM_BUTTON =
+  'inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-medium text-white ' +
+  'aria-disabled:opacity-60 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2'
+
+const CANCEL_BUTTON =
+  'rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 ' +
+  'aria-disabled:opacity-60 hover:bg-slate-50 focus:outline-none focus:ring-2 ' +
+  'focus:ring-indigo-500 focus:ring-offset-2'
+
+const ConfirmContext = createContext<ConfirmFn | null>(null)
+
+/**
+ * A promise-based replacement for `window.confirm`:
+ * `const ok = await confirm({ title, message, action })`.
+ *
+ * The native dialog cannot be styled, cannot list what is at stake, and puts the
+ * riskiest button under Enter. Here focus starts on Cancel, so both Enter and
+ * Escape are the safe answer.
+ *
+ * Without a mounted `ConfirmProvider` it falls back to `window.confirm` instead of
+ * throwing: a leaf component tested on its own then keeps the old behaviour rather
+ * than showing a blank screen.
+ */
+export function useConfirm(): ConfirmFn {
+  const confirmFromContext = useContext(ConfirmContext)
+  const fallback = useCallback<ConfirmFn>(async (options) => {
+    // The native dialog has no slots, so everything the component would have rendered is flattened here: a
+    // component tested or mounted without a provider must still name the same consequences, not just the headline.
+    const details = options.details?.length ? `\n\n${options.details.map((line) => `• ${line}`).join('\n')}` : ''
+    if (!window.confirm(`${options.title}\n\n${options.message}${details}`)) return false
+    // Mirrors ConfirmDialogView: the action runs only after a yes, and a throwing action is reported as
+    // "not done" rather than swallowing the failure.
+    try {
+      await options.action?.()
+    } catch {
+      return false
+    }
+    return true
+  }, [])
+  return confirmFromContext ?? fallback
+}
+
+interface Entry extends ConfirmOptions {
+  id: number
+  resolve: (confirmed: boolean) => void
+}
+
+let nextEntryId = 1
+
+export interface ConfirmProviderProps {
+  children: React.ReactNode
+}
+
+/** Mount once, high in the tree (App), so every page and tab can call `useConfirm`. */
+export function ConfirmProvider({ children }: ConfirmProviderProps) {
+  const [entries, setEntries] = useState<Entry[]>([])
+
+  const confirm = useCallback<ConfirmFn>((options) => {
+    return new Promise<boolean>((resolve) => {
+      setEntries((prev) => [...prev, { ...options, id: nextEntryId++, resolve }])
+    })
+  }, [])
+
+  // Removing an entry without resolving would leave its promise pending forever, so
+  // unmount settles everything still on screen as "cancelled".
+  const entriesRef = useRef<Entry[]>([])
+  useEffect(() => {
+    entriesRef.current = entries
+  }, [entries])
+  useEffect(() => {
+    const current = entriesRef
+    return () => {
+      for (const entry of current.current) entry.resolve(false)
+    }
+  }, [])
+
+  const remove = useCallback((id: number, confirmed: boolean) => {
+    setEntries((prev) => {
+      const entry = prev.find((item) => item.id === id)
+      if (!entry) return prev
+      entry.resolve(confirmed)
+      return prev.filter((item) => item.id !== id)
+    })
+  }, [])
+
+  return (
+    <ConfirmContext.Provider value={confirm}>
+      {children}
+      {entries.map((entry) => (
+        <ConfirmDialogView key={entry.id} entry={entry} onSettle={remove} />
+      ))}
+    </ConfirmContext.Provider>
+  )
+}
+
+interface ConfirmDialogViewProps {
+  entry: Entry
+  /** Stable across renders: an inline arrow here would re-run the layer effect. */
+  onSettle: (id: number, confirmed: boolean) => void
+}
+
+function ConfirmDialogView({ entry, onSettle }: ConfirmDialogViewProps) {
+  const panelRef = useRef<HTMLDivElement>(null)
+  const cancelRef = useRef<HTMLButtonElement>(null)
+  const [pending, setPending] = useState(false)
+  // Owned by the handlers below, never written during render: `confirmNow` sets it
+  // before awaiting, so a second click in the same tick is already blocked.
+  const pendingRef = useRef(false)
+  const settledRef = useRef(false)
+  const titleId = useId()
+  const descriptionId = useId()
+  const confirmLabel = entry.confirmLabel ?? 'Delete'
+  const cancelLabel = entry.cancelLabel ?? 'Cancel'
+  const destructive = (entry.tone ?? 'danger') === 'danger'
+
+  // Cancel is the only way out that does not run `action`, so it needs the guard.
+  // Reading `pending` from a ref keeps this callback stable: a new identity would
+  // tear down and re-push the dialog layer on every state change.
+  const cancel = useCallback(() => {
+    if (settledRef.current || pendingRef.current) return
+    settledRef.current = true
+    onSettle(entry.id, false)
+  }, [onSettle, entry.id])
+
+  useEffect(() => {
+    const panel = panelRef.current
+    if (!panel) return
+    // A plain HTMLElement binding: the null guard above does not carry into the
+    // keydown closure, and the shared layer helpers take a non-null element.
+    const node: HTMLElement = panel
+    const trigger = document.activeElement as HTMLElement | null
+    pushDialogLayer(node)
+    // Focus starts on Cancel: Enter must never run the destructive action.
+    cancelRef.current?.focus()
+
+    function handleKeyDown(event: KeyboardEvent) {
+      // A dialog stacked above this one owns the keyboard; a confirm opened over a
+      // form panel must not close both layers with a single Escape.
+      if (!isTopDialogLayer(node)) return
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        cancel()
+        return
+      }
+      if (event.key !== 'Tab') return
+      const focusable = Array.from(node.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+        (element) => element.offsetParent !== null,
+      )
+      if (focusable.length === 0) return
+      const first = focusable[0]
+      const last = focusable[focusable.length - 1]
+      const outside = !node.contains(document.activeElement)
+      if (event.shiftKey && (document.activeElement === first || outside)) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && (document.activeElement === last || outside)) {
+        event.preventDefault()
+        first.focus()
+      }
+    }
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown)
+      popDialogLayer(panel)
+      // Return focus where the user pressed the button, so a keyboard user is not
+      // dropped at the top of the document after answering.
+      if (trigger && trigger.isConnected) trigger.focus()
+    }
+  }, [cancel])
+
+  // The dialog stays mounted while `action` runs: locking both buttons is what makes
+  // a second click, or a second Enter, a no-op instead of a second deletion.
+  async function confirmNow() {
+    if (settledRef.current || pendingRef.current) return
+    if (entry.action) {
+      pendingRef.current = true
+      setPending(true)
+      try {
+        await entry.action()
+      } catch {
+        pendingRef.current = false
+        setPending(false)
+        return
+      }
+    }
+    settledRef.current = true
+    onSettle(entry.id, true)
+  }
+
+  return createPortal(
+    <>
+      <div className="fixed inset-0 z-50 bg-slate-900/40" aria-hidden="true" onClick={cancel} />
+      <div
+        ref={panelRef}
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        aria-describedby={descriptionId}
+        tabIndex={-1}
+        className="fixed inset-x-0 top-1/4 z-50 mx-auto w-full max-w-md rounded-xl bg-white px-5 py-4 shadow-xl"
+      >
+        <h2 id={titleId} className="text-base font-semibold text-slate-900">
+          {entry.title}
+        </h2>
+        <p id={descriptionId} className="mt-1.5 text-sm text-slate-600">
+          {entry.message}
+        </p>
+        {entry.details && entry.details.length > 0 && (
+          <ul className="mt-2 list-disc space-y-0.5 pl-5 text-sm text-slate-500">
+            {entry.details.map((detail) => (
+              <li key={detail}>{detail}</li>
+            ))}
+          </ul>
+        )}
+        <div className="mt-4 flex justify-end gap-2">
+          <button
+            ref={cancelRef}
+            type="button"
+            aria-disabled={pending || undefined}
+            onClick={cancel}
+            className={CANCEL_BUTTON}
+          >
+            {cancelLabel}
+          </button>
+          <button
+            type="button"
+            aria-disabled={pending || undefined}
+            onClick={() => {
+              void confirmNow()
+            }}
+            className={
+              CONFIRM_BUTTON +
+              (destructive ? ' bg-red-600 hover:bg-red-700' : ' bg-indigo-600 hover:bg-indigo-700')
+            }
+          >
+            {pending ? `${confirmLabel}…` : confirmLabel}
+          </button>
+        </div>
+      </div>
+    </>,
+    document.body,
+  )
+}
