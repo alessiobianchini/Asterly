@@ -22,6 +22,34 @@ function Get-RunAttempt {
     return [int]$Run.run_attempt
 }
 
+function Get-RecencyKey {
+    param($Run)
+    # Data-derived recency, never payload order: attempt number, then start time (ISO-8601 UTC sorts
+    # correctly as text), then the check-run id. Observed on repos/<repo>/commits/<sha>/check-runs the
+    # commits endpoint sends no run_attempt at all and lists runs newest-id-first, so id is the key
+    # that actually decides and array position would decide it wrongly.
+    return @(
+        (Get-RunAttempt $Run),
+        [string]$Run.started_at,
+        [long]$Run.id
+    )
+}
+
+function Compare-RecencyKey {
+    param([object[]]$Left, [object[]]$Right)
+    # 1 when $Left is the newer run, -1 when older, 0 when the data cannot tell them apart.
+    $attempts = @([int]$Left[0], [int]$Right[0])
+    if ($attempts[0] -ne $attempts[1]) { if ($attempts[0] -gt $attempts[1]) { return 1 } else { return -1 } }
+
+    $times = @([string]$Left[1], [string]$Right[1])
+    if ($times[0] -ne $times[1]) { if ([string]::CompareOrdinal($times[0], $times[1]) -gt 0) { return 1 } else { return -1 } }
+
+    $ids = @([long]$Left[2], [long]$Right[2])
+    if ($ids[0] -ne $ids[1]) { if ($ids[0] -gt $ids[1]) { return 1 } else { return -1 } }
+
+    return 0
+}
+
 function Get-GreenCheckFailures {
     param(
         [object[]]$CheckRuns,
@@ -38,17 +66,18 @@ function Get-GreenCheckFailures {
 
         # One commit can carry several runs of the same job name (a re-run or a second workflow run
         # such as the weekly schedule). Only the newest attempt describes the commit as it stands, so
-        # judging an older attempt would block a tag that is genuinely green. Newest = highest
-        # run_attempt, ties broken by the later entry in the payload.
+        # judging an older attempt would block a tag that is genuinely green. Newest is decided by the
+        # run's own data (Get-RecencyKey), which keeps the verdict identical for any payload order.
         $newest = $runs[0]
-        $newestAttempt = Get-RunAttempt $newest
+        $newestKey = Get-RecencyKey $newest
         for ($i = 1; $i -lt $runs.Count; $i++) {
-            $attempt = Get-RunAttempt $runs[$i]
-            if ($attempt -ge $newestAttempt) {
-                $newestAttempt = $attempt
+            $key = Get-RecencyKey $runs[$i]
+            if ((Compare-RecencyKey $key $newestKey) -gt 0) {
+                $newestKey = $key
                 $newest = $runs[$i]
             }
         }
+        $newestAttempt = Get-RunAttempt $newest
 
         if ($newest.status -ceq 'completed' -and $newest.conclusion -ceq 'success') { continue }
 
@@ -86,6 +115,10 @@ if ($MyInvocation.InvocationName -ne '.') {
     if ([string]::IsNullOrWhiteSpace($Repo) -or [string]::IsNullOrWhiteSpace($Sha)) {
         throw 'Repo and Sha are required (GITHUB_REPOSITORY / GITHUB_SHA provide them in CI).'
     }
+    # Both values are interpolated into the API path, so they are validated rather than trusted:
+    # an unexpected shape fails closed instead of probing an unintended endpoint.
+    if ($Sha -notmatch '^[0-9a-fA-F]{40}$') { throw "Sha '$Sha' is not a 40-character commit SHA; refusing to query the API." }
+    if ($Repo -notmatch '^[^/]+/[^/]+$') { throw "Repo '$Repo' is not in owner/name form; refusing to query the API." }
     $checkRuns = Get-CheckRunsFromApi -Repository $Repo -CommitSha $Sha
 
     $failures = @(Get-GreenCheckFailures -CheckRuns $checkRuns -Checks $RequiredChecks)
