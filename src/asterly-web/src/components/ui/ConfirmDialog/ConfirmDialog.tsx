@@ -32,9 +32,11 @@ export interface ConfirmOptions {
 
 type ConfirmFn = (options: ConfirmOptions) => Promise<boolean>
 
+// No `aria-disabled:opacity-60`: at 60% opacity white on the tone colours falls to
+// ~2.7:1, below WCAG AA. The locked state is painted with a solid token instead.
 const CONFIRM_BUTTON =
   'inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-medium text-white ' +
-  'aria-disabled:opacity-60 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2'
+  'focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2'
 
 const CANCEL_BUTTON =
   'rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 ' +
@@ -148,7 +150,10 @@ function ConfirmDialogView({ entry, onSettle }: ConfirmDialogViewProps) {
   const titleId = useId()
   const descriptionId = useId()
   const confirmLabel = entry.confirmLabel ?? 'Delete'
-  const cancelLabel = entry.cancelLabel ?? 'Cancel'
+  // While the request is in flight the button no longer cancels anything - it closes
+  // a dialog whose action is already running. Only the default label is renamed, so a
+  // site that passed its own `cancelLabel` keeps saying what it means.
+  const cancelLabel = entry.cancelLabel ?? (pending ? 'Close' : 'Cancel')
   const destructive = (entry.tone ?? 'danger') === 'danger'
 
   // Cancel is the only way out that does not run `action`, so it needs the guard.
@@ -266,6 +271,13 @@ function ConfirmDialogView({ entry, onSettle }: ConfirmDialogViewProps) {
             {error}
           </p>
         )}
+        {/* Polite, and a separate region from the error above, so an announcement that
+            closing will not stop the request can never swallow a failure. */}
+        {pending && !error && (
+          <p role="status" className="mt-2 text-sm text-slate-500">
+            Working… closing this won&apos;t stop the request.
+          </p>
+        )}
         <div className="mt-4 flex justify-end gap-2">
           <button
             ref={cancelRef}
@@ -283,7 +295,13 @@ function ConfirmDialogView({ entry, onSettle }: ConfirmDialogViewProps) {
             }}
             className={
               CONFIRM_BUTTON +
-              (destructive ? ' bg-red-600 hover:bg-red-700' : ' bg-indigo-600 hover:bg-indigo-700')
+              // While locked, a solid slate instead of an opacity fade: white at 60%
+              // opacity on red/indigo is ~2.7:1, white on bg-slate-400 is ~7.5:1 (AA).
+              (pending
+                ? ' bg-slate-400'
+                : destructive
+                  ? ' bg-red-600 hover:bg-red-700'
+                  : ' bg-indigo-600 hover:bg-indigo-700')
             }
           >
             {pending ? `${confirmLabel}…` : confirmLabel}
