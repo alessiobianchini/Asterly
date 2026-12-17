@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { BotsSettingsTab } from './BotsSettingsTab'
 import { createBot, deleteBot, fetchBotSkills } from '../../api/client'
 import type { BotResponse } from '../../types/api'
@@ -270,7 +270,9 @@ describe('bot delete against a list refreshed while the dialog is open (issue 71
     // A refresh lands while the DELETE is still in flight, after the ref would have been
     // read had it been captured at the top of `action`.
     rerender(tab([bot('b-1', 'Coder'), bot('b-3', 'Audit')], onBotsChange))
-    resolveDelete()
+    await act(async () => {
+      resolveDelete()
+    })
 
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
     expect(onBotsChange).toHaveBeenCalledWith([expect.objectContaining({ id: 'b-3' })])
