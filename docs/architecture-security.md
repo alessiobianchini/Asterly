@@ -171,5 +171,10 @@ readable only by the current OS user, as `mafbot-backup-<UTC time>.db`; the newe
 the backup `path` and `sizeBytes`. A backup contains everything in the database, including encrypted secrets that only
 the original keyring can read: store it as you store the keyring.
 
+The same routine can run on a clock: with `Backup:Scheduled:Enabled` the app writes a copy labelled `scheduled` every
+`Backup:Scheduled:IntervalHours` (default 24) and keeps the newest `Backup:Scheduled:Keep` (default 7) of them, so a
+machine left running unattended still has a restorable point. Pruning is per label, so `scheduled` copies never delete
+manual or `pre-encryption` ones. See [configuration](configuration.md#scheduled-backups).
+
 To restore: stop Asterly, delete the `-wal` and `-shm` files next to the database, replace the database file with the
 backup, and start Asterly again.

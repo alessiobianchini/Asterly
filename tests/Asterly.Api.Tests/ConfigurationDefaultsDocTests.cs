@@ -98,6 +98,7 @@ public sealed class ConfigurationDefaultsDocTests
             .AddInMemoryCollection(new Dictionary<string, string?> { ["Automation:Rooms:0:Name"] = "MAFBot" })
             .Build());
         var automationRoom = automation.Rooms[0];
+        var scheduledBackup = ScheduledBackupOptions.Read(null);
 
         return new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -129,6 +130,9 @@ public sealed class ConfigurationDefaultsDocTests
             ["Automation:Rooms:N:StallMinutes"] = N(automationRoom.StallMinutes),
             ["Automation:Rooms:N:MaxNudgesPerWindow"] = N(automationRoom.MaxNudgesPerWindow),
             ["Automation:Rooms:N:WindowHours"] = N(automationRoom.WindowHours),
+            ["Backup:Scheduled:Enabled"] = B(scheduledBackup.Enabled),
+            ["Backup:Scheduled:IntervalHours"] = N((int)scheduledBackup.Interval.TotalHours),
+            ["Backup:Scheduled:Keep"] = N(scheduledBackup.Keep),
         };
 
         static string N(double value) => value.ToString(CultureInfo.InvariantCulture);

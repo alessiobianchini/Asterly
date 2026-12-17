@@ -31,7 +31,7 @@ public static class SupportBundle
             IConfiguration configuration,
             CancellationToken ct) =>
         {
-            var doctor = await SystemDoctor.RunAsync(db, protector, httpClientFactory, providers, ct);
+            var doctor = await SystemDoctor.RunAsync(db, protector, httpClientFactory, providers, configuration, ct);
             var info = new
             {
                 version = typeof(SupportBundle).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion,
