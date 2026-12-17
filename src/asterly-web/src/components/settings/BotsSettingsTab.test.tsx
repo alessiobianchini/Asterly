@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { BotsSettingsTab } from './BotsSettingsTab'
-import { createBot, fetchBotSkills } from '../../api/client'
+import { createBot, deleteBot, fetchBotSkills } from '../../api/client'
+import type { BotResponse } from '../../types/api'
+import { ConfirmProvider } from '../ui/ConfirmDialog/ConfirmDialog'
 
 vi.mock('../../api/client', () => ({
   createBot: vi.fn(),
@@ -174,5 +176,78 @@ describe('Bot editor sections', () => {
     }
     const tools = screen.getByRole('heading', { name: 'Tools' }).closest('section')!
     expect(within(tools).getByText(/no plugins or mcp servers/i)).toBeInTheDocument()
+  })
+})
+
+// Issue 717: `confirm({ action })` resolves whenever the user answers, which can be after
+// a refresh replaced the list this render saw. The write-back must resolve against the
+// latest list, so a row deleted elsewhere is not resurrected and a row added there survives.
+describe('bot delete against a list refreshed while the dialog is open (issue 717)', () => {
+  const bot = (id: string, name: string): BotResponse => ({
+    id,
+    name,
+    roleDescription: 'r',
+    systemPrompt: 'p',
+    isEnabled: true,
+    avatarIcon: 'Bot',
+    avatarColor: '#6366f1',
+    llmEndpointId: null,
+    baseUrlOverride: null,
+    hasApiKeyOverride: false,
+    modelIdOverride: null,
+    approvalPolicy: 'CriticalOnly',
+    pluginBindingsJson: '[]',
+    mcpServerIdsJson: '[]',
+    createdAt: '2026-12-01T10:00:00Z',
+  })
+
+  const tab = (bots: BotResponse[], onBotsChange: (bots: BotResponse[]) => void) => (
+    <ConfirmProvider>
+      <BotsSettingsTab bots={bots} endpoints={[]} plugins={[]} onBotsChange={onBotsChange} />
+    </ConfirmProvider>
+  )
+
+  it('writes back the refreshed list instead of the one from the render that opened the dialog', async () => {
+    vi.mocked(deleteBot).mockResolvedValue(undefined)
+    const onBotsChange = vi.fn()
+    const opened = [bot('b-1', 'Coder'), bot('b-2', 'Tester')]
+    const { rerender } = render(tab(opened, onBotsChange))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Coder' }))
+    const dialog = await screen.findByRole('alertdialog')
+
+    // Another window deleted Tester and created Audit while this dialog was open.
+    const refreshed = [bot('b-1', 'Coder'), bot('b-3', 'Audit')]
+    rerender(tab(refreshed, onBotsChange))
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete bot' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+
+    expect(deleteBot).toHaveBeenCalledWith('b-1')
+    expect(onBotsChange).toHaveBeenCalledWith([expect.objectContaining({ id: 'b-3' })])
+  })
+
+  it('keeps a bot added during the bulk delete dialog and does not resurrect the deleted ones', async () => {
+    vi.mocked(deleteBot).mockResolvedValue(undefined)
+    const onBotsChange = vi.fn()
+    const opened = [bot('b-1', 'Coder'), bot('b-2', 'Tester')]
+    const { rerender } = render(tab(opened, onBotsChange))
+
+    fireEvent.click(screen.getByLabelText('Select Coder'))
+    fireEvent.click(screen.getByLabelText('Select Tester'))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Selected' }))
+    const dialog = await screen.findByRole('alertdialog')
+
+    const refreshed = [bot('b-1', 'Coder'), bot('b-3', 'Audit')]
+    rerender(tab(refreshed, onBotsChange))
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete bots' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+
+    // `b-2` is gone in the refreshed list, so it is not re-deleted; `b-3` is untouched.
+    expect(deleteBot).toHaveBeenCalledWith('b-1')
+    expect(deleteBot).not.toHaveBeenCalledWith('b-2')
+    expect(deleteBot).not.toHaveBeenCalledWith('b-3')
+    expect(onBotsChange).toHaveBeenCalledWith([expect.objectContaining({ id: 'b-3' })])
   })
 })

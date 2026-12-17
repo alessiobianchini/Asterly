@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { KeyRound, Pencil, Plus, RefreshCw, Star, Trash2 } from 'lucide-react'
+import { useLatestValue } from '../../hooks/useLatestValue'
 import {
   createEndpoint,
   deleteEndpoint,
@@ -158,6 +159,10 @@ export function EndpointsSettingsTab({
   onBotsChange,
 }: EndpointsSettingsTabProps) {
   const confirm = useConfirm()
+  // Issue 717: the confirm `action` runs whenever the user answers, possibly after a
+  // refresh replaced these lists; the write-back must resolve against the latest ones.
+  const endpointsRef = useLatestValue(endpoints)
+  const botsRef = useLatestValue(bots)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [isFormOpen, setIsFormOpen] = useState(false)
   const [form, setForm] = useState<EndpointFormState>(() => emptyEndpointForm())
@@ -266,9 +271,14 @@ export function EndpointsSettingsTab({
         setError(null)
         try {
           await deleteEndpoint(endpoint.id)
-          onEndpointsChange(endpoints.filter((ep) => ep.id !== endpoint.id))
-          if (dependents.length > 0) {
-            onBotsChange?.(bots.map((bot) => (bot.llmEndpointId === endpoint.id ? { ...bot, llmEndpointId: null } : bot)))
+          const currentEndpoints = endpointsRef.current
+          const currentBots = botsRef.current
+          onEndpointsChange(currentEndpoints.filter((ep) => ep.id !== endpoint.id))
+          const orphaned = currentBots.filter((bot) => bot.llmEndpointId === endpoint.id)
+          if (orphaned.length > 0) {
+            onBotsChange?.(
+              currentBots.map((bot) => (bot.llmEndpointId === endpoint.id ? { ...bot, llmEndpointId: null } : bot)),
+            )
           }
           if (editingId === endpoint.id) {
             closeForm()

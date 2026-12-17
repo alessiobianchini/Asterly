@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { PluginsSettingsTab } from './PluginsSettingsTab'
-import { testPlugin, updatePlugin } from '../../api/client'
+import { deletePlugin, testPlugin, updatePlugin } from '../../api/client'
 import type { BotResponse, PluginResponse } from '../../types/api'
+import { ConfirmProvider } from '../ui/ConfirmDialog/ConfirmDialog'
 
 vi.mock('../../api/client', () => ({
   createPlugin: vi.fn(),
@@ -143,5 +144,39 @@ describe('PluginsSettingsTab secrets in the Config JSON view', () => {
     const saved = JSON.parse(vi.mocked(updatePlugin).mock.calls[0][1].configJson ?? '{}')
     expect(saved.owner).toBe('other')
     expect(saved.token).toBe(secret)
+  })
+})
+
+// Issue 717: the action resolves at answer time, so the write-back must use the current
+// list. A plugin created in another window while the dialog was open must survive.
+describe('plugin delete against a list refreshed while the dialog is open (issue 717)', () => {
+  it('writes back the refreshed list instead of the one from the render that opened the dialog', async () => {
+    vi.mocked(deletePlugin).mockResolvedValue(undefined)
+    const onPluginsChange = vi.fn()
+    const opened = [plugin({ id: 'pl-1', name: 'github' }), plugin({ id: 'pl-2', name: 'jira' })]
+    const { rerender } = render(
+      <ConfirmProvider>
+        <PluginsSettingsTab plugins={opened} onPluginsChange={onPluginsChange} />
+      </ConfirmProvider>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete github' }))
+    const dialog = await screen.findByRole('alertdialog')
+
+    // Another window deleted `jira` and added `sentry` while this dialog was open.
+    rerender(
+      <ConfirmProvider>
+        <PluginsSettingsTab
+          plugins={[plugin({ id: 'pl-1', name: 'github' }), plugin({ id: 'pl-3', name: 'sentry' })]}
+          onPluginsChange={onPluginsChange}
+        />
+      </ConfirmProvider>,
+    )
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete plugin' }))
+    await vi.waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+
+    expect(deletePlugin).toHaveBeenCalledWith('pl-1')
+    expect(onPluginsChange).toHaveBeenCalledWith([expect.objectContaining({ id: 'pl-3' })])
   })
 })

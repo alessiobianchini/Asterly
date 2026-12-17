@@ -29,6 +29,7 @@ import { SettingsFormDialog } from './SettingsFormDialog'
 import { serializeForm } from './settingsFormDirty'
 import { findDuplicateName, getDuplicateNameIds } from './settingsValidation'
 import { useConfirm } from '../ui/ConfirmDialog/ConfirmDialog'
+import { useLatestValue } from '../../hooks/useLatestValue'
 
 function parsePluginBindings(raw?: string): string[] {
   if (!raw) return []
@@ -180,6 +181,9 @@ export function RoomsSettingsTab({
   initialEditRoomId,
 }: RoomsSettingsTabProps) {
   const confirm = useConfirm()
+  // Issue 717: the confirm `action` runs whenever the user answers, possibly after a
+  // refresh replaced `rooms`; the write-back must resolve against the latest list.
+  const roomsRef = useLatestValue(rooms)
   const initialRoom = initialEditRoomId
     ? rooms.find((room) => room.id === initialEditRoomId && !room.isDirect) ?? null
     : null
@@ -511,7 +515,7 @@ export function RoomsSettingsTab({
         setError(null)
         try {
           await deleteRoom(room.id)
-          onRoomsChange(rooms.filter((r) => r.id !== room.id))
+          onRoomsChange(roomsRef.current.filter((r) => r.id !== room.id))
           if (editingId === room.id) {
             closeForm()
           }

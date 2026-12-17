@@ -40,6 +40,11 @@ export interface ConfirmOptions {
    * succeeded" - it can return true for a request that later fails, and it returns
    * false only when the user backed out before anything was sent. Treat the return
    * value as consent; get the outcome from `action` itself.
+   *
+   * Because `action` runs at answer time, it must not read render-time collections:
+   * the closure captures the array from the render that opened the dialog, and a
+   * refresh in between makes an absolute write-back resurrect deleted rows and drop
+   * added ones. Resolve against a latest-value ref (or recompute inside `action`).
    */
   action?: () => void | Promise<void>
 }
