@@ -77,11 +77,12 @@ function Get-GreenCheckFailures {
                 $newest = $runs[$i]
             }
         }
-        $newestAttempt = Get-RunAttempt $newest
 
         if ($newest.status -ceq 'completed' -and $newest.conclusion -ceq 'success') { continue }
 
-        $attempts = if ($runs.Count -gt 1) { ", attempt $newestAttempt of $($runs.Count)" } else { '' }
+        # The commits endpoint may report no attempt number, so the message states what it can prove:
+        # the verdict came from the newest of several runs, not which attempt number it was.
+        $attempts = if ($runs.Count -gt 1) { ", newest of $($runs.Count) runs on this commit" } else { '' }
         $detail = "$($newest.status)/$($newest.conclusion)$attempts"
         if ($newest.status -cne 'completed') {
             $detail += ' - still running when the tag was made; re-run the release job once CI on this commit is green'
