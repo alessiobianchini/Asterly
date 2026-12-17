@@ -104,9 +104,9 @@ describe('ConfirmDialog', () => {
     expect(await screen.findByText('2 rooms stop replying.')).toBeInTheDocument()
   })
 
-  it('stays open with both buttons disabled while a slow action is in flight', async () => {
+  it('locks the confirm button while a slow action is in flight, but still lets the user leave', async () => {
     let finish = () => {}
-    const action = () => new Promise<void>((resolve) => (finish = resolve))
+    const action = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)))
     renderWithProvider(<Trigger options={{ action, confirmLabel: 'Delete' }} />)
     fireEvent.click(screen.getByRole('button', { name: 'delete' }))
     await screen.findByRole('alertdialog')
@@ -120,13 +120,43 @@ describe('ConfirmDialog', () => {
 
     // A second click while pending must not delete twice.
     fireEvent.click(confirmButton)
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-    fireEvent.keyDown(screen.getByRole('alertdialog'), { key: 'Escape' })
     expect(screen.queryByRole('alertdialog')).toBeInTheDocument()
 
     await act(async () => {
       finish()
     })
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(action).toHaveBeenCalledOnce()
+    expect(results).toEqual([true])
+  })
+
+  it('resolves true when Escape dismisses a dialog whose action is still running', async () => {
+    // A fetch with no client timeout must never leave a modal the user cannot exit.
+    const action = () => new Promise<void>(() => {})
+    renderWithProvider(<Trigger options={{ action, confirmLabel: 'Delete' }} />)
+    fireEvent.click(screen.getByRole('button', { name: 'delete' }))
+    const dialog = await screen.findByRole('alertdialog')
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    await screen.findByRole('button', { name: 'Delete…' })
+
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(results).toEqual([true])
+    // Scroll lock is released even though the promise the dialog waits on never settles.
+    expect(document.body.style.overflow).toBe('')
+  })
+
+  it('resolves true when Cancel dismisses a dialog whose action is still running', async () => {
+    const action = () => new Promise<void>(() => {})
+    renderWithProvider(<Trigger options={{ action, confirmLabel: 'Delete' }} />)
+    fireEvent.click(screen.getByRole('button', { name: 'delete' }))
+    await screen.findByRole('alertdialog')
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    await screen.findByRole('button', { name: 'Delete…' })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
     expect(results).toEqual([true])
   })
@@ -139,7 +169,8 @@ describe('ConfirmDialog', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
 
-    await waitFor(() => expect(action).toHaveBeenCalledOnce())
+    // The reason is shown, not folded into a false return.
+    expect(await screen.findByRole('alert')).toHaveTextContent('offline')
     expect(screen.queryByRole('alertdialog')).toBeInTheDocument()
     // Re-armed: the user can retry or back out.
     expect(screen.getByRole('button', { name: 'Delete' })).not.toHaveAttribute('aria-disabled')
@@ -147,6 +178,23 @@ describe('ConfirmDialog', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     })
     expect(results).toEqual([false])
+  })
+
+  it('clears the failure from a previous attempt when the action is retried', async () => {
+    let attempt = 0
+    const action = vi.fn(async () => {
+      attempt += 1
+      if (attempt === 1) throw new Error('offline')
+    })
+    renderWithProvider(<Trigger options={{ action }} />)
+    fireEvent.click(screen.getByRole('button', { name: 'delete' }))
+    await screen.findByRole('alertdialog')
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    await screen.findByRole('alert')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(results).toEqual([true])
   })
 
   it('returns focus to the button that opened it', async () => {
