@@ -1,0 +1,17 @@
+{
+  "$comment": "Issue 707. The Aspire CLI used to reach the backend job through a bare 'dotnet tool install Aspire.Cli --version 17.0.0', so nothing proved the bytes CI ran were the bytes nuget.org published, and Assert-ActionPins.ps1 cannot see it (it only inspects 'uses:' lines). Install-AspireCli.ps1 downloads each package here, fails closed unless its SHA-256 matches and 'dotnet nuget verify --all' is clean, and only then installs from those verified files with no network source. 'version' must equal the version in .config/dotnet-tools.json; Test-AspireCliIntegrity.ps1 enforces that. The Microsoft author certificate on 17.0.0 is valid to 2027-12-04; if verification starts failing after that, the package was re-signed or the version changed - bump 'version' here and in .config/dotnet-tools.json together and refresh both sha256 values deliberately, never silently.",
+  "packageId": "Aspire.Cli",
+  "version": "17.0.0",
+  "authorCertSha256": "9A1B131BEE0605433056A4EA3815478A8E177961A968C6C0027C1093D1FEB630",
+  "source": "https://api.nuget.org/v3-flatcontainer",
+  "packages": [
+    {
+      "id": "Aspire.Cli",
+      "sha256": "31599e3906c24c5b05787651ac52859ca0e267973ff2bb9f38ca5f968e355f1d"
+    },
+    {
+      "id": "Aspire.Cli.win-x64",
+      "sha256": "590e1d28d581fd532fa24a60a2adef8792cb3bd438585f57879551fc510458ea"
+    }
+  ]
+}
