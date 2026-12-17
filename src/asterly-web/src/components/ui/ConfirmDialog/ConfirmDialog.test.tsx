@@ -28,6 +28,18 @@ function renderWithProvider(ui: React.ReactElement) {
   return render(<ConfirmProvider>{ui}</ConfirmProvider>)
 }
 
+/**
+ * The dimmed layer of a given dialog. The portal renders [backdrop, panel] as
+ * siblings in document.body, so the panel's previous element is its own backdrop -
+ * the only way to click the lower layer while another dialog is stacked on top.
+ */
+function backdropOf(dialog: Element) {
+  const backdrop = dialog.previousElementSibling
+  expect(backdrop).toBeInstanceOf(HTMLElement)
+  expect(backdrop).toHaveAttribute('aria-hidden', 'true')
+  return backdrop as HTMLElement
+}
+
 describe('ConfirmDialog', () => {
   beforeEach(() => {
     results.length = 0
@@ -220,6 +232,80 @@ describe('ConfirmDialog', () => {
 
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
     expect(document.body.style.overflow).toBe('')
+  })
+
+  it('closes the top confirm when its backdrop is clicked', async () => {
+    // Guards the fix from disabling the backdrop entirely: the layer that owns the
+    // screen must still answer to a click outside the panel.
+    renderWithProvider(<Trigger />)
+    fireEvent.click(screen.getByRole('button', { name: 'delete' }))
+    const dialog = await screen.findByRole('alertdialog')
+
+    fireEvent.click(backdropOf(dialog))
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(results).toEqual([false])
+  })
+
+  it('ignores a backdrop click on a confirm that another dialog stacked over', async () => {
+    renderWithProvider(
+      <>
+        <Trigger options={{ title: 'Lower confirm' }} />
+        <Trigger options={{ title: 'Upper confirm' }} />
+      </>,
+    )
+    const triggers = screen.getAllByRole('button', { name: 'delete' })
+    fireEvent.click(triggers[0])
+    const lower = await screen.findByRole('alertdialog', { name: 'Lower confirm' })
+    fireEvent.click(triggers[1])
+    const upper = await screen.findByRole('alertdialog', { name: 'Upper confirm' })
+
+    // The stack is [lower, upper]. Escape already respects it (`isTopDialogLayer`);
+    // a pointer must not be able to reach through the top layer and settle the lower one.
+    fireEvent.click(backdropOf(lower))
+    expect(lower).toBeInTheDocument()
+    expect(upper).toBeInTheDocument()
+    expect(results).toEqual([])
+
+    // The top layer still closes on its own backdrop, revealing the lower one.
+    fireEvent.click(backdropOf(upper))
+    await waitFor(() => expect(screen.queryByRole('alertdialog', { name: 'Upper confirm' })).not.toBeInTheDocument())
+    expect(screen.getByRole('alertdialog', { name: 'Lower confirm' })).toBeInTheDocument()
+    expect(results).toEqual([false])
+  })
+
+  it('never reads a lower-layer backdrop misclick as consent while an action runs', async () => {
+    // The dangerous combination: dismissing a pending dialog resolves true (#708),
+    // so an unguarded backdrop could confirm a deletion the user never answered.
+    const action = () => new Promise<void>(() => {})
+    renderWithProvider(
+      <>
+        <Trigger options={{ title: 'Lower confirm', action, confirmLabel: 'Delete' }} />
+        <Trigger options={{ title: 'Upper confirm' }} />
+      </>,
+    )
+    const triggers = screen.getAllByRole('button', { name: 'delete' })
+    fireEvent.click(triggers[0])
+    const lower = await screen.findByRole('alertdialog', { name: 'Lower confirm' })
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    await screen.findByRole('button', { name: 'Delete…' })
+    fireEvent.click(triggers[1])
+    const upper = await screen.findByRole('alertdialog', { name: 'Upper confirm' })
+    expect(upper).toBeInTheDocument()
+
+    fireEvent.click(backdropOf(lower))
+
+    expect(screen.getByRole('alertdialog', { name: 'Lower confirm' })).toBeInTheDocument()
+    expect(results).toEqual([])
+
+    // Settle both so the unmount teardown has nothing pending to resolve: the upper
+    // layer closes as "cancelled", then the lower one — now on top — closes while
+    // its action is still in flight, which resolves true by the pending rule.
+    fireEvent.click(backdropOf(upper))
+    await waitFor(() => expect(results).toEqual([false]))
+    fireEvent.click(backdropOf(screen.getByRole('alertdialog', { name: 'Lower confirm' })))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(results).toEqual([false, true])
   })
 
   it('falls back to window.confirm when no provider is mounted', async () => {
