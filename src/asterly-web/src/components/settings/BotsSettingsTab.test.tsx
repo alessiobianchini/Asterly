@@ -250,4 +250,29 @@ describe('bot delete against a list refreshed while the dialog is open (issue 71
     expect(deleteBot).not.toHaveBeenCalledWith('b-3')
     expect(onBotsChange).toHaveBeenCalledWith([expect.objectContaining({ id: 'b-3' })])
   })
+
+  it('reads the list at write-back time, not when the delete request started', async () => {
+    let resolveDelete: () => void = () => undefined
+    vi.mocked(deleteBot).mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveDelete = resolve
+        }),
+    )
+    const onBotsChange = vi.fn()
+    const { rerender } = render(tab([bot('b-1', 'Coder'), bot('b-2', 'Tester')], onBotsChange))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Coder' }))
+    const dialog = await screen.findByRole('alertdialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete bot' }))
+    await waitFor(() => expect(deleteBot).toHaveBeenCalledWith('b-1'))
+
+    // A refresh lands while the DELETE is still in flight, after the ref would have been
+    // read had it been captured at the top of `action`.
+    rerender(tab([bot('b-1', 'Coder'), bot('b-3', 'Audit')], onBotsChange))
+    resolveDelete()
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(onBotsChange).toHaveBeenCalledWith([expect.objectContaining({ id: 'b-3' })])
+  })
 })

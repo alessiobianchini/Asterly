@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useRef } from 'react'
 
 /**
  * A ref that always holds the latest value, readable from a callback that runs long
@@ -12,9 +12,10 @@ import { useEffect, useRef } from 'react'
 export function useLatestValue<T>(value: T): { readonly current: T } {
   const ref = useRef(value)
 
-  useEffect(() => {
-    ref.current = value
-  }, [value])
+  // Assigned during render, not in an effect: `action` can settle from a promise, and a
+  // passive effect may not have flushed yet, so an effect-written ref would read the
+  // previous array. Writing a ref in render is the documented exception to that rule.
+  ref.current = value
 
   return ref
 }
