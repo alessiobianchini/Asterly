@@ -63,4 +63,122 @@ foreach ($script in @('Assert-ReleaseSigningSecrets.ps1', 'Assert-ReleaseSignerP
     if ($text -notmatch 'throw') { throw "$script has no fail-closed throw." }
 }
 
-Write-Output 'Release signing tests passed: a v* tag build without signing secrets or without a pinned signer blocks, a manual dispatch build stays allowed unsigned.'
+# --- Rule 3: the release publisher runs where no signing secret is mapped ------------------------
+# Issue 591 part 2. 'Create GitHub Release' used to be a step of the build job, so the job holding
+# the CODE_SIGNING / WINDOWS_SIGNING_* secrets and contents: write also spent that token on the
+# public release API. Splitting the publisher into its own job shrinks what one leaked workflow token
+# or one compromised action can reach.
+
+# Text of one job of a workflow, located by its 2-space-indented key under 'jobs:'.
+function Get-JobText {
+    param([string[]]$Lines, [string]$JobName)
+    $start = -1
+    for ($i = 0; $i -lt $Lines.Count; $i++) {
+        if ($Lines[$i] -match "^\s{2}$([regex]::Escape($JobName)):\s*$") { $start = $i; break }
+    }
+    if ($start -lt 0) { return $null }
+    $text = [System.Collections.Generic.List[string]]::new()
+    for ($i = $start + 1; $i -lt $Lines.Count; $i++) {
+        if ($Lines[$i] -match '^(\s{2}\S|\S)') { break }
+        $text.Add($Lines[$i])
+    }
+    return ($text -join "`n")
+}
+
+# Every job key of a workflow, so a publisher hidden in a renamed job cannot escape the rule.
+function Get-JobNames {
+    param([string[]]$Lines)
+    return @($Lines | ForEach-Object { if ($_ -match '^\s{2}([\w-]+):\s*$') { $Matches[1] } })
+}
+
+function Get-PublisherJobFailures {
+    param([string[]]$Lines, [string]$PublisherAction = 'action-gh-release', [string]$SecretMarker = 'WINDOWS_SIGNING_')
+
+    $failures = [System.Collections.Generic.List[string]]::new()
+    $publishers = @(Get-JobNames -Lines $Lines | Where-Object {
+        (Get-JobText -Lines $Lines -JobName $_) -like "*$PublisherAction*"
+    })
+    if ($publishers.Count -eq 0) {
+        $failures.Add("No job runs $PublisherAction, so a tag build publishes no release.")
+        return $failures
+    }
+    if ($publishers.Count -gt 1) {
+        $failures.Add("$PublisherAction runs in $($publishers.Count) jobs ($($publishers -join ', ')); it must run in exactly one.")
+        return $failures
+    }
+
+    $job = $publishers[0]
+    $text = Get-JobText -Lines $Lines -JobName $job
+    if ($text -like "*$SecretMarker*") {
+        $failures.Add("Job '$job' publishes the release while mapping a $SecretMarker* secret; the signing " +
+            'secrets and the release-writing token must not be in the same job (issue 591).')
+    }
+    # The publisher consumes the build job's workflow artifact, and the default token of a job with no
+    # explicit permissions block cannot read another job's artifacts, so the grant must be spelled out.
+    if ($text -notmatch '(?m)^\s+actions:\s*read') {
+        $failures.Add("Job '$job' has no 'actions: read' permission, so it cannot download the build artifact.")
+    }
+    if ($text -notmatch '(?m)^\s+needs:') {
+        $failures.Add("Job '$job' does not depend on the build job, so it could publish an unfinished run.")
+    }
+    if ($text -notmatch "startsWith\(github\.ref,\s*'refs/tags/v'\)") {
+        $failures.Add("Job '$job' is not gated on a v* tag ref, so a branch push would create a release.")
+    }
+    return $failures
+}
+
+$publishFixtures = [ordered]@{
+    'Publisher with the signing secret in the same job' = @(Get-PublisherJobFailures -Lines @(
+        'jobs:', '  release:', '    needs: build', '    if: startsWith(github.ref, ''refs/tags/v'')',
+        '    permissions:', '      contents: write', '      actions: read',
+        '      run: dotnet build $env:WINDOWS_SIGNING_CERT_BASE64',
+        '      uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6'
+    ))
+    'Publisher without actions read' = @(Get-PublisherJobFailures -Lines @(
+        'jobs:', '  release:', '    needs: build', '    if: startsWith(github.ref, ''refs/tags/v'')',
+        '    permissions:', '      contents: write',
+        '      uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6'
+    ))
+    'Publisher without needs' = @(Get-PublisherJobFailures -Lines @(
+        'jobs:', '  release:', '    if: startsWith(github.ref, ''refs/tags/v'')',
+        '    permissions:', '      contents: write', '      actions: read',
+        '      uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6'
+    ))
+    'Publisher without a tag gate' = @(Get-PublisherJobFailures -Lines @(
+        'jobs:', '  release:', '    needs: build',
+        '    permissions:', '      contents: write', '      actions: read',
+        '      uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6'
+    ))
+    'No publisher at all' = @(Get-PublisherJobFailures -Lines @('jobs:', '  build:', '    runs-on: windows-latest'))
+    'Publisher in two jobs' = @(Get-PublisherJobFailures -Lines @(
+        'jobs:',
+        '  release-a:', '    needs: build', '    if: startsWith(github.ref, ''refs/tags/v'')',
+        '    permissions:', '      contents: write', '      actions: read',
+        '      uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6',
+        '  release-b:', '    needs: build', '    if: startsWith(github.ref, ''refs/tags/v'')',
+        '    permissions:', '      contents: write', '      actions: read',
+        '      uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6'
+    ))
+}
+foreach ($case in $publishFixtures.GetEnumerator()) {
+    Assert-Blocks $case.Name @($case.Value) ''
+}
+
+Assert-Passes 'Publisher in its own secretless job' @(Get-PublisherJobFailures -Lines @(
+    'jobs:',
+    '  build:', '    runs-on: windows-latest', '      run: dotnet build',
+    '  release:', '    needs: build', '    if: startsWith(github.ref, ''refs/tags/v'')',
+    '    permissions:', '      contents: write', '      actions: read',
+    '      uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6'
+))
+
+# The shipped workflow must obey rule 3, and the build job must keep verifying what it signs.
+$workflowLines = @(Get-Content -LiteralPath $workflowPath)
+foreach ($failure in @(Get-PublisherJobFailures -Lines $workflowLines)) { throw "release-desktop.yml: $failure" }
+$buildText = Get-JobText -Lines $workflowLines -JobName 'build-standalone'
+if ($null -eq $buildText) { throw 'release-desktop.yml has no build-standalone job.' }
+if ($buildText -notlike '*upload-artifact*') { throw 'The build job no longer uploads its artifacts, so the publisher would have nothing to download.' }
+if ($buildText -notlike '*Assert-ReleaseSignerPinned.ps1*') { throw 'The build job no longer asserts the release signer pin (issue 588).' }
+if ($buildText -like '*action-gh-release*') { throw "'Create GitHub Release' is back inside the build job that holds the signing secrets (issue 591)." }
+
+Write-Output 'Release signing tests passed: a v* tag build without signing secrets or without a pinned signer blocks, a manual dispatch build stays allowed unsigned, and the release publisher runs in a job that holds no signing secret.'
