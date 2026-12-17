@@ -45,6 +45,8 @@ runs:
         $ErrorActionPreference = 'Stop'
         & .github/scripts/Test-CiSuiteSelection.ps1
         & .github/scripts/Test-CiWorkflowTriggers.ps1
+        # Guards the release gate: its required check names must stay real job names in ci.yml.
+        & .github/scripts/Test-ReleaseChecksGate.ps1
 
         if ($env:EVENT_NAME -eq 'pull_request') {
           $base = $env:PULL_REQUEST_BASE_SHA
