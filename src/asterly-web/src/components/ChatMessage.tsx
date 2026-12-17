@@ -99,31 +99,38 @@ export function ChatMessage({ msg, meta, lastUserMessage, isLastUserMessage, isS
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   const editButtonRef = useRef<HTMLButtonElement>(null)
   const confirmTimer = useRef<number | null>(null)
+  // The row and text the editor state below was taken for. Comparing it during render replaces the effect that
+  // used to reset on [msg.id, msg.content], so a stale draft is never committed and painted before being dropped.
+  const [editorAnchor, setEditorAnchor] = useState({ id: msg.id, content: msg.content })
 
   // The stored text is the truth: an edit elsewhere, or a different message in the same slot, closes the editor.
-  useEffect(() => {
+  if (editorAnchor.id !== msg.id || editorAnchor.content !== msg.content) {
+    const sameMessage = editorAnchor.id === msg.id
+    setEditorAnchor({ id: msg.id, content: msg.content })
     setDraft(msg.content)
     setDraftProblem(null)
     setIsEditingQueued(false)
     setConfirmingDelete(false)
-  }, [msg.id, msg.content])
-  useEffect(() => setQueuedConflict(null), [msg.id])
+    // The conflict notice belongs to the row, not to its text: its whole point is that the stored text could not be
+    // changed, so an update arriving for the same message must not swallow the reason and the text held in it.
+    if (!sameMessage) setQueuedConflict(null)
+  }
   useEffect(() => () => { if (confirmTimer.current !== null) window.clearTimeout(confirmTimer.current) }, [])
 
   const queuedName = msg.content.slice(0, QUEUED_NAME_EXCERPT)
   // Closing the editor unmounts it and re-mounts the Edit button, so focus has to wait for that render.
-  const [focusEditAfterClose, setFocusEditAfterClose] = useState(false)
+  const focusEditAfterClose = useRef(false)
   useEffect(() => {
-    if (!isEditingQueued && focusEditAfterClose) {
-      setFocusEditAfterClose(false)
+    if (!isEditingQueued && focusEditAfterClose.current) {
+      focusEditAfterClose.current = false
       editButtonRef.current?.focus()
     }
-  }, [isEditingQueued, focusEditAfterClose])
+  }, [isEditingQueued])
   function closeQueuedEditor() {
     setIsEditingQueued(false)
     setDraft(msg.content)
     setDraftProblem(null)
-    setFocusEditAfterClose(true)
+    focusEditAfterClose.current = true
   }
 
   const canChangeQueued = Boolean(msg.queued && !msg.undelivered && (onEditQueued || onDeleteQueued))
@@ -144,7 +151,7 @@ export function ChatMessage({ msg, meta, lastUserMessage, isLastUserMessage, isS
     void onEditQueued(msg.id, draft.trim(), msg.content).then((reason) => {
       setIsQueuedBusy(false)
       if (reason) setQueuedConflict({ reason, text: draft.trim() })
-      // Success updates msg.content, which resets the draft through the effect above.
+      // Success updates msg.content, which resets the draft through the render-time comparison above.
     })
   }
 

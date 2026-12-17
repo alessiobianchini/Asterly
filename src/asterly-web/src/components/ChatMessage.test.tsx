@@ -433,6 +433,72 @@ describe('ChatMessage queued message controls', () => {
     expect(notice).not.toHaveTextContent(/already read/i)
   })
 
+  // Issue 678: the reset used to live in effects, which committed the stale draft and painted it before dropping it.
+  // These two pin the behaviour the render-time comparison must keep: one clears per row, one per message.
+  it('drops an open editor when the stored text changes underneath it, keeping the row free of the stale draft', async () => {
+    const msg = queuedUserMessage()
+    const { rerender } = renderQueued(msg)
+
+    fireEvent.click(screen.getByRole('button', { name: /^Edit queued message/ }))
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Queued message text' }), { target: { value: 'Typed here, never saved.' } })
+
+    rerender(<ChatMessage
+      msg={{ ...msg, content: 'Saved by another tab.' }}
+      isLastUserMessage={false}
+      isStreaming={true}
+      copied={false}
+      onCopy={vi.fn()}
+      onSend={vi.fn()}
+      onResend={vi.fn()}
+      onEditQueued={vi.fn(async () => null)}
+      onDeleteQueued={vi.fn(async () => null)}
+    />)
+
+    expect(screen.queryByRole('textbox', { name: 'Queued message text' })).not.toBeInTheDocument()
+    expect(screen.getByText('Saved by another tab.')).toBeInTheDocument()
+    expect(screen.queryByText('Typed here, never saved.')).not.toBeInTheDocument()
+  })
+
+  it('keeps the conflict notice of a row across its own text updates and drops it only on another message', async () => {
+    const msg = queuedUserMessage()
+    const onEditQueued = vi.fn(async () => 'changed' as string | null)
+    const { rerender } = renderQueued(msg, { onEditQueued })
+
+    fireEvent.click(screen.getByRole('button', { name: /^Edit queued message/ }))
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Queued message text' }), { target: { value: 'Written by tab 2.' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    const notice = await screen.findByRole('status', { name: 'Queued message not changed' })
+    expect(notice).toHaveTextContent('Written by tab 2.')
+
+    rerender(<ChatMessage
+      msg={{ ...msg, content: 'It changed while the notice was up.' }}
+      isLastUserMessage={false}
+      isStreaming={true}
+      copied={false}
+      onCopy={vi.fn()}
+      onSend={vi.fn()}
+      onResend={vi.fn()}
+      onEditQueued={onEditQueued}
+      onDeleteQueued={vi.fn(async () => null)}
+    />)
+    // Same row: the notice is the record of a save that did not land, so a newer stored text must not swallow it.
+    expect(screen.getByRole('status', { name: 'Queued message not changed' })).toBeInTheDocument()
+
+    rerender(<ChatMessage
+      msg={{ ...msg, id: 'q2', content: 'A different message in this slot.' }}
+      isLastUserMessage={false}
+      isStreaming={true}
+      copied={false}
+      onCopy={vi.fn()}
+      onSend={vi.fn()}
+      onResend={vi.fn()}
+      onEditQueued={onEditQueued}
+      onDeleteQueued={vi.fn(async () => null)}
+    />)
+    expect(screen.queryByRole('status', { name: 'Queued message not changed' })).not.toBeInTheDocument()
+    expect(onEditQueued).toHaveBeenCalledTimes(1)
+  })
+
   it('shows the new text after a successful edit, same rendering as before', async () => {
     // Verified premise: user bubbles render content as plain text (whitespace-pre-wrap), not markdown,
     // so what must hold after an edit is that the bubble re-renders the stored string, not a stale copy.
