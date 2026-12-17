@@ -2,16 +2,28 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Assert-ReleaseChecksGreen.ps1')
 
 # Fixture-fed: no live API call, so what is under test is the gate's parsing and its fail-closed rule.
-$required = @(
-    '.NET 11 Build & Test',
-    'Desktop Build',
-    'React Lint, Test & Build',
-    'UI Accessibility & Visual Regression'
-)
+# The list lives in the gate itself; duplicating it here would let the script and the test drift apart
+# while both stayed green, which is the silent-coverage hole this file exists to close.
+$required = $RequiredChecks
+if (-not $required -or $required.Count -eq 0) { throw 'RequiredChecks is empty in Assert-ReleaseChecksGreen.ps1, so the gate would require nothing.' }
 
 function New-CheckRun {
-    param([string]$Name, [string]$Status, [string]$Conclusion)
-    [pscustomobject]@{ name = $Name; status = $Status; conclusion = $Conclusion }
+    param(
+        [string]$Name,
+        [string]$Status,
+        [string]$Conclusion,
+        [int]$Attempt = 1,
+        [long]$Id = 0,
+        [string]$StartedAt = ''
+    )
+    [pscustomobject]@{
+        name         = $Name
+        status       = $Status
+        conclusion   = $Conclusion
+        run_attempt  = $Attempt
+        id           = $Id
+        started_at   = $StartedAt
+    }
 }
 
 function Get-GreenRuns {
@@ -54,10 +66,51 @@ foreach ($conclusion in @('cancelled', 'timed_out', 'skipped', 'neutral', 'actio
     Assert-GateBlocks "Non-success $conclusion" (Get-GreenRuns 'UI Accessibility & Visual Regression' 'completed' $conclusion) 'is not green'
 }
 
-# Fail closed on duplicates: if any run of a name is not green, the release is blocked.
-Assert-GateBlocks 'Duplicate with one failed run' (
-    (@($required | ForEach-Object { New-CheckRun $_ 'completed' 'success' })) + @(New-CheckRun 'Desktop Build' 'completed' 'failure')
+# Several runs of one job name on the same commit (a re-run, or a second workflow run such as the
+# weekly schedule): the newest one decides, so an older red run cannot wedge a tag forever. Ids and
+# start times carry the discriminator, because the commits endpoint sends no usable run_attempt.
+$others = @($required | Where-Object { $_ -ne 'Desktop Build' } | ForEach-Object { New-CheckRun $_ 'completed' 'success' })
+
+Assert-GateBlocks 'Both runs not green' (
+    $others + @((New-CheckRun 'Desktop Build' 'completed' 'failure' -Id 200), (New-CheckRun 'Desktop Build' 'completed' 'cancelled' -Id 100))
 ) 'Desktop Build'
+
+Assert-GatePasses 'Older run failed, newer green' (
+    $others + @((New-CheckRun 'Desktop Build' 'completed' 'failure' -Id 100), (New-CheckRun 'Desktop Build' 'completed' 'success' -Id 200))
+)
+
+# Payload order must not change the verdict: the same pair listed newest-first must behave identically.
+Assert-GatePasses 'Older run failed, newer green, listed newest first' (
+    $others + @((New-CheckRun 'Desktop Build' 'completed' 'success' -Id 200), (New-CheckRun 'Desktop Build' 'completed' 'failure' -Id 100))
+)
+
+# The shape observed on the real commits/<sha>/check-runs endpoint: no run_attempt at all, and both
+# runs of a name sharing a start time, so only the id tells them apart.
+Assert-GateBlocks 'Newer run not green, older green, same start time' (
+    $others + @(
+        [pscustomobject]@{ name = 'Desktop Build'; status = 'in_progress'; conclusion = $null; id = 300; started_at = '2026-12-17T02:18:26Z' },
+        [pscustomobject]@{ name = 'Desktop Build'; status = 'completed'; conclusion = 'success'; id = 100; started_at = '2026-12-17T02:18:26Z' }
+    )
+) 'in_progress'
+
+Assert-GateBlocks 'Newer run not green by start time, older green' (
+    $others + @(
+        [pscustomobject]@{ name = 'Desktop Build'; status = 'completed'; conclusion = 'success'; id = 300; started_at = '2026-12-17T02:17:50Z' },
+        [pscustomobject]@{ name = 'Desktop Build'; status = 'completed'; conclusion = 'action_required'; id = 100; started_at = '2026-12-17T02:18:26Z' }
+    )
+) 'action_required'
+
+Assert-GatePasses 'Newer run green by start time, older failed' (
+    $others + @(
+        [pscustomobject]@{ name = 'Desktop Build'; status = 'completed'; conclusion = 'failure'; id = 300; started_at = '2026-12-17T02:17:50Z' },
+        [pscustomobject]@{ name = 'Desktop Build'; status = 'completed'; conclusion = 'success'; id = 100; started_at = '2026-12-17T02:18:26Z' }
+    )
+)
+
+# A re-run that has not finished yet is not a pass, even when the superseded attempt was green.
+Assert-GateBlocks 'Green attempt superseded by a queued re-run' (
+    $others + @((New-CheckRun 'Desktop Build' 'completed' 'success' -Id 100 -StartedAt '2026-12-17T02:17:50Z'), (New-CheckRun 'Desktop Build' 'queued' $null -Id 200 -StartedAt '2026-12-17T02:18:26Z'))
+) 'queued'
 
 # Parsing: the API payload shape the gate consumes (one object per line, as `gh api --jq` emits).
 $payload = @(
@@ -69,10 +122,22 @@ $payload = @(
 Assert-GatePasses 'Green check-run payload' @($payload)
 
 # The gate is driven by the CI job names, so a rename must be caught here rather than in a release run.
-$workflow = Get-Content -Raw (Join-Path (Join-Path $PSScriptRoot '..') 'workflows\ci.yml')
+$ciWorkflow = [IO.Path]::Combine($PSScriptRoot, '..', 'workflows', 'ci.yml')
+$workflow = Get-Content -Raw $ciWorkflow
+$jobNames = @([regex]::Matches($workflow, '(?m)^    name:\s*(.+?)\s*$') | ForEach-Object { $_.Groups[1].Value })
+if ($jobNames.Count -eq 0) { throw "No jobs found in $ciWorkflow; the coverage check below cannot prove anything." }
 foreach ($name in $required) {
     $escaped = [regex]::Escape($name)
     if ($workflow -notmatch "(?m)^\s+name:\s*$escaped\s*$") { throw "Required check '$name' is no longer a job name in ci.yml." }
 }
 
-Write-Output 'Release CI gate tests passed: green proceeds; failed, missing, pending, queued, non-success and duplicate-not-green block.'
+# Coverage: a job added to ci.yml must join RequiredChecks, or releases would run un-gated while CI
+# still reads green. Set equality (not just 'every required name exists') is what keeps the gate honest.
+if ($jobNames.Count -ne $required.Count) {
+    throw "ci.yml has $($jobNames.Count) jobs ($($jobNames -join ', ')) but the release gate requires $($required.Count) ($($required -join ', ')). Keep both lists identical."
+}
+foreach ($name in $jobNames) {
+    if ($required -cnotcontains $name) { throw "The ci.yml job '$name' is not required by the release gate; add it to RequiredChecks in Assert-ReleaseChecksGreen.ps1 and here." }
+}
+
+Write-Output 'Release CI gate tests passed: green proceeds; failed, missing, pending, queued, non-success and not-green newest attempts block; the required set must equal the ci.yml job set.'
