@@ -468,6 +468,26 @@ describe('RoomsSettingsTab per-room automation', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
+  it('drops the retry error and shows the loading notice while the retry is in flight', async () => {
+    // Issue 741: the load effect used to clear the section synchronously, which is what made the stale alert
+    // disappear. The clearing now lives in the retry itself, so this pins the same observable behaviour.
+    let resolveSecond: (value: RoomAutomationState) => void = () => {}
+    vi.mocked(getRoomAutomation)
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockReturnValueOnce(new Promise<RoomAutomationState>((resolve) => { resolveSecond = resolve }))
+    render(<RoomsSettingsTab rooms={[groupRoom]} bots={[]} plugins={[]} onRoomsChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit release' }))
+
+    fireEvent.click(await screen.findByRole('button', { name: /try again/i }))
+    await waitFor(() => expect(getRoomAutomation).toHaveBeenCalledTimes(2))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(await screen.findByText(/loading the automation state for this room/i)).toBeInTheDocument()
+
+    resolveSecond(automationDefaults)
+    expect(await screen.findByLabelText(/heartbeat interval in minutes/i)).toHaveValue(15)
+    expect(screen.queryByText(/loading the automation state/i)).not.toBeInTheDocument()
+  })
+
   it('clears the automation read error when the editor closes', async () => {
     vi.mocked(getRoomAutomation).mockRejectedValue(new Error('offline'))
     render(<RoomsSettingsTab rooms={[groupRoom]} bots={[]} plugins={[]} onRoomsChange={vi.fn()} />)

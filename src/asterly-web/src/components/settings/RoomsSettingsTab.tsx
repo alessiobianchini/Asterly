@@ -210,11 +210,11 @@ export function RoomsSettingsTab({
   // The editor opens from two paths — the Edit button and initialEditRoomId — so the load lives in an effect
   // keyed on the opened room, not in the click handler (issue 559). A rejected read is reported instead of
   // swallowed, because hiding the section made an unreachable room look like a room with no automation (620).
+  // The section is cleared by the code that changes the opened room or retries (openEditForm, openCreateForm,
+  // closeForm, retryAutomation), not here: setState at the top of an effect starts a second render and let the
+  // previous room's values be painted first (react/set-state-in-effect, issue 741).
   useEffect(() => {
     if (!isFormOpen || !editingId) return
-    setAutomation(null)
-    setAutomationBaseline(null)
-    setAutomationError(null)
     let cancelled = false
     void getRoomAutomation(editingId)
       .then((result) => {
@@ -338,6 +338,15 @@ export function RoomsSettingsTab({
     setAutomationBaseline(null)
     setAutomationError(null)
     setError(null)
+  }
+
+  // "Try again" for a read that failed (issue 620). It clears the stale error and falls back to the loading
+  // notice before bumping the attempt, because the load effect no longer resets them itself (issue 741).
+  function retryAutomation() {
+    setAutomation(null)
+    setAutomationBaseline(null)
+    setAutomationError(null)
+    setAutomationAttempt((n) => n + 1)
   }
 
   function toggleBot(botId: string) {
@@ -778,7 +787,7 @@ export function RoomsSettingsTab({
               {automationError}
               <button
                 type="button"
-                onClick={() => setAutomationAttempt((n) => n + 1)}
+                onClick={retryAutomation}
                 className="mt-2 block rounded-lg border border-red-300 bg-white px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-100"
               >
                 Try again
