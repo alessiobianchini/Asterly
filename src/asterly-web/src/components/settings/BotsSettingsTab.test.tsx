@@ -278,3 +278,71 @@ describe('bot delete against a list refreshed while the dialog is open (issue 71
     expect(onBotsChange).toHaveBeenCalledWith([expect.objectContaining({ id: 'b-3' })])
   })
 })
+
+// Issue 731: the bulk dialog builds its copy from the same set the action acts on, and a
+// row that disappears before the user answers is reported instead of silently skipped.
+describe('bulk delete copy versus what is actually removed (issue 731)', () => {
+  const bot = (id: string, name: string): BotResponse => ({
+    id,
+    name,
+    roleDescription: 'r',
+    systemPrompt: 'p',
+    isEnabled: true,
+    avatarIcon: 'Bot',
+    avatarColor: '#6366f1',
+    llmEndpointId: null,
+    baseUrlOverride: null,
+    hasApiKeyOverride: false,
+    modelIdOverride: null,
+    approvalPolicy: 'CriticalOnly',
+    pluginBindingsJson: '[]',
+    mcpServerIdsJson: '[]',
+    createdAt: '2026-12-01T10:00:00Z',
+  })
+
+  const tab = (bots: BotResponse[], onBotsChange: (bots: BotResponse[]) => void) => (
+    <ConfirmProvider>
+      <BotsSettingsTab bots={bots} endpoints={[]} plugins={[]} onBotsChange={onBotsChange} />
+    </ConfirmProvider>
+  )
+
+  it('names exactly the bots it will delete while both are still in the list', async () => {
+    vi.mocked(deleteBot).mockResolvedValue(undefined)
+    render(tab([bot('b-1', 'Coder'), bot('b-2', 'Tester')], vi.fn()))
+
+    fireEvent.click(screen.getByLabelText('Select Coder'))
+    fireEvent.click(screen.getByLabelText('Select Tester'))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Selected' }))
+    const dialog = await screen.findByRole('alertdialog')
+
+    expect(within(dialog).getByRole('heading', { level: 2 })).toHaveTextContent(
+      'Delete 2 selected bots?',
+    )
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete bots' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+
+    expect(deleteBot).toHaveBeenCalledTimes(2)
+    expect(screen.queryByText(/already deleted elsewhere/)).not.toBeInTheDocument()
+  })
+
+  it('reports a bot that was deleted elsewhere while the dialog was open', async () => {
+    vi.mocked(deleteBot).mockResolvedValue(undefined)
+    const onBotsChange = vi.fn()
+    const { rerender } = render(tab([bot('b-1', 'Coder'), bot('b-2', 'Tester')], onBotsChange))
+
+    fireEvent.click(screen.getByLabelText('Select Coder'))
+    fireEvent.click(screen.getByLabelText('Select Tester'))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Selected' }))
+    const dialog = await screen.findByRole('alertdialog')
+
+    // Another window removed Tester after this dialog was built.
+    rerender(tab([bot('b-1', 'Coder')], onBotsChange))
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete bots' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+
+    expect(deleteBot).toHaveBeenCalledTimes(1)
+    expect(deleteBot).toHaveBeenCalledWith('b-1')
+    expect(screen.getByText(/1 of 2 was already deleted elsewhere/)).toBeInTheDocument()
+  })
+})
