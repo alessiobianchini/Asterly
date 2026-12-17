@@ -1,4 +1,13 @@
-import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from 'react'
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type RefObject,
+} from 'react'
 import { createPortal } from 'react-dom'
 import {
   FOCUSABLE_SELECTOR,
@@ -26,19 +35,26 @@ export interface ConfirmOptions {
    * return. Escape, the backdrop and Cancel dismiss the dialog even while `action` is
    * still running: the request is already in flight and cannot be recalled here, so
    * closing resolves true. That is what keeps a hung fetch from locking the UI.
+   *
+   * `confirm()` resolving true means "the user confirmed", never "the action
+   * succeeded" - it can return true for a request that later fails, and it returns
+   * false only when the user backed out before anything was sent. Treat the return
+   * value as consent; get the outcome from `action` itself.
    */
   action?: () => void | Promise<void>
 }
 
 type ConfirmFn = (options: ConfirmOptions) => Promise<boolean>
 
+// No `aria-disabled:opacity-60`: at 60% opacity white on the tone colours falls to
+// ~2.7:1, below WCAG AA. The locked state is painted with a solid token instead.
 const CONFIRM_BUTTON =
   'inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-medium text-white ' +
-  'aria-disabled:opacity-60 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2'
+  'focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2'
 
 const CANCEL_BUTTON =
   'rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 ' +
-  'aria-disabled:opacity-60 hover:bg-slate-50 focus:outline-none focus:ring-2 ' +
+  'hover:bg-slate-50 focus:outline-none focus:ring-2 ' +
   'focus:ring-indigo-500 focus:ring-offset-2'
 
 const ConfirmContext = createContext<ConfirmFn | null>(null)
@@ -79,7 +95,12 @@ export function useConfirm(): ConfirmFn {
 
 interface Entry extends ConfirmOptions {
   id: number
+  /** Idempotent: safe to call from both the normal settle path and the teardown net. */
   resolve: (confirmed: boolean) => void
+  // Owned by the view but readable from the provider's teardown, so both paths use the
+  // same pending-aware rule instead of inventing opposite answers for one user state.
+  settledRef: RefObject<boolean>
+  pendingRef: RefObject<boolean>
 }
 
 let nextEntryId = 1
@@ -94,20 +115,48 @@ export function ConfirmProvider({ children }: ConfirmProviderProps) {
 
   const confirm = useCallback<ConfirmFn>((options) => {
     return new Promise<boolean>((resolve) => {
-      setEntries((prev) => [...prev, { ...options, id: nextEntryId++, resolve }])
+      // Guarded here rather than in each caller: during a teardown the view's `cancel`
+      // may have marked the entry settled while the state update that would have
+      // resolved it was dropped, so a second attempt must be possible but never change
+      // an answer already given.
+      let answered = false
+      setEntries((prev) => [
+        ...prev,
+        {
+          ...options,
+          id: nextEntryId++,
+          resolve: (confirmed: boolean) => {
+            if (answered) return
+            answered = true
+            resolve(confirmed)
+          },
+          settledRef: { current: false },
+          pendingRef: { current: false },
+        },
+      ])
     })
   }, [])
 
-  // Removing an entry without resolving would leave its promise pending forever, so
-  // unmount settles everything still on screen as "cancelled".
+  // Removing an entry without resolving would leave its promise pending forever, so the
+  // provider's teardown settles whatever is still on screen (see the rule below).
   const entriesRef = useRef<Entry[]>([])
   useEffect(() => {
     entriesRef.current = entries
   }, [entries])
+  // Teardown uses the same pending-aware rule as `cancel`: a request already in flight
+  // cannot be recalled, so it settles true exactly as dismissing the dialog does. Nothing
+  // started means nothing was confirmed, so it settles false. One user state, one answer.
+  // Unconditional because `resolve` is idempotent: anything the normal path already
+  // answered is a no-op here, anything whose settle was dropped mid-teardown is not.
+  // Marking the entry settled stops the view's still-running action from writing state
+  // to a component React has already torn down.
   useEffect(() => {
     const current = entriesRef
     return () => {
-      for (const entry of current.current) entry.resolve(false)
+      for (const entry of current.current) {
+        entry.settledRef.current = true
+        entry.resolve(entry.pendingRef.current)
+      }
     }
   }, [])
 
@@ -143,12 +192,17 @@ function ConfirmDialogView({ entry, onSettle }: ConfirmDialogViewProps) {
   const [error, setError] = useState<string | null>(null)
   // Owned by the handlers below, never written during render: `confirmNow` sets it
   // before awaiting, so a second click in the same tick is already blocked.
-  const pendingRef = useRef(false)
-  const settledRef = useRef(false)
+  // Aliased from the entry, not local refs: the provider's teardown reads the same
+  // flags to settle with the same pending-aware rule this view uses on dismissal.
+  const pendingRef = entry.pendingRef
+  const settledRef = entry.settledRef
   const titleId = useId()
   const descriptionId = useId()
   const confirmLabel = entry.confirmLabel ?? 'Delete'
-  const cancelLabel = entry.cancelLabel ?? 'Cancel'
+  // While the request is in flight the button no longer cancels anything - it closes
+  // a dialog whose action is already running. Only the default label is renamed, so a
+  // site that passed its own `cancelLabel` keeps saying what it means.
+  const cancelLabel = entry.cancelLabel ?? (pending ? 'Close' : 'Cancel')
   const destructive = (entry.tone ?? 'danger') === 'danger'
 
   // Cancel is the only way out that does not run `action`, so it needs the guard.
@@ -210,8 +264,9 @@ function ConfirmDialogView({ entry, onSettle }: ConfirmDialogViewProps) {
     }
   }, [cancel])
 
-  // The dialog stays mounted while `action` runs: locking both buttons is what makes
-  // a second click, or a second Enter, a no-op instead of a second deletion.
+  // The dialog stays mounted while `action` runs. Only the confirm button is locked,
+  // which is what makes a second click, or a second Enter, a no-op instead of a second
+  // deletion; Cancel stays actionable because it is the way out of a hung request.
   async function confirmNow() {
     if (settledRef.current || pendingRef.current) return
     if (entry.action) {
@@ -224,8 +279,17 @@ function ConfirmDialogView({ entry, onSettle }: ConfirmDialogViewProps) {
         // A failing action is not "the user said no". Keep the consequences on screen,
         // name what went wrong, and re-arm both buttons so the user can retry or back out.
         pendingRef.current = false
+        const message = err instanceof Error ? err.message : 'Something went wrong. Nothing was changed.'
+        if (settledRef.current) {
+          // The dialog closed while the request was in flight, so there is no role="alert"
+          // left to show this in. Console-only is the app's existing failure channel
+          // (ErrorBoundary.tsx logs the same way) - losing it would hide an inconsistency
+          // between what the user deleted and what the server actually did.
+          console.error(`Confirm action failed after its dialog closed: ${message}`, err)
+          return
+        }
         setPending(false)
-        setError(err instanceof Error ? err.message : 'Something went wrong. Nothing was changed.')
+        setError(message)
         return
       }
     }
@@ -251,6 +315,7 @@ function ConfirmDialogView({ entry, onSettle }: ConfirmDialogViewProps) {
         ref={panelRef}
         role="alertdialog"
         aria-modal="true"
+        aria-busy={pending || undefined}
         aria-labelledby={titleId}
         aria-describedby={descriptionId}
         tabIndex={-1}
@@ -275,11 +340,17 @@ function ConfirmDialogView({ entry, onSettle }: ConfirmDialogViewProps) {
             {error}
           </p>
         )}
+        {/* Polite, and a separate region from the error above, so an announcement that
+            closing will not stop the request can never swallow a failure. */}
+        {pending && !error && (
+          <p role="status" className="mt-2 text-sm text-slate-500">
+            Working… closing this won&apos;t stop the request.
+          </p>
+        )}
         <div className="mt-4 flex justify-end gap-2">
           <button
             ref={cancelRef}
             type="button"
-            aria-disabled={pending || undefined}
             onClick={cancel}
             className={CANCEL_BUTTON}
           >
@@ -293,7 +364,13 @@ function ConfirmDialogView({ entry, onSettle }: ConfirmDialogViewProps) {
             }}
             className={
               CONFIRM_BUTTON +
-              (destructive ? ' bg-red-600 hover:bg-red-700' : ' bg-indigo-600 hover:bg-indigo-700')
+              // While locked, a solid slate instead of an opacity fade: white at 60%
+              // opacity on red/indigo is ~2.7:1, white on bg-slate-400 is ~7.5:1 (AA).
+              (pending
+                ? ' bg-slate-400'
+                : destructive
+                  ? ' bg-red-600 hover:bg-red-700'
+                  : ' bg-indigo-600 hover:bg-indigo-700')
             }
           >
             {pending ? `${confirmLabel}…` : confirmLabel}
