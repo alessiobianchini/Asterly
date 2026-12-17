@@ -31,6 +31,21 @@ it('exports with the active filters and reports success', async () => {
   expect(click).toHaveBeenCalledOnce()
 })
 
+it('describes the actor filter with the values it can actually hold', () => {
+  render(<AuditSettingsTab />)
+
+  const actor = screen.getByLabelText('Actor')
+  // 'e.g. alice' implied per-person attribution, which ADR 0013 rules out; typing a user name also
+  // matches nothing, because the backend compares an exact string against a column that is null or 'system'.
+  expect(actor).toHaveAttribute('placeholder', 'system, or blank')
+  const hintId = actor.getAttribute('aria-describedby')
+  expect(hintId).toBeTruthy()
+  // The hint must sit outside the <label>, or it would become part of the input's accessible name.
+  expect(document.querySelector(`label [id="${hintId}"]`)).toBeNull()
+  expect(document.getElementById(hintId!)).toHaveTextContent(/system/i)
+  expect(document.getElementById(hintId!)).toHaveTextContent(/one local user/i)
+})
+
 it('blocks an inverted date range', () => {
   render(<AuditSettingsTab />)
 
