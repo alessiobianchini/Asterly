@@ -50,6 +50,9 @@ runs:
         & .github/scripts/Test-ActionPins.ps1
         # Guards the release signing rules: a v* tag build must fail without secrets or a pinned signer.
         & .github/scripts/Test-ReleaseSigning.ps1
+        # Issue 707: the Aspire CLI is a tool install, not a `uses:` ref, so the pin guard above cannot
+        # see it. This keeps its verified-bytes install path and integrity record honest.
+        & .github/scripts/Test-AspireCliIntegrity.ps1
         # Runs in every job, so a workflow that reintroduces a mutable action ref fails on all lanes
         # whatever the path selection decides.
         & .github/scripts/Assert-ActionPins.ps1
