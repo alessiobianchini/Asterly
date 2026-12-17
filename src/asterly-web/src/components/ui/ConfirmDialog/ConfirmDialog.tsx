@@ -38,7 +38,7 @@ const CONFIRM_BUTTON =
 
 const CANCEL_BUTTON =
   'rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 ' +
-  'aria-disabled:opacity-60 hover:bg-slate-50 focus:outline-none focus:ring-2 ' +
+  'hover:bg-slate-50 focus:outline-none focus:ring-2 ' +
   'focus:ring-indigo-500 focus:ring-offset-2'
 
 const ConfirmContext = createContext<ConfirmFn | null>(null)
@@ -210,8 +210,9 @@ function ConfirmDialogView({ entry, onSettle }: ConfirmDialogViewProps) {
     }
   }, [cancel])
 
-  // The dialog stays mounted while `action` runs: locking both buttons is what makes
-  // a second click, or a second Enter, a no-op instead of a second deletion.
+  // The dialog stays mounted while `action` runs. Only the confirm button is locked,
+  // which is what makes a second click, or a second Enter, a no-op instead of a second
+  // deletion; Cancel stays actionable because it is the way out of a hung request.
   async function confirmNow() {
     if (settledRef.current || pendingRef.current) return
     if (entry.action) {
@@ -240,6 +241,7 @@ function ConfirmDialogView({ entry, onSettle }: ConfirmDialogViewProps) {
         ref={panelRef}
         role="alertdialog"
         aria-modal="true"
+        aria-busy={pending || undefined}
         aria-labelledby={titleId}
         aria-describedby={descriptionId}
         tabIndex={-1}
@@ -268,7 +270,6 @@ function ConfirmDialogView({ entry, onSettle }: ConfirmDialogViewProps) {
           <button
             ref={cancelRef}
             type="button"
-            aria-disabled={pending || undefined}
             onClick={cancel}
             className={CANCEL_BUTTON}
           >
