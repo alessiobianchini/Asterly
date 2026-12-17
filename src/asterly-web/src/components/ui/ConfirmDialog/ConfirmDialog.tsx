@@ -19,10 +19,13 @@ export interface ConfirmOptions {
   /** Danger is the default: the primitive exists for destructive actions. */
   tone?: 'danger' | 'primary'
   /**
-   * Runs when the user confirms. The dialog stays open and both buttons lock until
-   * the returned promise settles, so a double click cannot act twice and a failure
-   * keeps the consequences on screen. Resolving closes the dialog and fulfils
-   * `confirm()` with true; rejecting closes it and fulfils with false.
+   * Runs when the user confirms. The dialog stays open with Confirm locked while it
+   * runs, so a double click cannot act twice. Resolving closes the dialog and fulfils
+   * `confirm()` with true; rejecting keeps the dialog open, shows the error with
+   * role="alert" and re-arms both buttons - it never folds the failure into a false
+   * return. Escape, the backdrop and Cancel dismiss the dialog even while `action` is
+   * still running: the request is already in flight and cannot be recalled here, so
+   * closing resolves true. That is what keeps a hung fetch from locking the UI.
    */
   action?: () => void | Promise<void>
 }
@@ -59,8 +62,11 @@ export function useConfirm(): ConfirmFn {
     // component tested or mounted without a provider must still name the same consequences, not just the headline.
     const details = options.details?.length ? `\n\n${options.details.map((line) => `• ${line}`).join('\n')}` : ''
     if (!window.confirm(`${options.title}\n\n${options.message}${details}`)) return false
-    // Mirrors ConfirmDialogView: the action runs only after a yes, and a throwing action is reported as
-    // "not done" rather than swallowing the failure.
+    // Mirrors ConfirmDialogView in what it does, not in how it reports: the action runs
+    // only after a yes, and a throwing action resolves false because the native dialog
+    // has no slot for an error message. Every migrated site catches inside `action` and
+    // renders its own banner, so the failure still reaches the user; a new caller that
+    // does not must mount the provider instead of relying on this path.
     try {
       await options.action?.()
     } catch {
@@ -134,6 +140,7 @@ function ConfirmDialogView({ entry, onSettle }: ConfirmDialogViewProps) {
   const panelRef = useRef<HTMLDivElement>(null)
   const cancelRef = useRef<HTMLButtonElement>(null)
   const [pending, setPending] = useState(false)
+  const [error, setError] = useState<string | null>(null)
   // Owned by the handlers below, never written during render: `confirmNow` sets it
   // before awaiting, so a second click in the same tick is already blocked.
   const pendingRef = useRef(false)
@@ -148,9 +155,13 @@ function ConfirmDialogView({ entry, onSettle }: ConfirmDialogViewProps) {
   // Reading `pending` from a ref keeps this callback stable: a new identity would
   // tear down and re-push the dialog layer on every state change.
   const cancel = useCallback(() => {
-    if (settledRef.current || pendingRef.current) return
+    if (settledRef.current) return
+    // Dismissing while the request is in flight resolves true rather than trapping
+    // the user: they already said yes, the call cannot be recalled from here (these
+    // call sites pass no AbortSignal), and a modal that waits forever on a hung fetch
+    // is worse than one that closes early. A failed action is different - see below.
     settledRef.current = true
-    onSettle(entry.id, false)
+    onSettle(entry.id, pendingRef.current)
   }, [onSettle, entry.id])
 
   useEffect(() => {
@@ -206,11 +217,15 @@ function ConfirmDialogView({ entry, onSettle }: ConfirmDialogViewProps) {
     if (entry.action) {
       pendingRef.current = true
       setPending(true)
+      setError(null)
       try {
         await entry.action()
-      } catch {
+      } catch (err: unknown) {
+        // A failing action is not "the user said no". Keep the consequences on screen,
+        // name what went wrong, and re-arm both buttons so the user can retry or back out.
         pendingRef.current = false
         setPending(false)
+        setError(err instanceof Error ? err.message : 'Something went wrong. Nothing was changed.')
         return
       }
     }
@@ -238,10 +253,16 @@ function ConfirmDialogView({ entry, onSettle }: ConfirmDialogViewProps) {
         </p>
         {entry.details && entry.details.length > 0 && (
           <ul className="mt-2 list-disc space-y-0.5 pl-5 text-sm text-slate-500">
-            {entry.details.map((detail) => (
-              <li key={detail}>{detail}</li>
+            {/* Indexed: two details with the same text (e.g. two pages sharing a title) are still two rows. */}
+            {entry.details.map((detail, index) => (
+              <li key={`${detail}-${index}`}>{detail}</li>
             ))}
           </ul>
+        )}
+        {error && (
+          <p role="alert" className="mt-2 text-sm text-red-600">
+            {error}
+          </p>
         )}
         <div className="mt-4 flex justify-end gap-2">
           <button
