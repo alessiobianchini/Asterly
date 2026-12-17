@@ -197,6 +197,66 @@ describe('ConfirmDialog', () => {
     expect(results).toEqual([true])
   })
 
+  it('resolves true when the provider unmounts while the action is in flight', async () => {
+    // A route change, an error-boundary remount or a hot reload can tear the whole
+    // provider down mid-request. That is the same user state as dismissing the dialog,
+    // so it must give the same answer: the request is already in flight and cannot be
+    // recalled, and a false here tells the caller the user said no when they said yes.
+    const action = () => new Promise<void>(() => {})
+    const { rerender } = render(
+      <ConfirmProvider>
+        <Trigger options={{ action, confirmLabel: 'Delete' }} />
+      </ConfirmProvider>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'delete' }))
+    await screen.findByRole('alertdialog')
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    await screen.findByRole('button', { name: 'Delete…' })
+
+    rerender(<></>)
+
+    await waitFor(() => expect(results).toEqual([true]))
+  })
+
+  it('settles an open dialog as false when the provider unmounts before any action', async () => {
+    // Nothing was confirmed, so teardown must not read as consent.
+    const { rerender } = render(<ConfirmProvider><Trigger /></ConfirmProvider>)
+    fireEvent.click(screen.getByRole('button', { name: 'delete' }))
+    await screen.findByRole('alertdialog')
+
+    rerender(<></>)
+
+    await waitFor(() => expect(results).toEqual([false]))
+  })
+
+  it('reports an action that fails after the dialog was dismissed', async () => {
+    // After dismissal the view is gone, so its role="alert" cannot show anything.
+    // Swallowing the rejection here would lose the only signal that data is inconsistent.
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let rejectAction: (error: Error) => void = () => {}
+    const action = () => new Promise<void>((_, reject) => (rejectAction = reject))
+    renderWithProvider(<Trigger options={{ action, confirmLabel: 'Delete' }} />)
+    fireEvent.click(screen.getByRole('button', { name: 'delete' }))
+    await screen.findByRole('alertdialog')
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    await screen.findByRole('button', { name: 'Delete…' })
+
+    // Escape rather than a Cancel click: the button's pending label is owned by #712.
+    fireEvent.keyDown(screen.getByRole('alertdialog'), { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(results).toEqual([true])
+
+    await act(async () => {
+      rejectAction(new Error('offline'))
+    })
+
+    expect(spy).toHaveBeenCalledWith(
+      expect.stringContaining('offline'),
+      expect.anything(),
+    )
+    spy.mockRestore()
+  })
+
   it('returns focus to the button that opened it', async () => {
     renderWithProvider(<Trigger />)
     const trigger = screen.getByRole('button', { name: 'delete' })

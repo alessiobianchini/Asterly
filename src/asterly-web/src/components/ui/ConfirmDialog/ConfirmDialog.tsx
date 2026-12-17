@@ -1,4 +1,13 @@
-import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from 'react'
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type RefObject,
+} from 'react'
 import { createPortal } from 'react-dom'
 import {
   FOCUSABLE_SELECTOR,
@@ -26,6 +35,11 @@ export interface ConfirmOptions {
    * return. Escape, the backdrop and Cancel dismiss the dialog even while `action` is
    * still running: the request is already in flight and cannot be recalled here, so
    * closing resolves true. That is what keeps a hung fetch from locking the UI.
+   *
+   * `confirm()` resolving true means "the user confirmed", never "the action
+   * succeeded" - it can return true for a request that later fails, and it returns
+   * false only when the user backed out before anything was sent. Treat the return
+   * value as consent; get the outcome from `action` itself.
    */
   action?: () => void | Promise<void>
 }
@@ -79,7 +93,12 @@ export function useConfirm(): ConfirmFn {
 
 interface Entry extends ConfirmOptions {
   id: number
+  /** Idempotent: safe to call from both the normal settle path and the teardown net. */
   resolve: (confirmed: boolean) => void
+  // Owned by the view but readable from the provider's teardown, so both paths use the
+  // same pending-aware rule instead of inventing opposite answers for one user state.
+  settledRef: RefObject<boolean>
+  pendingRef: RefObject<boolean>
 }
 
 let nextEntryId = 1
@@ -94,20 +113,48 @@ export function ConfirmProvider({ children }: ConfirmProviderProps) {
 
   const confirm = useCallback<ConfirmFn>((options) => {
     return new Promise<boolean>((resolve) => {
-      setEntries((prev) => [...prev, { ...options, id: nextEntryId++, resolve }])
+      // Guarded here rather than in each caller: during a teardown the view's `cancel`
+      // may have marked the entry settled while the state update that would have
+      // resolved it was dropped, so a second attempt must be possible but never change
+      // an answer already given.
+      let answered = false
+      setEntries((prev) => [
+        ...prev,
+        {
+          ...options,
+          id: nextEntryId++,
+          resolve: (confirmed: boolean) => {
+            if (answered) return
+            answered = true
+            resolve(confirmed)
+          },
+          settledRef: { current: false },
+          pendingRef: { current: false },
+        },
+      ])
     })
   }, [])
 
-  // Removing an entry without resolving would leave its promise pending forever, so
-  // unmount settles everything still on screen as "cancelled".
+  // Removing an entry without resolving would leave its promise pending forever, so the
+  // provider's teardown settles whatever is still on screen (see the rule below).
   const entriesRef = useRef<Entry[]>([])
   useEffect(() => {
     entriesRef.current = entries
   }, [entries])
+  // Teardown uses the same pending-aware rule as `cancel`: a request already in flight
+  // cannot be recalled, so it settles true exactly as dismissing the dialog does. Nothing
+  // started means nothing was confirmed, so it settles false. One user state, one answer.
+  // Unconditional because `resolve` is idempotent: anything the normal path already
+  // answered is a no-op here, anything whose settle was dropped mid-teardown is not.
+  // Marking the entry settled stops the view's still-running action from writing state
+  // to a component React has already torn down.
   useEffect(() => {
     const current = entriesRef
     return () => {
-      for (const entry of current.current) entry.resolve(false)
+      for (const entry of current.current) {
+        entry.settledRef.current = true
+        entry.resolve(entry.pendingRef.current)
+      }
     }
   }, [])
 
@@ -143,8 +190,10 @@ function ConfirmDialogView({ entry, onSettle }: ConfirmDialogViewProps) {
   const [error, setError] = useState<string | null>(null)
   // Owned by the handlers below, never written during render: `confirmNow` sets it
   // before awaiting, so a second click in the same tick is already blocked.
-  const pendingRef = useRef(false)
-  const settledRef = useRef(false)
+  // Aliased from the entry, not local refs: the provider's teardown reads the same
+  // flags to settle with the same pending-aware rule this view uses on dismissal.
+  const pendingRef = entry.pendingRef
+  const settledRef = entry.settledRef
   const titleId = useId()
   const descriptionId = useId()
   const confirmLabel = entry.confirmLabel ?? 'Delete'
@@ -224,8 +273,17 @@ function ConfirmDialogView({ entry, onSettle }: ConfirmDialogViewProps) {
         // A failing action is not "the user said no". Keep the consequences on screen,
         // name what went wrong, and re-arm both buttons so the user can retry or back out.
         pendingRef.current = false
+        const message = err instanceof Error ? err.message : 'Something went wrong. Nothing was changed.'
+        if (settledRef.current) {
+          // The dialog closed while the request was in flight, so there is no role="alert"
+          // left to show this in. Console-only is the app's existing failure channel
+          // (ErrorBoundary.tsx logs the same way) - losing it would hide an inconsistency
+          // between what the user deleted and what the server actually did.
+          console.error(`Confirm action failed after its dialog closed: ${message}`, err)
+          return
+        }
         setPending(false)
-        setError(err instanceof Error ? err.message : 'Something went wrong. Nothing was changed.')
+        setError(message)
         return
       }
     }
