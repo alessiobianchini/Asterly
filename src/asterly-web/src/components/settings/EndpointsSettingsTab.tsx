@@ -170,6 +170,7 @@ export function EndpointsSettingsTab({
   const [error, setError] = useState<string | null>(null)
   const [discoveringId, setDiscoveringId] = useState<string | null>(null)
   const [discoveredByEndpoint, setDiscoveredByEndpoint] = useState<Record<string, string[]>>({})
+  const [notice, setNotice] = useState<string | null>(null)
 
   const fieldError = useFieldError(error, ENDPOINT_FIELD_ERROR_RULES)
 
@@ -255,6 +256,7 @@ export function EndpointsSettingsTab({
 
   async function handleDelete(endpoint: LlmEndpointResponse) {
     const dependents = bots.filter((bot) => bot.llmEndpointId === endpoint.id)
+    const promisedDependents = dependents.length
     await confirm({
       title: `Delete the endpoint ${endpoint.name}?`,
       message: `${endpoint.name} is removed and its stored key is lost with it.`,
@@ -269,12 +271,27 @@ export function EndpointsSettingsTab({
       confirmLabel: 'Delete endpoint',
       action: async () => {
         setError(null)
+        setNotice(null)
         try {
           await deleteEndpoint(endpoint.id)
           const currentEndpoints = endpointsRef.current
           const currentBots = botsRef.current
           onEndpointsChange(currentEndpoints.filter((ep) => ep.id !== endpoint.id))
           const orphaned = currentBots.filter((bot) => bot.llmEndpointId === endpoint.id)
+          // Issue 731: the dialog named the bots bound when it opened; `orphaned` is the
+          // set that actually loses the endpoint, so report the gap instead of letting a
+          // bot deleted elsewhere silently shrink the promise.
+          const diff = promisedDependents - orphaned.length
+          if (diff !== 0) {
+            const lost = `${orphaned.length} ${orphaned.length === 1 ? 'bot lost its' : 'bots lost their'}`
+            setNotice(
+              diff > 0
+                ? orphaned.length === 0
+                  ? `${promisedDependents} ${promisedDependents === 1 ? 'bot was' : 'bots were'} already deleted elsewhere, so nothing was unbound.`
+                  : `${diff} of the ${promisedDependents} ${promisedDependents === 1 ? 'bot' : 'bots'} named had already been deleted elsewhere; ${lost} endpoint.`
+                : `${-diff} more ${-diff === 1 ? 'bot was' : 'bots were'} bound to it after this dialog opened; ${lost} endpoint.`,
+            )
+          }
           if (orphaned.length > 0) {
             onBotsChange?.(
               currentBots.map((bot) => (bot.llmEndpointId === endpoint.id ? { ...bot, llmEndpointId: null } : bot)),
@@ -285,6 +302,8 @@ export function EndpointsSettingsTab({
           }
         } catch (err) {
           setError(err instanceof Error ? err.message : 'Failed to delete endpoint.')
+          // Nothing was removed, so the mismatch above never happened either.
+          setNotice(null)
         }
       },
     })
@@ -368,6 +387,17 @@ export function EndpointsSettingsTab({
           className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700"
         >
           {error}
+        </div>
+      )}
+
+      {/* Issue 731: the dialog lists the bots that lose their endpoint; if that set
+          changed before the answer, the action says how many actually lost it. */}
+      {!isFormOpen && notice && (
+        <div
+          role="status"
+          className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-900"
+        >
+          {notice}
         </div>
       )}
 

@@ -153,6 +153,7 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
   // Issue 717: the confirm `action` runs whenever the user answers, possibly after a
   // refresh replaced `plugins`; the write-back must resolve against the latest list.
   const pluginsRef = useLatestValue(plugins)
+  const botsRef = useLatestValue(bots)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [isFormOpen, setIsFormOpen] = useState(false)
   const [form, setForm] = useState<PluginFormState>(() => emptyPluginForm())
@@ -160,6 +161,7 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
   const [testingId, setTestingId] = useState<string | null>(null)
   const [testResults, setTestResults] = useState<Record<string, { ok: boolean; message: string }>>({})
   const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
   const nameInputRef = useRef<HTMLInputElement>(null)
   const focusNameRef = useRef(false)
 
@@ -175,8 +177,9 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
   const isCreating = !editingId
   const selectedType: PluginTypeOption | undefined = pluginTypeByKind(form.kind)
   const duplicateNameIds = getDuplicateNameIds(plugins)
-  const dependentBots = (plugin: PluginResponse) =>
-    bots.filter((b) => b.isEnabled && (boundKeysOf(b).has(plugin.id) || boundKeysOf(b).has(plugin.name)))
+  const dependentBotsIn = (botList: BotResponse[], plugin: PluginResponse) =>
+    botList.filter((b) => b.isEnabled && (boundKeysOf(b).has(plugin.id) || boundKeysOf(b).has(plugin.name)))
+  const dependentBots = (plugin: PluginResponse) => dependentBotsIn(bots, plugin)
 
   function openCreateForm() {
     setEditingId(null)
@@ -314,14 +317,28 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
       confirmLabel: 'Delete plugin',
       action: async () => {
         setError(null)
+        setNotice(null)
         try {
           await deletePlugin(plugin.id)
           onPluginsChange(pluginsRef.current.filter((p) => p.id !== plugin.id))
+          // Issue 731: the dialog named the bots bound when it opened; this is who is
+          // actually bound now, so report a gap instead of letting the list the user
+          // read quietly disagree with the delete that just happened.
+          const stillBound = dependentBotsIn(botsRef.current, plugin).length
+          const diff = dependents.length - stillBound
+          if (diff !== 0) {
+            setNotice(
+              diff > 0
+                ? `${diff} of the ${dependents.length} ${dependents.length === 1 ? 'bot' : 'bots'} named had already been deleted elsewhere.`
+                : `${-diff} more ${-diff === 1 ? 'bot was' : 'bots were'} bound to it after this dialog opened.`,
+            )
+          }
           if (editingId === plugin.id) {
             closeForm()
           }
         } catch (err) {
           setError(err instanceof Error ? err.message : 'Failed to delete plugin.')
+          setNotice(null)
         }
       },
     })
@@ -371,6 +388,17 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
           className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700"
         >
           {error}
+        </div>
+      )}
+
+      {/* Issue 731: the dialog names the bots that lose the plugin; if that set changed
+          before the answer, the action says which ones never did. */}
+      {!isFormOpen && notice && (
+        <div
+          role="status"
+          className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-900"
+        >
+          {notice}
         </div>
       )}
 

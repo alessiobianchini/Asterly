@@ -504,9 +504,11 @@ export function BotsSettingsTab({
         const gone = promised - current.length
         if (gone > 0) {
           setNotice(
-            `${gone} of ${promised} ${gone === 1 ? 'was' : 'were'} already deleted elsewhere, so ${
-              current.length === 0 ? 'nothing was deleted' : `only ${current.length} ${current.length === 1 ? 'bot is' : 'bots are'} removed`
-            }.`,
+            current.length === 0
+              ? promised === 1
+                ? 'This bot was already deleted elsewhere, so nothing was deleted.'
+                : `All ${promised} were already deleted elsewhere, so nothing was deleted.`
+              : `${gone} of ${promised} ${gone === 1 ? 'was' : 'were'} already deleted elsewhere; deleting the remaining ${current.length}.`,
           )
         } else {
           setNotice(null)
