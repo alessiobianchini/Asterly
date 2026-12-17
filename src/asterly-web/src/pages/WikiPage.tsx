@@ -316,6 +316,8 @@ export function WikiPageView() {
     if (!hasUnsavedDraft) return
     // The click must be held open across the dialog, so the navigation is replayed
     // instead of prevented: preventDefault here would cancel the link for good.
+    // The target is hardcoded to '/' because the only links that use it (:484, :571)
+    // both point there; a third link to another route must pass its own `to`.
     event.preventDefault()
     void confirm(DISCARD_DRAFT).then((discard) => {
       if (discard) navigate('/')
