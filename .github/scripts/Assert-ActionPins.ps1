@@ -1,5 +1,7 @@
 param(
-    [string]$Root = (Join-Path $PSScriptRoot '..\..')
+    # Combine, not Join-Path with a backslash: '..\..' is one literal segment on Linux, where the
+    # separator is '/', and the check would then resolve nothing and fail closed on ubuntu-latest.
+    [string]$Root = [IO.Path]::Combine($PSScriptRoot, '..', '..')
 )
 
 # Supply-chain pin: every third-party action must be resolved by full commit SHA, never by a mutable
@@ -38,14 +40,40 @@ function Get-ActionPinFailures {
     return $failures
 }
 
+function Get-WorkflowFiles {
+    param([string]$RootPath)
+
+    # Discover the two directories by path, never by matching a separator into FullName: the lint and
+    # e2e jobs run on Linux, where the separator is '/', so a backslash pattern matched nothing and
+    # the check failed closed with 'no workflow files found'.
+    $found = @()
+    foreach ($directory in @('workflows', 'actions')) {
+        $candidate = [IO.Path]::Combine($RootPath, '.github', $directory)
+        if (Test-Path -LiteralPath $candidate) {
+            $found += @(Get-ChildItem -LiteralPath $candidate -Recurse -File |
+                Where-Object { $_.Extension -eq '.yml' -or $_.Extension -eq '.yaml' })
+        }
+    }
+    return $found
+}
+
+function Get-RepositoryRelativePath {
+    param([string]$RootPath, [string]$FilePath)
+
+    # Reported as a '/'-separated path on every runner: the lint and e2e jobs are Linux, where
+    # FullName uses '/' and DirectorySeparatorChar is '/'.
+    $separator = [IO.Path]::DirectorySeparatorChar
+    return $FilePath.Substring($RootPath.Length).TrimStart($separator, '/').Replace($separator, '/')
+}
+
 if ($MyInvocation.InvocationName -ne '.') {
-    $files = @(Get-ChildItem -Path (Join-Path $Root '.github') -Recurse -Include '*.yml', '*.yaml' -File |
-        Where-Object { $_.FullName -match '\\\.github\\(workflows|actions)\\' })
+    $rootPath = [IO.Path]::GetFullPath((Join-Path $Root '.'))
+    $files = @(Get-WorkflowFiles -RootPath $rootPath)
     if ($files.Count -eq 0) { throw 'No workflow files found to check; the check itself is broken.' }
 
     $failures = @()
     foreach ($file in $files) {
-        $relative = $file.FullName.Substring((Resolve-Path $Root).Path.Length + 1).Replace('\', '/')
+        $relative = Get-RepositoryRelativePath -RootPath $rootPath -FilePath $file.FullName
         $failures += @(Get-ActionPinFailures -FilePath $relative -Lines @(Get-Content -LiteralPath $file.FullName))
     }
     if ($failures.Count -gt 0) {

@@ -45,4 +45,37 @@ Assert-Passes 'No uses key' @(
     '        - run: dotnet test'
 )
 
-Write-Output 'Action pin tests passed: mutable tags and uncommented SHA pins block; SHA plus version comment and local path refs pass.'
+# Discovery must find every workflow file without matching a path separator into FullName: the lint
+# and e2e jobs run on Linux, where a backslash pattern matched nothing and the check failed with
+# 'no workflow files found' while the Windows job passed the same commit.
+$repoRoot = [IO.Path]::GetFullPath([IO.Path]::Combine($PSScriptRoot, '..', '..', '.'))
+$discovered = @(Get-WorkflowFiles -RootPath $repoRoot)
+$names = @($discovered | ForEach-Object { $_.Name })
+foreach ($expected in @('ci.yml', 'release-desktop.yml', 'action.yml')) {
+    if ($names -cnotcontains $expected) { throw "Discovery missed '$expected'; it found: $($names -join ', ')" }
+}
+if ($discovered.Count -ne 3) { throw "Discovery expected the 3 workflow/action files, found $($discovered.Count): $($names -join ', ')" }
+
+# Path reporting is normalised to '/' on both runners. The Linux form is exercised as data here, so
+# no temp tree is created and nothing is written outside this repo.
+$linux = Get-RepositoryRelativePath -RootPath '/home/runner/work/Asterly/Asterly' `
+    -FilePath '/home/runner/work/Asterly/Asterly/.github/workflows/ci.yml'
+if ($linux -cne '.github/workflows/ci.yml') { throw "Linux path reported as '$linux'." }
+if ($linux -match '\\') { throw "Linux path kept a backslash: $linux" }
+
+$separator = [IO.Path]::DirectorySeparatorChar
+if ($separator -eq '\') {
+    $windows = Get-RepositoryRelativePath -RootPath 'C:\work\Asterly' -FilePath 'C:\work\Asterly\.github\workflows\ci.yml'
+    if ($windows -cne '.github/workflows/ci.yml') { throw "Windows path reported as '$windows'." }
+}
+
+# End-to-end on the files this branch actually ships: discovery plus rules, so broken discovery
+# cannot hide an unpinned ref.
+$repoFailures = @()
+foreach ($file in $discovered) {
+    $relative = Get-RepositoryRelativePath -RootPath $repoRoot -FilePath $file.FullName
+    $repoFailures += @(Get-ActionPinFailures -FilePath $relative -Lines @(Get-Content -LiteralPath $file.FullName))
+}
+if ($repoFailures.Count -gt 0) { throw "This branch has unpinned action refs: $($repoFailures -join '; ')" }
+
+Write-Output 'Action pin tests passed: mutable tags and uncommented SHA pins block; SHA plus version comment and local path refs pass; discovery and path reporting are separator-independent.'
