@@ -14,7 +14,7 @@ import {
 } from 'lucide-react'
 import type { BotResponse, PendingApprovalResponse, RoomResponse } from '../types/api'
 import { BotAvatar } from './BotAvatar'
-import { useConfirm } from './ui/ConfirmDialog/ConfirmDialog'
+import { useConfirm } from './ui/ConfirmDialog/useConfirm'
 
 export interface RoomSidebarProps {
   rooms: RoomResponse[]

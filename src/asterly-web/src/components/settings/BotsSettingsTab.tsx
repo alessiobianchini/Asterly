@@ -30,7 +30,7 @@ import type {
   PluginResponse,
 } from '../../types/api'
 import { BotAvatar } from '../BotAvatar'
-import { useConfirm } from '../ui/ConfirmDialog/ConfirmDialog'
+import { useConfirm } from '../ui/ConfirmDialog/useConfirm'
 import { useLatestValue } from '../../hooks/useLatestValue'
 import { SecretUnreadableBadge } from './SecretUnreadableBadge'
 import { findDuplicateName, getDuplicateNameIds } from './settingsValidation'

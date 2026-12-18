@@ -13,7 +13,7 @@ import { serializeForm } from './settingsFormDirty'
 import { findDuplicateName, getDuplicateNameIds } from './settingsValidation'
 import useFieldError, { fieldErrorProps, type FieldErrorRule } from './settingsFieldError'
 import { FieldErrorText } from './FieldErrorText'
-import { useConfirm } from '../ui/ConfirmDialog/ConfirmDialog'
+import { useConfirm } from '../ui/ConfirmDialog/useConfirm'
 import type {
   BotResponse,
   LlmEndpointResponse,
