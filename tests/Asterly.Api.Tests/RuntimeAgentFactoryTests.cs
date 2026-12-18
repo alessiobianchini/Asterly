@@ -98,7 +98,7 @@ public class RuntimeAgentFactoryTests
     }
 
     [Fact]
-    public void RuntimeAgentFactory_ListsAgentSkillsInThePromptAndOffersSkillLoad()
+    public void RuntimeAgentFactory_DoesNotOfferAgentSkillsWithoutBotAssignment()
     {
         var root = Path.Combine(Path.GetTempPath(), "asterly-factory-skills-" + Guid.NewGuid().ToString("N"));
         try
@@ -111,8 +111,42 @@ public class RuntimeAgentFactoryTests
 
             var agent = Assert.IsType<ChatClientAgent>(factory.CreateAgent(bot, CreateEndpoint()));
 
-            Assert.Contains("- pdf-tools: Work with PDFs.", agent.Instructions);
+            Assert.DoesNotContain("pdf-tools", agent.Instructions);
             Assert.DoesNotContain("SECRET-BODY", agent.Instructions);
+            Assert.DoesNotContain(agent.GetService<ChatClientAgentOptions>()!.ChatOptions!.Tools!, t => t.Name == "skill_load");
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void RuntimeAgentFactory_ListsOnlyAgentSkillsAssignedToTheBot()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "asterly-factory-skills-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            foreach (var (name, description) in new[]
+            {
+                ("pdf-tools", "Work with PDFs."),
+                ("spreadsheet-tools", "Work with spreadsheets.")
+            })
+            {
+                var dir = Path.Combine(root, name);
+                Directory.CreateDirectory(dir);
+                File.WriteAllText(Path.Combine(dir, "SKILL.md"),
+                    $"---\nname: {name}\ndescription: {description}\n---\nPrivate instructions for {name}.\n");
+            }
+
+            var bot = CreateBot(policy: ApprovalPolicy.None);
+            bot.SkillOverridesJson = """{"agentSkills":["pdf-tools"]}""";
+            var factory = new RuntimeAgentFactory(new StubLlmClientFactory(new FakeChatClient()), globalSkillsRoot: root);
+            var agent = Assert.IsType<ChatClientAgent>(factory.CreateAgent(bot, CreateEndpoint()));
+
+            Assert.Contains("- pdf-tools: Work with PDFs.", agent.Instructions);
+            Assert.DoesNotContain("spreadsheet-tools", agent.Instructions);
+            Assert.DoesNotContain("Private instructions", agent.Instructions);
             Assert.Contains(agent.GetService<ChatClientAgentOptions>()!.ChatOptions!.Tools!, t => t.Name == "skill_load");
         }
         finally

@@ -33,6 +33,8 @@ public static partial class AgentSkillLoader
     [GeneratedRegex("^[a-z0-9][a-z0-9-]{0,63}$")]
     private static partial Regex NamePattern();
 
+    internal static bool IsValidSkillName(string name) => NamePattern().IsMatch(name);
+
     public static AgentSkillScan Scan(string? globalRoot, IEnumerable<string> workspaceRoots)
     {
         var found = new List<(AgentSkill Skill, int Rank)>();
@@ -179,7 +181,7 @@ public static partial class AgentSkillLoader
             return "Frontmatter needs a name.";
         }
 
-        if (!NamePattern().IsMatch(n))
+        if (!IsValidSkillName(n))
         {
             return "The name must be lowercase letters, digits and hyphens (up to 64 characters).";
         }

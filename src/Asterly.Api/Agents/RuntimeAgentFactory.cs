@@ -128,6 +128,13 @@ public sealed class RuntimeAgentFactory(
 
         // Agent Skills: names and descriptions go in the prompt, bodies are read on demand with skill_load.
         var skillScan = AgentSkillLoader.Scan(globalSkillsRoot ?? AgentSkillLoader.DefaultGlobalRoot(), allowedFolders ?? []);
+        var assignedSkillNames = DefaultSkillCatalog.GetAgentSkillAssignments(bot);
+        skillScan = skillScan with
+        {
+            Skills = skillScan.Skills
+                .Select(skill => skill with { Active = skill.Active && assignedSkillNames.Contains(skill.Name) })
+                .ToArray()
+        };
         if (SkillTools.Create(skillScan) is { } skillLoad)
         {
             tools.Add(skillLoad);
