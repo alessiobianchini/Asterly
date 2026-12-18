@@ -78,7 +78,6 @@ public static class AsterlyHost
         builder.Services.AddSingleton<IChatBridgeAudit, ChatBridgeAudit>();
         builder.Services.AddSingleton<ChatBridgeMessageProcessor>();
         builder.Services.AddSingleton<ChatBridgeNotificationForwarder>();
-        builder.Services.AddHostedService<ChatBridgeService>();
         builder.AddAsterlyAccessControl(keysPath);
 
         builder.Services.AddProblemDetails();
@@ -178,6 +177,7 @@ public static class AsterlyHost
         builder.Services.AddSingleton<AsterlyMetrics>();
         if (!recoveryMode)
         {
+            builder.Services.AddHostedService<ChatBridgeService>();
             builder.Services.AddHostedService<AuditRetentionService>();
             builder.Services.AddHostedService<ScheduledBackupService>();
             builder.Services.AddHostedService<ChatRetentionService>();

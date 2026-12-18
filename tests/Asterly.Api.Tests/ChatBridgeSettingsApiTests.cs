@@ -3,11 +3,21 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Asterly.Api.Bridges;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 
 namespace Asterly.Api.Tests;
 
 public partial class SettingsApiTests
 {
+    [Fact]
+    public async Task TelegramBridgeHostedWhenDatabaseIsHealthy()
+    {
+        await using var fixture = CreateFixture();
+        using var client = fixture.CreateClient();
+
+        Assert.Contains(fixture.Services.GetServices<IHostedService>(), service => service is ChatBridgeService);
+    }
+
     [Fact]
     public async Task TelegramSettingsResetOffsetWhenBotTokenChanges()
     {
