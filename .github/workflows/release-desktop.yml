@@ -167,7 +167,7 @@ jobs:
           # The artifact keeps the 'publish\' prefix it was uploaded with, so the stage tree is
           # flattened instead of downloaded straight into publish/; a missing or empty file must
           # fail here rather than ship a release with no installer.
-          gh run download "$env:GITHUB_RUN_ID" --name Asterly-win-x64-setup --destination artifact-stage
+          gh run download "$env:GITHUB_RUN_ID" --name Asterly-win-x64-setup --dir artifact-stage
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force publish | Out-Null
           Get-ChildItem artifact-stage -Recurse -File | ForEach-Object {
