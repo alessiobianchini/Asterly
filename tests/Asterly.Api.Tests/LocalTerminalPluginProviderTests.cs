@@ -144,25 +144,25 @@ public class LocalTerminalPluginProviderTests
             Assert.IsType<ApprovalRequiredAIFunction>(alwaysTools[0]);
 
             var readOnlyFn = Assert.IsAssignableFrom<AIFunction>(gatedTools[0]);
-            var rejected = await Assert.ThrowsAsync<Asterly.Api.Plugins.ToolRefusedException>(() => readOnlyFn.InvokeAsync(new AIFunctionArguments(new Dictionary<string, object?>
+            var rejected = Assert.IsType<Asterly.Api.Plugins.ToolRefusalResult>(Asterly.Api.Plugins.ToolRefusalResult.FromFunctionResult(await readOnlyFn.InvokeAsync(new AIFunctionArguments(new Dictionary<string, object?>
             {
                 ["command"] = "git commit -m x",
                 ["workingDirectory"] = tempDir.FullName
-            })).AsTask());
+            }))));
             Assert.Contains("not read-only", rejected.Message);
 
-            var escaping = await Assert.ThrowsAsync<Asterly.Api.Plugins.ToolRefusedException>(() => readOnlyFn.InvokeAsync(new AIFunctionArguments(new Dictionary<string, object?>
+            var escaping = Assert.IsType<Asterly.Api.Plugins.ToolRefusalResult>(Asterly.Api.Plugins.ToolRefusalResult.FromFunctionResult(await readOnlyFn.InvokeAsync(new AIFunctionArguments(new Dictionary<string, object?>
             {
                 ["command"] = $"type \"{Path.Combine(outsideDir.FullName, "secret.txt")}\"",
                 ["workingDirectory"] = tempDir.FullName
-            })).AsTask());
+            }))));
             Assert.Contains("outside the allowed workspaces", escaping.Message);
 
-            var adminMerge = await Assert.ThrowsAsync<Asterly.Api.Plugins.ToolRefusedException>(() => readOnlyFn.InvokeAsync(new AIFunctionArguments(new Dictionary<string, object?>
+            var adminMerge = Assert.IsType<Asterly.Api.Plugins.ToolRefusalResult>(Asterly.Api.Plugins.ToolRefusalResult.FromFunctionResult(await readOnlyFn.InvokeAsync(new AIFunctionArguments(new Dictionary<string, object?>
             {
                 ["command"] = "gh pr merge 1 --admin",
                 ["workingDirectory"] = tempDir.FullName
-            })).AsTask());
+            }))));
             Assert.Contains("--admin", adminMerge.Message);
 
             var openBot = new BotDefinition
@@ -174,18 +174,18 @@ public class LocalTerminalPluginProviderTests
             var openTools = provider.CreateTools(entry, openBot);
             var fn = Assert.IsAssignableFrom<AIFunction>(openTools[0]);
 
-            var blockedResult = await Assert.ThrowsAsync<Asterly.Api.Plugins.ToolRefusedException>(() => fn.InvokeAsync(new AIFunctionArguments(new Dictionary<string, object?>
+            var blockedResult = Assert.IsType<Asterly.Api.Plugins.ToolRefusalResult>(Asterly.Api.Plugins.ToolRefusalResult.FromFunctionResult(await fn.InvokeAsync(new AIFunctionArguments(new Dictionary<string, object?>
             {
                 ["command"] = "echo should-not-run",
                 ["workingDirectory"] = outsideDir.FullName
-            })).AsTask());
+            }))));
             Assert.Contains("outside configured allowedWorkspaces", blockedResult.Message);
 
-            var missingOutsideResult = await Assert.ThrowsAsync<Asterly.Api.Plugins.ToolRefusedException>(() => fn.InvokeAsync(new AIFunctionArguments(new Dictionary<string, object?>
+            var missingOutsideResult = Assert.IsType<Asterly.Api.Plugins.ToolRefusalResult>(Asterly.Api.Plugins.ToolRefusalResult.FromFunctionResult(await fn.InvokeAsync(new AIFunctionArguments(new Dictionary<string, object?>
             {
                 ["command"] = "echo should-not-run",
                 ["workingDirectory"] = Path.Combine(outsideDir.FullName, "does-not-exist")
-            })).AsTask());
+            }))));
             Assert.Contains("outside configured allowedWorkspaces", missingOutsideResult.Message);
 
             var allowedResult = await fn.InvokeAsync(new AIFunctionArguments(new Dictionary<string, object?>

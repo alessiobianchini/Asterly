@@ -2419,7 +2419,7 @@ public partial class GroupChatOrchestratorTests
         public string Kind => PluginKind;
 
         public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, BotDefinition bot) =>
-            [AIFunctionFactory.Create((Func<string>)(() => throw new Asterly.Api.Plugins.ToolRefusedException("blocked by policy")), ToolName)];
+            [AIFunctionFactory.Create((Func<Asterly.Api.Plugins.ToolRefusalResult>)(() => new("blocked by policy")), ToolName)];
 
         public Task<Asterly.Api.Plugins.PluginTestResult> TestConnectionAsync(PluginRegistryEntry entry, CancellationToken ct) =>
             Task.FromResult(new Asterly.Api.Plugins.PluginTestResult(true, "ok"));

@@ -142,12 +142,12 @@ public class GhMergeBypassTests
             var bot = new BotDefinition { Id = Guid.NewGuid(), Name = "Dev", ApprovalPolicy = ApprovalPolicy.None };
             var fn = Assert.IsAssignableFrom<AIFunction>(Assert.Single(provider.CreateTools(entry, bot)));
 
-            // 673: a refusal is thrown, not returned, so it cannot be recorded as a successful tool call.
-            var refused = await Assert.ThrowsAsync<ToolRefusedException>(() => fn.InvokeAsync(new AIFunctionArguments(new Dictionary<string, object?>
+            // 673: a typed result preserves model guidance while letting the audit record a refusal.
+            var refused = Assert.IsType<ToolRefusalResult>(ToolRefusalResult.FromFunctionResult(await fn.InvokeAsync(new AIFunctionArguments(new Dictionary<string, object?>
             {
                 ["command"] = "gh pr merge 455 --admin",
                 ["workingDirectory"] = tempDir.FullName
-            })).AsTask());
+            }))));
 
             Assert.Contains("--admin", refused.Message, StringComparison.Ordinal);
             Assert.Contains("supervisor", refused.Message, StringComparison.Ordinal);
@@ -176,12 +176,12 @@ public class GhMergeBypassTests
             var bot = new BotDefinition { Id = Guid.NewGuid(), Name = "Dev", ApprovalPolicy = ApprovalPolicy.None };
             var fn = Assert.IsAssignableFrom<AIFunction>(Assert.Single(provider.CreateTurboModeTools(entry, bot)));
 
-            // 673: Turbo Mode blocks by throwing too, so a refusal never reaches gh as a completed call.
-            var refused = await Assert.ThrowsAsync<ToolRefusedException>(() => fn.InvokeAsync(new AIFunctionArguments(new Dictionary<string, object?>
+            // 673: Turbo Mode uses the same typed refusal result.
+            var refused = Assert.IsType<ToolRefusalResult>(ToolRefusalResult.FromFunctionResult(await fn.InvokeAsync(new AIFunctionArguments(new Dictionary<string, object?>
             {
                 ["command"] = "gh pr merge 455 --admin",
                 ["workingDirectory"] = tempDir.FullName
-            })).AsTask());
+            }))));
 
             Assert.Contains("--admin", refused.Message, StringComparison.Ordinal);
         }

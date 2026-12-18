@@ -39,7 +39,7 @@ public sealed class LocalTerminalPluginProvider : IBotPluginProvider, ITurboMode
             ? Math.Min(parsedTimeout, 300)
             : 60;
 
-        async Task<string> ExecuteAsync(string command, string? workingDirectory, bool readOnlyOnly, CancellationToken ct)
+        async Task<object> ExecuteAsync(string command, string? workingDirectory, bool readOnlyOnly, CancellationToken ct)
         {
             if (!IsAllowedShell(shell))
             {
@@ -55,13 +55,13 @@ public sealed class LocalTerminalPluginProvider : IBotPluginProvider, ITurboMode
             // that bypasses the required checks.
             if (TerminalCommandClassifier.HasPrivilegeBypass(command))
             {
-                throw new ToolRefusedException(
-                    "This command asks gh to merge despite failing checks (--admin). Only the supervisor may do that (decision 0006).");
+                return new ToolRefusalResult(
+                    "Refused: this command asks gh to merge despite failing checks (--admin). Only the supervisor may do that (decision 0006).");
             }
 
             if (readOnlyOnly && !TerminalCommandClassifier.IsReadOnly(command))
             {
-                throw new ToolRefusedException(
+                return new ToolRefusalResult(
                     "This command is not read-only, so it cannot run through 'terminal_exec'. " +
                     "Use 'terminal_exec_critical' (requires human approval) for commands that modify files, repositories or systems.");
             }
@@ -79,7 +79,7 @@ public sealed class LocalTerminalPluginProvider : IBotPluginProvider, ITurboMode
             // Check containment lexically first, so no filesystem access happens outside allowed roots.
             if (!CliAgentPluginProvider.IsPathWithinAllowedRoots(targetDir, allowedRoots))
             {
-                throw new ToolRefusedException($"Working directory '{targetDir}' is outside configured allowedWorkspaces.");
+                return new ToolRefusalResult($"Working directory '{targetDir}' is outside configured allowedWorkspaces.");
             }
 
             if (!Directory.Exists(targetDir))
@@ -100,19 +100,19 @@ public sealed class LocalTerminalPluginProvider : IBotPluginProvider, ITurboMode
 
             if (!CliAgentPluginProvider.IsPathWithinAllowedRoots(resolvedTarget, allowedRoots))
             {
-                throw new ToolRefusedException($"Working directory '{targetDir}' is outside configured allowedWorkspaces.");
+                return new ToolRefusalResult($"Working directory '{targetDir}' is outside configured allowedWorkspaces.");
             }
 
             if (readOnlyOnly && TerminalCommandClassifier.ReferencesOutsideWorkspace(command, resolvedTarget, allowedRoots, shell))
             {
-                throw new ToolRefusedException(
+                return new ToolRefusalResult(
                     "This command references paths or variables outside the allowed workspaces, so it cannot run through 'terminal_exec'. " +
                     "Use workspace-relative paths, or 'terminal_exec_critical' (requires human approval).");
             }
 
             if (turboMode && TerminalCommandClassifier.ReferencesOutsideWorkspace(command, resolvedTarget, allowedRoots, shell))
             {
-                throw new ToolRefusedException(
+                return new ToolRefusalResult(
                     "This command references paths or variables outside the allowed workspaces, so Turbo Mode blocked it.");
             }
 
