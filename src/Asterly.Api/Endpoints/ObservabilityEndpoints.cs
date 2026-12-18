@@ -20,8 +20,8 @@ public static class ObservabilityEndpoints
     {
         var group = app.MapGroup("/api/observability");
 
-        group.MapGet("/metrics", (RuntimeMetricsSnapshot metrics) =>
-            Results.Ok(new { startedAt = Observability.ProcessStartedAt, metrics = metrics.Snapshot() }));
+        group.MapGet("/metrics", (RuntimeMetricsSnapshot metrics, ApplicationStartInfo applicationStart) =>
+            Results.Ok(new { startedAt = applicationStart.StartedAt, metrics = metrics.Snapshot() }));
 
         group.MapGet("/traces", (RequestTraceBuffer traces, string? since, int? limit) =>
         {

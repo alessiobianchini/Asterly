@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Diagnostics.Metrics;
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading.Channels;
@@ -63,6 +64,43 @@ public sealed class ObservabilityTests : IDisposable
             Assert.Matches("^[A-Za-z0-9._-]{8,64}$", correlationId);
             Assert.NotEqual(sent, correlationId);
         }
+    }
+
+    [Fact]
+    public void ProcessStartedAt_UsesCurrentProcessStartTime()
+    {
+        var processStartedAt = Process.GetCurrentProcess().StartTime.ToUniversalTime();
+        var observabilityStartedAt = Observability.ProcessStartedAt.UtcDateTime;
+
+        Assert.True(
+            Math.Abs((observabilityStartedAt - processStartedAt).TotalSeconds) <= 1,
+            $"Observability started at {observabilityStartedAt:O}, process started at {processStartedAt:O}.");
+    }
+
+    [Fact]
+    public async Task ReadyAndMetrics_UseTheInjectedStartTime()
+    {
+        var startedAt = new DateTimeOffset(2026, 12, 6, 8, 0, 0, TimeSpan.Zero);
+        var now = new DateTimeOffset(2026, 12, 6, 8, 5, 0, TimeSpan.Zero);
+        await using var factory = CreateHost(services =>
+        {
+            services.AddSingleton(new ApplicationStartInfo(startedAt));
+            services.AddSingleton<TimeProvider>(new PinnedTimeProvider(now));
+            services.AddHttpClient(Observability.HealthProbeClientName)
+                .ConfigurePrimaryHttpMessageHandler(() => new StubHttpMessageHandler((_, _) =>
+                    Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK))));
+        });
+        using var client = factory.CreateAuthenticatedClient();
+
+        var readyResponse = await client.GetAsync("/api/health/ready");
+        Assert.Equal(HttpStatusCode.OK, readyResponse.StatusCode);
+        var ready = await readyResponse.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+        Assert.Equal(300, ready.GetProperty("uptimeSeconds").GetInt64());
+
+        var metricsResponse = await client.GetAsync("/api/observability/metrics");
+        Assert.Equal(HttpStatusCode.OK, metricsResponse.StatusCode);
+        var metrics = await metricsResponse.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+        Assert.Equal(startedAt, metrics.GetProperty("startedAt").GetDateTimeOffset());
     }
 
     [Fact]
@@ -191,6 +229,11 @@ public sealed class ObservabilityTests : IDisposable
         protected override Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
             CancellationToken cancellationToken) => send(request, cancellationToken);
+    }
+
+    private sealed class PinnedTimeProvider(DateTimeOffset utcNow) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => utcNow;
     }
 
     /// <summary>Encrypts, but can no longer decrypt (keys lost after the data was written).</summary>

@@ -7,6 +7,12 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Asterly.Api;
 
+internal sealed record ApplicationStartInfo(DateTimeOffset StartedAt)
+{
+    internal static ApplicationStartInfo CaptureFromCurrentProcess() =>
+        new(Process.GetCurrentProcess().StartTime.ToUniversalTime());
+}
+
 /// <summary>
 /// Correlation ids for requests (X-Correlation-Id, also a log scope) and the extended readiness check.
 /// </summary>
@@ -15,10 +21,10 @@ internal static partial class Observability
     public const string CorrelationHeader = "X-Correlation-Id";
     public const string HealthProbeClientName = "Asterly.HealthProbe";
     internal static readonly TimeSpan HealthProbeTimeout = TimeSpan.FromSeconds(2);
-    private static readonly DateTimeOffset StartedAt = DateTimeOffset.UtcNow;
 
     /// <summary>When this process started, for dashboards that show counts "since start".</summary>
-    internal static DateTimeOffset ProcessStartedAt => StartedAt;
+    internal static DateTimeOffset ProcessStartedAt =>
+        Process.GetCurrentProcess().StartTime.ToUniversalTime();
 
     private static readonly string Version =
         typeof(Observability).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
@@ -55,6 +61,8 @@ internal static partial class Observability
             SecretProtector protector,
             InMemoryRunRegistry runs,
             IHttpClientFactory httpClientFactory,
+            ApplicationStartInfo applicationStart,
+            TimeProvider timeProvider,
             CancellationToken ct) =>
         {
             var database = await db.Database.CanConnectAsync(ct) ? "connected" : "disconnected";
@@ -71,7 +79,7 @@ internal static partial class Observability
                 llmEndpoint,
                 activeRuns = runs.ActiveRunCount,
                 version = Version,
-                uptimeSeconds = (long)(DateTimeOffset.UtcNow - StartedAt).TotalSeconds
+                uptimeSeconds = (long)(timeProvider.GetUtcNow() - applicationStart.StartedAt).TotalSeconds
             };
             return ready ? Results.Ok(body) : Results.Json(body, statusCode: StatusCodes.Status503ServiceUnavailable);
         });
