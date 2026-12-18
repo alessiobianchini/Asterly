@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { EndpointsSettingsTab } from './EndpointsSettingsTab'
-import { createEndpoint, deleteEndpoint } from '../../api/client'
+import { createEndpoint, deleteEndpoint, discoverEndpointModels, updateEndpoint } from '../../api/client'
 import type { BotResponse, LlmEndpointResponse } from '../../types/api'
 import { ConfirmProvider } from '../ui/ConfirmDialog/ConfirmDialog'
 
@@ -55,6 +55,67 @@ describe('endpoint key status', () => {
     renderRow(endpoint({ hasApiKey: false, secretUnreadable: true }))
     expect(screen.getByText(/re-enter api key/i)).toBeInTheDocument()
     expect(screen.queryByText('API key missing')).not.toBeInTheDocument()
+  })
+
+  it.each([401, 403])('marks a key as rejected when model discovery returns upstream HTTP %s', async (status) => {
+    vi.mocked(discoverEndpointModels).mockRejectedValue(
+      Object.assign(new Error(`Upstream endpoint returned HTTP ${status}.`), { status: 502 }),
+    )
+    renderRow(endpoint())
+
+    fireEvent.click(screen.getByRole('button', { name: 'Discover Models' }))
+
+    expect(await screen.findByText('API key rejected')).toBeInTheDocument()
+    expect(screen.queryByText('API Key Set')).not.toBeInTheDocument()
+  })
+
+  it('does not mark a key as rejected for other discovery failures', async () => {
+    vi.mocked(discoverEndpointModels).mockRejectedValue(
+      Object.assign(new Error('Upstream endpoint returned HTTP 500.'), { status: 502 }),
+    )
+    renderRow(endpoint())
+
+    fireEvent.click(screen.getByRole('button', { name: 'Discover Models' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Upstream endpoint returned HTTP 500.')
+    expect(screen.getByText('API Key Set')).toBeInTheDocument()
+    expect(screen.queryByText('API key rejected')).not.toBeInTheDocument()
+  })
+
+  it('clears the rejected status after a later successful model discovery', async () => {
+    vi.mocked(discoverEndpointModels)
+      .mockRejectedValueOnce(Object.assign(new Error('Upstream endpoint returned HTTP 401.'), { status: 502 }))
+      .mockResolvedValueOnce({ models: [] })
+    renderRow(endpoint())
+
+    fireEvent.click(screen.getByRole('button', { name: 'Discover Models' }))
+    expect(await screen.findByText('API key rejected')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Discover Models' }))
+
+    expect(await screen.findByText('No models returned.')).toBeInTheDocument()
+    expect(screen.queryByText('API key rejected')).not.toBeInTheDocument()
+    expect(screen.getByText('API Key Set')).toBeInTheDocument()
+  })
+
+  it('clears the rejected status when the endpoint is saved', async () => {
+    vi.mocked(discoverEndpointModels).mockRejectedValue(
+      Object.assign(new Error('Upstream endpoint returned HTTP 401.'), { status: 502 }),
+    )
+    vi.mocked(updateEndpoint).mockResolvedValue(endpoint())
+    renderRow(endpoint())
+
+    fireEvent.click(screen.getByRole('button', { name: 'Discover Models' }))
+    expect(await screen.findByText('API key rejected')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit gw' }))
+    fireEvent.change(screen.getByPlaceholderText('Leave blank to keep existing API key'), {
+      target: { value: 'replacement-key' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save Endpoint' }))
+
+    await waitFor(() => expect(updateEndpoint).toHaveBeenCalled())
+    await waitFor(() => expect(screen.queryByText('API key rejected')).not.toBeInTheDocument())
   })
 })
 

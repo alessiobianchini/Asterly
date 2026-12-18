@@ -2,7 +2,7 @@ import { defineConfig } from '@playwright/test'
 
 export default defineConfig({
   testDir: './e2e',
-  testMatch: /(ui|perf)\.spec\.ts/,
+  testMatch: /(ui|perf|endpoint-key-status)\.spec\.ts/,
   fullyParallel: true,
   workers: 2,
   timeout: 120_000,
