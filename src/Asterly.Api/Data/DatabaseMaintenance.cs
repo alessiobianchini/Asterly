@@ -1,13 +1,20 @@
 using System.Data.Common;
+using Asterly.Api.Orchestration;
 using Microsoft.EntityFrameworkCore;
 
 namespace Asterly.Api.Data;
 
-/// <summary>Online SQLite backups and audit-log retention (#114).</summary>
+/// <summary>Rows deleted by one chat-retention run (#597); counts only, never content.</summary>
+public readonly record struct ChatPurgeResult(int MessagesDeleted, int ChunksDeleted, int RoomsSkipped);
+
+/// <summary>Online SQLite backups and retention for the audit log (#114) and chat history (#597).</summary>
 public static class DatabaseMaintenance
 {
     public const int BackupsToKeep = 10;
     public const int DefaultAuditRetentionDays = 180;
+
+    /// <summary>Chat history is kept forever unless the operator sets <c>Chat:RetentionDays</c> (#597).</summary>
+    public const int DefaultChatRetentionDays = 0;
 
     /// <summary>
     /// Writes a consistent copy with <c>VACUUM INTO</c> (safe while the app runs in WAL mode, unlike a file copy)
@@ -64,6 +71,81 @@ public static class DatabaseMaintenance
 
         var cutoff = now.AddDays(-retentionDays);
         return db.AuditEntries.Where(a => a.CreatedAt < cutoff).ExecuteDeleteAsync(ct);
+    }
+
+    /// <summary>
+    /// Deletes chat messages and the room memory derived from them that are older than
+    /// <paramref name="retentionDays"/>; 0 or less keeps everything. Rooms in
+    /// <paramref name="activeRoomIds"/> are left alone entirely, so a run cannot have the transcript it is
+    /// reading changed under it. One audit entry records the counts and the cutoff, never any message content.
+    /// </summary>
+    public static async Task<ChatPurgeResult> PurgeChatAsync(
+        AsterlyDbContext db,
+        int retentionDays,
+        DateTimeOffset now,
+        IReadOnlyCollection<Guid> activeRoomIds,
+        CancellationToken ct)
+    {
+        if (retentionDays <= 0)
+        {
+            return new ChatPurgeResult(0, 0, 0);
+        }
+
+        var cutoff = now.AddDays(-retentionDays);
+        var candidateRooms = await db.ChatMessages
+            .Where(m => m.CreatedAt < cutoff)
+            .Select(m => m.ChatRoomId)
+            .Distinct()
+            .ToListAsync(ct);
+        var active = activeRoomIds.ToHashSet();
+        var skipped = candidateRooms.Count(active.Contains);
+        var rooms = candidateRooms.Where(id => !active.Contains(id)).ToList();
+        if (rooms.Count == 0)
+        {
+            return new ChatPurgeResult(0, 0, skipped);
+        }
+
+        var messages = await db.ChatMessages
+            .Where(m => m.CreatedAt < cutoff && rooms.Contains(m.ChatRoomId))
+            .ExecuteDeleteAsync(ct);
+        var chunks = await db.RoomMemoryChunks
+            .Where(c => c.CreatedAt < cutoff && rooms.Contains(c.ChatRoomId))
+            .ExecuteDeleteAsync(ct);
+
+        // A summary is derived text: a room left with no messages must not keep quoting deleted ones.
+        var stillHasMessages = await db.ChatMessages
+            .Where(m => rooms.Contains(m.ChatRoomId))
+            .Select(m => m.ChatRoomId)
+            .Distinct()
+            .ToListAsync(ct);
+        var emptied = rooms.Except(stillHasMessages).ToList();
+        if (emptied.Count > 0)
+        {
+            chunks += await db.RoomMemoryChunks
+                .Where(c => emptied.Contains(c.ChatRoomId))
+                .ExecuteDeleteAsync(ct);
+            await db.ChatRooms
+                .Where(r => emptied.Contains(r.Id))
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(r => r.MemorySummary, string.Empty)
+                    .SetProperty(r => r.CompactedThroughCreatedAt, (DateTimeOffset?)null), ct);
+        }
+
+        if (messages + chunks > 0)
+        {
+            db.AuditEntries.Add(AuditLog.Create(
+                "chat.purge",
+                roomId: null,
+                botName: null,
+                target: "chat",
+                outcome: "succeeded",
+                detail: $"{messages} messages and {chunks} memory chunks older than {cutoff:yyyy-MM-dd HH:mm} UTC "
+                    + $"were deleted from {rooms.Count} rooms; {skipped} rooms with an active run were skipped.",
+                actor: AuditLog.SystemActor));
+            await db.SaveChangesAsync(ct);
+        }
+
+        return new ChatPurgeResult(messages, chunks, skipped);
     }
 
     public static IEndpointRouteBuilder MapSystemBackupEndpoint(this IEndpointRouteBuilder routes)
