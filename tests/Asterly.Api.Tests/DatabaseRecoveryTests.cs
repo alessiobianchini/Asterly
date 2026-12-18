@@ -29,19 +29,29 @@ public sealed class DatabaseRecoveryTests
 
         var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
             builder.UseSetting("ConnectionStrings:DefaultConnection", $"Data Source={databasePath}"));
+        HttpStatusCode statusCode;
+        string body;
         try
         {
             using var client = factory.CreateAuthenticatedClient();
             Assert.DoesNotContain(factory.Services.GetServices<IHostedService>(), service => service is ChatBridgeService);
             using var response = await client.GetAsync("/api/system/recovery");
-            var body = await response.Content.ReadAsStringAsync();
+            statusCode = response.StatusCode;
+            body = await response.Content.ReadAsStringAsync();
+
+            // Release the host, and with it the SQLite file handle, before the database bytes are read.
+            await factory.DisposeAsync();
+            SqliteConnection.ClearAllPools();
+
             using var document = JsonDocument.Parse(body);
             var detail = document.RootElement.GetProperty("detail").GetString()!;
 
-            Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, statusCode);
             Assert.Contains(newestBackup, detail, StringComparison.Ordinal);
             Assert.Contains("recovery", detail, StringComparison.OrdinalIgnoreCase);
-            Assert.Equal(originalDatabase, await File.ReadAllBytesAsync(databasePath));
+            // The database was named but not restored: the file still holds the corrupt bytes.
+            // Read it with FileShare.ReadWrite so a lingering handle cannot fail the assertion.
+            Assert.Equal(originalDatabase, await ReadAllBytesSharedAsync(databasePath));
         }
         finally
         {
@@ -49,5 +59,15 @@ public sealed class DatabaseRecoveryTests
             SqliteConnection.ClearAllPools();
             Directory.Delete(root, recursive: true);
         }
+    }
+
+    // File.ReadAllBytesAsync opens with FileShare.Read, which throws when SQLite still holds the
+    // file; a pooled connection can keep that handle until the pools are cleared.
+    private static async Task<byte[]> ReadAllBytesSharedAsync(string path)
+    {
+        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        using var buffer = new MemoryStream();
+        await stream.CopyToAsync(buffer);
+        return buffer.ToArray();
     }
 }
