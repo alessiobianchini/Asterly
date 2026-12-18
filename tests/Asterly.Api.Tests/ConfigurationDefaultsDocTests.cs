@@ -167,6 +167,7 @@ public sealed class ConfigurationDefaultsDocTests
         "Access:AllowRemote",
         "RateLimiting:ChatPermitsPerMinute",
         "RateLimiting:ApiPermitsPerMinute",
+        "RateLimiting:HealthPermitsPerMinute",
         "Cors:AllowedOrigins",
         "Logging:LogLevel:Default",
         "Logging:LogLevel:Microsoft.AspNetCore",

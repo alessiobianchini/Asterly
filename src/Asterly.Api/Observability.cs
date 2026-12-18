@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Text.RegularExpressions;
 using Asterly.Api.Data;
 using Asterly.Api.Orchestration;
+using Asterly.Api.Security;
 using Microsoft.EntityFrameworkCore;
 
 namespace Asterly.Api;
@@ -54,7 +55,11 @@ internal static partial class Observability
         });
     }
 
-    /// <summary>Database, keyring (encrypt/decrypt round trip), active runs, version and uptime. 503 when not ready.</summary>
+    /// <summary>
+    /// Database, keyring (encrypt/decrypt round trip), active runs, version and uptime. 503 when not ready.
+    /// The three dependency checks are cached for <see cref="ReadinessProbeCache.Ttl"/> (#678) and the route has its
+    /// own per-client budget, so polling it cannot flood the LLM endpoint with HEAD probes.
+    /// </summary>
     public static void MapReadinessEndpoint(this WebApplication app) =>
         app.MapGet("/api/health/ready", async (
             AsterlyDbContext db,
@@ -63,26 +68,34 @@ internal static partial class Observability
             IHttpClientFactory httpClientFactory,
             ApplicationStartInfo applicationStart,
             TimeProvider timeProvider,
+            ReadinessProbeCache readinessCache,
             CancellationToken ct) =>
         {
-            var database = await db.Database.CanConnectAsync(ct) ? "connected" : "disconnected";
-            var keyring = KeyringStatus(protector);
-            var llmEndpoint = database == "connected"
-                ? await LlmEndpointStatusAsync(db, httpClientFactory, ct)
-                : "not_checked";
-            var ready = database == "connected" && keyring == "ok" && llmEndpoint == "reachable";
+            var verdict = await readinessCache.GetAsync(
+                async token =>
+                {
+                    var database = await db.Database.CanConnectAsync(token) ? "connected" : "disconnected";
+                    // With no database the endpoint list cannot be read, so the probe is skipped instead of
+                    // throwing: readiness must still answer 503 with "not_checked" (behaviour kept from #678).
+                    var llmEndpoint = database == "connected"
+                        ? await LlmEndpointStatusAsync(db, httpClientFactory, token)
+                        : "not_checked";
+                    return new ReadinessVerdict(database, KeyringStatus(protector), llmEndpoint);
+                },
+                ct);
+            var ready = verdict.IsReady;
             var body = new
             {
                 status = ready ? "ready" : "unready",
-                database,
-                keyring,
-                llmEndpoint,
+                verdict.Database,
+                verdict.Keyring,
+                verdict.LlmEndpoint,
                 activeRuns = runs.ActiveRunCount,
                 version = Version,
                 uptimeSeconds = (long)(timeProvider.GetUtcNow() - applicationStart.StartedAt).TotalSeconds
             };
             return ready ? Results.Ok(body) : Results.Json(body, statusCode: StatusCodes.Status503ServiceUnavailable);
-        });
+        }).RequireRateLimiting(AccessControl.ReadinessRateLimitPolicy);
 
     private static async Task<string> LlmEndpointStatusAsync(
         AsterlyDbContext db,

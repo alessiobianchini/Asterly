@@ -85,6 +85,7 @@ public static class AsterlyHost
         builder.Services.AddSingleton(TimeProvider.System);
         builder.Services.AddSingleton(applicationStart);
         builder.Services.AddSingleton<Asterly.Api.Endpoints.AppSettingsNotifier>();
+        builder.Services.AddSingleton<ReadinessProbeCache>();
         builder.Services.AddSingleton<IWikiService, WikiService>();
         builder.Services.AddSingleton<IEventLogWriter, WindowsEventLogWriter>();
         builder.Services.AddSingleton<IAuditSink, EventLogAuditSink>();
