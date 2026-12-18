@@ -28,6 +28,7 @@ Assert-SuiteSelection 'Browser flow change' @('src/asterly-web/e2e/flows.spec.ts
 Assert-SuiteSelection 'Performance spec change' @('src/asterly-web/e2e/perf.spec.ts') @('e2e', 'uiAudit')
 Assert-SuiteSelection 'UI audit spec change' @('src/asterly-web/e2e/ui.spec.ts') @('uiAudit')
 Assert-SuiteSelection 'Endpoint key status spec change' @('src/asterly-web/e2e/endpoint-key-status.spec.ts') @('uiAudit')
+Assert-SuiteSelection 'Nested audit spec change' @('src/asterly-web/e2e/nested/endpoint-key-status.spec.ts') @('uiAudit')
 Assert-SuiteSelection 'Visual baseline change' @('src/asterly-web/e2e/snapshots/ChatPage.png') @('uiAudit')
 Assert-SuiteSelection 'Frontend unit test change' @('src/asterly-web/src/api/client.test.ts') @('web')
 Assert-SuiteSelection 'Service defaults change' @('src/Asterly.ServiceDefaults/Extensions.cs') @('backend', 'e2e', 'desktop')
@@ -53,12 +54,17 @@ if (-not $auditMatch) { throw "No regex testMatch was found in $auditConfigPath.
 if (-not $e2eMatch) { throw "No quoted testMatch was found in $e2eConfigPath." }
 $auditPattern = $auditMatch.Matches[0].Groups[1].Value
 $e2eSpecName = $e2eMatch.Matches[0].Groups[1].Value
-$browserSpecs = @(Get-ChildItem -LiteralPath $webE2EDirectory -Filter '*.spec.ts')
+# The audit config's testMatch is unanchored and its testDir is crawled recursively, so a spec below any
+# depth inside e2e/ is executed by that job. Scan recursively and route the same relative path the selector
+# would see, otherwise a nested spec escapes this guard exactly as issue 791 describes.
+$webE2EBase = (Resolve-Path -LiteralPath $webE2EDirectory).Path.TrimEnd('\', '/')
+$browserSpecs = @(Get-ChildItem -LiteralPath $webE2EBase -Filter '*.spec.ts' -Recurse)
 if ($browserSpecs.Count -eq 0) { throw "No browser specs were found under $webE2EDirectory." }
 foreach ($spec in $browserSpecs) {
-    $specPath = 'src/asterly-web/e2e/' + $spec.Name
+    $relativePath = $spec.FullName.Substring($webE2EBase.Length).TrimStart('\', '/') -replace '\\', '/'
+    $specPath = 'src/asterly-web/e2e/' + $relativePath
     $selection = Get-CiSuiteSelection -Paths @($specPath)
-    $inAuditSuite = $spec.Name -match $auditPattern
+    $inAuditSuite = $relativePath -match $auditPattern
     $inE2ESuite = $spec.Name -like $e2eSpecName
     if (-not $inAuditSuite -and -not $inE2ESuite) {
         throw "Browser spec $specPath is collected by neither Playwright config, so no suite runs it."
