@@ -667,11 +667,14 @@ public sealed class GroupChatOrchestrator(
                             else if (content is FunctionResultContent fnResult)
                             {
                                 var denied = deniedCallIds.Contains(fnResult.CallId);
+                                var refusal = ToolRefusalResult.FromFunctionResult(fnResult.Result);
                                 var failed = denied || fnResult.Exception is not null;
-                                var status = failed ? "failed" : "done";
+                                var status = denied ? "failed" : refusal is not null ? "refused" : failed ? "failed" : "done";
                                 var error = denied
                                     ? "Not executed: approval expired."
-                                    : fnResult.Exception is { } toolEx ? SecretRedactor.Redact(toolEx.Message) : null;
+                                    : refusal is not null
+                                        ? SecretRedactor.Redact(refusal.Message)
+                                        : fnResult.Exception is { } toolEx ? SecretRedactor.Redact(toolEx.Message) : null;
                                 var callIdx = turnToolCalls.FindIndex(c => c.Id == fnResult.CallId);
                                 if (callIdx >= 0)
                                 {

@@ -495,7 +495,7 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
                     tc.id === event.toolCallId
                       ? {
                           ...tc,
-                          status: event.status === 'failed' ? 'failed' : 'done',
+                          status: event.status === 'failed' ? 'failed' : event.status === 'refused' ? 'refused' : 'done',
                           error: event.error ?? undefined,
                           arguments: event.arguments ?? undefined,
                           argumentsTruncated: event.argumentsTruncated || undefined,

@@ -57,6 +57,12 @@ describe('ChatMessage tool call detail', () => {
     expect(screen.getByText('Used list')).toBeInTheDocument()
     expect(screen.queryByText(/details:/i)).not.toBeInTheDocument()
   })
+
+  it('labels a refused tool call for assistive technology', () => {
+    renderMessage(botMessage([{ id: 'c1', name: 'terminal_exec', status: 'refused', error: 'not read-only' }]))
+
+    expect(screen.getByRole('status', { name: 'Refused: terminal_exec (not read-only)' })).toBeInTheDocument()
+  })
 })
 
 describe('ChatMessage answer layer', () => {
