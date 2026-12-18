@@ -142,15 +142,15 @@ public class GhMergeBypassTests
             var bot = new BotDefinition { Id = Guid.NewGuid(), Name = "Dev", ApprovalPolicy = ApprovalPolicy.None };
             var fn = Assert.IsAssignableFrom<AIFunction>(Assert.Single(provider.CreateTools(entry, bot)));
 
-            var result = await fn.InvokeAsync(new AIFunctionArguments(new Dictionary<string, object?>
+            // 673: a refusal is thrown, not returned, so it cannot be recorded as a successful tool call.
+            var refused = await Assert.ThrowsAsync<ToolRefusedException>(() => fn.InvokeAsync(new AIFunctionArguments(new Dictionary<string, object?>
             {
                 ["command"] = "gh pr merge 455 --admin",
                 ["workingDirectory"] = tempDir.FullName
-            }));
+            })).AsTask());
 
-            var text = result?.ToString() ?? string.Empty;
-            Assert.True(text.Contains("Refused", StringComparison.Ordinal),
-                "455: the terminal channel must refuse a red-check merge bypass before starting the process.");
+            Assert.Contains("--admin", refused.Message, StringComparison.Ordinal);
+            Assert.Contains("supervisor", refused.Message, StringComparison.Ordinal);
         }
         finally
         {
@@ -176,13 +176,14 @@ public class GhMergeBypassTests
             var bot = new BotDefinition { Id = Guid.NewGuid(), Name = "Dev", ApprovalPolicy = ApprovalPolicy.None };
             var fn = Assert.IsAssignableFrom<AIFunction>(Assert.Single(provider.CreateTurboModeTools(entry, bot)));
 
-            var result = await fn.InvokeAsync(new AIFunctionArguments(new Dictionary<string, object?>
+            // 673: Turbo Mode blocks by throwing too, so a refusal never reaches gh as a completed call.
+            var refused = await Assert.ThrowsAsync<ToolRefusedException>(() => fn.InvokeAsync(new AIFunctionArguments(new Dictionary<string, object?>
             {
                 ["command"] = "gh pr merge 455 --admin",
                 ["workingDirectory"] = tempDir.FullName
-            }));
+            })).AsTask());
 
-            Assert.Contains("Refused", result?.ToString() ?? string.Empty, StringComparison.Ordinal);
+            Assert.Contains("--admin", refused.Message, StringComparison.Ordinal);
         }
         finally
         {
