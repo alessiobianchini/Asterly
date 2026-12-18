@@ -20,6 +20,10 @@ namespace Asterly.Api;
 /// </summary>
 public static class AsterlyHost
 {
+    private sealed record StartupConfigurationDiagnostics(
+        string? SkippedUserSettingsPath,
+        bool TurboModePinned);
+
     public static async Task<WebApplication> BuildWebApplicationAsync(
         string[] args,
         Action<WebApplicationBuilder>? configureBuilder = null,
@@ -40,7 +44,7 @@ public static class AsterlyHost
         EnsureSqliteDirectoryExists(connectionString);
         // Must stay the last configuration source added: the policy pin inside it is an override source, and one
         // added after it would win over the administrator policy it exists to protect (#698).
-        AddUserConfigurationFile(builder.Configuration, connectionString);
+        var configurationDiagnostics = AddUserConfigurationFile(builder.Configuration, connectionString);
         var integrityFailure = await DatabaseStartupCheck.GetIntegrityFailureAsync(connectionString, cancellationToken);
         var recoveryMode = integrityFailure is not null;
 
@@ -187,6 +191,18 @@ public static class AsterlyHost
         });
 
         var app = builder.Build();
+
+        if (configurationDiagnostics.SkippedUserSettingsPath is not null)
+        {
+            app.Logger.LogWarning(
+                "Skipped user configuration file {UserSettingsPath}; startup continues with the remaining configuration sources.",
+                configurationDiagnostics.SkippedUserSettingsPath);
+        }
+
+        app.Logger.LogInformation(
+            "TurboMode policy resolved to {TurboModeVerdict}; administrator pin {TurboModePinState}.",
+            TurboModePolicy.IsAllowed(builder.Configuration) ? "allowed" : "forbidden",
+            configurationDiagnostics.TurboModePinned ? "applied" : "not applied");
 
         // Plugin providers reach SafeEndpointClient statically, so its refusals are traced through this logger (#281).
         SafeEndpointClient.Logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger(nameof(SafeEndpointClient));
@@ -576,20 +592,21 @@ public static class AsterlyHost
     /// replace the "appsettings.json" in the install folder. It is read last, so it overrides the other sources,
     /// except that <see cref="TurboModePolicy.AllowedKey"/> keeps whatever the sources added before it said (#680).
     /// </summary>
-    private static void AddUserConfigurationFile(ConfigurationManager configuration, string connectionString)
+    private static StartupConfigurationDiagnostics AddUserConfigurationFile(ConfigurationManager configuration, string connectionString)
     {
+        var skippedUserSettingsPath = (string?)null;
         try
         {
             var dataSource = new SqliteConnectionStringBuilder(connectionString).DataSource;
             if (string.IsNullOrWhiteSpace(dataSource) || dataSource.Contains(":memory:", StringComparison.OrdinalIgnoreCase))
             {
-                return;
+                return new StartupConfigurationDiagnostics(null, false);
             }
 
             var dir = Path.GetDirectoryName(Path.GetFullPath(dataSource));
             if (string.IsNullOrWhiteSpace(dir))
             {
-                return;
+                return new StartupConfigurationDiagnostics(null, false);
             }
 
             // This file sits next to the database where the local user can write it, and it is read last, so it must
@@ -601,21 +618,17 @@ public static class AsterlyHost
             var adminForbidsTurboMode = !TurboModePolicy.IsAllowed(configuration);
             try
             {
-                configuration.AddJsonFile(Path.Combine(dir, "appsettings.user.json"), optional: true, reloadOnChange: false);
+                var userSettingsPath = Path.Combine(dir, "appsettings.user.json");
+                configuration.AddJsonFile(userSettingsPath, optional: true, reloadOnChange: false);
+                if (Directory.Exists(userSettingsPath))
+                {
+                    skippedUserSettingsPath = userSettingsPath;
+                }
             }
             catch (Exception ex) when (ex is ArgumentException or InvalidDataException or FormatException
                 or IOException or UnauthorizedAccessException)
             {
-                // The file is optional and hand-edited, so any failure to read it is skipped rather than fatal: every
-                // administrator source is already composed, and a desktop install must not fail to start because of a
-                // file the local user can create. AddJsonFile opens the file while the source is added, so this covers
-                // both ways it can fail: unparseable content (InvalidDataException) and a file that exists but cannot
-                // be opened (IOException when another process holds it, UnauthorizedAccessException when access to it
-                // is denied; #696 review, #698). A path that is not a file at all - a directory left under that name -
-                // is not an exception: the provider reports the file as missing and skips it. The cost is that the
-                // file's other settings are ignored with no message, since this runs before any logging provider
-                // exists (#697). The catch is local so the pin below still runs: the security property must not depend
-                // on how far reading the file got.
+                skippedUserSettingsPath = Path.Combine(dir, "appsettings.user.json");
             }
 
             if (adminForbidsTurboMode)
@@ -628,10 +641,12 @@ public static class AsterlyHost
                     [TurboModePolicy.AllowedKey] = "false",
                 });
             }
+            return new StartupConfigurationDiagnostics(skippedUserSettingsPath, adminForbidsTurboMode);
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidDataException or FormatException)
         {
             // An invalid connection string is reported by EF Core at startup.
+            return new StartupConfigurationDiagnostics(skippedUserSettingsPath, false);
         }
     }
 
