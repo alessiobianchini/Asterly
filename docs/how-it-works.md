@@ -30,13 +30,14 @@ sequenceDiagram
 
 1. **The browser opens one SSE stream per turn.** `POST /api/rooms/{roomId:guid}/chat` is the entry point
    (`src/Asterly.Api/Endpoints/ChatAguiEndpoints.cs`); stopping a run is `POST /api/rooms/{roomId:guid}/stop` in the same file.
-2. **One run per room.** The orchestrator registers the run before loading anything, so a live run is never cancelled by
-   a second message. Anything you send while a run is active is stored, queued into that run and answered with
+2. **One run per room.** The orchestrator registers the run before loading anything, so a message you send normally
+   while a run is active never cancels it: the message is stored, queued into that run and answered with
    `202 Accepted` (`{ queued, messageId }`), then joined at a turn boundary
    ([decision 0009](decisions/0009-messages-queue-during-a-run.md), `src/Asterly.Api/Endpoints/ChatAguiEndpoints.cs`).
-   A client that explicitly replaces the active run (`replaceActiveRun`) skips that queue, and if it loses the race
-   against a room that is still busy — possibly a run in another tab — the request is refused with `409 Conflict` as
-   plain JSON, before any SSE header is sent; stop or replace the run instead (`ChatAguiEndpoints.cs`).
+   A request that explicitly sets `replaceActiveRun` instead cancels the active run and starts its own. A `409 Conflict`
+   (plain JSON, sent before any SSE header) is the rare leftover: the run ended between the busy check and the
+   registration, and a different one started in that gap — possibly in another tab. Stop the run, or send with replace,
+   to recover (`src/Asterly.Api/Orchestration/InMemoryRunRegistry.cs`).
 3. **Your message is persisted before any model call** — chat history lives in SQLite from the first event, not at the end.
 4. **Speaker selection is @mention-first.** An `@Name` in the message routes to that bot (earliest mention wins);
    with no mention, a small LLM prompt is asked for the next speaker or `DONE`
