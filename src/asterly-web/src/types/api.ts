@@ -520,6 +520,7 @@ export interface AppSettings {
 
 export interface ChatBridgeSettings {
   enabled: boolean
+  writeEnabled: boolean
   tokenConfigured: boolean
   secretUnreadable: boolean
   boundRoomId?: string | null

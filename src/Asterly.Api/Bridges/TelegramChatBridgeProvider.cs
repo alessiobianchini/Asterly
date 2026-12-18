@@ -16,18 +16,19 @@ public sealed class TelegramChatBridgeProvider(
 {
     private string? _botToken;
 
-    public void SetBotToken(string botToken) => _botToken = botToken;
+    public void SetBotToken(string botToken) => Volatile.Write(ref _botToken, botToken);
 
     public async Task<IReadOnlyList<ChatBridgeUpdate>> GetUpdatesAsync(long offset, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(_botToken))
+        var botToken = Volatile.Read(ref _botToken);
+        if (string.IsNullOrWhiteSpace(botToken))
         {
             return [];
         }
 
         using var request = new HttpRequestMessage(
             HttpMethod.Post,
-            $"https://api.telegram.org/bot{_botToken}/getUpdates");
+            $"https://api.telegram.org/bot{botToken}/getUpdates");
         request.Content = JsonContent.Create(new
         {
             offset,
@@ -59,14 +60,15 @@ public sealed class TelegramChatBridgeProvider(
 
     public async Task SendTextAsync(long chatId, string text, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(_botToken))
+        var botToken = Volatile.Read(ref _botToken);
+        if (string.IsNullOrWhiteSpace(botToken))
         {
             throw new InvalidOperationException("Telegram bot token is not configured.");
         }
 
         using var request = new HttpRequestMessage(
             HttpMethod.Post,
-            $"https://api.telegram.org/bot{_botToken}/sendMessage");
+            $"https://api.telegram.org/bot{botToken}/sendMessage");
         request.Content = JsonContent.Create(new
         {
             chat_id = chatId,

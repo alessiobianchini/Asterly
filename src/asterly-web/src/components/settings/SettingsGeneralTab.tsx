@@ -56,6 +56,7 @@ export function SettingsGeneralTab() {
     try {
       const saved = await updateChatBridgeSettings({
         enabled: bridge.enabled,
+        writeEnabled: bridge.writeEnabled,
         botToken: botToken.trim() || null,
         boundRoomId: bridge.boundRoomId ?? null,
         allowedChatIds: ids,
@@ -115,6 +116,21 @@ export function SettingsGeneralTab() {
               onChange={(event) => setBridge({ ...bridge, enabled: event.target.checked })}
             />
             <span className="font-medium text-slate-800">Enable Telegram bridge</span>
+          </label>
+          <label className="mt-3 flex items-start gap-3 text-sm">
+            <input
+              type="checkbox"
+              className="mt-0.5 h-4 w-4"
+              checked={bridge.writeEnabled}
+              disabled={!bridge.enabled}
+              onChange={(event) => setBridge({ ...bridge, writeEnabled: event.target.checked })}
+            />
+            <span>
+              <span className="font-medium text-slate-800">Allow Telegram messages to start room runs</span>
+              <span className="block text-slate-500">
+                When enabled, an allowlisted chat can drive the bound room's bots with their configured tools, including under Turbo Mode. Leave this off for status, stop, and notifications only.
+              </span>
+            </span>
           </label>
           <div className="mt-4 grid gap-4 md:grid-cols-2">
             <label className="text-sm">

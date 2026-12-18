@@ -641,6 +641,7 @@ export function fetchChatBridgeSettings(): Promise<ChatBridgeSettings> {
 
 export function updateChatBridgeSettings(settings: {
   enabled: boolean
+  writeEnabled: boolean
   botToken?: string | null
   boundRoomId?: string | null
   allowedChatIds?: number[]

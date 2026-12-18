@@ -67,14 +67,14 @@ public class ChatBridgeTests
         var roomId = Guid.NewGuid();
         var provider = new FakeChatBridgeProvider();
         var orchestrator = new RecordingChatOrchestrator(
-            new BotMessageEndEvent(roomId, Guid.NewGuid(), Guid.NewGuid(), "Developer", "NEEDS-USER: approve deployment",
+            new BotMessageEndEvent(roomId, Guid.NewGuid(), Guid.NewGuid(), "Developer", "Deployment review complete.",
                 null, null, DateTimeOffset.UtcNow));
 
         await ChatBridgeService.RunTurnAsync(orchestrator, provider, roomId, 1234, "review the release",
             CancellationToken.None);
 
         Assert.Equal("review the release", orchestrator.LastMessage);
-        Assert.Equal("NEEDS-USER: approve deployment", Assert.Single(provider.Sent));
+        Assert.Equal("Deployment review complete.", Assert.Single(provider.Sent));
     }
 
     [Fact]

@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text.Json;
 using Asterly.Api.Bridges;
 using Asterly.Api.Data;
 using Microsoft.EntityFrameworkCore;
@@ -10,6 +8,7 @@ public static class ChatBridgeEndpoints
 {
     public sealed record ChatBridgeSettingsResponse(
         bool Enabled,
+        bool WriteEnabled,
         bool TokenConfigured,
         bool SecretUnreadable,
         Guid? BoundRoomId,
@@ -18,6 +17,7 @@ public static class ChatBridgeEndpoints
 
     public sealed record ChatBridgeSettingsRequest(
         bool Enabled,
+        bool WriteEnabled,
         string? BotToken,
         Guid? BoundRoomId,
         IReadOnlyList<long>? AllowedChatIds);
@@ -33,29 +33,16 @@ public static class ChatBridgeEndpoints
     }
 
     private static async Task<IResult> GetSettings(
-        AsterlyDbContext db,
-        SecretProtector protector,
+        IChatBridgeConfigStore configStore,
         CancellationToken ct)
     {
-        var row = await db.AppSettings.AsNoTracking()
-            .FirstOrDefaultAsync(setting => setting.Key == ChatBridgeService.SettingsKey, ct);
-        var config = ReadConfig(row?.Value, protector);
-        var readableToken = SecretProtector.Readable(config.BotToken);
-        return Results.Ok(new ChatBridgeSettingsResponse(
-            config.Enabled,
-            !string.IsNullOrWhiteSpace(readableToken),
-            !string.IsNullOrWhiteSpace(config.BotToken) && readableToken is null,
-            config.BoundRoomId,
-            config.AllowedChatIds,
-            config.PairingCodeHash is not null &&
-            config.PairingExpiresAt is { } expiry &&
-            expiry > DateTimeOffset.UtcNow));
+        return Results.Ok(await BuildResponseAsync(configStore, ct));
     }
 
     private static async Task<IResult> UpdateSettings(
         ChatBridgeSettingsRequest request,
         AsterlyDbContext db,
-        SecretProtector protector,
+        IChatBridgeConfigStore configStore,
         CancellationToken ct)
     {
         if (request.BoundRoomId is { } roomId)
@@ -68,45 +55,33 @@ public static class ChatBridgeEndpoints
             }
         }
 
-        var row = await db.AppSettings.FirstOrDefaultAsync(
-            setting => setting.Key == ChatBridgeService.SettingsKey, ct);
-        var existing = ReadConfig(row?.Value, protector);
-        var botToken = string.IsNullOrWhiteSpace(request.BotToken)
-            ? existing.BotToken
-            : request.BotToken.Trim();
-        var allowed = (request.AllowedChatIds ?? existing.AllowedChatIds)
+        var allowed = request.AllowedChatIds
+            ?? [];
+        if (allowed.Any(chatId => chatId == 0))
+        {
+            return Results.BadRequest(new { error = "Allowed chat IDs must be non-zero integers." });
+        }
+        allowed = allowed
             .Where(chatId => chatId != 0)
             .Distinct()
             .ToArray();
-        var config = existing with
+
+        await configStore.PatchAsync(current => current with
         {
             Enabled = request.Enabled,
-            BotToken = botToken,
+            WriteEnabled = request.WriteEnabled,
+            BotToken = string.IsNullOrWhiteSpace(request.BotToken) ? current.BotToken : request.BotToken.Trim(),
             BoundRoomId = request.BoundRoomId,
-            AllowedChatIds = allowed,
-        };
-
-        if (row is null)
-        {
-            row = new AppSetting { Key = ChatBridgeService.SettingsKey };
-            db.AppSettings.Add(row);
-        }
-
-        var json = JsonSerializer.Serialize(config);
-        row.Value = protector.ProtectConfigJson(json);
-        row.UpdatedAt = DateTimeOffset.UtcNow;
-        await db.SaveChangesAsync(ct);
-        return Results.Ok(await BuildResponseAsync(db, protector, ct));
+            AllowedChatIds = request.AllowedChatIds is null ? current.AllowedChatIds : allowed,
+        }, ct);
+        return Results.Ok(await BuildResponseAsync(configStore, ct));
     }
 
     private static async Task<IResult> CreatePairingCode(
-        AsterlyDbContext db,
-        SecretProtector protector,
+        IChatBridgeConfigStore configStore,
         CancellationToken ct)
     {
-        var row = await db.AppSettings.FirstOrDefaultAsync(
-            setting => setting.Key == ChatBridgeService.SettingsKey, ct);
-        var existing = ReadConfig(row?.Value, protector);
+        var existing = await configStore.GetAsync(ct);
         if (!existing.Enabled)
         {
             return Results.BadRequest(new { error = "Enable the Telegram bridge before creating a pairing code." });
@@ -116,56 +91,25 @@ public static class ChatBridgeEndpoints
             return Results.BadRequest(new { error = "Save a Telegram bot token before creating a pairing code." });
         }
 
-        var code = Convert.ToHexString(RandomNumberGenerator.GetBytes(4))[..8];
-        var expiresAt = DateTimeOffset.UtcNow.AddMinutes(10);
-        var pairing = ChatBridgePairing.Create(code, DateTimeOffset.UtcNow, TimeSpan.FromMinutes(10));
-        var config = existing with
+        var created = ChatBridgePairing.CreateRandom(DateTimeOffset.UtcNow, TimeSpan.FromMinutes(10));
+        await configStore.PatchAsync(current => current with
         {
-            PairingCodeHash = pairing.CodeHash,
-            PairingExpiresAt = expiresAt,
-        };
-
-        if (row is null)
-        {
-            row = new AppSetting { Key = ChatBridgeService.SettingsKey };
-            db.AppSettings.Add(row);
-        }
-        row.Value = protector.ProtectConfigJson(JsonSerializer.Serialize(config));
-        row.UpdatedAt = DateTimeOffset.UtcNow;
-        await db.SaveChangesAsync(ct);
-        return Results.Ok(new PairingCodeResponse(code, expiresAt));
-    }
-
-    private static ChatBridgeConfig ReadConfig(string? json, SecretProtector protector)
-    {
-        if (string.IsNullOrWhiteSpace(json))
-        {
-            return new ChatBridgeConfig(false, [], null);
-        }
-        try
-        {
-            var readable = protector.UnprotectConfigJson(json);
-            return JsonSerializer.Deserialize<ChatBridgeConfig>(readable,
-                new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
-                ?? new ChatBridgeConfig(false, [], null);
-        }
-        catch (JsonException)
-        {
-            return new ChatBridgeConfig(false, [], null);
-        }
+            PairingCodeHash = created.Pairing.CodeHash,
+            PairingExpiresAt = created.Pairing.ExpiresAt,
+            PairingAttempts = 0,
+        }, ct);
+        return Results.Ok(new PairingCodeResponse(created.Code, created.Pairing.ExpiresAt));
     }
 
     private static async Task<ChatBridgeSettingsResponse> BuildResponseAsync(
-        AsterlyDbContext db,
-        SecretProtector protector,
+        IChatBridgeConfigStore configStore,
         CancellationToken ct)
     {
-        var row = await db.AppSettings.AsNoTracking()
-            .FirstOrDefaultAsync(setting => setting.Key == ChatBridgeService.SettingsKey, ct);
-        var config = ReadConfig(row?.Value, protector);
+        var config = await configStore.GetAsync(ct);
         var readableToken = SecretProtector.Readable(config.BotToken);
         return new ChatBridgeSettingsResponse(
             config.Enabled,
+            config.WriteEnabled,
             !string.IsNullOrWhiteSpace(readableToken),
             !string.IsNullOrWhiteSpace(config.BotToken) && readableToken is null,
             config.BoundRoomId,

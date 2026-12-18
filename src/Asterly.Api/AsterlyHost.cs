@@ -55,10 +55,20 @@ public static class AsterlyHost
 
         builder.Services.AddSingleton<SecretProtector>();
         builder.Services.AddHttpClient(nameof(TelegramChatBridgeProvider),
-            client => client.Timeout = TimeSpan.FromSeconds(35));
+            client => client.Timeout = TimeSpan.FromSeconds(35))
+            .RemoveAllLoggers();
         builder.Services.AddSingleton<TelegramChatBridgeProvider>();
         builder.Services.AddSingleton<IChatBridgeProvider>(sp =>
             sp.GetRequiredService<TelegramChatBridgeProvider>());
+        builder.Services.AddSingleton<ChatBridgeConfigStore>();
+        builder.Services.AddSingleton<IChatBridgeConfigStore>(sp =>
+            sp.GetRequiredService<ChatBridgeConfigStore>());
+        builder.Services.AddSingleton<ChatBridgeRoomReader>();
+        builder.Services.AddSingleton<IChatBridgeRoomReader>(sp =>
+            sp.GetRequiredService<ChatBridgeRoomReader>());
+        builder.Services.AddSingleton<ChatBridgeRunManager>();
+        builder.Services.AddSingleton<ChatBridgeMessageProcessor>();
+        builder.Services.AddSingleton<ChatBridgeNotificationForwarder>();
         builder.Services.AddHostedService<ChatBridgeService>();
         builder.AddAsterlyAccessControl(keysPath);
 

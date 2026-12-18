@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -9,7 +10,9 @@ public sealed record ChatBridgeConfig(
     Guid? BoundRoomId,
     string? BotToken = null,
     string? PairingCodeHash = null,
-    DateTimeOffset? PairingExpiresAt = null)
+    DateTimeOffset? PairingExpiresAt = null,
+    bool WriteEnabled = false,
+    int PairingAttempts = 0)
 {
     public static ChatBridgeConfig DisabledWithAllowed(IReadOnlyList<long> allowedChatIds, Guid? boundRoomId) =>
         new(false, allowedChatIds, boundRoomId);
@@ -60,6 +63,8 @@ public static class ChatBridgeCommands
 
 public sealed class ChatBridgePairing
 {
+    public const int MaxFailedAttempts = 5;
+
     public ChatBridgePairing(string codeHash, DateTimeOffset expiresAt)
     {
         CodeHash = codeHash;
@@ -72,6 +77,21 @@ public sealed class ChatBridgePairing
     public static ChatBridgePairing Create(string code, DateTimeOffset now, TimeSpan lifetime) =>
         new(Hash(code), now.Add(lifetime));
 
+    public static (string Code, ChatBridgePairing Pairing) CreateRandom(DateTimeOffset now, TimeSpan lifetime)
+    {
+        const string alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+        var value = new BigInteger(RandomNumberGenerator.GetBytes(8), isUnsigned: true, isBigEndian: true);
+        Span<char> code = stackalloc char[13];
+        for (var index = code.Length - 1; index >= 0; index--)
+        {
+            code[index] = alphabet[(int)(value & 31)];
+            value >>= 5;
+        }
+
+        var text = new string(code);
+        return (text, Create(text, now, lifetime));
+    }
+
     public bool TryMatch(string code, DateTimeOffset now)
     {
         if (now >= ExpiresAt)
@@ -79,10 +99,17 @@ public sealed class ChatBridgePairing
             return false;
         }
 
-        var candidate = Hash(code);
-        return CryptographicOperations.FixedTimeEquals(
-            Convert.FromHexString(CodeHash),
-            Convert.FromHexString(candidate));
+        try
+        {
+            var storedHash = Convert.FromHexString(CodeHash);
+            var candidate = Convert.FromHexString(Hash(code));
+            return storedHash.Length == candidate.Length &&
+                   CryptographicOperations.FixedTimeEquals(storedHash, candidate);
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
     }
 
     private static string Hash(string code) =>
