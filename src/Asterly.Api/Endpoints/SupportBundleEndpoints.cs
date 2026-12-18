@@ -29,9 +29,11 @@ public static class SupportBundle
             IHttpClientFactory httpClientFactory,
             IEnumerable<IBotPluginProvider> providers,
             IConfiguration configuration,
+            IDiskSpaceInfoProvider diskSpaceInfoProvider,
             CancellationToken ct) =>
         {
-            var doctor = await SystemDoctor.RunAsync(db, protector, httpClientFactory, providers, configuration, ct);
+            var doctor = await SystemDoctor.RunAsync(
+                db, protector, httpClientFactory, providers, configuration, ct, diskSpaceInfoProvider);
             var info = new
             {
                 version = typeof(SupportBundle).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion,
