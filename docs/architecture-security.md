@@ -178,3 +178,9 @@ manual or `pre-encryption` ones. See [configuration](configuration.md#scheduled-
 
 To restore: stop Asterly, delete the `-wal` and `-shm` files next to the database, replace the database file with the
 backup, and start Asterly again.
+
+Before schema upgrades, startup opens an existing database read-only and runs SQLite `PRAGMA quick_check`. If SQLite
+reports corruption, Asterly skips database writes and starts in recovery mode; `/api/system/recovery` names the newest
+available backup and provides the manual restore guidance. It never restores automatically. The check is linear in
+database size: a 94,404,608-byte synthetic SQLite database took 122 ms on this Windows/.NET 11 development machine
+(2026-12-18); actual startup cost depends on the database and storage device.
