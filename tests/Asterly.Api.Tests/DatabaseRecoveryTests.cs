@@ -39,6 +39,10 @@ public sealed class DatabaseRecoveryTests
             statusCode = response.StatusCode;
             body = await response.Content.ReadAsStringAsync();
 
+            // Assert the status before releasing the host: an exception from DisposeAsync must not
+            // mask the result of the request that this test is about.
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, statusCode);
+
             // Release the host, and with it the SQLite file handle, before the database bytes are read.
             await factory.DisposeAsync();
             SqliteConnection.ClearAllPools();
@@ -46,7 +50,6 @@ public sealed class DatabaseRecoveryTests
             using var document = JsonDocument.Parse(body);
             var detail = document.RootElement.GetProperty("detail").GetString()!;
 
-            Assert.Equal(HttpStatusCode.ServiceUnavailable, statusCode);
             Assert.Contains(newestBackup, detail, StringComparison.Ordinal);
             Assert.Contains("recovery", detail, StringComparison.OrdinalIgnoreCase);
             // The database was named but not restored: the file still holds the corrupt bytes.
