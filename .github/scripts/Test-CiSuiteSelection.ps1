@@ -27,6 +27,37 @@ Assert-SuiteSelection 'Frontend component change' @('src/asterly-web/src/pages/C
 Assert-SuiteSelection 'Browser flow change' @('src/asterly-web/e2e/flows.spec.ts') @('e2e')
 Assert-SuiteSelection 'Performance spec change' @('src/asterly-web/e2e/perf.spec.ts') @('e2e', 'uiAudit')
 Assert-SuiteSelection 'UI audit spec change' @('src/asterly-web/e2e/ui.spec.ts') @('uiAudit')
+Assert-SuiteSelection 'Endpoint key status spec change' @('src/asterly-web/e2e/endpoint-key-status.spec.ts') @('uiAudit')
+
+# Every browser spec must be collected by a suite the selector actually runs. Issue 783 was a spec that
+# matched only the audit config while the selector routed its path to the end-to-end job, which collects
+# flows.spec.ts only, so CI reported green on a diff whose tests never executed.
+$webE2EDirectory = Join-Path $PSScriptRoot '../../src/asterly-web/e2e'
+$auditConfig = Join-Path $PSScriptRoot '../../src/asterly-web/playwright.audit.config.ts'
+$e2eConfig = Join-Path $PSScriptRoot '../../src/asterly-web/playwright.config.ts'
+$auditMatch = Select-String -LiteralPath $auditConfig -Pattern "(?m)^\s*testMatch:\s*/(.+?)/,\s*$"
+$e2eNameMatch = Select-String -LiteralPath $e2eConfig -Pattern "(?m)^\s*testMatch:\s*'([^']+)',\s*$"
+if (-not $auditMatch -or -not $e2eNameMatch) { throw 'Could not read a testMatch pattern from the Playwright configs.' }
+$auditPattern = $auditMatch.Matches[0].Groups[1].Value
+$e2eSpecName = $e2eNameMatch.Matches[0].Groups[1].Value
+$browserSpecs = @(Get-ChildItem -LiteralPath $webE2EDirectory -Filter '*.spec.ts')
+if ($browserSpecs.Count -eq 0) { throw "No browser specs were found under $webE2EDirectory." }
+foreach ($spec in $browserSpecs) {
+    $specPath = 'src/asterly-web/e2e/' + $spec.Name
+    $selection = Get-CiSuiteSelection -Paths @($specPath)
+    $inAuditSuite = $spec.Name -match $auditPattern
+    $inE2ESuite = $spec.Name -like $e2eSpecName
+    if (-not $inAuditSuite -and -not $inE2ESuite) {
+        throw "Browser spec $specPath is collected by neither Playwright config, so no suite runs it."
+    }
+    if ($inAuditSuite -and -not $selection.UiAudit) {
+        throw "Browser spec $specPath runs in the UI audit suite but the selector did not select it."
+    }
+    if ($inE2ESuite -and -not $selection.E2E) {
+        throw "Browser spec $specPath runs in the end-to-end suite but the selector did not select it."
+    }
+}
+
 Assert-SuiteSelection 'Visual baseline change' @('src/asterly-web/e2e/snapshots/ChatPage.png') @('uiAudit')
 Assert-SuiteSelection 'Frontend unit test change' @('src/asterly-web/src/api/client.test.ts') @('web')
 Assert-SuiteSelection 'Service defaults change' @('src/Asterly.ServiceDefaults/Extensions.cs') @('backend', 'e2e', 'desktop')
