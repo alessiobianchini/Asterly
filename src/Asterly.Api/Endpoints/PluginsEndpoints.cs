@@ -126,11 +126,12 @@ public static class PluginsEndpoints
             try
             {
                 var result = await provider.TestConnectionAsync(plugin, ct);
-                return Results.Ok(result);
+                return Results.Ok(new PluginTestResult(result.Ok, SecretRedactor.Redact(result.Message)));
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
-                return Results.Ok(new PluginTestResult(false, $"Connection test failed: {ex.Message}"));
+                return Results.Ok(new PluginTestResult(false,
+                    SecretRedactor.Redact($"Connection test failed: {ex.Message}")));
             }
         });
 
