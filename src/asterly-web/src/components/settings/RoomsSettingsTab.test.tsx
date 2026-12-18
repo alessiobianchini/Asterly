@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { RoomsSettingsTab } from './RoomsSettingsTab'
-import { ApiError, archiveRoom, createRoom, deleteRoom, getRoomAutomation, updateRoom, updateRoomAutomation, updateRoomBots } from '../../api/client'
+import { ApiError, archiveRoom, createRoom, deleteRoom, fetchBackupCopies, getRoomAutomation, updateRoom, updateRoomAutomation, updateRoomBots } from '../../api/client'
 import { ConfirmProvider } from '../ui/ConfirmDialog/ConfirmDialog'
 import type { BotResponse, RoomAutomationState, RoomResponse } from '../../types/api'
 
@@ -11,6 +11,7 @@ vi.mock('../../api/client', async (importOriginal) => ({
   createRoom: vi.fn(),
   archiveRoom: vi.fn(),
   deleteRoom: vi.fn(),
+  fetchBackupCopies: vi.fn(),
   getRoomIndexStatus: vi.fn(),
   getRoomAutomation: vi.fn(),
   updateRoom: vi.fn(),
@@ -776,7 +777,9 @@ describe('room delete against a list refreshed while the dialog is open (issue 7
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete room' }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
 
-    expect(deleteRoom).toHaveBeenCalledWith('r-1')
+    // The second argument is the backup opt-in; this test never confirms one, so it must be
+    // the empty snapshot that keeps every copy (#598).
+    expect(deleteRoom).toHaveBeenCalledWith('r-1', [])
     expect(onRoomsChange).toHaveBeenCalledWith([expect.objectContaining({ id: 'r-3' })])
   })
 })
