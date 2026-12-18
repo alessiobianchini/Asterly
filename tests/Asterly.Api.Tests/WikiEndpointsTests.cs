@@ -1,10 +1,12 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Asterly.Api.Data;
 using Asterly.Api.Orchestration;
 using Asterly.Api.Wiki;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Asterly.Api.Tests;
@@ -195,6 +197,98 @@ public sealed class WikiEndpointsTests
         Assert.DoesNotContain("locked.md", paths);
         Assert.Equal(HttpStatusCode.OK, page.StatusCode);
         Assert.Contains("good", search);
+    }
+
+    [Fact]
+    public async Task WikiSuccessfulMutations_WritePathOnlyAuditEntries()
+    {
+        await using var fixture = new WikiApiFixture();
+        using var client = fixture.CreateClient();
+
+        var create = await client.PostAsJsonAsync("/api/wiki/pages", new
+        {
+            path = "audited/create",
+            title = "Audited",
+            content = "SECRET-WIKI-CONTENT"
+        });
+        Assert.Equal(HttpStatusCode.Created, create.StatusCode);
+
+        var update = await client.PutAsJsonAsync("/api/wiki/page?path=audited%2Fcreate", new
+        {
+            title = "Audited Updated",
+            content = "ANOTHER-SECRET-WIKI-CONTENT"
+        });
+        Assert.Equal(HttpStatusCode.OK, update.StatusCode);
+
+        var rename = await client.PostAsJsonAsync("/api/wiki/rename", new
+        {
+            oldPath = "audited/create",
+            newPath = "audited/renamed"
+        });
+        Assert.Equal(HttpStatusCode.OK, rename.StatusCode);
+
+        var delete = await client.DeleteAsync("/api/wiki/page?path=audited%2Frenamed&confirm=true");
+        Assert.Equal(HttpStatusCode.OK, delete.StatusCode);
+
+        await using var scope = fixture.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AsterlyDbContext>();
+        var entries = await db.AuditEntries.AsNoTracking()
+            .Where(entry => entry.Action.StartsWith("wiki."))
+            .OrderBy(entry => entry.CreatedAt)
+            .ToListAsync();
+
+        Assert.Collection(entries,
+            entry =>
+            {
+                Assert.Equal("wiki.created", entry.Action);
+                Assert.Equal("audited/create.md", entry.Target);
+                Assert.Equal("created", entry.Outcome);
+            },
+            entry =>
+            {
+                Assert.Equal("wiki.updated", entry.Action);
+                Assert.Equal("audited/create.md", entry.Target);
+                Assert.Equal("updated", entry.Outcome);
+            },
+            entry =>
+            {
+                Assert.Equal("wiki.renamed", entry.Action);
+                Assert.Equal("audited/renamed.md", entry.Target);
+                Assert.Equal("renamed", entry.Outcome);
+            },
+            entry =>
+            {
+                Assert.Equal("wiki.deleted", entry.Action);
+                Assert.Equal("audited/renamed.md", entry.Target);
+                Assert.Equal("deleted", entry.Outcome);
+            });
+
+        Assert.All(entries, entry =>
+        {
+            Assert.Equal(string.Empty, entry.Detail);
+            Assert.DoesNotContain("SECRET-WIKI-CONTENT", entry.Target + entry.Detail, StringComparison.Ordinal);
+            Assert.DoesNotContain("ANOTHER-SECRET-WIKI-CONTENT", entry.Target + entry.Detail, StringComparison.Ordinal);
+        });
+    }
+
+    [Fact]
+    public async Task WikiFailedMutations_DoNotWriteAuditEntries()
+    {
+        await using var fixture = new WikiApiFixture();
+        using var client = fixture.CreateClient();
+
+        Assert.Equal(HttpStatusCode.BadRequest,
+            (await client.PostAsJsonAsync("/api/wiki/pages", new { path = "../outside", title = "Outside", content = "content" })).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound,
+            (await client.PutAsJsonAsync("/api/wiki/page?path=missing", new { title = "Missing", content = "content" })).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound,
+            (await client.PostAsJsonAsync("/api/wiki/rename", new { oldPath = "missing", newPath = "moved" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest,
+            (await client.DeleteAsync("/api/wiki/page?path=missing")).StatusCode);
+
+        await using var scope = fixture.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AsterlyDbContext>();
+        Assert.False(await db.AuditEntries.AsNoTracking().AnyAsync(entry => entry.Action.StartsWith("wiki.")));
     }
 
     private sealed class WikiApiFixture : IAsyncDisposable
