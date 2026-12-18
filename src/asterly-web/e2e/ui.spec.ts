@@ -470,3 +470,40 @@ test('the shortcuts dialog behaves as a modal layer in a real browser', async ({
   await expect(dialog).toBeHidden()
   await expect.poll(() => page.evaluate(() => document.body.style.overflow)).toBe('')
 })
+
+// #758: the test above opens the shortcuts dialog as the only layer, so isTopDialogLayer() is never
+// compared against a non-empty stack - the exact property #754 restored. A confirmation is reachable
+// underneath it: ChatPage.tsx excludes only inputs from the "?" trigger, so "?" pressed while focus is
+// on the confirmation's Cancel button opens the shortcuts list on top of it.
+test('one Escape closes only the top layer when the shortcuts dialog opens over a confirmation', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await seed(page)
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: '#release' })).toBeVisible()
+
+  await page.getByRole('button', { name: /^Turbo (ON|OFF)$/ }).click()
+  const confirm = page.getByRole('alertdialog')
+  await expect(confirm).toBeVisible()
+  const cancel = confirm.getByRole('button', { name: 'Cancel', exact: true })
+  // Focus starts on Cancel so Enter can never run the destructive action.
+  await expect(cancel).toBeFocused()
+
+  await page.keyboard.press('?')
+  const dialog = page.getByRole('dialog', { name: 'Keyboard shortcuts', exact: true })
+  await expect(dialog).toBeVisible()
+  await expect(confirm).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeFocused()
+  await assertContained(page)
+
+  // The list owns the keyboard now, so a single Escape must leave the confirmation standing.
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await expect(confirm).toBeVisible()
+  await expect(cancel).toBeFocused()
+  // The layer underneath still holds the ref-counted scroll lock.
+  await expect.poll(() => page.evaluate(() => document.body.style.overflow)).toBe('hidden')
+
+  await page.keyboard.press('Escape')
+  await expect(confirm).toBeHidden()
+  await expect.poll(() => page.evaluate(() => document.body.style.overflow)).toBe('')
+})
