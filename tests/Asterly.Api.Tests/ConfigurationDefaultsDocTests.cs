@@ -133,6 +133,8 @@ public sealed class ConfigurationDefaultsDocTests
             ["Backup:Scheduled:Enabled"] = B(scheduledBackup.Enabled),
             ["Backup:Scheduled:IntervalHours"] = N((int)scheduledBackup.Interval.TotalHours),
             ["Backup:Scheduled:Keep"] = N(scheduledBackup.Keep),
+            // #597: chat history is kept forever until the operator sets the key; 0 is the documented "keep" value.
+            ["Chat:RetentionDays"] = N(Asterly.Api.Data.DatabaseMaintenance.DefaultChatRetentionDays),
         };
 
         static string N(double value) => value.ToString(CultureInfo.InvariantCulture);

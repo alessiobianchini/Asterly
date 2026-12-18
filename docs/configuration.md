@@ -125,6 +125,17 @@ of waiting another interval. Only `scheduled` copies are pruned; manual and pre-
 The doctor (`/api/system/doctor`) reports the last scheduled backup and warns when none has ever been written or the
 newest is older than twice the interval. See [backup and restore](architecture-security.md#backup-and-restore).
 
+## Chat retention
+
+Conversations store tool output - file contents, terminal output, SQL results - so they are personal data like any
+other. Nothing is deleted until `Chat:RetentionDays` is set.
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `Chat:RetentionDays` | `0` (keep forever) | Chat messages and the room memory chunks derived from them older than this many days are deleted once a day. **Deletion is permanent**: the rows go, they are not archived anywhere by this setting, and copies already in `VACUUM INTO` backups stay until those age out (see [backup and restore](architecture-security.md#backup-and-restore)). Rooms with a run in progress are skipped entirely and wait for the next day, so a bot never loses transcript mid-run. A room left with no messages also loses its memory summary, which is derived from them. Counts are written to the audit log, never message content. |
+
+The timer counts from process start, so an app restarted more often than once a day may never purge.
+
 ## Room memory compaction
 
 Every run folds old room messages into the room memory summary through the room's default LLM endpoint. Reasoning models can need well over a minute for it, so it is configurable:
