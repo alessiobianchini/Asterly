@@ -25,6 +25,7 @@ import { RoomSidebar } from '../components/RoomSidebar'
 import { useConfirm } from '../components/ui/ConfirmDialog/useConfirm'
 import { usePendingApprovals } from '../hooks/usePendingApprovals'
 import { useRoomChat } from '../hooks/useRoomChat'
+import { useBackupErasureOption } from '../hooks/useBackupErasureOption'
 import { useChatAutoScroll } from '../hooks/useChatAutoScroll'
 import { useDocumentTitle } from '../hooks/useDocumentTitle'
 import type { AuditEntryResponse, BotResponse, RoomResponse } from '../types/api'
@@ -386,11 +387,16 @@ export function ChatPage() {
     }
   }
 
+  const askAboutBackupCopies = useBackupErasureOption()
+
   async function handleDeleteRoom(roomId: string) {
     setPageError(null)
     setRoomActionNotice(null)
     try {
-      await deleteRoom(roomId)
+      // Asked before the request: the names are the snapshot the server is allowed to remove,
+      // and a delete that never happens must not have cost the user a restore point (#598).
+      const backupCopyNames = await askAboutBackupCopies()
+      await deleteRoom(roomId, backupCopyNames)
       const remainingRooms = rooms.filter((room) => room.id !== roomId)
       const fallbackRoom =
         remainingRooms.find((room) => !room.isDirect && !room.isArchived) ??
@@ -431,7 +437,12 @@ export function ChatPage() {
         'The room memory (summary and indexed chunks)',
       ],
       confirmLabel: 'Delete history',
-      action: () => runRoomAction(clearMessages, 'Failed to clear room messages.'),
+      // Asked inside the action, so it runs only after the delete itself was confirmed, and
+      // before the request: the names are the snapshot the server may remove (#598).
+      action: async () => {
+        const backupCopyNames = await askAboutBackupCopies()
+        await runRoomAction(() => clearMessages(backupCopyNames), 'Failed to clear room messages.')
+      },
     })
   }
 
