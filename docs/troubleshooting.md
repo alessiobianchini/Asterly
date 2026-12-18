@@ -32,6 +32,17 @@ Cause: the sign-in form was posted over plain `http://` from a machine other tha
 never accepted in clear text from another machine.
 Fix: reach Asterly through HTTPS, see [Remote access](configuration.md#remote-access).
 
+## GitHub tools return HTTP 401
+
+Cause: the GitHub plugin token is missing, expired, revoked, or not authorized for the configured repository.
+Source: `src/Asterly.Api/Plugins/GitHubPluginProvider.cs`, `tests/Asterly.Api.Tests/GitHubPullRequestToolsTests.cs`.
+
+Fix: open **Settings > Plugins & MCP**, edit the GitHub plugin, replace the `token` value, and keep `owner` and `repo`
+for the repository the bot should access. A fine-grained token needs read access to the resources used by the selected
+tools and write access only for issue comments or issue creation. The GitHub tool layer redacts credential text from
+responses. If a 401 remains, create a new token or rotate the existing credential rather than changing the repository
+name.
+
 ## "Room is busy: a run is already in progress" (HTTP 409)
 
 Cause: a room runs one turn sequence at a time, and one is already active, possibly in another tab.
