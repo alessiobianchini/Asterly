@@ -46,7 +46,9 @@ describe('PluginUsageTable', () => {
     render(<PluginUsageTable plugins={plugins} />)
 
     const region = await screen.findByRole('region', { name: /plugin usage/i })
-    const rows = within(region).getAllByRole('row')
+    // Gate on the rows, not on the section: the section is already role "region" on the first
+    // render, before the deferred load settles, so getAllByRole('row') would race the state update.
+    const rows = await within(region).findAllByRole('row')
     expect(within(rows[0]).getAllByRole('columnheader').map((h) => h.textContent)).toEqual([
       'Plugin',
       'Calls',
@@ -70,17 +72,16 @@ describe('PluginUsageTable', () => {
     })
     render(<PluginUsageTable plugins={plugins} />)
 
-    const region = await screen.findByRole('region', { name: /plugin usage/i })
-    // AC3: enabled-but-never-used must be visible, not silently absent from the table.
-    expect(within(region).getByRole('row', { name: /web-search/ })).toHaveTextContent('never used')
+    // AC3: enabled-but-never-used must be visible, not silently absent from the table. Await the row
+    // itself — the section is role "region" from the first render, before the deferred load settles.
+    expect(await screen.findByRole('row', { name: /web-search/ })).toHaveTextContent('never used')
   })
 
   it('groups legacy entries without a plugin as "unknown" without breaking', async () => {
     vi.mocked(fetchPluginUsage).mockResolvedValue(usage())
     render(<PluginUsageTable plugins={plugins} />)
 
-    const region = await screen.findByRole('region', { name: /plugin usage/i })
-    const unknownRow = within(region).getByRole('row', { name: /unknown/i })
+    const unknownRow = await screen.findByRole('row', { name: /unknown/i })
     expect(within(unknownRow).getByRole('cell', { name: '3' })).toBeInTheDocument()
   })
 
@@ -88,8 +89,7 @@ describe('PluginUsageTable', () => {
     vi.mocked(fetchPluginUsage).mockResolvedValue(usage())
     render(<PluginUsageTable plugins={plugins} />)
 
-    const region = await screen.findByRole('region', { name: /plugin usage/i })
-    expect(within(region).getByRole('row', { name: /Scout/ })).toHaveTextContent('10')
+    expect(await screen.findByRole('row', { name: /Scout/ })).toHaveTextContent('10')
   })
 
   it('shows an empty state instead of a blank table when nothing was recorded', async () => {
