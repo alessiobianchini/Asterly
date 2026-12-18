@@ -426,3 +426,47 @@ for (const colorScheme of ['light', 'dark'] as const) {
     })
   }
 }
+
+// #756: the shortcuts list joins the shared dialog layer stack (#754/#755), which up to now was only
+// proven under jsdom. A layer that stops pushing itself onto the stack keeps Escape, the Tab trap and
+// the ref-counted scroll lock to the panel underneath - invisible to CI unless the browser asserts it.
+test('the shortcuts dialog behaves as a modal layer in a real browser', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await seed(page)
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: '#release' })).toBeVisible()
+
+  const trigger = page.getByRole('button', { name: 'Keyboard shortcuts', exact: true })
+  const dialog = page.getByRole('dialog', { name: 'Keyboard shortcuts', exact: true })
+  const close = dialog.getByRole('button', { name: 'Close', exact: true })
+
+  await trigger.click()
+  await expect(dialog).toBeVisible()
+  await expect(close).toBeFocused()
+  // The stack owns the page scroll while the top layer is open, and hands it back when it pops.
+  await expect.poll(() => page.evaluate(() => document.body.style.overflow)).toBe('hidden')
+  await assertContained(page)
+  await assertAccessible(page)
+
+  // The panel has exactly one control, so Tab must stay on it instead of falling through to the composer.
+  for (let press = 0; press < 3; press++) {
+    await page.keyboard.press('Tab')
+    await expect(close).toBeFocused()
+  }
+  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).not.toBeFocused()
+
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await expect(trigger).toBeFocused()
+  await expect.poll(() => page.evaluate(() => document.body.style.overflow)).toBe('')
+
+  // The "?" accelerator opens the same layer, so it owes the user the same modal behaviour.
+  await page.getByRole('main', { name: 'Conversation', exact: true }).focus()
+  await page.keyboard.press('?')
+  await expect(dialog).toBeVisible()
+  await expect(close).toBeFocused()
+  await assertAccessible(page)
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await expect.poll(() => page.evaluate(() => document.body.style.overflow)).toBe('')
+})
