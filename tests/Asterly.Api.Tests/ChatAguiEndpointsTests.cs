@@ -401,6 +401,7 @@ public class ChatAguiEndpointsTests
     [Theory]
     [InlineData("done", null)]
     [InlineData("failed", "tool boom")]
+    [InlineData("refused", "blocked by policy")]
     public void MapToAguiPayload_ToolCallEnd_CarriesStatusAndError(string status, string? error)
     {
         var evt = new Asterly.Api.Orchestration.ToolCallEndEvent(

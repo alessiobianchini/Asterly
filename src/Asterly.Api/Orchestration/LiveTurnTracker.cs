@@ -54,7 +54,7 @@ public sealed class LiveTurnTracker
                 Update(toolEnd.RoomId, toolEnd.ParentMessageId, turn => turn with
                 {
                     ToolCalls = [.. turn.ToolCalls.Select(t => t.Id == toolEnd.ToolCallId
-                        ? t with { Status = toolEnd.Status == "failed" ? "failed" : "done" }
+                        ? t with { Status = toolEnd.Status is "failed" or "refused" ? toolEnd.Status : "done" }
                         : t)]
                 });
                 break;
