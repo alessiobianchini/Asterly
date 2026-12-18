@@ -16,6 +16,14 @@ namespace Asterly.Api.Security;
 public static class AccessControl
 {
     public const string ChatRateLimitPolicy = "chat";
+
+    /// <summary>
+    /// Budget for <c>GET /api/health/ready</c>, which is public (it stays out of <see cref="IsProtectedApi"/>) and
+    /// reaches the configured LLM endpoint. Applied by endpoint metadata, so the plain
+    /// <c>GET /api/health</c> liveness answer - which runs no probe - is never throttled.
+    /// </summary>
+    public const string ReadinessRateLimitPolicy = "readiness";
+
     private const string AllowRemoteKey = "Access:AllowRemote";
 
     private const string ContentSecurityPolicy =
@@ -88,6 +96,7 @@ public static class AccessControl
 
         var chatPermits = PositiveOr(configuration.GetValue<int?>("RateLimiting:ChatPermitsPerMinute"), 20);
         var apiPermits = PositiveOr(configuration.GetValue<int?>("RateLimiting:ApiPermitsPerMinute"), 300);
+        var healthPermits = PositiveOr(configuration.GetValue<int?>("RateLimiting:HealthPermitsPerMinute"), 30);
         builder.Services.AddRateLimiter(options =>
         {
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -104,6 +113,10 @@ public static class AccessControl
                     : RateLimitPartition.GetNoLimiter(string.Empty));
             options.AddPolicy(ChatRateLimitPolicy, context =>
                 RateLimitPartition.GetFixedWindowLimiter(ClientKey(context), _ => PerMinute(chatPermits)));
+            // #678: readiness is public and reaches the configured LLM endpoint, so it gets its own budget
+            // instead of being added to IsProtectedApi (which also gates auth and would 401 a monitor).
+            options.AddPolicy(ReadinessRateLimitPolicy, context =>
+                RateLimitPartition.GetFixedWindowLimiter(ClientKey(context), _ => PerMinute(healthPermits)));
         });
     }
 
