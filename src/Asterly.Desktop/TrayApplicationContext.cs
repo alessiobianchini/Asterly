@@ -194,7 +194,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
             _updateHttpClient = GitHubUpdateService.CreateUpdateClient(_webApp.Configuration);
             await _webApp.StartAsync(_cts.Token);
-            _ = RunPeriodicUpdateCheckAsync();
+            StartUpdateChecks();
             _runNotifications = _webApp.Services.GetService<RunNotificationFeed>();
             if (_runNotifications is not null)
             {
@@ -212,16 +212,11 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
             if (_notifyIcon.ContextMenuStrip?.InvokeRequired == true)
             {
-                _notifyIcon.ContextMenuStrip.BeginInvoke(() =>
-                {
-                    _openItem.Enabled = true;
-                    _updateItem.Enabled = true;
-                });
+                _notifyIcon.ContextMenuStrip.BeginInvoke(() => _openItem.Enabled = true);
             }
             else
             {
                 _openItem.Enabled = true;
-                _updateItem.Enabled = true;
             }
 
             UpdateStatus($"Status: Running ({_url})");
@@ -286,6 +281,9 @@ internal sealed class TrayApplicationContext : ApplicationContext
         catch (Exception ex)
         {
             LogError("Server startup failed", ex);
+            // A build that cannot start must still be able to find the release that fixes it, so the updater does
+            // not depend on the host (or on a proxy setting that may be the very thing that failed).
+            StartUpdateChecks();
             UpdateStatus("Status: Error (see desktop.log)");
             _notifyIcon.ShowBalloonTip(
                 4000,
@@ -536,6 +534,37 @@ internal sealed class TrayApplicationContext : ApplicationContext
         finally
         {
             _isUpdatingOrChecking = false;
+        }
+    }
+
+    private bool _updateChecksStarted;
+
+    /// <summary>Creates the updater client (with the host's proxy settings when it has them) and starts the checks once.</summary>
+    private void StartUpdateChecks()
+    {
+        if (_updateChecksStarted)
+        {
+            return;
+        }
+
+        _updateChecksStarted = true;
+        try
+        {
+            _updateHttpClient ??= GitHubUpdateService.CreateUpdateClient();
+            if (_notifyIcon.ContextMenuStrip?.InvokeRequired == true)
+            {
+                _notifyIcon.ContextMenuStrip.BeginInvoke(() => _updateItem.Enabled = true);
+            }
+            else
+            {
+                _updateItem.Enabled = true;
+            }
+
+            _ = RunPeriodicUpdateCheckAsync();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            LogError("Failed to start the update checks", ex);
         }
     }
 
