@@ -176,7 +176,7 @@ jobs:
           foreach ($name in 'Asterly-Setup.exe', 'MAFBot-Setup.exe', 'Asterly-win-x64.zip', 'SHA256SUMS') {
             $file = Get-Item (Join-Path 'publish' $name) -ErrorAction SilentlyContinue
             if (-not $file -or $file.Length -eq 0) { throw "Release file '$name' is missing or empty after the artifact download." }
-            Write-Host "$name: $($file.Length) bytes"
+            Write-Host "${name}: $($file.Length) bytes"
           }
 
       - name: Create GitHub Release
