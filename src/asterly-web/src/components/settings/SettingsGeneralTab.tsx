@@ -27,7 +27,7 @@ export function SettingsGeneralTab() {
           setKeepAwake(appSettings.keepAwakeEnabled)
           setBridge(bridgeSettings)
           setAllowedChats(bridgeSettings.allowedChatIds.join(', '))
-          setRooms(loadedRooms.filter((room) => !room.isDirect))
+          setRooms(loadedRooms.filter((room) => !room.isDirect && !room.isArchived))
         }
       })
       .catch(() => { if (!cancelled) setError('Failed to load general settings.') })
@@ -60,6 +60,7 @@ export function SettingsGeneralTab() {
         botToken: botToken.trim() || null,
         boundRoomId: bridge.boundRoomId ?? null,
         allowedChatIds: ids,
+        allowedRoomIds: bridge.allowedRoomIds,
       })
       setBridge(saved)
       setAllowedChats(saved.allowedChatIds.join(', '))
@@ -164,6 +165,42 @@ export function SettingsGeneralTab() {
                 {rooms.map((room) => <option key={room.id} value={room.id}>{room.name}</option>)}
               </select>
             </label>
+            <fieldset className="text-sm md:col-span-2">
+              <legend className="font-medium text-slate-800">Allowed rooms for /room</legend>
+              <p className="mt-1 text-slate-500">Choose rooms that Telegram may switch to. The bound room is also allowed when the list is not empty. With no rooms selected, switching is disabled.</p>
+              {rooms.length === 0 && <p className="mt-1 text-slate-500">No rooms available.</p>}
+              {rooms.map((room) => (
+                <label key={room.id} className="mt-2 flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={bridge.allowedRoomIds.includes(room.id)}
+                    onChange={(event) => {
+                      const checked = event.target.checked
+                      setBridge((current) => current ? {
+                        ...current,
+                        allowedRoomIds: checked
+                          ? [...current.allowedRoomIds, room.id]
+                          : current.allowedRoomIds.filter((id) => id !== room.id),
+                      } : current)
+                    }}
+                  />
+                  {room.name}
+                </label>
+              ))}
+              {bridge.allowedRoomIds.filter((id) => !rooms.some((room) => room.id === id)).map((id) => (
+                <label key={id} className="mt-2 flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked
+                    onChange={() => setBridge((current) => current ? {
+                      ...current,
+                      allowedRoomIds: current.allowedRoomIds.filter((roomId) => roomId !== id),
+                    } : current)}
+                  />
+                  Unavailable room {id} (remove before saving)
+                </label>
+              ))}
+            </fieldset>
           </div>
           <div className="mt-4 flex flex-wrap gap-2">
             <button type="button" onClick={() => void saveBridge()} className="rounded-md bg-slate-900 px-3 py-2 text-sm text-white">

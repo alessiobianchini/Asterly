@@ -75,6 +75,7 @@ public static class AsterlyHost
         builder.Services.AddSingleton<IChatBridgeRoomReader>(sp =>
             sp.GetRequiredService<ChatBridgeRoomReader>());
         builder.Services.AddSingleton<ChatBridgeRunManager>();
+        builder.Services.AddSingleton<IChatBridgeAudit, ChatBridgeAudit>();
         builder.Services.AddSingleton<ChatBridgeMessageProcessor>();
         builder.Services.AddSingleton<ChatBridgeNotificationForwarder>();
         builder.Services.AddHostedService<ChatBridgeService>();

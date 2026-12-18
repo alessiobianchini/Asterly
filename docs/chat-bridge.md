@@ -7,11 +7,12 @@ does not open an inbound network port or expose the web UI.
 
 1. Create a Telegram bot with BotFather and keep its token private.
 2. In **Settings > General**, enable the Telegram bridge and save the token.
-3. Select a bound room and enter allowed Telegram chat IDs.
-4. Create a pairing code and send `/pair <code>` from Telegram. The code expires after 10 minutes.
+3. Select a bound room, optionally select rooms available to `/room`, and enter allowed private Telegram chat IDs.
+4. Create a pairing code and send `/pair <code>` in a private Telegram chat. The code expires after 10 minutes.
 
-The token is encrypted at rest and masked in Settings and support output. Only configured chat IDs are served. The
-token is sent in the Telegram Bot API URL path, so the HTTP client has request logging disabled and bridge error
+The token is encrypted at rest and masked in Settings and support output. Only private chats with configured IDs
+are served; groups and channels are ignored even when configured. The token is sent in the Telegram Bot API URL
+path, so the HTTP client has request logging disabled and bridge error
 logging omits exception messages and request URLs at every log level.
 
 The bridge's read controls (`/status`, `/stop` and notifications) are separate from room-run access. **Allow
@@ -23,12 +24,22 @@ a tool call. Bind a room whose bots have read-only tools if you enable write acc
 
 - `/status` reports the bound room and active-run state.
 - `/stop` stops the active run in the bound room.
-- `/room <name>` switches to another active, non-direct room.
-- `/pair <code>` adds the Telegram chat to the allowlist.
+- `/room <name>` switches to an active, non-direct room in the allowed-rooms list. The bound room is also allowed
+  when the list is nonempty; an empty list disables switching.
+- `/pair <code>` adds the private Telegram chat to the allowlist.
 
 Other commands and plain unallowlisted messages are ignored. The bridge does not expose shell, file, or arbitrary
 tool commands. Plain allowed messages use the normal room run path, including the one-run-per-room guard, only when
 write access is enabled.
+
+The bridge persists the last processed Telegram update ID in its existing AppSettings JSON and resumes after that
+ID on restart. Updates more than five minutes old, or without a message date, are acknowledged without execution.
+Changing the bot token resets the stored ID. A crash before an update is recorded can cause a recent update to be
+retried, so this is not an exactly-once delivery guarantee.
+
+Room runs started from Telegram, `/stop`, `/room`, and successful pairing write audit entries with source
+`Telegram` and the chat ID, not the message text or bot token. Refused commands and failed pairing attempts are
+also audited, limited to one refusal entry per chat per hour.
 
 ## Replies and failures
 

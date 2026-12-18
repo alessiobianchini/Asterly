@@ -658,6 +658,7 @@ export function updateChatBridgeSettings(settings: {
   botToken?: string | null
   boundRoomId?: string | null
   allowedChatIds?: number[]
+  allowedRoomIds?: string[]
 }): Promise<ChatBridgeSettings> {
   return requestJson<ChatBridgeSettings>('/api/chat-bridge/telegram', {
     method: 'PUT',

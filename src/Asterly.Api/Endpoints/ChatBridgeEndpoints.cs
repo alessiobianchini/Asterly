@@ -13,6 +13,7 @@ public static class ChatBridgeEndpoints
         bool SecretUnreadable,
         Guid? BoundRoomId,
         IReadOnlyList<long> AllowedChatIds,
+        IReadOnlyList<Guid> AllowedRoomIds,
         bool PairingCodeActive);
 
     public sealed record ChatBridgeSettingsRequest(
@@ -20,7 +21,8 @@ public static class ChatBridgeEndpoints
         bool WriteEnabled,
         string? BotToken,
         Guid? BoundRoomId,
-        IReadOnlyList<long>? AllowedChatIds);
+        IReadOnlyList<long>? AllowedChatIds,
+        IReadOnlyList<Guid>? AllowedRoomIds);
 
     public sealed record PairingCodeResponse(string Code, DateTimeOffset ExpiresAt);
 
@@ -57,22 +59,38 @@ public static class ChatBridgeEndpoints
 
         var allowed = request.AllowedChatIds
             ?? [];
-        if (allowed.Any(chatId => chatId == 0))
+        if (allowed.Any(chatId => chatId <= 0))
         {
-            return Results.BadRequest(new { error = "Allowed chat IDs must be non-zero integers." });
+            return Results.BadRequest(new { error = "Allowed chat IDs must be positive private-chat IDs." });
         }
         allowed = allowed
-            .Where(chatId => chatId != 0)
+            .Where(chatId => chatId > 0)
             .Distinct()
             .ToArray();
+
+        var allowedRooms = request.AllowedRoomIds?.Distinct().ToArray();
+        if (allowedRooms is { Length: > 0 })
+        {
+            var activeRoomCount = await db.ChatRooms.AsNoTracking()
+                .CountAsync(room => allowedRooms.Contains(room.Id) && !room.IsDirect && !room.IsArchived, ct);
+            if (activeRoomCount != allowedRooms.Length)
+            {
+                return Results.BadRequest(new { error = "Allowed rooms must be existing active rooms." });
+            }
+        }
 
         await configStore.PatchAsync(current => current with
         {
             Enabled = request.Enabled,
             WriteEnabled = request.WriteEnabled,
             BotToken = string.IsNullOrWhiteSpace(request.BotToken) ? current.BotToken : request.BotToken.Trim(),
+            LastConfirmedUpdateId = !string.IsNullOrWhiteSpace(request.BotToken) &&
+                                    !string.Equals(request.BotToken.Trim(), SecretProtector.Readable(current.BotToken), StringComparison.Ordinal)
+                ? 0
+                : current.LastConfirmedUpdateId,
             BoundRoomId = request.BoundRoomId,
             AllowedChatIds = request.AllowedChatIds is null ? current.AllowedChatIds : allowed,
+            AllowedRoomIds = allowedRooms ?? current.AllowedRoomIds,
         }, ct);
         return Results.Ok(await BuildResponseAsync(configStore, ct));
     }
@@ -114,6 +132,7 @@ public static class ChatBridgeEndpoints
             !string.IsNullOrWhiteSpace(config.BotToken) && readableToken is null,
             config.BoundRoomId,
             config.AllowedChatIds,
+            config.AllowedRoomIds ?? [],
             config.PairingCodeHash is not null &&
             config.PairingExpiresAt is { } expiry &&
             expiry > DateTimeOffset.UtcNow);

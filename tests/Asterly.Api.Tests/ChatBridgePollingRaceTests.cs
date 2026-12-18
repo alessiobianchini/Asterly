@@ -16,6 +16,82 @@ namespace Asterly.Api.Tests;
 public sealed class ChatBridgePollingRaceTests
 {
     [Fact]
+    public async Task StaleTextIsNotRunButItsOffsetIsPersisted()
+    {
+        var roomId = Guid.NewGuid();
+        await using var scenario = await BridgeScenario.StartAsync(
+            new ChatBridgeConfig(true, [42], roomId, "token", WriteEnabled: true));
+
+        scenario.Provider.ReturnUpdate(new ChatBridgeUpdate(101, 42, "old request", DateTimeOffset.UtcNow.AddMinutes(-6), "private"));
+        await scenario.Provider.SecondPollStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.False(scenario.IsRunning(roomId));
+        Assert.Equal(101, (await scenario.ReadSettingsAsync()).LastConfirmedUpdateId);
+    }
+
+    [Fact]
+    public async Task TextWithoutMessageDateIsNotRunButIsConfirmed()
+    {
+        var roomId = Guid.NewGuid();
+        await using var scenario = await BridgeScenario.StartAsync(
+            new ChatBridgeConfig(true, [42], roomId, "token", WriteEnabled: true));
+
+        scenario.Provider.ReturnUpdate(new ChatBridgeUpdate(100, 42, "undated request", ChatType: "private"));
+        await scenario.Provider.SecondPollStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.False(scenario.IsRunning(roomId));
+        Assert.Equal(100, (await scenario.ReadSettingsAsync()).LastConfirmedUpdateId);
+    }
+
+    [Fact]
+    public async Task FreshTextRunsAndOffsetSurvivesServiceRestart()
+    {
+        var roomId = Guid.NewGuid();
+        ChatBridgeConfig saved;
+        await using (var scenario = await BridgeScenario.StartAsync(
+            new ChatBridgeConfig(true, [42], roomId, "token", WriteEnabled: true)))
+        {
+            scenario.Provider.ReturnUpdate(new ChatBridgeUpdate(102, 42, "fresh request", DateTimeOffset.UtcNow, "private"));
+            await scenario.Provider.SecondPollStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            await scenario.Orchestrator.Started.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            saved = await scenario.ReadSettingsAsync();
+            Assert.Equal(102, saved.LastConfirmedUpdateId);
+        }
+
+        await using var restarted = await BridgeScenario.StartAsync(saved);
+        Assert.Equal(103, restarted.Provider.FirstOffset);
+    }
+
+    [Fact]
+    public async Task TokenChangedDuringPollDoesNotRunOrConfirmOldBotsUpdates()
+    {
+        var roomId = Guid.NewGuid();
+        var initial = new ChatBridgeConfig(true, [42], roomId, "old-token", WriteEnabled: true);
+        await using var scenario = await BridgeScenario.StartAsync(initial);
+        await scenario.UpdateSettingsAsync(initial with { BotToken = "new-token", LastConfirmedUpdateId = 0 });
+
+        scenario.Provider.ReturnUpdate(new ChatBridgeUpdate(55, 42, "old bot request", DateTimeOffset.UtcNow, "private"));
+        await scenario.Provider.SecondPollStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.False(scenario.IsRunning(roomId));
+        Assert.Equal(0, (await scenario.ReadSettingsAsync()).LastConfirmedUpdateId);
+    }
+
+    [Fact]
+    public async Task GroupUpdateIsConfirmedWithoutRunning()
+    {
+        var roomId = Guid.NewGuid();
+        await using var scenario = await BridgeScenario.StartAsync(
+            new ChatBridgeConfig(true, [42], roomId, "token", WriteEnabled: true));
+
+        scenario.Provider.ReturnUpdate(new ChatBridgeUpdate(77, 42, "request", DateTimeOffset.UtcNow, "group"));
+        await scenario.Provider.SecondPollStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.False(scenario.IsRunning(roomId));
+        Assert.Equal(77, (await scenario.ReadSettingsAsync()).LastConfirmedUpdateId);
+    }
+
+    [Fact]
     public async Task ChatRemovedFromAllowlistDuringLongPollIsNotProcessed()
     {
         var initial = new ChatBridgeConfig(true, [42], Guid.NewGuid(), "old-token");
@@ -23,14 +99,14 @@ public sealed class ChatBridgePollingRaceTests
 
         await scenario.Provider.FirstPollStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
         await scenario.UpdateSettingsAsync(initial with { AllowedChatIds = [73] });
-        scenario.Provider.ReturnUpdate(new ChatBridgeUpdate(1, 42, "start a room run"));
+        scenario.Provider.ReturnUpdate(new ChatBridgeUpdate(1, 42, "start a room run", DateTimeOffset.UtcNow, "private"));
         await scenario.Provider.SecondPollStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         Assert.Equal(0, scenario.Orchestrator.RunCount);
     }
 
     [Fact]
-    public async Task PairingAfterSettingsChangePreservesCurrentAllowlistAndToken()
+    public async Task PairingAfterAllowlistChangePreservesCurrentSettings()
     {
         var pairing = ChatBridgePairing.Create("PAIR-CODE", DateTimeOffset.UtcNow, TimeSpan.FromMinutes(10));
         var initial = new ChatBridgeConfig(
@@ -38,13 +114,13 @@ public sealed class ChatBridgePollingRaceTests
         await using var scenario = await BridgeScenario.StartAsync(initial);
 
         await scenario.Provider.FirstPollStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        await scenario.UpdateSettingsAsync(initial with { AllowedChatIds = [73], BotToken = "new-token" });
-        scenario.Provider.ReturnUpdate(new ChatBridgeUpdate(1, 99, "/pair PAIR-CODE"));
+        await scenario.UpdateSettingsAsync(initial with { AllowedChatIds = [73] });
+        scenario.Provider.ReturnUpdate(new ChatBridgeUpdate(1, 99, "/pair PAIR-CODE", DateTimeOffset.UtcNow, "private"));
         await scenario.Provider.SecondPollStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         var saved = await scenario.ReadSettingsAsync();
         Assert.Equal([73L, 99L], saved.AllowedChatIds);
-        Assert.Equal("new-token", saved.BotToken);
+        Assert.Equal("old-token", saved.BotToken);
         Assert.True(saved.Enabled);
     }
 
@@ -61,15 +137,14 @@ public sealed class ChatBridgePollingRaceTests
         {
             Enabled = false,
             AllowedChatIds = [73],
-            BotToken = "new-token",
         });
-        scenario.Provider.ReturnUpdate(new ChatBridgeUpdate(1, 99, "/pair PAIR-CODE"));
+        scenario.Provider.ReturnUpdate(new ChatBridgeUpdate(1, 99, "/pair PAIR-CODE", DateTimeOffset.UtcNow, "private"));
         await scenario.Provider.FirstMessageSent.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         var saved = await scenario.ReadSettingsAsync();
         Assert.False(saved.Enabled);
         Assert.Equal([73L], saved.AllowedChatIds);
-        Assert.Equal("new-token", saved.BotToken);
+        Assert.Equal("old-token", saved.BotToken);
         Assert.DoesNotContain(99L, saved.AllowedChatIds);
     }
 
@@ -104,6 +179,7 @@ public sealed class ChatBridgePollingRaceTests
 
         public PollGateProvider Provider { get; }
         public RecordingOrchestrator Orchestrator { get; }
+        public bool IsRunning(Guid roomId) => ((ChatBridgeRunManager)_runManager!).IsRunning(roomId);
 
         public static async Task<BridgeScenario> StartAsync(ChatBridgeConfig initial)
         {
@@ -152,7 +228,8 @@ public sealed class ChatBridgePollingRaceTests
                         provider,
                         runManagerObject,
                         roomReader,
-                        NullLoggerFor(currentProcessorType))!;
+                        NullLoggerFor(currentProcessorType),
+                        new ChatBridgeAudit(services.GetRequiredService<IServiceScopeFactory>()))!;
                     var forwarderType = assembly.GetType("Asterly.Api.Bridges.ChatBridgeNotificationForwarder")!;
                     var forwarder = Activator.CreateInstance(forwarderType,
                         storeProxy,
@@ -256,12 +333,14 @@ public sealed class ChatBridgePollingRaceTests
         public TaskCompletionSource FirstPollStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource SecondPollStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource FirstMessageSent { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public long FirstOffset { get; private set; }
 
         public Task<IReadOnlyList<ChatBridgeUpdate>> GetUpdatesAsync(long offset, CancellationToken ct)
         {
             var poll = Interlocked.Increment(ref _pollCount);
             if (poll == 1)
             {
+                FirstOffset = offset;
                 FirstPollStarted.TrySetResult();
                 return FirstPollAsync(ct);
             }
@@ -292,6 +371,7 @@ public sealed class ChatBridgePollingRaceTests
     {
         private int _runCount;
         public int RunCount => Volatile.Read(ref _runCount);
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public async IAsyncEnumerable<OrchestratorEvent> RunRoomTurnAsync(
             Guid roomId,
@@ -301,6 +381,8 @@ public sealed class ChatBridgePollingRaceTests
             string senderName = "User")
         {
             Interlocked.Increment(ref _runCount);
+            Started.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
             yield return new BotMessageEndEvent(
                 roomId, Guid.NewGuid(), Guid.NewGuid(), "test bot", "completed",
                 null, null, DateTimeOffset.UtcNow);

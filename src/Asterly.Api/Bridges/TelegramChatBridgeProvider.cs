@@ -3,7 +3,8 @@ using System.Text.Json.Serialization;
 
 namespace Asterly.Api.Bridges;
 
-public sealed record ChatBridgeUpdate(long UpdateId, long ChatId, string Text);
+public sealed record ChatBridgeUpdate(
+    long UpdateId, long ChatId, string Text, DateTimeOffset? MessageDate = null, string? ChatType = null);
 
 public interface IChatBridgeProvider
 {
@@ -50,11 +51,12 @@ public sealed class TelegramChatBridgeProvider(
         }
 
         return payload.Result
-            .Where(update => update.Message?.Chat is not null && !string.IsNullOrWhiteSpace(update.Message.Text))
             .Select(update => new ChatBridgeUpdate(
                 update.UpdateId,
-                update.Message!.Chat!.Id,
-                update.Message.Text!))
+                update.Message?.Chat?.Id ?? 0,
+                update.Message?.Text ?? string.Empty,
+                update.Message?.Date is { } date ? DateTimeOffset.FromUnixTimeSeconds(date) : null,
+                update.Message?.Chat?.Type))
             .ToArray();
     }
 
@@ -109,11 +111,17 @@ public sealed class TelegramChatBridgeProvider(
 
         [JsonPropertyName("text")]
         public string? Text { get; init; }
+
+        [JsonPropertyName("date")]
+        public long? Date { get; init; }
     }
 
     private sealed class TelegramChat
     {
         [JsonPropertyName("id")]
         public long Id { get; init; }
+
+        [JsonPropertyName("type")]
+        public string? Type { get; init; }
     }
 }

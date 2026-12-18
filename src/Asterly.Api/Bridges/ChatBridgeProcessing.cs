@@ -17,6 +17,11 @@ public interface IChatBridgeRoomReader
     Task<Guid?> FindRoomAsync(string name, CancellationToken ct);
 }
 
+public interface IChatBridgeAudit
+{
+    Task RecordAsync(string action, Guid? roomId, long chatId, bool refused, CancellationToken ct);
+}
+
 public sealed class ChatBridgeRunManager(
     IServiceScopeFactory scopeFactory,
     IChatBridgeProvider provider,
@@ -34,7 +39,8 @@ public sealed class ChatBridgeRunManager(
 
     public bool IsRunning(Guid roomId) => _active.ContainsKey(roomId);
 
-    public bool TryStart(Guid roomId, long chatId, string text, CancellationToken shutdownToken)
+    public bool TryStart(Guid roomId, long chatId, string text, CancellationToken shutdownToken,
+        Func<CancellationToken, Task> recordAudit)
     {
         lock (_stateLock)
         {
@@ -51,7 +57,7 @@ public sealed class ChatBridgeRunManager(
                 return false;
             }
 
-            run.Task = Task.Run(() => ExecuteAsync(roomId, chatId, text, run), CancellationToken.None);
+            run.Task = Task.Run(() => ExecuteAsync(roomId, chatId, text, run, recordAudit), CancellationToken.None);
             return true;
         }
     }
@@ -76,10 +82,12 @@ public sealed class ChatBridgeRunManager(
         return orchestrator.CancelRoomRun(roomId) || tracked;
     }
 
-    private async Task ExecuteAsync(Guid roomId, long chatId, string text, ActiveRun run)
+    private async Task ExecuteAsync(Guid roomId, long chatId, string text, ActiveRun run,
+        Func<CancellationToken, Task> recordAudit)
     {
         try
         {
+            await recordAudit(run.Cancellation.Token);
             await using var scope = scopeFactory.CreateAsyncScope();
             var orchestrator = scope.ServiceProvider.GetRequiredService<IGroupChatOrchestrator>();
             await ChatBridgeService.RunTurnAsync(
@@ -139,12 +147,18 @@ public sealed class ChatBridgeMessageProcessor(
     IChatBridgeProvider provider,
     ChatBridgeRunManager runs,
     IChatBridgeRoomReader roomReader,
-    ILogger<ChatBridgeMessageProcessor> logger)
+    ILogger<ChatBridgeMessageProcessor> logger,
+    IChatBridgeAudit audit)
 {
     private readonly ConcurrentDictionary<long, byte> _ignoredChatsLogged = new();
 
     public async Task ProcessAsync(ChatBridgeUpdate update, CancellationToken ct)
     {
+        if (update.ChatType != "private" || update.ChatId <= 0 || string.IsNullOrWhiteSpace(update.Text))
+        {
+            return;
+        }
+
         var config = await configStore.GetAsync(ct);
         if (provider is TelegramChatBridgeProvider telegram &&
             SecretProtector.Readable(config.BotToken) is { Length: > 0 } token)
@@ -165,6 +179,10 @@ public sealed class ChatBridgeMessageProcessor(
             {
                 logger.LogInformation("Ignored a chat bridge message from a chat that is not allowlisted.");
             }
+            if (config.Enabled && update.Text.TrimStart().StartsWith('/'))
+            {
+                await audit.RecordAsync("command", config.BoundRoomId, update.ChatId, true, ct);
+            }
             return;
         }
 
@@ -176,6 +194,7 @@ public sealed class ChatBridgeMessageProcessor(
                         config.BoundRoomId is { } id && runs.IsRunning(id), ct), ct);
                 break;
             case ChatBridgeCommandKind.Stop:
+                await audit.RecordAsync("stop", config.BoundRoomId, update.ChatId, false, ct);
                 if (config.BoundRoomId is not { } roomId)
                 {
                     await SendAsync(update.ChatId, "No room is bound.", ct);
@@ -201,7 +220,8 @@ public sealed class ChatBridgeMessageProcessor(
                     await SendAsync(update.ChatId, "No room is bound.", ct);
                     break;
                 }
-                if (!runs.TryStart(boundRoomId, update.ChatId, update.Text, ct))
+                if (!runs.TryStart(boundRoomId, update.ChatId, update.Text, ct,
+                        runCt => audit.RecordAsync("run", boundRoomId, update.ChatId, false, runCt)))
                 {
                     await SendAsync(update.ChatId, "Room busy: a run is already in progress.", ct);
                 }
@@ -214,6 +234,7 @@ public sealed class ChatBridgeMessageProcessor(
         if (!config.Enabled || string.IsNullOrWhiteSpace(config.PairingCodeHash) ||
             config.PairingExpiresAt is not { } expiry || expiry <= DateTimeOffset.UtcNow)
         {
+            await audit.RecordAsync("pair", config.BoundRoomId, chatId, true, ct);
             await SendAsync(chatId, "Pairing code is invalid or expired.", ct);
             return;
         }
@@ -224,7 +245,7 @@ public sealed class ChatBridgeMessageProcessor(
             var paired = false;
             await configStore.PatchAsync(current =>
             {
-                if (current.PairingCodeHash != config.PairingCodeHash ||
+                if (!current.Enabled || current.PairingCodeHash != config.PairingCodeHash ||
                     current.PairingExpiresAt is not { } currentExpiry ||
                     currentExpiry <= DateTimeOffset.UtcNow)
                 {
@@ -240,6 +261,7 @@ public sealed class ChatBridgeMessageProcessor(
                     PairingAttempts = 0,
                 };
             }, ct);
+            await audit.RecordAsync("pair", config.BoundRoomId, chatId, !paired, ct);
             await SendAsync(chatId, paired ? "Pairing complete." : "Pairing code is invalid or expired.", ct);
             return;
         }
@@ -258,6 +280,7 @@ public sealed class ChatBridgeMessageProcessor(
                 ? current with { PairingCodeHash = null, PairingExpiresAt = null, PairingAttempts = 0 }
                 : current with { PairingAttempts = attempts };
         }, ct);
+        await audit.RecordAsync("pair", config.BoundRoomId, chatId, true, ct);
         await SendAsync(chatId,
             invalidated ? "Pairing code is invalid; create a new code." : "Pairing code is invalid or expired.", ct);
     }
@@ -273,12 +296,26 @@ public sealed class ChatBridgeMessageProcessor(
         var roomId = await roomReader.FindRoomAsync(roomName, ct);
         if (roomId is null)
         {
+            await audit.RecordAsync("room", null, chatId, true, ct);
             await SendAsync(chatId, "Room not found or not allowed.", ct);
             return;
         }
 
-        await configStore.PatchAsync(current => current with { BoundRoomId = roomId }, ct);
-        await SendAsync(chatId, "Room switched.", ct);
+        var switched = false;
+        await configStore.PatchAsync(current =>
+        {
+            if (!current.Enabled || !current.IsChatAllowed(chatId) ||
+                current.AllowedRoomIds is not { Count: > 0 } allowed ||
+                (current.BoundRoomId != roomId && !allowed.Contains(roomId.Value)))
+            {
+                return current;
+            }
+
+            switched = true;
+            return current with { BoundRoomId = roomId };
+        }, ct);
+        await audit.RecordAsync("room", roomId, chatId, !switched, ct);
+        await SendAsync(chatId, switched ? "Room switched." : "Room not found or not allowed.", ct);
     }
 
     private async Task SendAsync(long chatId, string text, CancellationToken ct)

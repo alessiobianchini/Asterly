@@ -525,6 +525,7 @@ export interface ChatBridgeSettings {
   secretUnreadable: boolean
   boundRoomId?: string | null
   allowedChatIds: number[]
+  allowedRoomIds: string[]
   pairingCodeActive: boolean
 }
 

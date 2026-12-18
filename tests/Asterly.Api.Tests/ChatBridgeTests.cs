@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Net;
 using Asterly.Api.Bridges;
 using Asterly.Api.Orchestration;
 using Asterly.Api.Plugins;
@@ -8,6 +9,28 @@ namespace Asterly.Api.Tests;
 
 public class ChatBridgeTests
 {
+    [Fact]
+    public async Task TelegramProviderPreservesChatTypeDateAndNonTextUpdateIds()
+    {
+        const string response = """
+            {"ok":true,"result":[
+              {"update_id":10,"message":{"date":1700000000,"chat":{"id":42,"type":"group"},"text":"/status"}},
+              {"update_id":11,"message":{"date":1700000001,"chat":{"id":42,"type":"private"}}}
+            ]}
+            """;
+        using var client = new HttpClient(new TelegramResponseHandler(response));
+        var provider = new TelegramChatBridgeProvider(new TestHttpClientFactory(client));
+        provider.SetBotToken("token");
+
+        var updates = await provider.GetUpdatesAsync(0, CancellationToken.None);
+
+        Assert.Equal(2, updates.Count);
+        Assert.Equal("group", updates[0].ChatType);
+        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1700000000), updates[0].MessageDate);
+        Assert.Equal(11, updates[1].UpdateId);
+        Assert.Equal("private", updates[1].ChatType);
+    }
+
     [Fact]
     public void AllowlistRejectsUnconfiguredChats()
     {
@@ -102,6 +125,21 @@ public class ChatBridgeTests
             Sent.Add(text);
             return Task.CompletedTask;
         }
+
+    }
+
+    private sealed class TestHttpClientFactory(HttpClient client) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => client;
+    }
+
+    private sealed class TelegramResponseHandler(string response) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(response, Encoding.UTF8, "application/json"),
+            });
     }
 
     private sealed class RecordingChatOrchestrator(OrchestratorEvent eventItem) : IGroupChatOrchestrator

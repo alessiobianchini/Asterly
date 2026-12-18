@@ -41,7 +41,7 @@ public sealed class ChatBridgeNotificationForwarder(
             telegram.SetBotToken(token);
         }
 
-        foreach (var chatId in config.AllowedChatIds)
+        foreach (var chatId in config.AllowedChatIds.Where(chatId => chatId > 0))
         {
             try
             {

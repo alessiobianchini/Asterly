@@ -12,12 +12,14 @@ public sealed record ChatBridgeConfig(
     string? PairingCodeHash = null,
     DateTimeOffset? PairingExpiresAt = null,
     bool WriteEnabled = false,
-    int PairingAttempts = 0)
+    int PairingAttempts = 0,
+    long LastConfirmedUpdateId = 0,
+    IReadOnlyList<Guid>? AllowedRoomIds = null)
 {
     public static ChatBridgeConfig DisabledWithAllowed(IReadOnlyList<long> allowedChatIds, Guid? boundRoomId) =>
         new(false, allowedChatIds, boundRoomId);
 
-    public bool IsChatAllowed(long chatId) => AllowedChatIds.Contains(chatId);
+    public bool IsChatAllowed(long chatId) => chatId > 0 && AllowedChatIds.Contains(chatId);
 }
 
 public enum ChatBridgeCommandKind

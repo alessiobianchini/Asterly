@@ -14,10 +14,10 @@ public sealed class ChatBridgeService(
     TimeProvider? timeProvider = null) : BackgroundService
 {
     public const string SettingsKey = "chat_bridge_telegram";
+    private static readonly TimeSpan MaxUpdateAge = TimeSpan.FromMinutes(5);
     private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
     private readonly Channel<OrchestratorEvent> _notificationQueue = Channel.CreateUnbounded<OrchestratorEvent>(
         new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
-    private long _offset;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -57,11 +57,34 @@ public sealed class ChatBridgeService(
                     telegram.SetBotToken(token);
                 }
 
-                var updates = await provider.GetUpdatesAsync(_offset == 0 ? 0 : _offset + 1, ct);
+                var lastConfirmed = config.LastConfirmedUpdateId;
+                var updates = await provider.GetUpdatesAsync(lastConfirmed == 0 ? 0 : lastConfirmed + 1, ct);
                 foreach (var update in updates.OrderBy(update => update.UpdateId))
                 {
-                    _offset = Math.Max(_offset, update.UpdateId);
-                    await processor.ProcessAsync(update, ct);
+                    var current = await configStore.GetAsync(ct);
+                    if (!string.Equals(SecretProtector.Readable(current.BotToken), token, StringComparison.Ordinal))
+                    {
+                        break;
+                    }
+                    if (update.UpdateId <= lastConfirmed)
+                    {
+                        continue;
+                    }
+
+                    if (update.MessageDate is { } date && date >= _time.GetUtcNow() - MaxUpdateAge)
+                    {
+                        await processor.ProcessAsync(update, ct);
+                    }
+
+                    var saved = await configStore.PatchAsync(current =>
+                        string.Equals(SecretProtector.Readable(current.BotToken), token, StringComparison.Ordinal)
+                            ? current with { LastConfirmedUpdateId = Math.Max(current.LastConfirmedUpdateId, update.UpdateId) }
+                            : current, ct);
+                    if (!string.Equals(SecretProtector.Readable(saved.BotToken), token, StringComparison.Ordinal))
+                    {
+                        break;
+                    }
+                    lastConfirmed = saved.LastConfirmedUpdateId;
                 }
 
                 if (outageLogged)
