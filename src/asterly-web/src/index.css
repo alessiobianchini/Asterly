@@ -186,6 +186,7 @@
   background: var(--maf-surface-subtle);
 }
 
+/* Keep this unlayered: it must override Tailwind's layered focus:outline-none utilities. */
 :where(button, input, select, textarea, a, summary, [tabindex]):focus-visible,
 label:has(input[type="file"]:focus-visible) {
   outline: var(--maf-focus-width) solid var(--maf-focus);
