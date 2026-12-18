@@ -24,6 +24,7 @@ public static class AsterlyHost
         Action<WebApplicationBuilder>? configureBuilder = null,
         CancellationToken cancellationToken = default)
     {
+        var applicationStart = ApplicationStartInfo.CaptureFromCurrentProcess();
         var builder = WebApplication.CreateBuilder(args);
         configureBuilder?.Invoke(builder);
 
@@ -58,6 +59,7 @@ public static class AsterlyHost
         builder.Services.AddProblemDetails();
         builder.Services.Configure<WikiOptions>(builder.Configuration.GetSection("Wiki"));
         builder.Services.AddSingleton(TimeProvider.System);
+        builder.Services.AddSingleton(applicationStart);
         builder.Services.AddSingleton<Asterly.Api.Endpoints.AppSettingsNotifier>();
         builder.Services.AddSingleton<IWikiService, WikiService>();
         builder.Services.AddDbContext<AsterlyDbContext>(options =>
