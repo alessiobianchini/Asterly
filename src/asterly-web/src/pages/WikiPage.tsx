@@ -13,7 +13,7 @@ import {
   updateWikiPage,
 } from '../api/client'
 import { MarkdownContent } from '../components/MarkdownContent'
-import { useConfirm, type ConfirmOptions } from '../components/ui/ConfirmDialog/ConfirmDialog'
+import { useConfirm, type ConfirmOptions } from '../components/ui/ConfirmDialog/useConfirm'
 import { useDocumentTitle } from '../hooks/useDocumentTitle'
 import type { WikiPage, WikiPageSummary } from '../types/api'
 

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { ConfirmProvider, useConfirm, type ConfirmOptions } from './ConfirmDialog'
+import { ConfirmProvider } from './ConfirmDialog'
+import { useConfirm, type ConfirmOptions } from './useConfirm'
 
 /** Opens a confirmation through the same hook the pages use. */
 function Trigger({ options }: { options?: Partial<ConfirmOptions> } = {}) {

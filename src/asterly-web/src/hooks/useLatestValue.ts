@@ -15,6 +15,7 @@ export function useLatestValue<T>(value: T): { readonly current: T } {
   // Assigned during render, not in an effect: `action` can settle from a promise, and a
   // passive effect may not have flushed yet, so an effect-written ref would read the
   // previous array. Writing a ref in render is the documented exception to that rule.
+  // eslint-disable-next-line react/refs
   ref.current = value
 
   return ref

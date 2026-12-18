@@ -28,7 +28,7 @@ import { SlideOver } from '../ui/SlideOver/SlideOver'
 import { SettingsFormDialog } from './SettingsFormDialog'
 import { serializeForm } from './settingsFormDirty'
 import { findDuplicateName, getDuplicateNameIds } from './settingsValidation'
-import { useConfirm } from '../ui/ConfirmDialog/ConfirmDialog'
+import { useConfirm } from '../ui/ConfirmDialog/useConfirm'
 import { useLatestValue } from '../../hooks/useLatestValue'
 
 function parsePluginBindings(raw?: string): string[] {
