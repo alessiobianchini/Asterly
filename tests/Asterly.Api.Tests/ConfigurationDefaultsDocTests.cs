@@ -243,6 +243,7 @@ public sealed class ConfigurationDefaultsDocTests
         ["Compaction:DisableThinkingForEndpoints"] = "Documented as \"empty\"; the code default is an empty list.",
         ["Network:Proxy:UseDefaultCredentials"] = "The default is platform-dependent: the code follows OperatingSystem.IsWindows().",
         ["Network:Proxy:Url"] = "Optional override; an unset value delegates to the platform's default proxy configuration.",
+        ["Plugins:Mcp:AllowedCommands"] = "Unset means unrestricted; MCP command policy tests cover the absent and empty-list cases.",
     };
 
     [Fact]

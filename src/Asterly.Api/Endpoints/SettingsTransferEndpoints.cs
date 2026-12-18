@@ -162,6 +162,21 @@ public static partial class SettingsTransferEndpoints
             var bundle = request.Bundle!;
             var isReplace = string.Equals(request.Mode?.Trim(), "replace", StringComparison.OrdinalIgnoreCase);
 
+            var existingPlugins = await db.PluginRegistryEntries.AsNoTracking().ToListAsync(ct);
+            foreach (var item in bundle.Plugins ?? [])
+            {
+                var kind = string.IsNullOrWhiteSpace(item.Kind) ? "MCP" : PluginConfigHelper.NormalizeKind(item.Kind);
+                var existing = existingPlugins.FirstOrDefault(p => string.Equals(p.Name, item.Name.Trim(), StringComparison.OrdinalIgnoreCase));
+                var endpoint = PluginConfigHelper.MergeEndpoint(kind, existing?.EndpointOrCommand, item.EndpointOrCommand);
+                if (string.Equals(kind, McpPluginProvider.PluginKind, StringComparison.OrdinalIgnoreCase) &&
+                    !McpCommandPolicy.IsAllowed(configuration, endpoint))
+                {
+                    await McpCommandPolicy.RecordDenialAsync(db, existing?.Id.ToString() ?? "mcp",
+                        httpContext.Connection.RemoteIpAddress?.ToString(), ct);
+                    return Results.BadRequest(new { error = McpCommandPolicy.RefusalMessage });
+                }
+            }
+
             await using var tx = await db.Database.BeginTransactionAsync(ct);
 
             // Replace recreates every row, so the stored credentials are remembered by name first and put back on the

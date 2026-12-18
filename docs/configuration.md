@@ -15,6 +15,7 @@ environment variables using double underscores, for example `Limits__MaxTokensPe
 | `Limits:MaxTokensPerRun` | `5000000` | Fallback per-run token budget across model calls (`0` = unlimited). An LLM endpoint and a room can override it, see "Token budget" below. Provider usage is used when available; otherwise MAFBot estimates at four characters per token. |
 | (fixed) chat message length | `100000` characters | `POST /api/rooms/{id}/chat` returns 400 "Message is too long" above this and stores nothing. Not configurable yet. |
 | `TurboMode:Allowed` | `true` | Administrator policy for Turbo Mode. `false` forbids it everywhere: enabling it in a room returns 403 and writes a `turbo.policy_denied` audit entry, every room reports it off, and a run started under the policy uses normal approvals even where the room's stored flag is still on. Read-only at runtime - not in the database and not writable through the settings API, so a token holder cannot lift it. A value that is present but cannot be read as a boolean (`"TurboMode": null`, `"TurboMode": false` written where the object belongs, an empty environment variable) also forbids it, so a mistake fails closed. Set it in `appsettings.json` or as `TurboMode__Allowed=false`; `appsettings.user.json` sits beside the database and is user-writable, so it cannot raise this key: when the other sources forbid it - including forbidding it only in a form that cannot be read as a boolean - that verdict is pinned after the file is read. Startup logs the resolved policy verdict and whether an administrator pin was applied. A malformed or unreadable `appsettings.user.json` is skipped, not fatal, and startup warns once with the file path (without logging its contents); it applies none of its settings. The file can still restrict Turbo Mode on itself. |
+| `Plugins:Mcp:AllowedCommands` | unset | Administrator allowlist for configured MCP stdio executables. Unset preserves existing behavior; an empty or malformed list denies all commands. See "MCP command policy" below. HTTP and HTTPS endpoints are unaffected. |
 | `TurboMode:Tier3Supervisor:Enabled` | `false` | **Security warning.** When on, an LLM (the default endpoint) reviews escalated Tier 3 calls and can *allow* one without a human; when it is unsure it escalates. A model's verdict is not a deterministic check and can be wrong or manipulated through tool arguments, so enabling it weakens the human-approval guarantee. The room rules are not part of its prompt (decision 0007). Only reachable in a gated Turbo mode: in Turbo Mode as it is today (full permissions, decision 0008) nothing reaches it. |
 | `TurboMode:Tier3Supervisor:TimeoutSeconds` | `30` | How long that review may take before the call is escalated to a human. |
 | `TurboMode:Supervisor:MaxToolCallsPerRun` | `250` | Tool calls allowed before further calls require approval, in a gated Turbo mode. Not consulted when Turbo Mode is on, which is full permissions; see [decision 0008](decisions/0008-turbo-mode-full-permissions.md). |
@@ -67,6 +68,31 @@ The token budget has its own rule, below. `Resilience:MaxAttempts` is capped at 
 The API can also be bound through the standard `urls` or `Kestrel:Endpoints` settings. With remote access disabled,
 configure loopback addresses only. Provider credentials and plugin settings are managed in the application and
 stored in SQLite; secret-valued fields are encrypted at rest.
+
+### MCP command policy
+
+Set `Plugins:Mcp:AllowedCommands` in the administrator-controlled `appsettings.json`, environment, or command line,
+then restart Asterly. For example:
+
+```json
+{ "Plugins": { "Mcp": { "AllowedCommands": ["npx", "C:\\Program Files\\Trusted\\server.exe"] } } }
+```
+
+Environment entries use indexed keys, for example:
+
+```text
+Plugins__Mcp__AllowedCommands__0=npx
+```
+
+The policy is read-only at runtime: the database, settings API, imports and `appsettings.user.json` cannot change it.
+Before enabling it, inventory the MCP plugins in Settings or `GET /api/plugins`; existing unlisted commands remain
+stored but cannot start. Creating,
+updating or importing an unlisted command returns 400, and refusals write `plugin.mcp_policy_denied` audit entries.
+
+Entries match the executable token exactly, ignoring case only on Windows. A bare name does not authorize a full path,
+or vice versa. A bare name is resolved using the process environment; prefer an administrator-controlled full path.
+The list does not constrain arguments or child processes: executables such as shells and `npx` can run arbitrary code.
+It is not a sandbox, and anyone able to edit administrator configuration can change the policy.
 
 Set `Network:Proxy:Url` to override the system proxy for API HTTP clients and the Windows updater. If it is unset,
 the platform's default proxy configuration is used. On Windows, default proxy credentials are enabled unless

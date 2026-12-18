@@ -36,6 +36,14 @@ Asterly is designed for one trusted local user; it does not have user roles or p
   The key ring is stored in the restricted keys folder; on Windows, the key ring is protected with DPAPI. Keep that
   folder with the database when backing up or moving an installation, or saved secrets may become unreadable.
 
+### MCP trust model
+
+An MCP stdio server starts as the Asterly user, before individual tool approvals. The optional administrator-only
+`Plugins:Mcp:AllowedCommands` policy checks the configured executable on save, import and connection, and audits
+refusals; URL-based servers are unaffected. It is not a sandbox or a binary-integrity check: arguments, child processes,
+PATH resolution and users who can edit administrator configuration remain outside its protection. See
+[configuration](configuration.md#mcp-command-policy) before enabling it.
+
 ### Human approval
 
 Each bot has an approval policy, defaulting to `CriticalOnly`:
