@@ -7,6 +7,7 @@ using Asterly.Api.Plugins;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Asterly.Api.Tests;
 
@@ -296,6 +297,56 @@ public class PluginProvidersTests
         }
     }
 
+    [Fact]
+    public async Task PluginsApi_TestConnectionException_RedactsUrlCredentialsAndTokens()
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), $"mafbot-plugin-exception-{Guid.NewGuid():N}.db");
+        try
+        {
+            await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+            {
+                builder.UseSetting("ConnectionStrings:DefaultConnection", $"Data Source={dbPath}");
+                builder.ConfigureServices(services =>
+                {
+                    services.RemoveAll<IBotPluginProvider>();
+                    services.AddSingleton<IBotPluginProvider>(new ThrowingTestPluginProvider());
+                });
+            });
+
+            using var client = factory.CreateAuthenticatedClient();
+            var createResponse = await client.PostAsJsonAsync("/api/plugins", new
+            {
+                name = "Throwing MCP",
+                kind = ThrowingTestPluginProvider.PluginKind,
+                endpointOrCommand = "https://plugins.example.test",
+                isEnabled = true,
+                configJson = "{}"
+            });
+            Assert.Equal(HttpStatusCode.Created, createResponse.StatusCode);
+            var plugin = await createResponse.Content.ReadFromJsonAsync<PluginDto>();
+            Assert.NotNull(plugin);
+
+            using var testResponse = await client.PostAsync($"/api/plugins/{plugin.Id}/test", null);
+            testResponse.EnsureSuccessStatusCode();
+            var result = await testResponse.Content.ReadFromJsonAsync<TestResultDto>();
+
+            Assert.NotNull(result);
+            Assert.False(result.Ok);
+            Assert.StartsWith("Connection test failed:", result.Message, StringComparison.Ordinal);
+            Assert.Contains("https://alice:***@plugins.example.test", result.Message, StringComparison.Ordinal);
+            Assert.Contains("token=***", result.Message, StringComparison.Ordinal);
+            Assert.Contains("ghp_***", result.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain(ThrowingTestPluginProvider.Password, result.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain(ThrowingTestPluginProvider.QueryToken, result.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain(ThrowingTestPluginProvider.GitHubToken, result.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            if (File.Exists(dbPath)) File.Delete(dbPath);
+        }
+    }
+
     [Theory]
     [InlineData("github", "GitHub")]
     [InlineData("jira", "Jira")]
@@ -385,6 +436,20 @@ public class PluginProvidersTests
             [AIFunctionFactory.Create(() => "ok", "mcp_test")];
         public Task<PluginTestResult> TestConnectionAsync(PluginRegistryEntry entry, CancellationToken ct) =>
             Task.FromResult(new PluginTestResult(true, "ok"));
+    }
+
+    private sealed class ThrowingTestPluginProvider : IBotPluginProvider
+    {
+        public const string PluginKind = "test:throwing-secrets";
+        public const string Password = "url-password";
+        public const string QueryToken = "query-token-value";
+        public const string GitHubToken = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+
+        public string Kind => PluginKind;
+        public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, BotDefinition bot) => [];
+        public Task<PluginTestResult> TestConnectionAsync(PluginRegistryEntry entry, CancellationToken ct) =>
+            throw new InvalidOperationException(
+                $"Connection refused for https://alice:{Password}@plugins.example.test/path?token={QueryToken}&auth=ghp_abcdefghijklmnopqrstuvwxyz0123456789");
     }
 
     private sealed class StubHttpClientFactory(Func<HttpRequestMessage, HttpResponseMessage> handler) : IHttpClientFactory
