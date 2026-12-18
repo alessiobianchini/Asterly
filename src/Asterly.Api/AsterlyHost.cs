@@ -635,6 +635,7 @@ public static class AsterlyHost
             // here exactly as it does everywhere else. Pinning the resolved answer also keeps a child path out of the
             // value, which is all a raw read of the section could have produced.
             var adminForbidsTurboMode = !TurboModePolicy.IsAllowed(configuration);
+            var adminMcpCommands = McpCommandPolicy.Capture(configuration);
             try
             {
                 var userSettingsPath = Path.Combine(dir, "appsettings.user.json");
@@ -660,6 +661,10 @@ public static class AsterlyHost
                     [TurboModePolicy.AllowedKey] = "false",
                 });
             }
+            configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [McpCommandPolicy.SnapshotKey] = adminMcpCommands,
+            });
             return new StartupConfigurationDiagnostics(skippedUserSettingsPath, adminForbidsTurboMode);
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidDataException or FormatException)

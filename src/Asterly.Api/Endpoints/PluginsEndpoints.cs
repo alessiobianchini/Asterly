@@ -30,12 +30,20 @@ public static class PluginsEndpoints
             return plugin is null ? Results.NotFound() : Results.Ok(ToResponse(plugin));
         });
 
-        group.MapPost("/", async (PluginUpsertRequest request, AsterlyDbContext db, HttpContext httpContext, CancellationToken ct) =>
+        group.MapPost("/", async (PluginUpsertRequest request, AsterlyDbContext db, IConfiguration configuration, HttpContext httpContext, CancellationToken ct) =>
         {
             var validationError = await ValidatePluginRequestAsync(db, request, existingId: null, ct);
             if (validationError is not null)
             {
                 return validationError;
+            }
+
+            var kind = string.IsNullOrWhiteSpace(request.Kind) ? "mcp" : PluginConfigHelper.NormalizeKind(request.Kind);
+            if (string.Equals(kind, McpPluginProvider.PluginKind, StringComparison.OrdinalIgnoreCase) &&
+                !McpCommandPolicy.IsAllowed(configuration, request.EndpointOrCommand))
+            {
+                await McpCommandPolicy.RecordDenialAsync(db, "mcp", httpContext.Connection.RemoteIpAddress?.ToString(), ct);
+                return Results.BadRequest(new { error = McpCommandPolicy.RefusalMessage });
             }
 
             var plugin = new PluginRegistryEntry
@@ -60,7 +68,7 @@ public static class PluginsEndpoints
             return Results.Created($"/api/plugins/{plugin.Id}", ToResponse(plugin));
         });
 
-        group.MapPut("/{id:guid}", async (Guid id, PluginUpsertRequest request, AsterlyDbContext db, McpClientPool mcpPool, HttpContext httpContext, CancellationToken ct) =>
+        group.MapPut("/{id:guid}", async (Guid id, PluginUpsertRequest request, AsterlyDbContext db, McpClientPool mcpPool, IConfiguration configuration, HttpContext httpContext, CancellationToken ct) =>
         {
             var plugin = await db.PluginRegistryEntries.FirstOrDefaultAsync(p => p.Id == id, ct);
             if (plugin is null)
@@ -72,6 +80,17 @@ public static class PluginsEndpoints
             if (validationError is not null)
             {
                 return validationError;
+            }
+
+            var kind = string.IsNullOrWhiteSpace(request.Kind) ? plugin.Kind : PluginConfigHelper.NormalizeKind(request.Kind);
+            var endpoint = request.EndpointOrCommand is null
+                ? plugin.EndpointOrCommand
+                : PluginConfigHelper.MergeEndpoint(kind, plugin.EndpointOrCommand, request.EndpointOrCommand);
+            if (string.Equals(kind, McpPluginProvider.PluginKind, StringComparison.OrdinalIgnoreCase) &&
+                !McpCommandPolicy.IsAllowed(configuration, endpoint))
+            {
+                await McpCommandPolicy.RecordDenialAsync(db, id.ToString(), httpContext.Connection.RemoteIpAddress?.ToString(), ct);
+                return Results.BadRequest(new { error = McpCommandPolicy.RefusalMessage });
             }
 
             var beforePlugin = ConfigAudit.Snapshot(plugin);

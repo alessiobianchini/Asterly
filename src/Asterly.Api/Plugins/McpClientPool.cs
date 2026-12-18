@@ -16,7 +16,8 @@ namespace Asterly.Api.Plugins;
 public sealed class McpClientPool(
     Func<PluginRegistryEntry, CancellationToken, Task<McpClient>>? connect = null,
     TimeSpan? connectTimeout = null,
-    IConfiguration? configuration = null) : IAsyncDisposable
+    IConfiguration? configuration = null,
+    IServiceScopeFactory? scopeFactory = null) : IAsyncDisposable
 {
     private static readonly TimeSpan DefaultConnectTimeout = TimeSpan.FromSeconds(10);
 
@@ -41,7 +42,25 @@ public sealed class McpClientPool(
     }
 
     public Task<McpClient> ConnectUnpooledAsync(PluginRegistryEntry entry, CancellationToken ct) =>
-        ConnectAsync(entry, ct, configuration);
+        ConnectGuardedAsync(entry, ct, unpooled: true);
+
+    private async Task<McpClient> ConnectGuardedAsync(PluginRegistryEntry entry, CancellationToken ct, bool unpooled = false)
+    {
+        if (!McpCommandPolicy.IsAllowed(configuration, entry.EndpointOrCommand))
+        {
+            if (scopeFactory is not null)
+            {
+                await using var scope = scopeFactory.CreateAsyncScope();
+                var db = scope.ServiceProvider.GetRequiredService<AsterlyDbContext>();
+                await McpCommandPolicy.RecordDenialAsync(db, entry.Id.ToString(), null, ct);
+            }
+            throw new InvalidOperationException(McpCommandPolicy.RefusalMessage);
+        }
+
+        return unpooled
+            ? await ConnectAsync(entry, ct, configuration)
+            : await _connect(entry, ct);
+    }
 
     public async Task<IReadOnlyList<McpClientTool>> GetToolsAsync(PluginRegistryEntry entry, CancellationToken ct)
     {
@@ -136,7 +155,7 @@ public sealed class McpClientPool(
             {
                 try
                 {
-                    return await _connect(snapshot, connectCts.Token);
+                    return await ConnectGuardedAsync(snapshot, connectCts.Token);
                 }
                 finally
                 {
@@ -200,6 +219,10 @@ public sealed class McpClientPool(
         IConfiguration? configuration = null)
     {
         var target = entry.EndpointOrCommand.Trim();
+        if (!McpCommandPolicy.IsAllowed(configuration, target))
+        {
+            throw new InvalidOperationException(McpCommandPolicy.RefusalMessage);
+        }
         if (Uri.TryCreate(target, UriKind.Absolute, out var uri) &&
             (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
         {

@@ -67,6 +67,7 @@ flowchart LR
 |---|---|---|
 | Elevation of privilege | Default `CriticalOnly` policy routes state-changing tools through a human approval request that expires unanswered after `Approvals:TimeoutMinutes` | `ApprovalClassificationRegistry.cs:45,101`, `architecture-security.md:48-49` |
 | Tampering | Terminal commands are read-only only if every pipeline segment starts with an allowlisted inspection command; redirection, substitution and unknown commands fail closed | `TerminalCommandClassifier.cs:10`, `ApprovalClassificationRegistry.cs:146` |
+| Elevation of privilege | Optional administrator MCP command policy rejects and audits unlisted stdio executables on save, import and connection; it does not restrict arguments, child processes or administrator configuration | `src/Asterly.Api/Plugins/McpCommandPolicy.cs` |
 | Information disclosure | Reads stay inside the room's allowed folders; an outbound `web_fetch`/`web_search` after any other tool call escalates to approval and writes an `approval.taint` audit entry | `architecture-security.md:53-55` |
 | Repudiation | Secret values are redacted before they are logged or audited | `src/Asterly.Api/Plugins/SecretRedactor.cs` |
 | Elevation of privilege (accepted) | Turbo Mode bypasses approval for every tool, `Always` policies included, by explicit decision | [0008](decisions/0008-turbo-mode-full-permissions.md) |
