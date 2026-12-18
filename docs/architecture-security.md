@@ -163,6 +163,12 @@ filters (default 200, maximum 1,000).
 Entries older than `Audit:RetentionDays` (default 180; `0` keeps everything) are deleted once a day, the only
 deletion path.
 
+Optional Windows Event Log forwarding copies restricted audit metadata to the Application log for collection via
+WEF or a SIEM agent. It is off by default and best effort; a crash or outage may lose the copy. A local user can
+still edit the SQLite file or disable forwarding, and administrators can clear the local Event Log. Independently
+protected remote collection can provide stronger evidence, not a tamper-proof guarantee. See
+[Windows audit forwarding](configuration.md#windows-audit-forwarding) for setup, fields and redaction limits.
+
 ### Backup and restore
 
 `POST /api/system/backup` (authenticated) writes a consistent copy of the live database with SQLite `VACUUM INTO`,

@@ -9,6 +9,8 @@ environment variables using double underscores, for example `Limits__MaxTokensPe
 | --- | --- | --- |
 | `ConnectionStrings:DefaultConnection` | `Data Source=mafbot.db` | SQLite connection string. |
 | `DataProtection:KeysPath` | `<database file>.keys` beside the database | Optional Data Protection key-ring directory. |
+| `Audit:EventLog:Enabled` | `false` | Forward saved audit metadata to the Windows Application Event Log. See [Windows audit forwarding](#windows-audit-forwarding). |
+| `Audit:EventLog:Source` | `Asterly` | Pre-registered Application Event Log source; changing it requires a restart. |
 | `Approvals:TimeoutMinutes` | `120` | Minutes before an unanswered approval expires; must be positive. Fractional values are allowed. When the key is missing or not positive the code falls back to `30` minutes, so an invalid value silently shortens the window. |
 | `Approvals:ApprovalOverrides` | `{}` | Per-tool tier overrides; see [approval classification](../APPROVAL_CLASSIFICATION.md). Invalid tiers fail application startup. |
 | `Limits:MaxTurnsPerRun` | `50` | Global maximum bot turns per run. A room may set a lower cap. |
@@ -76,6 +78,31 @@ Bot-level `skillProfile`, `defaultSkillsEnabled`, and `skillOverridesJson` setti
 **Settings > Bots > Default skills**, persisted in SQLite, and included in settings export/import. They affect
 prompt guidance only, not tool permissions. See [default skills](default-skills.md) for profiles, customization,
 source adoption evidence, and licensing.
+
+## Windows audit forwarding
+
+Forwarding is off by default. To enable it, first have an administrator register the source once in an elevated
+**Windows PowerShell** session (replace `Asterly` if using a different `Audit:EventLog:Source`):
+
+```powershell
+New-EventLog -LogName Application -Source Asterly
+```
+
+Set `Audit:EventLog:Enabled` to `true` in the application configuration and restart Asterly. Configure Windows Event
+Forwarding or the organization's SIEM agent to collect the Application log for that source. Asterly never elevates
+or creates a source. If the source is missing or not registered in Application, it warns once and disables the sink
+until restart. On non-Windows systems it warns and disables the sink. Other write failures warn once per outage and
+are retried on subsequent audit entries; they do not prevent the database write.
+
+Events contain the timestamp, action, restricted target, outcome, bot, actor, room ID and run ID. If an entry has no
+explicit actor, `os:` identifies the Asterly process's OS user, not necessarily the human who made the request.
+Approval titles, audit detail, message text and tool arguments are not forwarded; error outcomes are reduced to a
+status. String fields pass through `SecretRedactor`, which masks recognized patterns and known secrets but cannot
+identify every possible secret. Do not put credentials in names or other audit metadata.
+
+Forwarding is best effort, not a transactional outbox: a crash after a database commit or an Event Log outage can
+lose the forwarded copy. A user who controls the application configuration can disable forwarding. Protect the
+remote collector and its retention separately; administrators can clear the local Event Log.
 
 ## Room automation
 

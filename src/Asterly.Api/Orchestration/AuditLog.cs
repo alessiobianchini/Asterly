@@ -40,6 +40,39 @@ internal static class AuditLog
     internal static string RedactArguments(IDictionary<string, object?>? arguments) =>
         SecretRedactor.RedactArguments(arguments);
 
+    internal static AuditForwardedEntry Forwardable(AuditEntry entry)
+    {
+        var target = entry.Action.StartsWith("approval.", StringComparison.OrdinalIgnoreCase) &&
+                     !string.Equals(entry.Action, "approval.taint", StringComparison.OrdinalIgnoreCase)
+            ? "(approval)"
+            : IsIdentifier(entry.Target) ? entry.Target : "(redacted)";
+        var outcome = entry.Outcome.Split(':', 2)[0].Trim();
+        if (!SafeOutcomes.Contains(outcome))
+        {
+            outcome = "(other)";
+        }
+
+        return new AuditForwardedEntry(
+            entry.CreatedAt, SecretRedactor.Redact(entry.Action), SecretRedactor.Redact(target),
+            SecretRedactor.Redact(outcome),
+            entry.BotName is null ? null : SecretRedactor.Redact(entry.BotName),
+            entry.Actor is not null ? SecretRedactor.Redact(entry.Actor)
+                : entry.OsUser is not null ? "os:" + SecretRedactor.Redact(entry.OsUser) : null,
+            entry.ChatRoomId, entry.RunId);
+    }
+
+    private static readonly HashSet<string> SafeOutcomes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "accepted", "allow", "allowed", "approved", "blocked", "cancelled", "cancelled_active_run", "cleared",
+        "created", "deleted", "demoted_default", "denied", "disabled", "done", "enabled", "escalate", "expired",
+        "failed", "imported", "none_found", "rejected", "removed", "refused", "started", "stopped", "succeeded",
+        "success", "updated",
+    };
+
+    private static bool IsIdentifier(string value) =>
+        value.Length is > 0 and <= 128 &&
+        value.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or '.' or ':');
+
     private static string Truncate(string value) =>
         value.Length > MaxDetailChars ? value[..MaxDetailChars] + "..." : value;
 }
