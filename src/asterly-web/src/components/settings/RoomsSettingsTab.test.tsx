@@ -793,7 +793,9 @@ describe('room delete against a list refreshed while the dialog is open (issue 7
     vi.mocked(deleteRoom).mockResolvedValue(undefined)
     vi.mocked(fetchBackupCopies).mockResolvedValue({ count: 2, newestUtc: 1, names: ['mafbot-20261201-100000.db', 'mafbot-20261202-100000.db'] })
     const onRoomsChange = vi.fn()
-    render(tab([room('r-1', 'release')], onRoomsChange))
+    // Two rooms: the delete button is disabled for the last remaining one, so a single-room
+    // list would never open the dialog this flow starts from.
+    render(tab([room('r-1', 'release'), room('r-2', 'archive')], onRoomsChange))
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete release' }))
     const firstDialog = await screen.findByRole('alertdialog')
@@ -811,7 +813,7 @@ describe('room delete against a list refreshed while the dialog is open (issue 7
   it('keeps every backup copy when the user declines the opt-in', async () => {
     vi.mocked(deleteRoom).mockResolvedValue(undefined)
     vi.mocked(fetchBackupCopies).mockResolvedValue({ count: 1, newestUtc: 1, names: ['mafbot-20261201-100000.db'] })
-    render(tab([room('r-1', 'release')], vi.fn()))
+    render(tab([room('r-1', 'release'), room('r-2', 'archive')], vi.fn()))
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete release' }))
     const firstDialog = await screen.findByRole('alertdialog')
@@ -830,7 +832,7 @@ describe('room delete against a list refreshed while the dialog is open (issue 7
     vi.mocked(deleteRoom).mockResolvedValue(undefined)
     vi.mocked(fetchBackupCopies).mockRejectedValue(new Error('offline'))
     const onRoomsChange = vi.fn()
-    render(tab([room('r-1', 'release')], onRoomsChange))
+    render(tab([room('r-1', 'release'), room('r-2', 'archive')], onRoomsChange))
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete release' }))
     const dialog = await screen.findByRole('alertdialog')
@@ -838,6 +840,7 @@ describe('room delete against a list refreshed while the dialog is open (issue 7
 
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
     expect(deleteRoom).toHaveBeenCalledWith('r-1', [])
-    expect(onRoomsChange).toHaveBeenCalledWith([])
+    // The 717 guarantee: the write-back is the current list minus the deleted room.
+    expect(onRoomsChange).toHaveBeenCalledWith([expect.objectContaining({ id: 'r-2' })])
   })
 })
