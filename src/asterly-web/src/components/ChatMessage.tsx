@@ -71,14 +71,20 @@ function ToolPill({ call }: { call: ChatMessageToolCall }) {
           ? 'bg-indigo-100 text-indigo-700'
           : call.status === 'failed'
             ? 'bg-rose-100 text-rose-700'
+            : call.status === 'refused'
+              ? 'bg-amber-100 text-amber-800'
             : 'bg-slate-200 text-slate-700'
       }`}
+      role={call.status === 'refused' ? 'status' : undefined}
+      aria-label={call.status === 'refused' ? `Refused: ${call.name}${call.error ? ` (${call.error})` : ''}` : undefined}
     >
       <Wrench className="h-3 w-3" aria-hidden="true" />
       {call.status === 'running'
         ? `Using ${call.name}...`
         : call.status === 'failed'
           ? `Failed: ${call.name}${call.error ? ` (${call.error})` : ''}`
+          : call.status === 'refused'
+            ? `Refused: ${call.name}${call.error ? ` (${call.error})` : ''}`
           : `Used ${call.name}`}
     </span>
   )

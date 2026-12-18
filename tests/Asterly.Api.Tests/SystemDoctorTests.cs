@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -39,6 +40,25 @@ public class SystemDoctorTests
         Assert.Equal("ok", Single(checks, "keyring").Status);
         Assert.Equal("ok", Assert.Single(checks, c => c.Category == "llm").Status);
         Assert.Equal("ok", Assert.Single(checks, c => c.Category == "plugin").Status);
+    }
+
+    [Theory]
+    [InlineData(499, "warn")]
+    [InlineData(500, "ok")]
+    public async Task Doctor_ReportsDiskSpaceAgainstConfiguredThreshold(long availableBytes, string expectedStatus)
+    {
+        await using var fixture = new DoctorFixture(
+            new Dictionary<string, HttpStatusCode> { ["*"] = HttpStatusCode.OK },
+            availableDiskSpaceBytes: availableBytes,
+            thresholdBytes: 500);
+        await fixture.SeedAsync(_ => { });
+
+        var report = await fixture.GetDoctorAsync();
+
+        var storage = Single(Checks(report), "storage");
+        Assert.Equal(expectedStatus, storage.Status);
+        Assert.Contains("500", storage.Message);
+        Assert.Contains(availableBytes.ToString(), storage.Message);
     }
 
     [Fact]
@@ -362,6 +382,11 @@ public class SystemDoctorTests
 
     private sealed record CheckDto(string Id, string Category, string Name, string Status, string Message);
 
+    private sealed class FixedDiskSpaceInfoProvider(long availableBytes) : IDiskSpaceInfoProvider
+    {
+        public long? GetAvailableFreeSpace(string path) => availableBytes;
+    }
+
     private sealed class DoctorFixture : IAsyncDisposable
     {
         private readonly string dbPath = Path.Combine(Path.GetTempPath(), $"mafbot-doctor-test-{Guid.NewGuid():N}.db");
@@ -372,16 +397,27 @@ public class SystemDoctorTests
         {
         }
 
-        public DoctorFixture(Dictionary<string, HttpStatusCode> statusByPath, bool throwOnSend = false)
+        public DoctorFixture(
+            Dictionary<string, HttpStatusCode> statusByPath,
+            bool throwOnSend = false,
+            long availableDiskSpaceBytes = long.MaxValue,
+            long? thresholdBytes = null)
         {
             factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
             {
                 builder.UseSetting("ConnectionStrings:DefaultConnection", $"Data Source={dbPath}");
+                if (thresholdBytes is { } threshold)
+                {
+                    builder.UseSetting("SystemDoctor:LowDiskSpaceThresholdBytes", threshold.ToString(CultureInfo.InvariantCulture));
+                }
+
                 builder.ConfigureServices(services =>
                 {
                     services.RemoveAll<IBotPluginProvider>();
                     services.AddSingleton<IBotPluginProvider>(new StubPluginProvider(StubPluginProvider.OkKind));
                     services.AddSingleton<IBotPluginProvider>(new StubPluginProvider(StubPluginProvider.FailKind));
+                    services.RemoveAll<IDiskSpaceInfoProvider>();
+                    services.AddSingleton<IDiskSpaceInfoProvider>(new FixedDiskSpaceInfoProvider(availableDiskSpaceBytes));
                     services.AddHttpClient(Observability.HealthProbeClientName)
                         .ConfigurePrimaryHttpMessageHandler(() => new StubHandler(statusByPath, throwOnSend));
                 });

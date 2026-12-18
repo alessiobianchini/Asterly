@@ -1,4 +1,5 @@
 using System.Net;
+using Microsoft.Extensions.Configuration;
 using System.Text;
 using Asterly.Desktop;
 
@@ -229,6 +230,28 @@ public sealed class UpdateDownloadGuardsTests : IDisposable
 
         using var handler = GitHubUpdateService.CreateUpdateHandler();
         Assert.False(handler.AllowAutoRedirect);
+        Assert.Same(
+            OperatingSystem.IsWindows() ? CredentialCache.DefaultCredentials : null,
+            handler.DefaultProxyCredentials);
+    }
+
+    [Fact]
+    public void TheUpdaterUsesConfiguredProxyAndKeepsCredentialsOnTheProxy()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Network:Proxy:UseDefaultCredentials"] = "true",
+                ["Network:Proxy:Url"] = "http://proxy.example.test:8080"
+            })
+            .Build();
+
+        using var handler = GitHubUpdateService.CreateUpdateHandler(configuration);
+        var proxy = Assert.IsType<WebProxy>(handler.Proxy);
+
+        Assert.Equal(new Uri("http://proxy.example.test:8080"), proxy.Address);
+        Assert.Same(CredentialCache.DefaultCredentials, proxy.Credentials);
+        Assert.Same(CredentialCache.DefaultCredentials, handler.DefaultProxyCredentials);
     }
 
     private static string ChecksumsLine(string sha) => $"{sha}  MAFBot-Setup.exe\n";

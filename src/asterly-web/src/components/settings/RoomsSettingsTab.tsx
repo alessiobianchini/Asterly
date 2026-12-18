@@ -24,6 +24,7 @@ import type {
   RoomResponse,
 } from '../../types/api'
 import { BotAvatar } from '../BotAvatar'
+import { useBackupErasureOption } from '../../hooks/useBackupErasureOption'
 import { SlideOver } from '../ui/SlideOver/SlideOver'
 import { SettingsFormDialog } from './SettingsFormDialog'
 import { serializeForm } from './settingsFormDirty'
@@ -181,6 +182,7 @@ export function RoomsSettingsTab({
   initialEditRoomId,
 }: RoomsSettingsTabProps) {
   const confirm = useConfirm()
+  const askAboutBackupCopies = useBackupErasureOption()
   // Issue 717: the confirm `action` runs whenever the user answers, possibly after a
   // refresh replaced `rooms`; the write-back must resolve against the latest list.
   const roomsRef = useLatestValue(rooms)
@@ -523,7 +525,10 @@ export function RoomsSettingsTab({
       action: async () => {
         setError(null)
         try {
-          await deleteRoom(room.id)
+          // Asked after the delete was confirmed and before the request, so a failed delete
+          // never cost the user a restore point; the names are the snapshot the server may remove (#598).
+          const backupCopyNames = await askAboutBackupCopies()
+          await deleteRoom(room.id, backupCopyNames)
           onRoomsChange(roomsRef.current.filter((r) => r.id !== room.id))
           if (editingId === room.id) {
             closeForm()

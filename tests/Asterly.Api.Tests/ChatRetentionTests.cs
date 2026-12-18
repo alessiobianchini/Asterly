@@ -110,6 +110,33 @@ public sealed class ChatRetentionTests
     }
 
     [Fact]
+    public async Task RunRegistrationWaitsForTheRetentionBarrier()
+    {
+        var registry = new InMemoryRunRegistry();
+        var roomId = Guid.NewGuid();
+        var reachedSnapshot = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseRetention = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var retention = registry.WithRunRegistrationBarrierAsync(async ct =>
+        {
+            reachedSnapshot.SetResult();
+            await releaseRetention.Task.WaitAsync(ct);
+            return 42;
+        }, CancellationToken.None);
+
+        await reachedSnapshot.Task;
+        var registration = Task.Run(() => registry.TryRegisterRun(roomId, replace: false, Guid.NewGuid()));
+
+        await Task.Delay(50);
+        Assert.False(registration.IsCompleted);
+
+        releaseRetention.SetResult();
+        Assert.Equal(42, await retention);
+        Assert.NotNull(await registration);
+        Assert.True(registry.IsRunActive(roomId));
+    }
+
+    [Fact]
     public async Task RoomMemoryChunksOlderThanTheCutoffGoWithTheMessages()
     {
         var (db, conn) = await CreateSqliteDbAsync();

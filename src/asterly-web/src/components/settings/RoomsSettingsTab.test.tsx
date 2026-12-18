@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { RoomsSettingsTab } from './RoomsSettingsTab'
-import { ApiError, archiveRoom, createRoom, deleteRoom, getRoomAutomation, updateRoom, updateRoomAutomation, updateRoomBots } from '../../api/client'
+import { ApiError, archiveRoom, createRoom, deleteRoom, fetchBackupCopies, getRoomAutomation, updateRoom, updateRoomAutomation, updateRoomBots } from '../../api/client'
 import { ConfirmProvider } from '../ui/ConfirmDialog/ConfirmDialog'
 import type { BotResponse, RoomAutomationState, RoomResponse } from '../../types/api'
 
@@ -11,6 +11,7 @@ vi.mock('../../api/client', async (importOriginal) => ({
   createRoom: vi.fn(),
   archiveRoom: vi.fn(),
   deleteRoom: vi.fn(),
+  fetchBackupCopies: vi.fn(),
   getRoomIndexStatus: vi.fn(),
   getRoomAutomation: vi.fn(),
   updateRoom: vi.fn(),
@@ -48,8 +49,11 @@ afterEach(() => {
 })
 
 // Opening an editor now fetches the room's automation, so every test needs a resolving stub.
+// The #598 erasure opt-in asks for the surviving copies first; defaulting to "none exist" keeps
+// unrelated delete tests from seeing a second dialog.
 beforeEach(() => {
   vi.mocked(getRoomAutomation).mockResolvedValue(automationDefaults)
+  vi.mocked(fetchBackupCopies).mockResolvedValue({ count: 0, newestUtc: null, names: [] })
 })
 
 function openNewRoomForm() {
@@ -776,7 +780,67 @@ describe('room delete against a list refreshed while the dialog is open (issue 7
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete room' }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
 
-    expect(deleteRoom).toHaveBeenCalledWith('r-1')
+    // The second argument is the backup opt-in; this test never confirms one, so it must be
+    // the empty snapshot that keeps every copy (#598).
+    expect(deleteRoom).toHaveBeenCalledWith('r-1', [])
     expect(onRoomsChange).toHaveBeenCalledWith([expect.objectContaining({ id: 'r-3' })])
+  })
+
+  // Issue 598: backups are snapshots, so what a delete erases stays readable in them. The
+  // opt-in has to be reachable from this dialog, and it must send exactly the names the
+  // listing showed - never a path, and never a copy taken after the question was asked.
+  it('sends the confirmed backup names when the user opts in to erasing them', async () => {
+    vi.mocked(deleteRoom).mockResolvedValue(undefined)
+    vi.mocked(fetchBackupCopies).mockResolvedValue({ count: 2, newestUtc: 1, names: ['mafbot-20261201-100000.db', 'mafbot-20261202-100000.db'] })
+    const onRoomsChange = vi.fn()
+    // Two rooms: the delete button is disabled for the last remaining one, so a single-room
+    // list would never open the dialog this flow starts from.
+    render(tab([room('r-1', 'release'), room('r-2', 'archive')], onRoomsChange))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete release' }))
+    const firstDialog = await screen.findByRole('alertdialog')
+    fireEvent.click(within(firstDialog).getByRole('button', { name: 'Delete room' }))
+
+    const secondDialog = await screen.findByRole('alertdialog', { name: /also delete 2 backup copies/i })
+    fireEvent.click(within(secondDialog).getByRole('button', { name: 'Delete backup copies' }))
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(deleteRoom).toHaveBeenCalledWith('r-1', ['mafbot-20261201-100000.db', 'mafbot-20261202-100000.db'])
+  })
+
+  // Declining the second question must erase nothing: the room delete goes through with an
+  // empty snapshot, which is what keeps every copy on the server side.
+  it('keeps every backup copy when the user declines the opt-in', async () => {
+    vi.mocked(deleteRoom).mockResolvedValue(undefined)
+    vi.mocked(fetchBackupCopies).mockResolvedValue({ count: 1, newestUtc: 1, names: ['mafbot-20261201-100000.db'] })
+    render(tab([room('r-1', 'release'), room('r-2', 'archive')], vi.fn()))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete release' }))
+    const firstDialog = await screen.findByRole('alertdialog')
+    fireEvent.click(within(firstDialog).getByRole('button', { name: 'Delete room' }))
+
+    const secondDialog = await screen.findByRole('alertdialog', { name: /also delete 1 backup copy/i })
+    fireEvent.click(within(secondDialog).getByRole('button', { name: 'Cancel' }))
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(deleteRoom).toHaveBeenCalledWith('r-1', [])
+  })
+
+  // A failing listing must not block a delete the user already confirmed, and must never
+  // silently erase anything.
+  it('keeps every backup copy when the listing cannot be read', async () => {
+    vi.mocked(deleteRoom).mockResolvedValue(undefined)
+    vi.mocked(fetchBackupCopies).mockRejectedValue(new Error('offline'))
+    const onRoomsChange = vi.fn()
+    render(tab([room('r-1', 'release'), room('r-2', 'archive')], onRoomsChange))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete release' }))
+    const dialog = await screen.findByRole('alertdialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete room' }))
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(deleteRoom).toHaveBeenCalledWith('r-1', [])
+    // The 717 guarantee: the write-back is the current list minus the deleted room.
+    expect(onRoomsChange).toHaveBeenCalledWith([expect.objectContaining({ id: 'r-2' })])
   })
 })

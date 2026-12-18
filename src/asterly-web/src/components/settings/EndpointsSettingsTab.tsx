@@ -90,6 +90,15 @@ function isLocalUrl(url: string): boolean {
   }
 }
 
+function isUpstreamCredentialRejection(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    'status' in error &&
+    error.status === 502 &&
+    /^Upstream endpoint returned HTTP (401|403)\.$/.test(error.message)
+  )
+}
+
 const PROVIDER_OPTIONS = Object.values(PROVIDER_CATALOG)
 
 interface EndpointFormState {
@@ -170,12 +179,22 @@ export function EndpointsSettingsTab({
   const [error, setError] = useState<string | null>(null)
   const [discoveringId, setDiscoveringId] = useState<string | null>(null)
   const [discoveredByEndpoint, setDiscoveredByEndpoint] = useState<Record<string, string[]>>({})
+  const [rejectedKeyByEndpoint, setRejectedKeyByEndpoint] = useState<Record<string, boolean>>({})
   const [notice, setNotice] = useState<string | null>(null)
 
   const fieldError = useFieldError(error, ENDPOINT_FIELD_ERROR_RULES)
 
   const editingEndpoint = editingId ? endpoints.find((e) => e.id === editingId) ?? null : null
   const duplicateNameIds = getDuplicateNameIds(endpoints)
+
+  function clearRejectedKey(endpointId: string) {
+    setRejectedKeyByEndpoint((previous) => {
+      if (!previous[endpointId]) return previous
+      const next = { ...previous }
+      delete next[endpointId]
+      return next
+    })
+  }
 
   function openCreateForm() {
     setEditingId(null)
@@ -233,6 +252,7 @@ export function EndpointsSettingsTab({
     try {
       if (editingId) {
         const updated = await updateEndpoint(editingId, payload)
+        clearRejectedKey(editingId)
         onEndpointsChange(
           endpoints.map((ep) => {
             if (ep.id === editingId) return updated
@@ -315,7 +335,17 @@ export function EndpointsSettingsTab({
     try {
       const result = await discoverEndpointModels(endpoint.id)
       setDiscoveredByEndpoint((prev) => ({ ...prev, [endpoint.id]: result.models }))
+      clearRejectedKey(endpoint.id)
     } catch (err) {
+      const provider = PROVIDER_CATALOG[endpoint.provider ?? 'OpenAiCompatible']
+      if (
+        endpoint.hasApiKey &&
+        !endpoint.secretUnreadable &&
+        provider?.requiresApiKey &&
+        isUpstreamCredentialRejection(err)
+      ) {
+        setRejectedKeyByEndpoint((previous) => ({ ...previous, [endpoint.id]: true }))
+      }
       setError(err instanceof Error ? err.message : 'Failed to discover models.')
     } finally {
       setDiscoveringId(null)
@@ -611,7 +641,17 @@ export function EndpointsSettingsTab({
                         </span>
                       )}
                       {ep.secretUnreadable && <SecretUnreadableBadge label="Unreadable key: re-enter API key" />}
-                      {ep.hasApiKey && (
+                      {ep.hasApiKey && !ep.secretUnreadable && rejectedKeyByEndpoint[ep.id] && (
+                        <span
+                          role="status"
+                          title="The last model discovery request was rejected by the endpoint."
+                          className="inline-flex items-center gap-1 rounded-full bg-red-100 px-2 py-0.5 text-xs font-medium text-red-800"
+                        >
+                          <KeyRound className="h-3 w-3" />
+                          API key rejected
+                        </span>
+                      )}
+                      {ep.hasApiKey && !ep.secretUnreadable && !rejectedKeyByEndpoint[ep.id] && (
                         <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">
                           <KeyRound className="h-3 w-3" />
                           API Key Set

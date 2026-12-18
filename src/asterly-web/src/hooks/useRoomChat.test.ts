@@ -134,8 +134,10 @@ describe('useRoomChat tool call status', () => {
         { type: 'TEXT_MESSAGE_START', messageId: 'm1', role: 'assistant', botId: 'b1', botName: 'Dev', timestamp: ts },
         { type: 'TOOL_CALL_START', toolCallId: 'c1', toolCallName: 'explode', parentMessageId: 'm1', timestamp: ts },
         { type: 'TOOL_CALL_START', toolCallId: 'c2', toolCallName: 'list', parentMessageId: 'm1', timestamp: ts },
+        { type: 'TOOL_CALL_START', toolCallId: 'c3', toolCallName: 'terminal_exec', parentMessageId: 'm1', timestamp: ts },
         { type: 'TOOL_CALL_END', toolCallId: 'c1', toolCallName: 'explode', parentMessageId: 'm1', status: 'failed', error: 'tool boom', timestamp: ts },
         { type: 'TOOL_CALL_END', toolCallId: 'c2', toolCallName: 'list', parentMessageId: 'm1', status: 'done', error: null, timestamp: ts },
+        { type: 'TOOL_CALL_END', toolCallId: 'c3', toolCallName: 'terminal_exec', parentMessageId: 'm1', status: 'refused', error: 'not read-only', timestamp: ts },
       ]),
     )
 
@@ -150,6 +152,7 @@ describe('useRoomChat tool call status', () => {
     expect(toolCalls).toEqual([
       { id: 'c1', name: 'explode', status: 'failed', error: 'tool boom' },
       { id: 'c2', name: 'list', status: 'done', error: undefined },
+      { id: 'c3', name: 'terminal_exec', status: 'refused', error: 'not read-only' },
     ])
   })
 })

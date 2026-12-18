@@ -85,6 +85,22 @@ the model is documented in [architecture and security](architecture-security.md#
 the profile folder itself, and note that a non-loopback deployment with `Access:AllowRemote` puts
 chat content on the network.
 
+## Deleting chat content and what survives it
+
+Deleting a room or clearing its history removes the rows and the derived memory chunks, and the connection runs with
+SQLite `secure_delete=ON` (`src/Asterly.Api/AsterlyHost.cs`), so the freed pages are zeroed instead of keeping the old
+text. A `wal_checkpoint(TRUNCATE)` runs afterwards, which moves the not-yet-checkpointed pages out of
+`mafbot.db-wal` and into the main file. Verify with a byte search of `mafbot.db` and `mafbot.db-wal` for a phrase you
+deleted: it must not be found.
+
+What that does **not** remove is the backup copies. `VACUUM INTO` backups in
+`%LocalAppData%\MAFBot\mafbot.db.backups` (`src/Asterly.Api/Data/DatabaseMaintenance.cs`) are snapshots taken at the
+time of the backup, so a deleted message stays readable in every backup made before the deletion, until the retention
+prune or an explicit removal gets to it. The delete and clear-history dialogs list how many copies exist and offer an
+opt-in, audited removal of exactly the files that listing showed (`GET /api/rooms/backups` returns file names inside
+the backup folder, never paths or content). The option is off by default: removing backups destroys restore points, and
+a copy written after the confirmation was shown is never deleted, because the request carries the listed names back.
+
 ## Outbound network endpoints
 
 By default Asterly listens on `http://127.0.0.1:5288` and accepts remote connections only from loopback

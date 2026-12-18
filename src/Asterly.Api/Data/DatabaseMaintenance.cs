@@ -1,5 +1,6 @@
 using System.Data.Common;
 using Asterly.Api.Orchestration;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
 namespace Asterly.Api.Data;
@@ -15,6 +16,28 @@ public static class DatabaseMaintenance
 
     /// <summary>Chat history is kept forever unless the operator sets <c>Chat:RetentionDays</c> (#597).</summary>
     public const int DefaultChatRetentionDays = 0;
+
+    internal static string? FindNewestBackupPath(string? dataSource)
+    {
+        if (string.IsNullOrWhiteSpace(dataSource) ||
+            dataSource.Contains(":memory:", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var backupDirectory = Path.GetFullPath(dataSource) + ".backups";
+        if (!Directory.Exists(backupDirectory))
+        {
+            return null;
+        }
+
+        return Directory.EnumerateFiles(backupDirectory, "*.db")
+            .Select(path => new FileInfo(path))
+            .OrderByDescending(file => file.LastWriteTimeUtc)
+            .ThenByDescending(file => file.Name, StringComparer.Ordinal)
+            .Select(file => file.FullName)
+            .FirstOrDefault();
+    }
 
     /// <summary>
     /// Writes a consistent copy with <c>VACUUM INTO</c> (safe while the app runs in WAL mode, unlike a file copy)
@@ -146,6 +169,141 @@ public static class DatabaseMaintenance
         }
 
         return new ChatPurgeResult(messages, chunks, skipped);
+    }
+
+    /// <summary>
+    /// Retires the write-ahead log after an erasure (#598): <c>secure_delete</c> zeroes the pages of the main
+    /// database, but the deleted bytes can still be living in <c>-wal</c> until a checkpoint. Best effort on purpose:
+    /// the rows are already gone, so a busy WAL must not turn a successful delete into a failed request.
+    /// Returns false when the checkpoint did not complete.
+    /// </summary>
+    public static async Task<bool> CheckpointAfterErasureAsync(DbConnection conn, CancellationToken ct)
+    {
+        try
+        {
+            var shouldClose = conn.State != System.Data.ConnectionState.Open;
+            if (shouldClose) await conn.OpenAsync(ct);
+            try
+            {
+                await using var cmd = conn.CreateCommand();
+                cmd.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
+                await cmd.ExecuteScalarAsync(ct);
+            }
+            finally
+            {
+                if (shouldClose) await conn.CloseAsync();
+            }
+
+            return true;
+        }
+        catch (SqliteException)
+        {
+            // Not in WAL mode (an in-memory test database), or another writer holds the log.
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// The <c>VACUUM INTO</c> copies that exist at one instant (#598). <see cref="Names"/> are file names inside the
+    /// database's own backup folder - never full paths, and never content - and <see cref="NewestUtc"/> is the
+    /// timestamp of the most recent one, which is what the confirmation shows.
+    /// </summary>
+    public sealed record BackupCopies(IReadOnlyList<string> Names, DateTimeOffset? NewestUtc)
+    {
+        public static readonly BackupCopies None = new(Array.Empty<string>(), null);
+        public bool IsEmpty => Names.Count == 0;
+    }
+
+    /// <summary>
+    /// Lists the backup copies of <paramref name="conn"/>'s database for the delete confirmation. Empty for
+    /// in-memory databases and when the folder does not exist yet.
+    /// </summary>
+    public static BackupCopies ListBackupCopies(DbConnection conn)
+    {
+        var backupDir = BackupDirectoryOf(conn);
+        if (backupDir is null || !Directory.Exists(backupDir))
+        {
+            return BackupCopies.None;
+        }
+
+        var copies = new DirectoryInfo(backupDir).GetFiles("*.db");
+        var names = copies
+            .Select(f => f.Name)
+            .OrderBy(n => n, StringComparer.Ordinal)
+            .ToList();
+        DateTimeOffset? newest = null;
+        foreach (var file in copies)
+        {
+            try
+            {
+                var written = new DateTimeOffset(file.LastWriteTimeUtc, TimeSpan.Zero);
+                if (newest is null || written > newest)
+                {
+                    newest = written;
+                }
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or IOException or UnauthorizedAccessException)
+            {
+                // A copy removed between the listing and the stat only makes the reported timestamp older.
+            }
+        }
+
+        return new BackupCopies(names, newest);
+    }
+
+    /// <summary>
+    /// Deletes the named backup copies, which still contain what was just erased (#598). Called only when the user
+    /// opted in explicitly on the confirmation, and only with the names that confirmation listed: a copy written
+    /// afterwards - the operator's newest restore point - is never removed as a side effect of clearing a room.
+    /// Each name is resolved inside this database's own backup folder, so nothing outside it can be targeted.
+    /// A backup is the one place content survives a delete, so silently destroying it would be its own data loss.
+    /// </summary>
+    public static int DeleteBackupCopies(DbConnection conn, IReadOnlyList<string> names)
+    {
+        var backupDir = BackupDirectoryOf(conn);
+        if (backupDir is null || names.Count == 0)
+        {
+            return 0;
+        }
+
+        var removed = 0;
+        foreach (var name in names)
+        {
+            // Path.GetFileName on both sides: an absolute path or a traversal segment simply cannot match.
+            var file = Path.GetFullPath(Path.Combine(backupDir, Path.GetFileName(name)));
+            var root = Path.GetFullPath(backupDir) + Path.DirectorySeparatorChar;
+            if (!file.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            try
+            {
+                if (File.Exists(file))
+                {
+                    File.Delete(file);
+                    removed++;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // A locked copy stays: the rows are gone from the live database and the audit counts what went.
+            }
+        }
+
+        return removed;
+    }
+
+    /// <summary>The folder holding the <c>VACUUM INTO</c> copies of a database file, or null for in-memory ones.</summary>
+    private static string? BackupDirectoryOf(DbConnection conn)
+    {
+        var dataSource = conn.DataSource;
+        if (string.IsNullOrWhiteSpace(dataSource) || dataSource.Contains(":memory:", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        return Path.GetFullPath(dataSource) + ".backups";
     }
 
     public static IEndpointRouteBuilder MapSystemBackupEndpoint(this IEndpointRouteBuilder routes)

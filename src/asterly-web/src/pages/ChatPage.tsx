@@ -25,6 +25,7 @@ import { RoomSidebar } from '../components/RoomSidebar'
 import { useConfirm } from '../components/ui/ConfirmDialog/useConfirm'
 import { usePendingApprovals } from '../hooks/usePendingApprovals'
 import { useRoomChat } from '../hooks/useRoomChat'
+import { useBackupErasureOption } from '../hooks/useBackupErasureOption'
 import { useChatAutoScroll } from '../hooks/useChatAutoScroll'
 import { useDocumentTitle } from '../hooks/useDocumentTitle'
 import type { AuditEntryResponse, BotResponse, RoomResponse } from '../types/api'
@@ -386,11 +387,16 @@ export function ChatPage() {
     }
   }
 
+  const askAboutBackupCopies = useBackupErasureOption()
+
   async function handleDeleteRoom(roomId: string) {
     setPageError(null)
     setRoomActionNotice(null)
     try {
-      await deleteRoom(roomId)
+      // Asked before the request: the names are the snapshot the server is allowed to remove,
+      // and a delete that never happens must not have cost the user a restore point (#598).
+      const backupCopyNames = await askAboutBackupCopies()
+      await deleteRoom(roomId, backupCopyNames)
       const remainingRooms = rooms.filter((room) => room.id !== roomId)
       const fallbackRoom =
         remainingRooms.find((room) => !room.isDirect && !room.isArchived) ??
@@ -431,7 +437,12 @@ export function ChatPage() {
         'The room memory (summary and indexed chunks)',
       ],
       confirmLabel: 'Delete history',
-      action: () => runRoomAction(clearMessages, 'Failed to clear room messages.'),
+      // Asked inside the action, so it runs only after the delete itself was confirmed, and
+      // before the request: the names are the snapshot the server may remove (#598).
+      action: async () => {
+        const backupCopyNames = await askAboutBackupCopies()
+        await runRoomAction(() => clearMessages(backupCopyNames), 'Failed to clear room messages.')
+      },
     })
   }
 
@@ -502,7 +513,7 @@ export function ChatPage() {
       })),
     ]
     items.sort((a, b) => (a.timestamp !== b.timestamp ? a.timestamp - b.timestamp : a.order - b.order))
-    return items
+    return { items, matchingMessageCount: q ? filteredMessages.length : 0 }
   }, [messages, transcriptWindowBounds, approvals, searchQuery])
 
   // Screen readers: announce a finished bot reply (never every streamed token) and each new pending approval once.
@@ -643,7 +654,7 @@ export function ChatPage() {
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             {activeRoom && (
               <>
-                <div className="relative hidden sm:block">
+                <div className="relative hidden items-center gap-2 sm:flex">
                   <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                   <input
                     type="search"
@@ -651,8 +662,19 @@ export function ChatPage() {
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Filter messages..."
                     aria-label="Filter messages"
-                    className="w-40 rounded-lg border border-slate-200 py-1 pr-2.5 pl-8 text-xs text-slate-700 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none"
+                    aria-controls="conversation"
+                    className="w-40 rounded-lg border border-slate-200 py-1 pr-2.5 pl-8 text-xs text-slate-700 placeholder:text-slate-400 focus:border-indigo-500"
                   />
+                  {isSearching && (
+                    <span
+                      role="status"
+                      aria-live="polite"
+                      aria-label="Message filter results"
+                      className="whitespace-nowrap text-xs text-slate-500"
+                    >
+                      {timeline.matchingMessageCount} matching {timeline.matchingMessageCount === 1 ? 'message' : 'messages'}
+                    </span>
+                  )}
                 </div>
                 <button
                   type="button"
@@ -906,6 +928,19 @@ export function ChatPage() {
             <p className="text-sm text-slate-500">Loading room history...</p>
           )}
 
+          {!isLoading && isSearching && messages.length > 0 && timeline.matchingMessageCount === 0 && (
+            <div className="flex flex-col items-center justify-center gap-2 py-8 text-sm text-slate-500">
+              <p>No messages match "{searchQuery.trim()}".</p>
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-indigo-600"
+              >
+                Clear filter
+              </button>
+            </div>
+          )}
+
           {!isLoading && messages.length === 0 && approvals.length === 0 && (
             <div className="flex h-full flex-col items-center justify-center gap-3 text-sm text-slate-500">
               <p>Start a conversation or @mention a bot to begin.</p>
@@ -930,7 +965,7 @@ export function ChatPage() {
             </div>
           )}
 
-          {timeline.map((item) => {
+          {timeline.items.map((item) => {
             if (item.kind === 'approval') {
               const { approval } = item
               const meta = approval.botDefinitionId
@@ -1042,7 +1077,7 @@ export function ChatPage() {
                   : 'Select a room or bot...'
               }
               disabled={!activeRoom}
-              className="order-first max-h-32 min-h-11 short:min-h-8 min-w-0 basis-full resize-none rounded-xl sm:order-none sm:basis-0 sm:flex-1 short:order-none short:basis-0 short:flex-1 border border-slate-300 px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none disabled:bg-slate-50"
+              className="order-first max-h-32 min-h-11 short:min-h-8 min-w-0 basis-full resize-none rounded-xl sm:order-none sm:basis-0 sm:flex-1 short:order-none short:basis-0 short:flex-1 border border-slate-300 px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 disabled:bg-slate-50"
             />
 
             {isStreaming && (

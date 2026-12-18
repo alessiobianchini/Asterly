@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -81,6 +82,27 @@ public class McpClientPoolTests
         await pool.GetClientAsync(entry, CancellationToken.None);
 
         Assert.Equal(2, attempts);
+    }
+
+    [Fact]
+    public async Task HttpTransportUsesConfiguredProxySettings()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Network:Proxy:Url"] = "not a proxy URL"
+            })
+            .Build();
+        var entry = new PluginRegistryEntry
+        {
+            Name = "proxy test",
+            Kind = McpPluginProvider.PluginKind,
+            EndpointOrCommand = "http://127.0.0.1:1"
+        };
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => McpClientPool.ConnectAsync(entry, CancellationToken.None, configuration));
+        Assert.Contains("Network:Proxy:Url", error.Message);
     }
 
     [Fact]

@@ -206,6 +206,23 @@ test('keyboard focus, scroll pause/resume, and reduced motion', async ({ page })
   await page.keyboard.press('Tab')
   const outline = await page.evaluate(() => getComputedStyle(document.activeElement!).outlineStyle)
   expect(outline).toBe('solid')
+  // Issue 763: the composer and the message filter must keep a visible focus ring (WCAG 2.4.7).
+  const composer = page.getByRole('textbox', { name: 'Message', exact: true })
+  const filter = page.getByRole('searchbox', { name: 'Filter messages' })
+  for (const [label, control] of [['Message', composer], ['Filter messages', filter]] as const) {
+    await control.scrollIntoViewIfNeeded()
+    await control.focus()
+    const [style, width] = await control.evaluate((el) => {
+      const computed = getComputedStyle(el)
+      return [computed.outlineStyle, parseFloat(computed.outlineWidth)] as const
+    })
+    expect(style, label).toBe('solid')
+    expect(width, label).toBeGreaterThanOrEqual(2)
+  }
+  const approvalComment = page.getByRole('textbox', { name: 'Comment on Deploy release' })
+  await approvalComment.scrollIntoViewIfNeeded()
+  await approvalComment.focus()
+  await expect.poll(() => approvalComment.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe('solid')
   await page.getByRole('textbox', { name: 'Message', exact: true }).fill('@Res')
   await expect(page.getByRole('option', { name: /Researcher/ })).toHaveAttribute('aria-selected', 'true')
   await assertAccessible(page)

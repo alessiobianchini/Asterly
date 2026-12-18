@@ -14,7 +14,7 @@ environment variables using double underscores, for example `Limits__MaxTokensPe
 | `Limits:MaxTurnsPerRun` | `50` | Global maximum bot turns per run. A room may set a lower cap. |
 | `Limits:MaxTokensPerRun` | `5000000` | Fallback per-run token budget across model calls (`0` = unlimited). An LLM endpoint and a room can override it, see "Token budget" below. Provider usage is used when available; otherwise MAFBot estimates at four characters per token. |
 | (fixed) chat message length | `100000` characters | `POST /api/rooms/{id}/chat` returns 400 "Message is too long" above this and stores nothing. Not configurable yet. |
-| `TurboMode:Allowed` | `true` | Administrator policy for Turbo Mode. `false` forbids it everywhere: enabling it in a room returns 403 and writes a `turbo.policy_denied` audit entry, every room reports it off, and a run started under the policy uses normal approvals even where the room's stored flag is still on. Read-only at runtime - not in the database and not writable through the settings API, so a token holder cannot lift it. A value that is present but cannot be read as a boolean (`"TurboMode": null`, `"TurboMode": false` written where the object belongs, an empty environment variable) also forbids it, so a mistake fails closed. Set it in `appsettings.json` or as `TurboMode__Allowed=false`; `appsettings.user.json` sits beside the database and is user-writable, so it cannot raise this key: when the other sources forbid it - including forbidding it only in a form that cannot be read as a boolean - that verdict is pinned after the file is read. A malformed `appsettings.user.json` is skipped, not fatal, so it applies none of its settings. The file can still restrict Turbo Mode on itself. |
+| `TurboMode:Allowed` | `true` | Administrator policy for Turbo Mode. `false` forbids it everywhere: enabling it in a room returns 403 and writes a `turbo.policy_denied` audit entry, every room reports it off, and a run started under the policy uses normal approvals even where the room's stored flag is still on. Read-only at runtime - not in the database and not writable through the settings API, so a token holder cannot lift it. A value that is present but cannot be read as a boolean (`"TurboMode": null`, `"TurboMode": false` written where the object belongs, an empty environment variable) also forbids it, so a mistake fails closed. Set it in `appsettings.json` or as `TurboMode__Allowed=false`; `appsettings.user.json` sits beside the database and is user-writable, so it cannot raise this key: when the other sources forbid it - including forbidding it only in a form that cannot be read as a boolean - that verdict is pinned after the file is read. Startup logs the resolved policy verdict and whether an administrator pin was applied. A malformed or unreadable `appsettings.user.json` is skipped, not fatal, and startup warns once with the file path (without logging its contents); it applies none of its settings. The file can still restrict Turbo Mode on itself. |
 | `TurboMode:Tier3Supervisor:Enabled` | `false` | **Security warning.** When on, an LLM (the default endpoint) reviews escalated Tier 3 calls and can *allow* one without a human; when it is unsure it escalates. A model's verdict is not a deterministic check and can be wrong or manipulated through tool arguments, so enabling it weakens the human-approval guarantee. The room rules are not part of its prompt (decision 0007). Only reachable in a gated Turbo mode: in Turbo Mode as it is today (full permissions, decision 0008) nothing reaches it. |
 | `TurboMode:Tier3Supervisor:TimeoutSeconds` | `30` | How long that review may take before the call is escalated to a human. |
 | `TurboMode:Supervisor:MaxToolCallsPerRun` | `250` | Tool calls allowed before further calls require approval, in a gated Turbo mode. Not consulted when Turbo Mode is on, which is full permissions; see [decision 0008](decisions/0008-turbo-mode-full-permissions.md). |
@@ -45,6 +45,8 @@ environment variables using double underscores, for example `Limits__MaxTokensPe
 | `Cors:AllowedOrigins` | `http://localhost:5173` | Browser origins allowed by the API. |
 | `ForwardedHeaders:KnownProxies` | unset | Proxy IP addresses permitted to supply forwarded headers. |
 | `ForwardedHeaders:KnownNetworks` | unset | Proxy networks permitted to supply forwarded headers. |
+| `Network:Proxy:UseDefaultCredentials` | `true` on Windows; `false` elsewhere | Use the current Windows identity to authenticate to the outbound proxy. Credentials are sent to the proxy only, never as origin-server credentials. |
+| `Network:Proxy:Url` | unset | Optional explicit HTTP or HTTPS outbound proxy URL. When unset, use the system proxy configuration, including its PAC settings where supported. |
 | `Logging:LogLevel:Default` | `Information` | Default .NET logging level. |
 | `Logging:LogLevel:Microsoft.AspNetCore` | `Warning` | ASP.NET Core logging level. |
 | `Logging:Console:FormatterName` | `json` | Console log formatter. |
@@ -65,6 +67,10 @@ The token budget has its own rule, below. `Resilience:MaxAttempts` is capped at 
 The API can also be bound through the standard `urls` or `Kestrel:Endpoints` settings. With remote access disabled,
 configure loopback addresses only. Provider credentials and plugin settings are managed in the application and
 stored in SQLite; secret-valued fields are encrypted at rest.
+
+Set `Network:Proxy:Url` to override the system proxy for API HTTP clients and the Windows updater. If it is unset,
+the platform's default proxy configuration is used. On Windows, default proxy credentials are enabled unless
+`Network:Proxy:UseDefaultCredentials=false` is set. The updater reads the same effective configuration as the API.
 
 Bot-level `skillProfile`, `defaultSkillsEnabled`, and `skillOverridesJson` settings are managed under
 **Settings > Bots > Default skills**, persisted in SQLite, and included in settings export/import. They affect
@@ -125,6 +131,12 @@ of waiting another interval. Only `scheduled` copies are pruned; manual and pre-
 
 The doctor (`/api/system/doctor`) reports the last scheduled backup and warns when none has ever been written or the
 newest is older than twice the interval. See [backup and restore](architecture-security.md#backup-and-restore).
+
+## System doctor
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `SystemDoctor:LowDiskSpaceThresholdBytes` | `1073741824` | Warns when the database drive has less than this many bytes available. Set to `0` to disable the check. |
 
 ## Chat retention
 

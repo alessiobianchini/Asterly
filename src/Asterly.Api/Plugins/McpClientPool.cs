@@ -1,5 +1,8 @@
+using System.Net.Http;
 using System.Text.Json;
 using Asterly.Api.Data;
+using Asterly.Api.Network;
+using Microsoft.Extensions.Configuration;
 using ModelContextProtocol.Client;
 
 namespace Asterly.Api.Plugins;
@@ -12,7 +15,8 @@ namespace Asterly.Api.Plugins;
 /// </summary>
 public sealed class McpClientPool(
     Func<PluginRegistryEntry, CancellationToken, Task<McpClient>>? connect = null,
-    TimeSpan? connectTimeout = null) : IAsyncDisposable
+    TimeSpan? connectTimeout = null,
+    IConfiguration? configuration = null) : IAsyncDisposable
 {
     private static readonly TimeSpan DefaultConnectTimeout = TimeSpan.FromSeconds(10);
 
@@ -23,7 +27,8 @@ public sealed class McpClientPool(
         public Task<IReadOnlyList<McpClientTool>>? Tools { get; set; }
     }
 
-    private readonly Func<PluginRegistryEntry, CancellationToken, Task<McpClient>> _connect = connect ?? ConnectAsync;
+    private readonly Func<PluginRegistryEntry, CancellationToken, Task<McpClient>> _connect =
+        connect ?? ((entry, ct) => ConnectAsync(entry, ct, configuration));
     private readonly TimeSpan _connectTimeout = connectTimeout ?? DefaultConnectTimeout;
     private readonly Dictionary<string, Slot> _slots = [];
     private readonly Lock _gate = new();
@@ -34,6 +39,9 @@ public sealed class McpClientPool(
         var slot = GetOrCreateSlot(entry);
         return await slot.Client.WaitAsync(ct);
     }
+
+    public Task<McpClient> ConnectUnpooledAsync(PluginRegistryEntry entry, CancellationToken ct) =>
+        ConnectAsync(entry, ct, configuration);
 
     public async Task<IReadOnlyList<McpClientTool>> GetToolsAsync(PluginRegistryEntry entry, CancellationToken ct)
     {
@@ -186,17 +194,23 @@ public sealed class McpClientPool(
         ConfigJson = entry.ConfigJson
     };
 
-    public static async Task<McpClient> ConnectAsync(PluginRegistryEntry entry, CancellationToken ct)
+    public static async Task<McpClient> ConnectAsync(
+        PluginRegistryEntry entry,
+        CancellationToken ct,
+        IConfiguration? configuration = null)
     {
         var target = entry.EndpointOrCommand.Trim();
         if (Uri.TryCreate(target, UriKind.Absolute, out var uri) &&
             (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
         {
+            var handler = new SocketsHttpHandler();
+            NetworkProxyConfiguration.Configure(handler, configuration);
+            var httpClient = new HttpClient(handler, disposeHandler: true);
             var transport = new HttpClientTransport(new HttpClientTransportOptions
             {
                 Endpoint = uri,
                 Name = entry.Name
-            });
+            }, httpClient, ownsHttpClient: true);
             return await McpClient.CreateAsync(transport, cancellationToken: ct);
         }
 

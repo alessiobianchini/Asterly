@@ -6,6 +6,13 @@ Asterly is a multi-agent chat platform and Windows desktop tray application buil
 
 It supports multi-bot rooms with `@mention` routing, inter-bot delegation, multi-provider LLM endpoints, and an extensible plugin runtime.
 
+## Documentation
+
+The documentation index is [docs/README.md](docs/README.md). Start with [Quick start](docs/quick-start.md) to get a
+first room answering, [How it works](docs/how-it-works.md) for what happens inside a turn, and
+[Architecture and security](docs/architecture-security.md) for the security model and approvals. Operators want the
+[Administrator guide](docs/admin-guide.md); contributors want [Room rules](docs/room-rules.md).
+
 ## Architecture
 
 | Component | Path | Responsibility |

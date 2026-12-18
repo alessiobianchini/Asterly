@@ -5,6 +5,7 @@ using Asterly.Api.Bridges;
 using Asterly.Api.Data;
 using Asterly.Api.Endpoints;
 using Asterly.Api.Orchestration;
+using Asterly.Api.Network;
 using Asterly.Api.Plugins;
 using Asterly.Api.Security;
 using Asterly.Api.Wiki;
@@ -20,11 +21,16 @@ namespace Asterly.Api;
 /// </summary>
 public static class AsterlyHost
 {
+    private sealed record StartupConfigurationDiagnostics(
+        string? SkippedUserSettingsPath,
+        bool TurboModePinned);
+
     public static async Task<WebApplication> BuildWebApplicationAsync(
         string[] args,
         Action<WebApplicationBuilder>? configureBuilder = null,
         CancellationToken cancellationToken = default)
     {
+        var applicationStart = ApplicationStartInfo.CaptureFromCurrentProcess();
         var builder = WebApplication.CreateBuilder(args);
         configureBuilder?.Invoke(builder);
 
@@ -39,7 +45,9 @@ public static class AsterlyHost
         EnsureSqliteDirectoryExists(connectionString);
         // Must stay the last configuration source added: the policy pin inside it is an override source, and one
         // added after it would win over the administrator policy it exists to protect (#698).
-        AddUserConfigurationFile(builder.Configuration, connectionString);
+        var configurationDiagnostics = AddUserConfigurationFile(builder.Configuration, connectionString);
+        var integrityFailure = await DatabaseStartupCheck.GetIntegrityFailureAsync(connectionString, cancellationToken);
+        var recoveryMode = integrityFailure is not null;
 
         // Secrets at rest: Data Protection keyring next to the database, in a folder restricted to the
         // current user and, on Windows, with the keys themselves protected by DPAPI.
@@ -75,31 +83,41 @@ public static class AsterlyHost
         builder.Services.AddProblemDetails();
         builder.Services.Configure<WikiOptions>(builder.Configuration.GetSection("Wiki"));
         builder.Services.AddSingleton(TimeProvider.System);
+        builder.Services.AddSingleton(applicationStart);
         builder.Services.AddSingleton<Asterly.Api.Endpoints.AppSettingsNotifier>();
         builder.Services.AddSingleton<IWikiService, WikiService>();
         builder.Services.AddDbContext<AsterlyDbContext>(options =>
             options.UseSqlite(connectionString)
                 .AddInterceptors(new SqliteBusyTimeoutInterceptor(), SecretProtectionInterceptor.Instance));
-        builder.Services.AddHttpClient();
+        builder.Services.AddSingleton<IDiskSpaceInfoProvider, DriveInfoDiskSpaceProvider>();
+        builder.Services.AddHttpClient(string.Empty)
+            .ConfigurePrimaryHttpMessageHandler(() =>
+                ConfigureNetworkHandler(new SocketsHttpHandler(), builder.Configuration));
         // Model discovery (#248): the default client follows redirects inside the handler, which lets a
         // configured BaseUrl point the API process at an internal address. Redirects are off here so the
         // vetted hop-walk in LlmEndpointsApi is the only thing that follows them.
         builder.Services.AddHttpClient(LlmEndpointsApi.DiscoveryHttpClientName)
-            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
+            .ConfigurePrimaryHttpMessageHandler(() => ConfigureNetworkHandler(
+                new SocketsHttpHandler { AllowAutoRedirect = false },
+                builder.Configuration));
         // Built-in plugin providers (#256): same reason as model discovery - a configured endpoint must not be able
         // to aim the API process at an internal address through a redirect it chases inside its own handler. The
         // vetted hop-walk in SafeEndpointClient is the only thing that follows them.
         builder.Services.AddHttpClient(SafeEndpointClient.ClientName)
-            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
+            .ConfigurePrimaryHttpMessageHandler(() => ConfigureNetworkHandler(
+                new SocketsHttpHandler { AllowAutoRedirect = false },
+                builder.Configuration));
         builder.Services.AddHttpClient(Observability.HealthProbeClientName, client =>
             {
                 client.Timeout = Observability.HealthProbeTimeout;
             })
-            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-            {
-                AllowAutoRedirect = false,
-                ConnectTimeout = Observability.HealthProbeTimeout
-            })
+            .ConfigurePrimaryHttpMessageHandler(() => ConfigureNetworkHandler(
+                new SocketsHttpHandler
+                {
+                    AllowAutoRedirect = false,
+                    ConnectTimeout = Observability.HealthProbeTimeout
+                },
+                builder.Configuration))
             .ConfigureAdditionalHttpMessageHandlers((handlers, _) => handlers.Clear());
         // LLM calls: no handler-level retries (the orchestrator retries only before the first token); the connect
         // timeout comes from Resilience:ConnectTimeoutSeconds, the 10-minute cap bounds a whole streamed answer.
@@ -112,11 +130,13 @@ public static class AsterlyHost
             // call site that could walk their redirects, and SocketsHttpHandler exposes no per-hop callback on this
             // runtime (measured by reflection: no OnRedirect property). Redirects are off on the inner handler and
             // replayed by EndpointRedirectPolicy, which vets each hop and keeps the POST body the default replay drops.
-            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-            {
-                AllowAutoRedirect = false,
-                ConnectTimeout = llmConnectTimeout
-            })
+            .ConfigurePrimaryHttpMessageHandler(() => ConfigureNetworkHandler(
+                new SocketsHttpHandler
+                {
+                    AllowAutoRedirect = false,
+                    ConnectTimeout = llmConnectTimeout
+                },
+                builder.Configuration))
             // Added after handlers.Clear() on purpose: the Clear stays authoritative (no handler-level retries),
             // and the vetting handler is the only thing that survives it.
             .ConfigureAdditionalHttpMessageHandlers((handlers, services) =>
@@ -155,12 +175,18 @@ public static class AsterlyHost
         builder.Services.AddSingleton<SpeakerSelector>();
         builder.Services.AddSingleton<ITier3Supervisor, LlmTier3Supervisor>();
         builder.Services.AddSingleton<AsterlyMetrics>();
-        builder.Services.AddHostedService<AuditRetentionService>();
-        builder.Services.AddHostedService<ScheduledBackupService>();
-        builder.Services.AddHostedService<ChatRetentionService>();
+        if (!recoveryMode)
+        {
+            builder.Services.AddHostedService<AuditRetentionService>();
+            builder.Services.AddHostedService<ScheduledBackupService>();
+            builder.Services.AddHostedService<ChatRetentionService>();
+        }
         builder.Services.AddSingleton(_ => new LlmOutageRegistry(enabled: LlmOutageRecoveryOptions.Read(builder.Configuration).Enabled));
-        builder.Services.AddHostedService<LlmOutageRecoveryService>();
-        builder.Services.AddHostedService<RoomAutomationService>();
+        if (!recoveryMode)
+        {
+            builder.Services.AddHostedService<LlmOutageRecoveryService>();
+            builder.Services.AddHostedService<RoomAutomationService>();
+        }
         builder.Services.AddSingleton<RunNotificationFeed>();
         builder.Services.AddScoped<IGroupChatOrchestrator, GroupChatOrchestrator>();
         builder.Services.ConfigureHttpJsonOptions(options =>
@@ -183,6 +209,18 @@ public static class AsterlyHost
 
         var app = builder.Build();
 
+        if (configurationDiagnostics.SkippedUserSettingsPath is not null)
+        {
+            app.Logger.LogWarning(
+                "Skipped user configuration file {UserSettingsPath}; startup continues with the remaining configuration sources.",
+                configurationDiagnostics.SkippedUserSettingsPath);
+        }
+
+        app.Logger.LogInformation(
+            "TurboMode policy resolved to {TurboModeVerdict}; administrator pin {TurboModePinState}.",
+            TurboModePolicy.IsAllowed(builder.Configuration) ? "allowed" : "forbidden",
+            configurationDiagnostics.TurboModePinned ? "applied" : "not applied");
+
         // Plugin providers reach SafeEndpointClient statically, so its refusals are traced through this logger (#281).
         SafeEndpointClient.Logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger(nameof(SafeEndpointClient));
 
@@ -196,8 +234,29 @@ public static class AsterlyHost
         app.UseExceptionHandler();
         app.UseStatusCodePages();
 
-        using (var scope = app.Services.CreateScope())
+        string? newestBackupPath = null;
+        if (recoveryMode)
         {
+            try
+            {
+                newestBackupPath = DatabaseMaintenance.FindNewestBackupPath(
+                    new SqliteConnectionStringBuilder(connectionString).DataSource);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                app.Logger.LogWarning(ex, "Unable to enumerate database recovery backups.");
+            }
+
+            app.Logger.LogError(
+                "SQLite integrity check failed ({IntegrityFailure}); Asterly is starting in database recovery mode. " +
+                "Newest backup: {BackupPath}.",
+                integrityFailure,
+                newestBackupPath ?? "(none found)");
+        }
+
+        if (!recoveryMode)
+        {
+            using var scope = app.Services.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<AsterlyDbContext>();
             await db.Database.EnsureCreatedAsync(cancellationToken);
             await EnsureColumnExistsAsync(db, "Bots", "SkillProfile",
@@ -396,7 +455,7 @@ public static class AsterlyHost
 
         var webRoot = app.Environment.WebRootPath;
         var hasStaticSpa = !string.IsNullOrWhiteSpace(webRoot) && File.Exists(Path.Combine(webRoot, "index.html"));
-        if (hasStaticSpa)
+        if (hasStaticSpa && !recoveryMode)
         {
             app.UseDefaultFiles();
             app.UseStaticFiles();
@@ -408,6 +467,47 @@ public static class AsterlyHost
 
         app.MapDefaultEndpoints();
         app.MapAuthEndpoints();
+
+        if (recoveryMode)
+        {
+            var recoveryDetail = integrityFailure is null
+                ? "The database failed its SQLite integrity check."
+                : $"SQLite quick_check found an integrity problem: {integrityFailure}";
+            var recoveryInstructions = newestBackupPath is null
+                ? $"{recoveryDetail} No database backup was found. Check docs/troubleshooting.md for recovery steps."
+                : $"{recoveryDetail} The newest backup is at: {newestBackupPath}. Asterly has not restored it. " +
+                  "Stop Asterly and follow the database-corrupt steps in docs/troubleshooting.md.";
+
+            app.MapGet("/api/health", () => Results.Problem(
+                title: "Database recovery required",
+                detail: "Asterly is running in read-only recovery mode. Open /api/system/recovery for instructions.",
+                statusCode: StatusCodes.Status503ServiceUnavailable));
+            app.MapGet("/api/system/recovery", () => Results.Problem(
+                title: "Database recovery required",
+                detail: recoveryInstructions,
+                statusCode: StatusCodes.Status503ServiceUnavailable));
+            app.MapGet("/", () => Results.Content(
+                """
+                <!doctype html>
+                <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+                <title>Database recovery required - Asterly</title></head>
+                <body><main><h1>Database recovery required</h1>
+                <p>Asterly could not verify its database and has not changed or restored it.</p>
+                <p><a href="/auth/login?returnUrl=%2Fapi%2Fsystem%2Frecovery">
+                Sign in to view recovery instructions and the newest backup</a>.</p>
+                </main></body></html>
+                """,
+                "text/html; charset=utf-8"));
+            app.MapFallback("/api/{**path}", () => Results.Problem(
+                title: "Database recovery required",
+                detail: "Asterly is running in read-only recovery mode. Open /api/system/recovery for instructions.",
+                statusCode: StatusCodes.Status503ServiceUnavailable));
+            app.MapFallback(() => Results.Content(
+                "<!doctype html><html lang=\"en\"><title>Database recovery required</title>" +
+                "<p>Asterly is in recovery mode. Open <a href=\"/api/system/recovery\">recovery instructions</a>.</p>",
+                "text/html; charset=utf-8"));
+            return app;
+        }
 
         app.MapGet("/api/health", () => Results.Ok(new { status = "ok" }));
         app.MapReadinessEndpoint();
@@ -510,20 +610,21 @@ public static class AsterlyHost
     /// replace the "appsettings.json" in the install folder. It is read last, so it overrides the other sources,
     /// except that <see cref="TurboModePolicy.AllowedKey"/> keeps whatever the sources added before it said (#680).
     /// </summary>
-    private static void AddUserConfigurationFile(ConfigurationManager configuration, string connectionString)
+    private static StartupConfigurationDiagnostics AddUserConfigurationFile(ConfigurationManager configuration, string connectionString)
     {
+        var skippedUserSettingsPath = (string?)null;
         try
         {
             var dataSource = new SqliteConnectionStringBuilder(connectionString).DataSource;
             if (string.IsNullOrWhiteSpace(dataSource) || dataSource.Contains(":memory:", StringComparison.OrdinalIgnoreCase))
             {
-                return;
+                return new StartupConfigurationDiagnostics(null, false);
             }
 
             var dir = Path.GetDirectoryName(Path.GetFullPath(dataSource));
             if (string.IsNullOrWhiteSpace(dir))
             {
-                return;
+                return new StartupConfigurationDiagnostics(null, false);
             }
 
             // This file sits next to the database where the local user can write it, and it is read last, so it must
@@ -535,21 +636,17 @@ public static class AsterlyHost
             var adminForbidsTurboMode = !TurboModePolicy.IsAllowed(configuration);
             try
             {
-                configuration.AddJsonFile(Path.Combine(dir, "appsettings.user.json"), optional: true, reloadOnChange: false);
+                var userSettingsPath = Path.Combine(dir, "appsettings.user.json");
+                configuration.AddJsonFile(userSettingsPath, optional: true, reloadOnChange: false);
+                if (Directory.Exists(userSettingsPath))
+                {
+                    skippedUserSettingsPath = userSettingsPath;
+                }
             }
             catch (Exception ex) when (ex is ArgumentException or InvalidDataException or FormatException
                 or IOException or UnauthorizedAccessException)
             {
-                // The file is optional and hand-edited, so any failure to read it is skipped rather than fatal: every
-                // administrator source is already composed, and a desktop install must not fail to start because of a
-                // file the local user can create. AddJsonFile opens the file while the source is added, so this covers
-                // both ways it can fail: unparseable content (InvalidDataException) and a file that exists but cannot
-                // be opened (IOException when another process holds it, UnauthorizedAccessException when access to it
-                // is denied; #696 review, #698). A path that is not a file at all - a directory left under that name -
-                // is not an exception: the provider reports the file as missing and skips it. The cost is that the
-                // file's other settings are ignored with no message, since this runs before any logging provider
-                // exists (#697). The catch is local so the pin below still runs: the security property must not depend
-                // on how far reading the file got.
+                skippedUserSettingsPath = Path.Combine(dir, "appsettings.user.json");
             }
 
             if (adminForbidsTurboMode)
@@ -562,11 +659,21 @@ public static class AsterlyHost
                     [TurboModePolicy.AllowedKey] = "false",
                 });
             }
+            return new StartupConfigurationDiagnostics(skippedUserSettingsPath, adminForbidsTurboMode);
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidDataException or FormatException)
         {
             // An invalid connection string is reported by EF Core at startup.
+            return new StartupConfigurationDiagnostics(skippedUserSettingsPath, false);
         }
+    }
+
+    private static SocketsHttpHandler ConfigureNetworkHandler(
+        SocketsHttpHandler handler,
+        IConfiguration configuration)
+    {
+        NetworkProxyConfiguration.Configure(handler, configuration);
+        return handler;
     }
 
     private static void EnsureSqliteDirectoryExists(string connectionString)
@@ -594,12 +701,19 @@ public static class AsterlyHost
         }
     }
 
+    /// <summary>
+    /// Every connection EF Core opens gets the same two settings. <c>secure_delete</c> is per connection and must be
+    /// in place before any delete (#598), which is why it lives here rather than in a startup script: a connection
+    /// string cannot express it, and a connection opened later would miss it.
+    /// </summary>
     private sealed class SqliteBusyTimeoutInterceptor : DbConnectionInterceptor
     {
+        private const string Pragma = "PRAGMA busy_timeout=5000; PRAGMA secure_delete=ON;";
+
         public override void ConnectionOpened(DbConnection connection, ConnectionEndEventData eventData)
         {
             using var cmd = connection.CreateCommand();
-            cmd.CommandText = "PRAGMA busy_timeout=5000;";
+            cmd.CommandText = Pragma;
             cmd.ExecuteNonQuery();
         }
 
@@ -609,7 +723,7 @@ public static class AsterlyHost
             CancellationToken cancellationToken = default)
         {
             await using var cmd = connection.CreateCommand();
-            cmd.CommandText = "PRAGMA busy_timeout=5000;";
+            cmd.CommandText = Pragma;
             await cmd.ExecuteNonQueryAsync(cancellationToken);
         }
     }

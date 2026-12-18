@@ -97,6 +97,15 @@ function Get-CiSuiteSelection {
             continue
         }
 
+        # These specs are collected only by playwright.audit.config.ts, so without this rule the generic
+        # end-to-end rule below selects a job that never runs them: CI goes green on a diff whose browser
+        # tests never executed (see issue 783). Keep these names in sync with that config's testMatch.
+        if ($path -match '^src/asterly-web/e2e/(?:ui|endpoint-key-status)\.spec\.[cm]?[jt]s$') {
+            $uiAudit = $true
+            $reasons.Add("UI audit spec path '$path'; running the UI audit suite.")
+            continue
+        }
+
         if ($path -match '^src/asterly-web/e2e/' -or $path -match '^src/asterly-web/playwright\.config\.[^/]+$') {
             $e2e = $true
             $reasons.Add("End-to-end test path '$path'; running the end-to-end suite.")

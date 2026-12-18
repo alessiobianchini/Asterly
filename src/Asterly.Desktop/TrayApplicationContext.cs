@@ -38,7 +38,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly ToolStripMenuItem _startupItem;
     private readonly ToolStripMenuItem _notificationsItem;
     private readonly SynchronizationContext _ui;
-    private readonly HttpClient _updateHttpClient = GitHubUpdateService.CreateUpdateClient();
+    private HttpClient? _updateHttpClient;
     private readonly CancellationTokenSource _cts = new();
 
     private WebApplication? _webApp;
@@ -105,7 +105,10 @@ internal sealed class TrayApplicationContext : ApplicationContext
         var openAsAppItem = new ToolStripMenuItem("Open as App", null, (_, _) => Program.OpenAsApp(BuildSignInUrl())) { Enabled = false };
         _openItem.EnabledChanged += (_, _) => openAsAppItem.Enabled = _openItem.Enabled;
         var dataFolderItem = new ToolStripMenuItem("Open Data Folder", null, (_, _) => OpenDataFolder());
-        _updateItem = new ToolStripMenuItem("Check for Updates...", null, (_, _) => _ = HandleUpdateMenuClickAsync());
+        _updateItem = new ToolStripMenuItem("Check for Updates...", null, (_, _) => _ = HandleUpdateMenuClickAsync())
+        {
+            Enabled = false
+        };
         var exitItem = new ToolStripMenuItem("Exit", null, (_, _) =>
         {
             if (ConfirmCancelActiveRuns("Exit"))
@@ -152,7 +155,6 @@ internal sealed class TrayApplicationContext : ApplicationContext
         };
 
         _ = StartServerAsync(args);
-        _ = RunPeriodicUpdateCheckAsync();
     }
 
     private async Task StartServerAsync(string[] args)
@@ -190,7 +192,9 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 },
                 _cts.Token);
 
+            _updateHttpClient = GitHubUpdateService.CreateUpdateClient(_webApp.Configuration);
             await _webApp.StartAsync(_cts.Token);
+            StartUpdateChecks();
             _runNotifications = _webApp.Services.GetService<RunNotificationFeed>();
             if (_runNotifications is not null)
             {
@@ -277,6 +281,9 @@ internal sealed class TrayApplicationContext : ApplicationContext
         catch (Exception ex)
         {
             LogError("Server startup failed", ex);
+            // A build that cannot start must still be able to find the release that fixes it, so the updater does
+            // not depend on the host (or on a proxy setting that may be the very thing that failed).
+            StartUpdateChecks();
             UpdateStatus("Status: Error (see desktop.log)");
             _notifyIcon.ShowBalloonTip(
                 4000,
@@ -341,7 +348,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             _notifyIcon.Visible = false;
             _notifyIcon.Dispose();
             _trayIcon.Dispose();
-            _updateHttpClient.Dispose();
+            _updateHttpClient?.Dispose();
             _cts.Dispose();
             ExitThread();
         }
@@ -386,7 +393,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         try
         {
             var current = GitHubUpdateService.GetCurrentVersion();
-            var result = await GitHubUpdateService.CheckForUpdateAsync(_updateHttpClient, current, _cts.Token);
+            var result = await GitHubUpdateService.CheckForUpdateAsync(GetUpdateHttpClient(), current, _cts.Token);
             if (result is { UpdateAvailable: true })
             {
                 _availableUpdate = result;
@@ -423,7 +430,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         try
         {
             var current = GitHubUpdateService.GetCurrentVersion();
-            var result = await GitHubUpdateService.CheckForUpdateAsync(_updateHttpClient, current, _cts.Token);
+            var result = await GitHubUpdateService.CheckForUpdateAsync(GetUpdateHttpClient(), current, _cts.Token);
             if (result is { UpdateAvailable: true })
             {
                 _availableUpdate = result;
@@ -492,7 +499,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
             SetUpdateMenuItemText($"Downloading {update.LatestTag}...");
             var setupPath = await GitHubUpdateService.DownloadSetupAsync(
-                _updateHttpClient,
+                GetUpdateHttpClient(),
                 update.SetupDownloadUrl,
                 update.ChecksumsDownloadUrl,
                 update.LatestTag,
@@ -529,6 +536,40 @@ internal sealed class TrayApplicationContext : ApplicationContext
             _isUpdatingOrChecking = false;
         }
     }
+
+    private bool _updateChecksStarted;
+
+    /// <summary>Creates the updater client (with the host's proxy settings when it has them) and starts the checks once.</summary>
+    private void StartUpdateChecks()
+    {
+        if (_updateChecksStarted)
+        {
+            return;
+        }
+
+        _updateChecksStarted = true;
+        try
+        {
+            _updateHttpClient ??= GitHubUpdateService.CreateUpdateClient();
+            if (_notifyIcon.ContextMenuStrip?.InvokeRequired == true)
+            {
+                _notifyIcon.ContextMenuStrip.BeginInvoke(() => _updateItem.Enabled = true);
+            }
+            else
+            {
+                _updateItem.Enabled = true;
+            }
+
+            _ = RunPeriodicUpdateCheckAsync();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            LogError("Failed to start the update checks", ex);
+        }
+    }
+
+    private HttpClient GetUpdateHttpClient() =>
+        _updateHttpClient ?? throw new InvalidOperationException("The updater is not ready until the API host starts.");
 
     private void SetUpdateMenuItemText(string text)
     {

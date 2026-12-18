@@ -3,6 +3,8 @@ using System.Text;
 using Asterly.Api;
 using Asterly.Api.Orchestration;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Asterly.Api.Tests;
 
@@ -18,6 +20,125 @@ namespace Asterly.Api.Tests;
 /// </summary>
 public class TurboModePolicyHardeningTests
 {
+    [Fact]
+    public async Task StartupLogsMalformedUserFilePathWithoutLoggingItsContents()
+    {
+        var logs = new ScopeCapturingLoggerProvider();
+        var dir = Directory.CreateTempSubdirectory("asterly-697-malformed-").FullName;
+        try
+        {
+            var userSettingsPath = Path.Combine(dir, "appsettings.user.json");
+            await File.WriteAllTextAsync(userSettingsPath, """{"Secret":"must-not-be-logged","Turbo":{"Allowed":true}""");
+
+            var app = await AsterlyHost.BuildWebApplicationAsync(
+                [],
+                builder =>
+                {
+                    builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+                    {
+                        ["ConnectionStrings:DefaultConnection"] = $"Data Source={Path.Combine(dir, "mafbot.db")}",
+                        ["DataProtection:KeysPath"] = Path.Combine(dir, "keys"),
+                    });
+                    builder.Services.AddLogging(logging => logging.AddProvider(logs));
+                });
+
+            var warning = Assert.Single(logs.Entries, entry =>
+                entry.Level == LogLevel.Warning &&
+                entry.Message.Contains("user configuration", StringComparison.OrdinalIgnoreCase));
+            Assert.Contains(userSettingsPath, warning.Message);
+            Assert.DoesNotContain("must-not-be-logged", warning.Message);
+            await app.DisposeAsync();
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(dir, recursive: true);
+            }
+            catch (IOException)
+            {
+            }
+        }
+    }
+
+    [Fact]
+    public async Task StartupLogsResolvedTurboPolicyAndPin()
+    {
+        var logs = new ScopeCapturingLoggerProvider();
+        var dir = Directory.CreateTempSubdirectory("asterly-697-turbo-policy-").FullName;
+        try
+        {
+            var app = await AsterlyHost.BuildWebApplicationAsync(
+                [],
+                builder =>
+                {
+                    builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+                    {
+                        ["ConnectionStrings:DefaultConnection"] = $"Data Source={Path.Combine(dir, "mafbot.db")}",
+                        ["DataProtection:KeysPath"] = Path.Combine(dir, "keys"),
+                        [TurboModePolicy.AllowedKey] = "false",
+                    });
+                    builder.Services.AddLogging(logging => logging.AddProvider(logs));
+                });
+
+            var policyLog = Assert.Single(logs.Entries, entry =>
+                entry.Level == LogLevel.Information &&
+                entry.Message.Contains("TurboMode policy resolved", StringComparison.Ordinal));
+            Assert.Contains("forbidden", policyLog.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("pin", policyLog.Message, StringComparison.OrdinalIgnoreCase);
+            await app.DisposeAsync();
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(dir, recursive: true);
+            }
+            catch (IOException)
+            {
+            }
+        }
+    }
+
+    [Fact]
+    public async Task StartupLogsAllowedTurboPolicyWithoutInventingPin()
+    {
+        var logs = new ScopeCapturingLoggerProvider();
+        var dir = Directory.CreateTempSubdirectory("asterly-697-turbo-allowed-").FullName;
+        try
+        {
+            var app = await AsterlyHost.BuildWebApplicationAsync(
+                [],
+                builder =>
+                {
+                    builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+                    {
+                        ["ConnectionStrings:DefaultConnection"] = $"Data Source={Path.Combine(dir, "mafbot.db")}",
+                        ["DataProtection:KeysPath"] = Path.Combine(dir, "keys"),
+                        [TurboModePolicy.AllowedKey] = "true",
+                    });
+                    builder.Services.AddLogging(logging => logging.AddProvider(logs));
+                });
+
+            var policyLog = Assert.Single(logs.Entries, entry =>
+                entry.Level == LogLevel.Information &&
+                entry.Message.Contains("TurboMode policy resolved", StringComparison.Ordinal));
+            Assert.Contains("allowed", policyLog.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("pin not applied", policyLog.Message, StringComparison.OrdinalIgnoreCase);
+            await app.DisposeAsync();
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(dir, recursive: true);
+            }
+            catch (IOException)
+            {
+            }
+        }
+    }
+
     // ConfigurationManager, not IConfigurationRoot: it is the type startup passes to AddUserConfigurationFile
     // (AsterlyHost.cs:39), and the seam rejects anything else.
     private static ConfigurationManager FromJson(params string[] jsonDocuments)

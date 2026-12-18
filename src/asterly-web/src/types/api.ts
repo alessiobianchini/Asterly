@@ -255,7 +255,7 @@ export interface AgentSkillsResponse {
 export interface ChatMessageToolCall {
   id: string
   name: string
-  status: 'running' | 'pending' | 'done' | 'failed'
+  status: 'running' | 'pending' | 'done' | 'failed' | 'refused'
   error?: string
   /** Redacted arguments (JSON text) and run time, sent live with TOOL_CALL_END; not stored with the message. */
   arguments?: string
@@ -410,7 +410,7 @@ export type AguiEvent =
       toolCallId: string
       toolCallName: string
       parentMessageId: string
-      status?: 'done' | 'failed'
+      status?: 'done' | 'failed' | 'refused'
       error?: string | null
       arguments?: string | null
       argumentsTruncated?: boolean

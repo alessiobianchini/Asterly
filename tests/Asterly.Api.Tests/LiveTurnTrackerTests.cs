@@ -31,12 +31,14 @@ public class LiveTurnTrackerTests
         writer.TryWrite(new BotMessageDeltaEvent(RoomId, messageId, BotId, "world", DateTimeOffset.UtcNow));
         writer.TryWrite(new ToolCallStartEvent(RoomId, messageId, "c1", "terminal_exec", DateTimeOffset.UtcNow));
         writer.TryWrite(new ToolCallStartEvent(RoomId, messageId, "c2", "read_file", DateTimeOffset.UtcNow));
+        writer.TryWrite(new ToolCallStartEvent(RoomId, messageId, "c3", "terminal_exec", DateTimeOffset.UtcNow));
         writer.TryWrite(new ToolCallEndEvent(RoomId, messageId, "c1", "terminal_exec", DateTimeOffset.UtcNow, "failed", "x"));
+        writer.TryWrite(new ToolCallEndEvent(RoomId, messageId, "c3", "terminal_exec", DateTimeOffset.UtcNow, "refused", "blocked"));
 
         var turn = Assert.IsType<LiveTurn>(tracker.Get(RoomId));
         Assert.Equal("Developer", turn.BotName);
         Assert.Equal("Hello world", turn.Content);
-        Assert.Equal(["failed", "running"], turn.ToolCalls.Select(t => t.Status));
+        Assert.Equal(["failed", "running", "refused"], turn.ToolCalls.Select(t => t.Status));
     }
 
     [Fact]

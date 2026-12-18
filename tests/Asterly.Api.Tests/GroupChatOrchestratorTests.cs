@@ -1664,6 +1664,54 @@ public partial class GroupChatOrchestratorTests
     }
 
     [Fact]
+    public async Task RunRoomTurnAsync_RefusedToolCall_IsRecordedAsRefused()
+    {
+        var (db, conn) = await CreateSqliteDbAsync();
+        await using var _ = conn;
+        await using var __ = db;
+
+        var endpoint = CreateDefaultEndpoint();
+        var bot = CreateBot("BotA", endpoint);
+        var room = await SeedRoomAsync(db, endpoint, maxConsecutiveTurns: 1, bot);
+        db.PluginRegistryEntries.Add(new PluginRegistryEntry
+        {
+            Id = Guid.NewGuid(),
+            Name = "refuser",
+            Kind = RefusedToolProvider.PluginKind,
+            IsEnabled = true,
+            ConfigJson = "{}"
+        });
+        room.PluginBindingsJson = """["refuser"]""";
+        await db.SaveChangesAsync();
+
+        var fakeClient = new ScriptedChatClient(
+            selectorResponses: [],
+            botResponses: new Dictionary<string, Queue<string>> { ["BotA"] = new(["The command was refused."]) },
+            botToolCalls: new Dictionary<string, Queue<FunctionCallContent>>
+            {
+                ["BotA"] = new([new FunctionCallContent("call-refused", RefusedToolProvider.ToolName)])
+            });
+        var orchestrator = CreateOrchestrator(db, fakeClient, pluginProviders: [new RefusedToolProvider()]);
+        var events = new List<OrchestratorEvent>();
+
+        await foreach (var ev in orchestrator.RunRoomTurnAsync(room.Id, "@BotA run the tool"))
+        {
+            events.Add(ev);
+        }
+
+        var end = Assert.Single(events.OfType<ToolCallEndEvent>());
+        Assert.Equal("refused", end.Status);
+        Assert.Equal("blocked by policy", end.Error);
+
+        var audit = await db.AuditEntries.AsNoTracking().SingleAsync(entry => entry.Action == "tool.call");
+        Assert.StartsWith("refused", audit.Outcome, StringComparison.OrdinalIgnoreCase);
+
+        var saved = await db.ChatMessages.AsNoTracking().SingleAsync(message => message.ChatRoomId == room.Id && message.Role == "assistant");
+        using var toolCalls = System.Text.Json.JsonDocument.Parse(saved.ToolCallsJson);
+        Assert.Equal("refused", Assert.Single(toolCalls.RootElement.EnumerateArray()).GetProperty("status").GetString());
+    }
+
+    [Fact]
     public async Task RunRoomTurnAsync_ToolCall_IsAuditedWithRedactedArguments()
     {
         var (db, conn) = await CreateSqliteDbAsync();
@@ -2358,6 +2406,20 @@ public partial class GroupChatOrchestratorTests
 
         public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, BotDefinition bot) =>
             [AIFunctionFactory.Create((Func<string>)(() => throw new InvalidOperationException("tool boom: password=hunter2")), ToolName)];
+
+        public Task<Asterly.Api.Plugins.PluginTestResult> TestConnectionAsync(PluginRegistryEntry entry, CancellationToken ct) =>
+            Task.FromResult(new Asterly.Api.Plugins.PluginTestResult(true, "ok"));
+    }
+
+    private sealed class RefusedToolProvider : Asterly.Api.Plugins.IBotPluginProvider
+    {
+        public const string PluginKind = "test:refused";
+        public const string ToolName = "refuse";
+
+        public string Kind => PluginKind;
+
+        public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, BotDefinition bot) =>
+            [AIFunctionFactory.Create((Func<Asterly.Api.Plugins.ToolRefusalResult>)(() => new("blocked by policy")), ToolName)];
 
         public Task<Asterly.Api.Plugins.PluginTestResult> TestConnectionAsync(PluginRegistryEntry entry, CancellationToken ct) =>
             Task.FromResult(new Asterly.Api.Plugins.PluginTestResult(true, "ok"));

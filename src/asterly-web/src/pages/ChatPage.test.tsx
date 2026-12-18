@@ -398,6 +398,48 @@ describe('ChatPage', () => {
     await waitFor(() => expect(screen.getByPlaceholderText(/message #generale/i)).toHaveFocus())
   })
 
+  it('announces the message match count and connects the filter to the conversation', async () => {
+    setupDefaultFetchMock({ approvals: [] })
+    renderChatPage()
+
+    const filter = await screen.findByRole('searchbox', { name: 'Filter messages' })
+    expect(filter).toHaveAttribute('aria-controls', 'conversation')
+    fireEvent.change(filter, { target: { value: 'release' } })
+
+    expect(await screen.findByRole('status', { name: 'Message filter results' })).toHaveTextContent('1 matching message')
+    expect(screen.getByText('Hello team, please review our release plan.')).toBeInTheDocument()
+    expect(screen.queryByText('I checked the checklist and all prerequisites are ready.')).not.toBeInTheDocument()
+  })
+
+  it('shows a clearable no-matches state naming the filter term', async () => {
+    setupDefaultFetchMock({ approvals: [] })
+    renderChatPage()
+
+    fireEvent.change(await screen.findByRole('searchbox', { name: 'Filter messages' }), {
+      target: { value: 'unicorn' },
+    })
+
+    expect(await screen.findByRole('status', { name: 'Message filter results' })).toHaveTextContent('0 matching messages')
+    expect(screen.getByText('No messages match "unicorn".')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filter' }))
+
+    expect(await screen.findByText('Hello team, please review our release plan.')).toBeInTheDocument()
+    expect(screen.queryByText('No messages match "unicorn".')).not.toBeInTheDocument()
+  })
+
+  it('keeps the start-conversation empty state when filtering a room with no messages', async () => {
+    setupDefaultFetchMock({ approvals: [], messages: [] })
+    renderChatPage()
+
+    fireEvent.change(await screen.findByRole('searchbox', { name: 'Filter messages' }), {
+      target: { value: 'unicorn' },
+    })
+
+    expect(await screen.findByText('Start a conversation or @mention a bot to begin.')).toBeInTheDocument()
+    expect(screen.getByRole('status', { name: 'Message filter results' })).toHaveTextContent('0 matching messages')
+    expect(screen.queryByText('No messages match "unicorn".')).not.toBeInTheDocument()
+  })
+
   it('opens a keyboard shortcuts dialog from the footer button and with ? outside text fields (issue 419)', async () => {
     setupDefaultFetchMock({ approvals: [] })
     renderChatPage()

@@ -111,15 +111,19 @@ Normal bot GET/POST/PUT responses/requests include:
 {
   "skillProfile": "developer",
   "defaultSkillsEnabled": true,
-  "skillOverridesJson": "{\"test-driven-development\":\"Use our regression checklist.\",\"systematic-debugging\":null}"
+  "skillOverridesJson": "{\"test-driven-development\":\"Use our regression checklist.\",\"systematic-debugging\":null,\"agentSkills\":[\"pdf-tools\"]}"
 }
 ```
 
 The JSON string follows the existing bot configuration convention. Missing keys use bundled text; a string
 replaces that skill's text; `null` disables that skill. `{}` restores all overrides. Overrides do not activate
-skills outside the selected profile. Unknown profiles, unknown/duplicate skill IDs, non-string/non-null values,
-blank strings, strings over 4,000 characters, and override JSON over 24,000 characters return `400` on writes
-and imports. Corrupt stored configuration fails explicitly at runtime rather than silently ignoring edits.
+skills outside the selected profile. The optional `agentSkills` array assigns loaded Agent Skill names to this bot;
+omitting it or using an empty array leaves folder skills unavailable to that bot. At most 128 valid skill names may
+be assigned. Agent Skill assignments are independent of the bundled-skill profile and do not change tools or
+approvals. Unknown profiles, unknown/duplicate bundled skill IDs, malformed or duplicate Agent Skill names,
+non-string/non-null bundled values, blank instructions, instructions over 4,000 characters, and override JSON over
+24,000 characters return `400` on writes and imports. Corrupt stored configuration fails explicitly at runtime
+rather than silently ignoring edits.
 
 Omitted fields on PUT preserve existing preferences. New bots default to `auto`, enabled, `{}`. Startup adds
 the three columns idempotently to existing SQLite databases without modifying prompts or bindings. Settings
@@ -155,4 +159,4 @@ read-only `skill_load` tool (`SKILL.md`, or a file inside that skill folder). Ru
 - A path outside the skill folder, an absolute path or a link is refused. Invalid skills are skipped with a reason.
 - Skills are instructions only: they never run scripts, add tools or change approvals. `skill_load` is Tier 0 (read-only).
 
-Settings shows what is loaded: **Settings → Skills** lists every skill with its source (global or a named room), its folder path, whether it is active and, for an overridden global skill, the rooms that override it; skills that failed to load are listed under "Not loaded" with the reason. Assigning skills to a single bot is done in **Settings → Bots** with the skills editor, described in the profiles section above.
+Settings shows what is loaded: **Settings → Skills** lists every skill with its source (global or a named room), its folder path, whether it is active and, for an overridden global skill, the rooms that override it; skills that failed to load are listed under "Not loaded" with the reason. Assign Agent Skills to an individual bot in **Settings → Bots** using **Agent Skills for this bot**. Only selected names are offered to that bot; a selected room skill is available only in rooms where that name is loaded, and the room's existing override precedence still applies.
