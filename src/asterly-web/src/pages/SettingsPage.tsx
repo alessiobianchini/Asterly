@@ -16,6 +16,7 @@ import { PluginsSettingsTab } from '../components/settings/PluginsSettingsTab'
 import { RoomsSettingsTab } from '../components/settings/RoomsSettingsTab'
 import { AuditSettingsTab } from '../components/settings/AuditSettingsTab'
 import { ObservabilitySettingsTab } from '../components/settings/ObservabilitySettingsTab'
+import { PluginUsageTable } from '../components/settings/PluginUsageTable'
 import { SettingsGeneralTab } from '../components/settings/SettingsGeneralTab'
 import { SkillsSettingsTab } from '../components/settings/SkillsSettingsTab'
 import { SystemDoctorPanel } from '../components/settings/SystemDoctorPanel'
@@ -377,7 +378,12 @@ export function SettingsPage() {
                 {activeTab === 'diagnostics' && <SystemDoctorPanel />}
                 {activeTab === 'observability' && <ObservabilitySettingsTab />}
                 {activeTab === 'skills' && <SkillsSettingsTab />}
-                {activeTab === 'audit' && <AuditSettingsTab />}
+                {activeTab === 'audit' && (
+                  <div className="space-y-4">
+                    <PluginUsageTable plugins={plugins} />
+                    <AuditSettingsTab />
+                  </div>
+                )}
                 {activeTab === 'transfer' && (
                   <section aria-labelledby="settings-transfer-heading" className="space-y-4">
                     <div>

@@ -239,6 +239,10 @@ function setupFetchMock() {
       return jsonResponse([])
     }
 
+    if (url.endsWith('/api/audit/plugin-usage') && method === 'GET') {
+      return jsonResponse({ byPlugin: [], byBot: [] })
+    }
+
     return new Response('Not Found', { status: 404 })
   })
 
