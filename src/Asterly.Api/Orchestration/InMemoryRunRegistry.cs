@@ -28,6 +28,7 @@ public enum QueuedMessageEditStatus
 public sealed class InMemoryRunRegistry
 {
     private readonly Lock _runLock = new();
+    private readonly SemaphoreSlim _runRegistrationGate = new(1, 1);
     private readonly Dictionary<Guid, CancellationTokenSource> _activeRuns = new();
     private readonly Dictionary<Guid, Guid> _activeRunIds = new();
     private readonly Dictionary<Guid, List<Asterly.Api.Data.ChatMessage>> _queuedMessages = new();
@@ -46,33 +47,41 @@ public sealed class InMemoryRunRegistry
         CancellationTokenSource? previous;
         CancellationTokenSource cts;
 
-        lock (_runLock)
+        _runRegistrationGate.Wait();
+        try
         {
-            var found = _activeRuns.TryGetValue(roomId, out previous);
-            if (found && _closingRuns.Remove(roomId))
+            lock (_runLock)
             {
-                // The active run has taken its last message and is ending: the new run takes over without cancelling it
-                // (cancelling would break the old run's final event); its CompleteRun no longer matches and leaves us alone.
-                previous = null;
-            }
-            else if (found && !replace)
-            {
-                return null;
-            }
+                var found = _activeRuns.TryGetValue(roomId, out previous);
+                if (found && _closingRuns.Remove(roomId))
+                {
+                    // The active run has taken its last message and is ending: the new run takes over without cancelling it
+                    // (cancelling would break the old run's final event); its CompleteRun no longer matches and leaves us alone.
+                    previous = null;
+                }
+                else if (found && !replace)
+                {
+                    return null;
+                }
 
-            // What a replaced run had not read stays reportable in its final event; a finished run's leftovers do not.
-            _unreadAfterEnd.Remove(roomId);
-            if (found && _activeRunIds.TryGetValue(roomId, out var replacedRunId) &&
-                _queuedMessages.Remove(roomId, out var orphaned) && orphaned.Count > 0)
-            {
-                _unreadAfterEnd[roomId] = (replacedRunId, [.. orphaned.Select(m => m.Id)]);
+                // What a replaced run had not read stays reportable in its final event; a finished run's leftovers do not.
+                _unreadAfterEnd.Remove(roomId);
+                if (found && _activeRunIds.TryGetValue(roomId, out var replacedRunId) &&
+                    _queuedMessages.Remove(roomId, out var orphaned) && orphaned.Count > 0)
+                {
+                    _unreadAfterEnd[roomId] = (replacedRunId, [.. orphaned.Select(m => m.Id)]);
+                }
+
+                _queuedMessages.Remove(roomId);
+
+                cts = new CancellationTokenSource();
+                _activeRuns[roomId] = cts;
+                _activeRunIds[roomId] = runId;
             }
-
-            _queuedMessages.Remove(roomId);
-
-            cts = new CancellationTokenSource();
-            _activeRuns[roomId] = cts;
-            _activeRunIds[roomId] = runId;
+        }
+        finally
+        {
+            _runRegistrationGate.Release();
         }
 
         if (previous is not null)
@@ -87,6 +96,23 @@ public sealed class InMemoryRunRegistry
         }
 
         return cts;
+    }
+
+    /// <summary>
+    /// Blocks new run registration while retention takes its busy-room snapshot and deletes history. This makes the
+    /// snapshot and purge one barrier with run starts, so a run cannot become active in the gap and be missed.
+    /// </summary>
+    public async Task<T> WithRunRegistrationBarrierAsync<T>(Func<CancellationToken, Task<T>> action, CancellationToken ct)
+    {
+        await _runRegistrationGate.WaitAsync(ct);
+        try
+        {
+            return await action(ct);
+        }
+        finally
+        {
+            _runRegistrationGate.Release();
+        }
     }
 
     /// <summary>
