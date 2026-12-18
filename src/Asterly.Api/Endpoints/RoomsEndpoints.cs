@@ -571,12 +571,24 @@ public static class RoomsEndpoints
             return Results.Ok(ToResponse(room, configuration));
         });
 
-        group.MapDelete("/{id:guid}", async (Guid id, AsterlyDbContext db, InMemoryRunRegistry runRegistry, HttpContext httpContext, CancellationToken ct) =>
+        group.MapDelete("/{id:guid}", async (
+            Guid id,
+            AsterlyDbContext db,
+            InMemoryRunRegistry runRegistry,
+            HttpContext httpContext,
+            CancellationToken ct) =>
         {
             var room = await db.ChatRooms.FirstOrDefaultAsync(r => r.Id == id, ct);
             if (room is null)
             {
                 return Results.NotFound();
+            }
+
+            // Read before deleting: a malformed opt-in list must not leave a half-erased room.
+            var backupCopyNames = await ReadBackupCopyNamesAsync(httpContext, ct);
+            if (backupCopyNames is null)
+            {
+                return Results.BadRequest(new { error = "The backup copy list is not a valid JSON array of file names." });
             }
 
             var cancelledRunId = await CancelActiveRunAndWaitAsync(runRegistry, id, ct);
@@ -591,6 +603,7 @@ public static class RoomsEndpoints
                 runId: cancelledRunId));
             db.ChatRooms.Remove(room);
             await db.SaveChangesAsync(ct);
+            await EraseAfterDeleteAsync(db, id, room.Name, backupCopyNames, httpContext, ct);
             return Results.NoContent();
         });
 
@@ -722,12 +735,23 @@ public static class RoomsEndpoints
             return Results.Ok(messages);
         });
 
-        group.MapDelete("/{id:guid}/messages", async (Guid id, AsterlyDbContext db, InMemoryRunRegistry runRegistry, HttpContext httpContext, CancellationToken ct) =>
+        group.MapDelete("/{id:guid}/messages", async (
+            Guid id,
+            AsterlyDbContext db,
+            InMemoryRunRegistry runRegistry,
+            HttpContext httpContext,
+            CancellationToken ct) =>
         {
             var room = await db.ChatRooms.FirstOrDefaultAsync(r => r.Id == id, ct);
             if (room is null)
             {
                 return Results.NotFound();
+            }
+
+            var backupCopyNames = await ReadBackupCopyNamesAsync(httpContext, ct);
+            if (backupCopyNames is null)
+            {
+                return Results.BadRequest(new { error = "The backup copy list is not a valid JSON array of file names." });
             }
 
             // Cancel first and wait: the run's own cleanup would otherwise race the deletion below.
@@ -750,7 +774,23 @@ public static class RoomsEndpoints
                 clientIp: httpContext.Connection.RemoteIpAddress?.ToString(),
                 runId: cancelledRunId));
             await db.SaveChangesAsync(ct);
+            await EraseAfterDeleteAsync(db, id, room.Name, backupCopyNames, httpContext, ct);
             return Results.NoContent();
+        });
+
+        // What the delete confirmation must tell the user about existing backups (#598): how many copies still hold
+        // the content, when the newest was written, and their file names - names only, never content, and never a
+        // path outside the database's own backup folder. The names are the snapshot the opt-in sends back, so a copy
+        // written after this response is never removed as a side effect of clearing a room.
+        group.MapGet("/backups", (AsterlyDbContext db) =>
+        {
+            var copies = DatabaseMaintenance.ListBackupCopies(db.Database.GetDbConnection());
+            return Results.Ok(new
+            {
+                count = copies.Names.Count,
+                newestUtc = copies.NewestUtc?.ToUnixTimeSeconds(),
+                names = copies.Names,
+            });
         });
 
         group.MapGet("/{id:guid}/approvals", async (
@@ -773,6 +813,65 @@ public static class RoomsEndpoints
             Results.Ok(await ListApprovalsAsync(db.PendingApprovals, status, ct)));
 
         return routes;
+    }
+
+    /// <summary>
+    /// Reads the backup copies the user agreed to remove from a delete request (#598). Returns null only when a body
+    /// was sent but could not be read as the expected list, so a malformed opt-in is a 400 before anything is erased;
+    /// a request with no body means "keep every backup", which is the default the owner approved.
+    /// </summary>
+    private static async Task<IReadOnlyList<string>?> ReadBackupCopyNamesAsync(HttpContext httpContext, CancellationToken ct)
+    {
+        if (!httpContext.Request.HasJsonContentType())
+        {
+            return [];
+        }
+
+        try
+        {
+            var request = await JsonSerializer.DeserializeAsync<EraseBackupCopiesRequest>(
+                httpContext.Request.Body,
+                new JsonSerializerOptions(JsonSerializerDefaults.Web),
+                ct);
+            return request?.BackupCopyNames ?? [];
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Finishes an erasure (#598) after the rows are committed: the WAL is checkpointed so nothing deleted stays
+    /// readable in <c>-wal</c>, and, only when the user opted in on the confirmation, the listed backup copies are
+    /// removed, because a backup is the one place the content survives. Failures are audited rather than thrown so a
+    /// completed delete is not turned into a failed request.
+    /// </summary>
+    private static async Task EraseAfterDeleteAsync(
+        AsterlyDbContext db,
+        Guid roomId,
+        string roomName,
+        IReadOnlyList<string> backupCopyNames,
+        HttpContext httpContext,
+        CancellationToken ct)
+    {
+        var conn = db.Database.GetDbConnection();
+        // Retires the -wal file, which is where the deleted bytes still live until this runs (#598).
+        await DatabaseMaintenance.CheckpointAfterErasureAsync(conn, ct);
+
+        if (backupCopyNames.Count > 0)
+        {
+            var removed = DatabaseMaintenance.DeleteBackupCopies(conn, backupCopyNames);
+            db.AuditEntries.Add(AuditLog.Create(
+                "room.backups.deleted",
+                roomId,
+                botName: null,
+                target: roomName,
+                outcome: removed > 0 ? "succeeded" : "none_found",
+                detail: $"{removed} of {backupCopyNames.Count} backup copies listed at confirmation were deleted.",
+                clientIp: httpContext.Connection.RemoteIpAddress?.ToString()));
+            await db.SaveChangesAsync(ct);
+        }
     }
 
     private static Task<List<PendingApprovalResponse>> ListApprovalsAsync(
@@ -1106,6 +1205,13 @@ public static class RoomsEndpoints
     public sealed record UpdateRoomPluginsRequest(IReadOnlyList<string> PluginIds);
 
     public sealed record TurboModeRequest(bool? Enabled);
+
+    /// <summary>
+    /// The backup copies the user agreed to remove on the delete confirmation (#598). The names are exactly those the
+    /// confirmation listed (<c>GET /api/rooms/backups</c>); a copy written afterwards is never in the list, and each
+    /// name is resolved inside the database's own backup folder before anything is removed.
+    /// </summary>
+    public sealed record EraseBackupCopiesRequest(IReadOnlyList<string> BackupCopyNames);
 
     public sealed record ArchiveRoomRequest(bool? IsArchived);
 

@@ -117,7 +117,12 @@ export interface UseRoomChatResult {
     approved: boolean,
     comment: string | null,
   ) => Promise<void>
-  clearMessages: () => Promise<void>
+  /**
+   * Deletes the room's messages, approvals and derived memory. `backupCopyNames` is the
+   * snapshot from the confirmation dialog (#598): only those copies are removed, and
+   * omitting it keeps every backup, which is the default.
+   */
+  clearMessages: (backupCopyNames?: string[]) => Promise<void>
 }
 
 export interface DeferredMessage {
@@ -966,10 +971,10 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
     [roomId],
   )
 
-  const clearMessages = useCallback(async () => {
+  const clearMessages = useCallback(async (backupCopyNames?: string[]) => {
     const targetRoomId = roomId
     if (!targetRoomId) return
-    await clearRoomMessages(targetRoomId)
+    await clearRoomMessages(targetRoomId, backupCopyNames)
     if (activeRoomIdRef.current === targetRoomId) {
       setMessages([])
       setHasOlder(false)

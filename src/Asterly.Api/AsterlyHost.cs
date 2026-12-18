@@ -576,12 +576,19 @@ public static class AsterlyHost
         }
     }
 
+    /// <summary>
+    /// Every connection EF Core opens gets the same two settings. <c>secure_delete</c> is per connection and must be
+    /// in place before any delete (#598), which is why it lives here rather than in a startup script: a connection
+    /// string cannot express it, and a connection opened later would miss it.
+    /// </summary>
     private sealed class SqliteBusyTimeoutInterceptor : DbConnectionInterceptor
     {
+        private const string Pragma = "PRAGMA busy_timeout=5000; PRAGMA secure_delete=ON;";
+
         public override void ConnectionOpened(DbConnection connection, ConnectionEndEventData eventData)
         {
             using var cmd = connection.CreateCommand();
-            cmd.CommandText = "PRAGMA busy_timeout=5000;";
+            cmd.CommandText = Pragma;
             cmd.ExecuteNonQuery();
         }
 
@@ -591,7 +598,7 @@ public static class AsterlyHost
             CancellationToken cancellationToken = default)
         {
             await using var cmd = connection.CreateCommand();
-            cmd.CommandText = "PRAGMA busy_timeout=5000;";
+            cmd.CommandText = Pragma;
             await cmd.ExecuteNonQueryAsync(cancellationToken);
         }
     }

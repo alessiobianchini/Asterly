@@ -199,16 +199,29 @@ export function fetchAuditEntries(roomId: string): Promise<AuditEntryResponse[]>
   return requestJson<AuditEntryResponse[]>(`/api/audit?roomId=${encodeURIComponent(roomId)}&limit=200`)
 }
 
-export function deleteRoom(roomId: string): Promise<void> {
+export function deleteRoom(roomId: string, backupCopyNames?: string[]): Promise<void> {
   return requestJson<void>(`/api/rooms/${roomId}`, {
     method: 'DELETE',
+    ...(backupCopyNames?.length ? { body: JSON.stringify({ backupCopyNames }) } : {}),
   })
 }
 
-export function clearRoomMessages(roomId: string): Promise<void> {
+export function clearRoomMessages(roomId: string, backupCopyNames?: string[]): Promise<void> {
   return requestJson<void>(`/api/rooms/${roomId}/messages`, {
     method: 'DELETE',
+    ...(backupCopyNames?.length ? { body: JSON.stringify({ backupCopyNames }) } : {}),
   })
+}
+
+/** The backup copies that still hold what a delete would erase (#598): file names inside the server's own backup folder, never paths or content. */
+export interface BackupCopiesReport {
+  count: number
+  newestUtc: number | null
+  names: string[]
+}
+
+export function fetchBackupCopies(): Promise<BackupCopiesReport> {
+  return requestJson<BackupCopiesReport>('/api/rooms/backups')
 }
 
 /** A supplied `botModelIdOverrides` map replaces every per-bot override; omit it to keep them. */
