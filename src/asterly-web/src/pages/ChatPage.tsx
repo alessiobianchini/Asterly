@@ -502,7 +502,7 @@ export function ChatPage() {
       })),
     ]
     items.sort((a, b) => (a.timestamp !== b.timestamp ? a.timestamp - b.timestamp : a.order - b.order))
-    return items
+    return { items, matchingMessageCount: q ? filteredMessages.length : 0 }
   }, [messages, transcriptWindowBounds, approvals, searchQuery])
 
   // Screen readers: announce a finished bot reply (never every streamed token) and each new pending approval once.
@@ -643,7 +643,7 @@ export function ChatPage() {
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             {activeRoom && (
               <>
-                <div className="relative hidden sm:block">
+                <div className="relative hidden items-center gap-2 sm:flex">
                   <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                   <input
                     type="search"
@@ -651,8 +651,19 @@ export function ChatPage() {
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Filter messages..."
                     aria-label="Filter messages"
+                    aria-controls="conversation"
                     className="w-40 rounded-lg border border-slate-200 py-1 pr-2.5 pl-8 text-xs text-slate-700 placeholder:text-slate-400 focus:border-indigo-500"
                   />
+                  {isSearching && (
+                    <span
+                      role="status"
+                      aria-live="polite"
+                      aria-label="Message filter results"
+                      className="whitespace-nowrap text-xs text-slate-500"
+                    >
+                      {timeline.matchingMessageCount} matching {timeline.matchingMessageCount === 1 ? 'message' : 'messages'}
+                    </span>
+                  )}
                 </div>
                 <button
                   type="button"
@@ -906,6 +917,19 @@ export function ChatPage() {
             <p className="text-sm text-slate-500">Loading room history...</p>
           )}
 
+          {!isLoading && isSearching && messages.length > 0 && timeline.matchingMessageCount === 0 && (
+            <div className="flex flex-col items-center justify-center gap-2 py-8 text-sm text-slate-500">
+              <p>No messages match "{searchQuery.trim()}".</p>
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-indigo-600"
+              >
+                Clear filter
+              </button>
+            </div>
+          )}
+
           {!isLoading && messages.length === 0 && approvals.length === 0 && (
             <div className="flex h-full flex-col items-center justify-center gap-3 text-sm text-slate-500">
               <p>Start a conversation or @mention a bot to begin.</p>
@@ -930,7 +954,7 @@ export function ChatPage() {
             </div>
           )}
 
-          {timeline.map((item) => {
+          {timeline.items.map((item) => {
             if (item.kind === 'approval') {
               const { approval } = item
               const meta = approval.botDefinitionId
