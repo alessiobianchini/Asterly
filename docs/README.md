@@ -7,13 +7,14 @@ knowledge for the bots) is a different feature.
 
 | You are | Start with |
 |---|---|
-| A new user | [Quick start](quick-start.md) for the first working room. Then [Troubleshooting](troubleshooting.md) if something does not answer. |
+| A new user | [Quick start](quick-start.md) for the first working room, then [How it works](how-it-works.md) for what happens inside a turn. Use [Troubleshooting](troubleshooting.md) if something does not answer. |
 | An operator | [Administrator guide](admin-guide.md) for install, upgrades and uninstall, then [Configuration](configuration.md), [Resilience](resilience.md), [Architecture and security](architecture-security.md), and the release and signing notes in the [README](../README.md#release-signing-and-update-verification). |
 | A contributor | [Room rules](room-rules.md) for how the bots work, [Default skills](default-skills.md), the [decision notes](decisions/README.md) and [AGENTS.md](../AGENTS.md). |
 
 ## Pages
 
 - [Quick start](quick-start.md): install Asterly, add a model endpoint, create a bot and room, and send the first message.
+- [How it works](how-it-works.md): one chat turn end to end — routing, tool calls, approvals, limits and where the data goes.
 - [Concepts](concepts.md): bots, rooms, endpoints, plugins, skills, rules, Turbo Mode and permissions.
 - [Operations](operations.md): diagnostics, support bundles, observability, release checks and backup/restore entry points.
 - [Administrator guide](admin-guide.md): system requirements, silent install, where settings and data live, upgrades, uninstall, and moving a machine.
