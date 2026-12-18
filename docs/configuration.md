@@ -3,6 +3,21 @@
 Asterly reads standard ASP.NET Core configuration sources. Values in `appsettings.json` can be overridden with
 environment variables using double underscores, for example `Limits__MaxTokensPerRun=2000000`.
 
+## NuGet lock files
+
+After an intentional package or SDK update, install the exact SDK in `global.json` and refresh every project lock
+from the repository root:
+
+```powershell
+dotnet restore Asterly.sln --force-evaluate --source https://api.nuget.org/v3/index.json
+```
+
+Commit the changed `packages.lock.json` files with the update. CI and standalone publishing restore in locked mode;
+if that fails with a lock mismatch, check the intended package or SDK change, run the command above and review the
+lock-file diff. Ordinary restores of the Desktop project and its API dependencies include the SDK's single-file
+analyzer (`Microsoft.NET.ILLink.Tasks`). Its version follows the SDK, so update `global.json` and the lock files
+together when bumping the SDK. The committed release runtime graph is `win-x64`.
+
 ## Application settings
 
 | Key | Default | Description |
