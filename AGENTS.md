@@ -22,8 +22,13 @@ the team, not a way to widen permissions: platform rules, approvals and run limi
 1. **Claim.** Post `CLAIM #<n>`. The first claim owns the issue. One issue at a time until its PR is open.
 2. **Verify once.** One round of at most 3 tool calls: check the issue text, check the code on `origin/main`, check
    that the work is not already merged. Then act. Do not re-verify what you already observed.
-3. **Branch.** `git -C C:\Git\Ale\asterly-work fetch origin`, then
+3. **Branch.** `git -C C:\Git\Ale\asterly-work fetch origin` — the read-only channel refuses `fetch`, so run that one
+   command through `terminal_exec_critical` — then
    `git -C C:\Git\Ale\asterly-work worktree add C:\Git\Ale\asterly-work\<n>-<slug> -b <type>/<n>-<slug> origin/main`.
+   Before writing code, check the new branch really contains the newest merged PR head:
+   `gh pr list --repo alessiobianchini/Asterly --state merged --json number,mergeCommit --limit 5` and compare those
+   `mergeCommit` OIDs with `git -C <worktree> log --oneline -5`. Never conclude "already on main" from `origin/main`
+   alone: it is a remote-tracking ref in the shared clone and only moves when someone fetches (#555).
 4. **Test first** for behavior changes: the Tester writes the failing test (red), hands over with `@Developer`, then
    re-runs the full suite after the fix and reports the summary line. Docs, config and renames need no new tests but
    must still run the existing build and tests.
@@ -192,7 +197,10 @@ Facts that cost the team time before. Check the source of truth if one looks out
 - **GitHub reads without `gh api`.** Use `github_list_issues`, `github_get_checks` or `gh issue view` / `gh pr view`;
   `gh api` takes an arbitrary URL and stays in the approval channel on purpose (457).
 - **Stale index and stale checkout.** The search index and the supervisor's checkout `C:\Git\Ale\Asterly` can lag
-  behind `origin/main`. Fetch in your worktree and read there; disk on `origin/main` is the truth.
+  behind `origin/main`. Fetch in your worktree and read there; disk on `origin/main` is the truth. Even that ref is
+  stale in the shared clone until an approved `git fetch` moves it: observed 2026-12-18, `gh` reported #742 merged as
+  `2368c21` while this clone's `origin/main` still pointed at `8dffb32` (#740), and its `main` at `8575f15`. The GitHub
+  API is the source of truth for what is on `main`; `origin/main` and the root checkout's `main` are not.
 - **CI.** A green PR lists five checks: `.NET 11 Build & Test`, `Desktop Build`, `React Lint, Test & Build`,
   `UI Accessibility & Visual Regression` and GitGuardian, usually twice (push and pull request). A run that shows only
   GitGuardian means CI never started and proves nothing. Quote the head SHA you checked. A known flaky UI test is
