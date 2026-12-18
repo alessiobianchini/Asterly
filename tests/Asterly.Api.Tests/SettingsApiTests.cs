@@ -23,7 +23,7 @@ public partial class SettingsApiTests
     {
         await using var fixture = CreateFixture();
         using var client = fixture.CreateClient();
-        const string overrides = """{"test-driven-development":"Team checklist","systematic-debugging":null}""";
+        const string overrides = """{"test-driven-development":"Team checklist","systematic-debugging":null,"agentSkills":["pdf-tools"]}""";
         var response = await client.PostAsJsonAsync("/api/bots", new
         {
             name = "CustomCoder",
@@ -76,6 +76,10 @@ public partial class SettingsApiTests
     [InlineData("general", """{"verification-before-completion":""}""")]
     [InlineData("general", """{"verification-before-completion":"  "}""")]
     [InlineData("general", """{"verification-before-completion":"first","verification-before-completion":"duplicate"}""")]
+    [InlineData("general", """{"agentSkills":["Invalid"]}""")]
+    [InlineData("general", """{"agentSkills":["pdf-tools","pdf-tools"]}""")]
+    [InlineData("general", """{"agentSkills":[42]}""")]
+    [InlineData("general", """{"agentSkills":"pdf-tools"}""")]
     public async Task Bots_RejectInvalidSkillPreferences(string profile, string overrides)
     {
         await using var fixture = CreateFixture();
@@ -106,6 +110,25 @@ public partial class SettingsApiTests
             }) + new string(' ', paddingLength)
         });
         Assert.Equal(expected, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Bots_RejectTooManyAgentSkillAssignments()
+    {
+        await using var fixture = CreateFixture();
+        using var client = fixture.CreateClient();
+        var overrides = JsonSerializer.Serialize(new
+        {
+            agentSkills = Enumerable.Range(0, 129).Select(index => $"skill-{index:D3}").ToArray()
+        });
+
+        var response = await client.PostAsJsonAsync("/api/bots", new
+        {
+            name = "TooManySkills",
+            skillOverridesJson = overrides
+        });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
     [Fact]

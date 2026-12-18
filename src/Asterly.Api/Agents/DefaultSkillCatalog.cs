@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Asterly.Api.Data;
+using Asterly.Api.Skills;
 
 namespace Asterly.Api.Agents;
 
@@ -12,6 +13,8 @@ public sealed record SkillProfile(string Id, string Name, string[] BotNames, str
 
 public static class DefaultSkillCatalog
 {
+    public const string AgentSkillAssignmentsKey = "agentSkills";
+    private const int MaxAgentSkillAssignments = 128;
     public const string SourceRoot = "https://github.com/obra/superpowers/blob/22f0b463e7a5e579904dd6211a520321035526f7";
     public const string OwnSourceRoot = "https://github.com/alessiobianchini/Asterly/blob/main/docs/default-skills.md#";
     public const string OwnLicenseUrl = "https://github.com/alessiobianchini/Asterly/blob/main/LICENSE";
@@ -131,14 +134,40 @@ public static class DefaultSkillCatalog
             using var document = JsonDocument.Parse(overridesJson);
             if (document.RootElement.ValueKind != JsonValueKind.Object)
             {
-                return "SkillOverridesJson must be an object of skill IDs to instruction strings or null (disabled).";
+                return "SkillOverridesJson must be an object of skill IDs to instruction strings or null (disabled), with an optional agentSkills array.";
             }
             var seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (var item in document.RootElement.EnumerateObject())
             {
-                if (!seen.Add(item.Name) || !Skills.Any(s => s.Id == item.Name))
+                if (!seen.Add(item.Name))
                 {
-                    return "SkillOverridesJson contains a duplicate or unknown skill ID.";
+                    return "SkillOverridesJson contains a duplicate property.";
+                }
+                if (item.Name == AgentSkillAssignmentsKey)
+                {
+                    if (item.Value.ValueKind != JsonValueKind.Array ||
+                        item.Value.GetArrayLength() > MaxAgentSkillAssignments)
+                    {
+                        return $"agentSkills must be an array of up to {MaxAgentSkillAssignments} skill names.";
+                    }
+
+                    var assignedNames = new HashSet<string>(StringComparer.Ordinal);
+                    foreach (var value in item.Value.EnumerateArray())
+                    {
+                        if (value.ValueKind != JsonValueKind.String ||
+                            value.GetString() is not { } name ||
+                            !AgentSkillLoader.IsValidSkillName(name) ||
+                            !assignedNames.Add(name))
+                        {
+                            return "agentSkills must contain unique lowercase skill names (letters, digits, and hyphens; up to 64 characters).";
+                        }
+                    }
+
+                    continue;
+                }
+                if (!Skills.Any(s => s.Id == item.Name))
+                {
+                    return "SkillOverridesJson contains an unknown skill ID.";
                 }
                 if (item.Value.ValueKind != JsonValueKind.Null &&
                     (item.Value.ValueKind != JsonValueKind.String ||
@@ -153,6 +182,20 @@ public static class DefaultSkillCatalog
             return "SkillOverridesJson must be valid JSON.";
         }
         return null;
+    }
+
+    public static IReadOnlySet<string> GetAgentSkillAssignments(BotDefinition bot)
+    {
+        var error = Validate(bot.SkillProfile, bot.SkillOverridesJson);
+        if (error is not null)
+        {
+            throw new InvalidOperationException($"Invalid skill settings for bot '{bot.Name}': {error}");
+        }
+
+        using var document = JsonDocument.Parse(bot.SkillOverridesJson);
+        return document.RootElement.TryGetProperty(AgentSkillAssignmentsKey, out var assignments)
+            ? assignments.EnumerateArray().Select(value => value.GetString()!).ToHashSet(StringComparer.Ordinal)
+            : new HashSet<string>(StringComparer.Ordinal);
     }
 
     public static IReadOnlyList<DefaultSkill> Select(BotDefinition bot)
@@ -174,7 +217,13 @@ public static class DefaultSkillCatalog
         {
             throw new InvalidOperationException($"Invalid skill settings for bot '{bot.Name}': {error}");
         }
-        var overrides = JsonSerializer.Deserialize<Dictionary<string, string?>>(bot.SkillOverridesJson)!;
+        using var document = JsonDocument.Parse(bot.SkillOverridesJson);
+        var overrides = document.RootElement.EnumerateObject()
+            .Where(item => item.Name != AgentSkillAssignmentsKey)
+            .ToDictionary(
+                item => item.Name,
+                item => item.Value.ValueKind == JsonValueKind.Null ? null : item.Value.GetString(),
+                StringComparer.Ordinal);
         return Skills.Where(s => selectedIds.Contains(s.Id) &&
                                  (!overrides.TryGetValue(s.Id, out var text) || text is not null))
             .Select(s => overrides.TryGetValue(s.Id, out var text) ? s with { Instructions = text! } : s)
