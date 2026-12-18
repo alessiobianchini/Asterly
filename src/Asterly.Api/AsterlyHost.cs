@@ -40,6 +40,8 @@ public static class AsterlyHost
         // Must stay the last configuration source added: the policy pin inside it is an override source, and one
         // added after it would win over the administrator policy it exists to protect (#698).
         AddUserConfigurationFile(builder.Configuration, connectionString);
+        var integrityFailure = await DatabaseStartupCheck.GetIntegrityFailureAsync(connectionString, cancellationToken);
+        var recoveryMode = integrityFailure is not null;
 
         // Secrets at rest: Data Protection keyring next to the database, in a folder restricted to the
         // current user and, on Windows, with the keys themselves protected by DPAPI.
@@ -64,6 +66,7 @@ public static class AsterlyHost
         builder.Services.AddDbContext<AsterlyDbContext>(options =>
             options.UseSqlite(connectionString)
                 .AddInterceptors(new SqliteBusyTimeoutInterceptor(), SecretProtectionInterceptor.Instance));
+        builder.Services.AddSingleton<IDiskSpaceInfoProvider, DriveInfoDiskSpaceProvider>();
         builder.Services.AddHttpClient(string.Empty)
             .ConfigurePrimaryHttpMessageHandler(() =>
                 ConfigureNetworkHandler(new SocketsHttpHandler(), builder.Configuration));
@@ -149,12 +152,18 @@ public static class AsterlyHost
         builder.Services.AddSingleton<SpeakerSelector>();
         builder.Services.AddSingleton<ITier3Supervisor, LlmTier3Supervisor>();
         builder.Services.AddSingleton<AsterlyMetrics>();
-        builder.Services.AddHostedService<AuditRetentionService>();
-        builder.Services.AddHostedService<ScheduledBackupService>();
-        builder.Services.AddHostedService<ChatRetentionService>();
+        if (!recoveryMode)
+        {
+            builder.Services.AddHostedService<AuditRetentionService>();
+            builder.Services.AddHostedService<ScheduledBackupService>();
+            builder.Services.AddHostedService<ChatRetentionService>();
+        }
         builder.Services.AddSingleton(_ => new LlmOutageRegistry(enabled: LlmOutageRecoveryOptions.Read(builder.Configuration).Enabled));
-        builder.Services.AddHostedService<LlmOutageRecoveryService>();
-        builder.Services.AddHostedService<RoomAutomationService>();
+        if (!recoveryMode)
+        {
+            builder.Services.AddHostedService<LlmOutageRecoveryService>();
+            builder.Services.AddHostedService<RoomAutomationService>();
+        }
         builder.Services.AddSingleton<RunNotificationFeed>();
         builder.Services.AddScoped<IGroupChatOrchestrator, GroupChatOrchestrator>();
         builder.Services.ConfigureHttpJsonOptions(options =>
@@ -190,8 +199,29 @@ public static class AsterlyHost
         app.UseExceptionHandler();
         app.UseStatusCodePages();
 
-        using (var scope = app.Services.CreateScope())
+        string? newestBackupPath = null;
+        if (recoveryMode)
         {
+            try
+            {
+                newestBackupPath = DatabaseMaintenance.FindNewestBackupPath(
+                    new SqliteConnectionStringBuilder(connectionString).DataSource);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                app.Logger.LogWarning(ex, "Unable to enumerate database recovery backups.");
+            }
+
+            app.Logger.LogError(
+                "SQLite integrity check failed ({IntegrityFailure}); Asterly is starting in database recovery mode. " +
+                "Newest backup: {BackupPath}.",
+                integrityFailure,
+                newestBackupPath ?? "(none found)");
+        }
+
+        if (!recoveryMode)
+        {
+            using var scope = app.Services.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<AsterlyDbContext>();
             await db.Database.EnsureCreatedAsync(cancellationToken);
             await EnsureColumnExistsAsync(db, "Bots", "SkillProfile",
@@ -390,7 +420,7 @@ public static class AsterlyHost
 
         var webRoot = app.Environment.WebRootPath;
         var hasStaticSpa = !string.IsNullOrWhiteSpace(webRoot) && File.Exists(Path.Combine(webRoot, "index.html"));
-        if (hasStaticSpa)
+        if (hasStaticSpa && !recoveryMode)
         {
             app.UseDefaultFiles();
             app.UseStaticFiles();
@@ -402,6 +432,47 @@ public static class AsterlyHost
 
         app.MapDefaultEndpoints();
         app.MapAuthEndpoints();
+
+        if (recoveryMode)
+        {
+            var recoveryDetail = integrityFailure is null
+                ? "The database failed its SQLite integrity check."
+                : $"SQLite quick_check found an integrity problem: {integrityFailure}";
+            var recoveryInstructions = newestBackupPath is null
+                ? $"{recoveryDetail} No database backup was found. Check docs/troubleshooting.md for recovery steps."
+                : $"{recoveryDetail} The newest backup is at: {newestBackupPath}. Asterly has not restored it. " +
+                  "Stop Asterly and follow the database-corrupt steps in docs/troubleshooting.md.";
+
+            app.MapGet("/api/health", () => Results.Problem(
+                title: "Database recovery required",
+                detail: "Asterly is running in read-only recovery mode. Open /api/system/recovery for instructions.",
+                statusCode: StatusCodes.Status503ServiceUnavailable));
+            app.MapGet("/api/system/recovery", () => Results.Problem(
+                title: "Database recovery required",
+                detail: recoveryInstructions,
+                statusCode: StatusCodes.Status503ServiceUnavailable));
+            app.MapGet("/", () => Results.Content(
+                """
+                <!doctype html>
+                <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+                <title>Database recovery required - Asterly</title></head>
+                <body><main><h1>Database recovery required</h1>
+                <p>Asterly could not verify its database and has not changed or restored it.</p>
+                <p><a href="/auth/login?returnUrl=%2Fapi%2Fsystem%2Frecovery">
+                Sign in to view recovery instructions and the newest backup</a>.</p>
+                </main></body></html>
+                """,
+                "text/html; charset=utf-8"));
+            app.MapFallback("/api/{**path}", () => Results.Problem(
+                title: "Database recovery required",
+                detail: "Asterly is running in read-only recovery mode. Open /api/system/recovery for instructions.",
+                statusCode: StatusCodes.Status503ServiceUnavailable));
+            app.MapFallback(() => Results.Content(
+                "<!doctype html><html lang=\"en\"><title>Database recovery required</title>" +
+                "<p>Asterly is in recovery mode. Open <a href=\"/api/system/recovery\">recovery instructions</a>.</p>",
+                "text/html; charset=utf-8"));
+            return app;
+        }
 
         app.MapGet("/api/health", () => Results.Ok(new { status = "ok" }));
         app.MapReadinessEndpoint();

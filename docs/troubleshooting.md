@@ -2,6 +2,21 @@
 
 Each entry gives the message, the cause and the fix. The source of the message is named so it can be checked.
 
+## "Database recovery required"
+
+Cause: SQLite's startup `quick_check` found an integrity problem. Asterly skips schema upgrades and writes, keeps the
+database untouched, and starts in read-only recovery mode.
+Fix: open `/api/system/recovery` while signed in to see the newest available backup. Stop Asterly before restoring:
+copy the database to a safe location, then follow [backup and restore](architecture-security.md#backup-and-restore).
+Asterly never restores a backup automatically. If no backup is listed, preserve the database and contact support.
+
+## The system doctor reports low database disk space
+
+Cause: the database drive has less free space than `SystemDoctor:LowDiskSpaceThresholdBytes` (1 GiB by default).
+SQLite writes, WAL checkpoints and new backups may fail when the drive is full.
+Fix: free disk space or move the database to a drive with more room. The warning clears when free space reaches the
+configured threshold; set the threshold to `0` to disable this check.
+
 ## "Authentication required" (HTTP 401) or the "Sign-in required" screen
 
 Cause: the browser's session cookie is no longer valid: it expired, the API restarted (sessions are held in memory),

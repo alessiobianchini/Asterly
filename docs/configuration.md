@@ -131,6 +131,12 @@ of waiting another interval. Only `scheduled` copies are pruned; manual and pre-
 The doctor (`/api/system/doctor`) reports the last scheduled backup and warns when none has ever been written or the
 newest is older than twice the interval. See [backup and restore](architecture-security.md#backup-and-restore).
 
+## System doctor
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `SystemDoctor:LowDiskSpaceThresholdBytes` | `1073741824` | Warns when the database drive has less than this many bytes available. Set to `0` to disable the check. |
+
 ## Chat retention
 
 Conversations store tool output - file contents, terminal output, SQL results - so they are personal data like any

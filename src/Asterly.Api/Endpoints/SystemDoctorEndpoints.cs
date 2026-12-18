@@ -16,11 +16,13 @@ public sealed record DoctorCheck(string Id, string Category, string Name, string
 public sealed record DoctorReport(string Status, DateTimeOffset CheckedAt, IReadOnlyList<DoctorCheck> Checks);
 
 /// <summary>
-/// GET /api/system/doctor: database, keyring, LLM endpoints, enabled plugins and room workspace git state,
+/// GET /api/system/doctor: database, disk space, keyring, LLM endpoints, enabled plugins and room workspace git state,
 /// so configuration problems surface before a run fails mid-way.
 /// </summary>
 public static class SystemDoctor
 {
+    public const long DefaultLowDiskSpaceThresholdBytes = 1_073_741_824;
+    public const string LowDiskSpaceThresholdKey = "SystemDoctor:LowDiskSpaceThresholdBytes";
     private const string Ok = "ok";
     private const string Warn = "warn";
     private const string Error = "error";
@@ -36,7 +38,9 @@ public static class SystemDoctor
             IHttpClientFactory httpClientFactory,
             IEnumerable<IBotPluginProvider> providers,
             IConfiguration configuration,
-            CancellationToken ct) => Results.Ok(await RunAsync(db, protector, httpClientFactory, providers, configuration, ct)));
+            IDiskSpaceInfoProvider diskSpaceInfoProvider,
+            CancellationToken ct) => Results.Ok(await RunAsync(
+                db, protector, httpClientFactory, providers, configuration, ct, diskSpaceInfoProvider)));
 
     internal static async Task<DoctorReport> RunAsync(
         AsterlyDbContext db,
@@ -44,7 +48,8 @@ public static class SystemDoctor
         IHttpClientFactory httpClientFactory,
         IEnumerable<IBotPluginProvider> providers,
         IConfiguration? configuration = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        IDiskSpaceInfoProvider? diskSpaceInfoProvider = null)
     {
         var checks = new List<DoctorCheck>();
         var databaseOk = await db.Database.CanConnectAsync(ct);
@@ -56,6 +61,23 @@ public static class SystemDoctor
             (db.Database.GetDbConnection() as Microsoft.Data.Sqlite.SqliteConnection)?.DataSource,
             DateTimeOffset.UtcNow);
         checks.Add(new DoctorCheck("backup:scheduled", "backup", "Scheduled backups", scheduled.Status, scheduled.Message));
+
+        var dataSource = (db.Database.GetDbConnection() as Microsoft.Data.Sqlite.SqliteConnection)?.DataSource;
+        var threshold = configuration?.GetValue<long>(LowDiskSpaceThresholdKey, DefaultLowDiskSpaceThresholdBytes)
+            ?? DefaultLowDiskSpaceThresholdBytes;
+        if (threshold > 0 && !string.IsNullOrWhiteSpace(dataSource) &&
+            !dataSource.Contains(":memory:", StringComparison.OrdinalIgnoreCase))
+        {
+            var availableBytes = (diskSpaceInfoProvider ?? new DriveInfoDiskSpaceProvider())
+                .GetAvailableFreeSpace(Path.GetFullPath(dataSource));
+            var status = availableBytes is null ? Warn : availableBytes < threshold ? Warn : Ok;
+            var message = availableBytes is null
+                ? "Could not determine free space at the database location."
+                : availableBytes < threshold
+                    ? $"Only {availableBytes.Value:N0} bytes are free; the low-space threshold is {threshold:N0} bytes."
+                    : $"{availableBytes.Value:N0} bytes are free; the low-space threshold is {threshold:N0} bytes.";
+            checks.Add(new DoctorCheck("storage", "storage", "Database disk space", status, message));
+        }
 
         var keyringOk = Observability.KeyringStatus(protector) == "ok";
         checks.Add(new DoctorCheck("keyring", "security", "Data protection keyring", keyringOk ? Ok : Error,
