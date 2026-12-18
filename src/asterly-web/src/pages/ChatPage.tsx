@@ -651,7 +651,7 @@ export function ChatPage() {
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Filter messages..."
                     aria-label="Filter messages"
-                    className="w-40 rounded-lg border border-slate-200 py-1 pr-2.5 pl-8 text-xs text-slate-700 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none"
+                    className="w-40 rounded-lg border border-slate-200 py-1 pr-2.5 pl-8 text-xs text-slate-700 placeholder:text-slate-400 focus:border-indigo-500"
                   />
                 </div>
                 <button
@@ -1042,7 +1042,7 @@ export function ChatPage() {
                   : 'Select a room or bot...'
               }
               disabled={!activeRoom}
-              className="order-first max-h-32 min-h-11 short:min-h-8 min-w-0 basis-full resize-none rounded-xl sm:order-none sm:basis-0 sm:flex-1 short:order-none short:basis-0 short:flex-1 border border-slate-300 px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none disabled:bg-slate-50"
+              className="order-first max-h-32 min-h-11 short:min-h-8 min-w-0 basis-full resize-none rounded-xl sm:order-none sm:basis-0 sm:flex-1 short:order-none short:basis-0 short:flex-1 border border-slate-300 px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 disabled:bg-slate-50"
             />
 
             {isStreaming && (
