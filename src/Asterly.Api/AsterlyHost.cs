@@ -1,6 +1,7 @@
 using System.Data.Common;
 using System.Text.Json.Serialization;
 using Asterly.Api.Agents;
+using Asterly.Api.Bridges;
 using Asterly.Api.Data;
 using Asterly.Api.Endpoints;
 using Asterly.Api.Orchestration;
@@ -61,6 +62,22 @@ public static class AsterlyHost
         }
 
         builder.Services.AddSingleton<SecretProtector>();
+        builder.Services.AddHttpClient(nameof(TelegramChatBridgeProvider),
+            client => client.Timeout = TimeSpan.FromSeconds(35))
+            .RemoveAllLoggers();
+        builder.Services.AddSingleton<TelegramChatBridgeProvider>();
+        builder.Services.AddSingleton<IChatBridgeProvider>(sp =>
+            sp.GetRequiredService<TelegramChatBridgeProvider>());
+        builder.Services.AddSingleton<ChatBridgeConfigStore>();
+        builder.Services.AddSingleton<IChatBridgeConfigStore>(sp =>
+            sp.GetRequiredService<ChatBridgeConfigStore>());
+        builder.Services.AddSingleton<ChatBridgeRoomReader>();
+        builder.Services.AddSingleton<IChatBridgeRoomReader>(sp =>
+            sp.GetRequiredService<ChatBridgeRoomReader>());
+        builder.Services.AddSingleton<ChatBridgeRunManager>();
+        builder.Services.AddSingleton<IChatBridgeAudit, ChatBridgeAudit>();
+        builder.Services.AddSingleton<ChatBridgeMessageProcessor>();
+        builder.Services.AddSingleton<ChatBridgeNotificationForwarder>();
         builder.AddAsterlyAccessControl(keysPath);
 
         builder.Services.AddProblemDetails();
@@ -160,6 +177,7 @@ public static class AsterlyHost
         builder.Services.AddSingleton<AsterlyMetrics>();
         if (!recoveryMode)
         {
+            builder.Services.AddHostedService<ChatBridgeService>();
             builder.Services.AddHostedService<AuditRetentionService>();
             builder.Services.AddHostedService<ScheduledBackupService>();
             builder.Services.AddHostedService<ChatRetentionService>();
@@ -505,6 +523,7 @@ public static class AsterlyHost
         app.MapPluginsEndpoints();
         app.MapSettingsTransferEndpoints();
         app.MapAppSettingsApi();
+        app.MapChatBridgeEndpoints();
         app.MapChatAguiEndpoints();
         app.MapAuditEndpoints();
         app.MapSystemBackupEndpoint();

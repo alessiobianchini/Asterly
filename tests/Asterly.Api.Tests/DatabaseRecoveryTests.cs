@@ -1,8 +1,11 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using Asterly.Api.Bridges;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 
 namespace Asterly.Api.Tests;
 
@@ -29,6 +32,7 @@ public sealed class DatabaseRecoveryTests
         try
         {
             using var client = factory.CreateAuthenticatedClient();
+            Assert.DoesNotContain(factory.Services.GetServices<IHostedService>(), service => service is ChatBridgeService);
             using var response = await client.GetAsync("/api/system/recovery");
             var body = await response.Content.ReadAsStringAsync();
             using var document = JsonDocument.Parse(body);

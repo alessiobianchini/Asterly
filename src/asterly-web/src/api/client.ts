@@ -1,5 +1,7 @@
 import type {
   AppSettings,
+  ChatBridgeSettings,
+  ChatBridgePairingCode,
   FolderBrowseResponse,
   RoomAutomationRequest,
   RoomAutomationResponse,
@@ -643,5 +645,29 @@ export function updateAppSettings(settings: Pick<AppSettings, 'keepAwakeEnabled'
   return requestJson<AppSettings>('/api/app-settings', {
     method: 'PUT',
     body: JSON.stringify(settings),
+  })
+}
+
+export function fetchChatBridgeSettings(): Promise<ChatBridgeSettings> {
+  return requestJson<ChatBridgeSettings>('/api/chat-bridge/telegram')
+}
+
+export function updateChatBridgeSettings(settings: {
+  enabled: boolean
+  writeEnabled: boolean
+  botToken?: string | null
+  boundRoomId?: string | null
+  allowedChatIds?: number[]
+  allowedRoomIds?: string[]
+}): Promise<ChatBridgeSettings> {
+  return requestJson<ChatBridgeSettings>('/api/chat-bridge/telegram', {
+    method: 'PUT',
+    body: JSON.stringify(settings),
+  })
+}
+
+export function createChatBridgePairingCode(): Promise<ChatBridgePairingCode> {
+  return requestJson<ChatBridgePairingCode>('/api/chat-bridge/telegram/pairing-code', {
+    method: 'POST',
   })
 }

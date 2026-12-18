@@ -518,6 +518,22 @@ export interface AppSettings {
   automationEnabled: boolean
 }
 
+export interface ChatBridgeSettings {
+  enabled: boolean
+  writeEnabled: boolean
+  tokenConfigured: boolean
+  secretUnreadable: boolean
+  boundRoomId?: string | null
+  allowedChatIds: number[]
+  allowedRoomIds: string[]
+  pairingCodeActive: boolean
+}
+
+export interface ChatBridgePairingCode {
+  code: string
+  expiresAt: string
+}
+
 export interface MetricPart {
   label: string
   value: number
