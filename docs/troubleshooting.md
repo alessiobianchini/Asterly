@@ -42,3 +42,12 @@ Fix: use a read-only form of the command, or have a human approve the critical v
 Cause: the endpoint is down or behind a VPN that dropped. Asterly retries and then stops the run with a visible
 error in the room; the stored error row has a Retry button.
 Fix: restore the connection and use Retry. Retry counts and timeouts are in [Resilience](resilience.md).
+
+## HTTP 407 "Proxy Authentication Required"
+
+Cause: the network's outbound proxy requires authentication or the configured proxy URL is incorrect.
+Fix: on Windows, Asterly uses the current Windows identity for proxy authentication by default. To specify a proxy,
+set `Network:Proxy:Url` (or `Network__Proxy__Url`) to its HTTP or HTTPS URL. Set
+`Network:Proxy:UseDefaultCredentials=false` to disable integrated proxy credentials. Without an explicit URL,
+Asterly uses the system proxy settings, including PAC where the platform supports it. Credentials are sent only to
+the proxy, not to the origin server.

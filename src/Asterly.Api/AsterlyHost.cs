@@ -4,6 +4,7 @@ using Asterly.Api.Agents;
 using Asterly.Api.Data;
 using Asterly.Api.Endpoints;
 using Asterly.Api.Orchestration;
+using Asterly.Api.Network;
 using Asterly.Api.Plugins;
 using Asterly.Api.Security;
 using Asterly.Api.Wiki;
@@ -63,26 +64,34 @@ public static class AsterlyHost
         builder.Services.AddDbContext<AsterlyDbContext>(options =>
             options.UseSqlite(connectionString)
                 .AddInterceptors(new SqliteBusyTimeoutInterceptor(), SecretProtectionInterceptor.Instance));
-        builder.Services.AddHttpClient();
+        builder.Services.AddHttpClient(string.Empty)
+            .ConfigurePrimaryHttpMessageHandler(() =>
+                ConfigureNetworkHandler(new SocketsHttpHandler(), builder.Configuration));
         // Model discovery (#248): the default client follows redirects inside the handler, which lets a
         // configured BaseUrl point the API process at an internal address. Redirects are off here so the
         // vetted hop-walk in LlmEndpointsApi is the only thing that follows them.
         builder.Services.AddHttpClient(LlmEndpointsApi.DiscoveryHttpClientName)
-            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
+            .ConfigurePrimaryHttpMessageHandler(() => ConfigureNetworkHandler(
+                new SocketsHttpHandler { AllowAutoRedirect = false },
+                builder.Configuration));
         // Built-in plugin providers (#256): same reason as model discovery - a configured endpoint must not be able
         // to aim the API process at an internal address through a redirect it chases inside its own handler. The
         // vetted hop-walk in SafeEndpointClient is the only thing that follows them.
         builder.Services.AddHttpClient(SafeEndpointClient.ClientName)
-            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
+            .ConfigurePrimaryHttpMessageHandler(() => ConfigureNetworkHandler(
+                new SocketsHttpHandler { AllowAutoRedirect = false },
+                builder.Configuration));
         builder.Services.AddHttpClient(Observability.HealthProbeClientName, client =>
             {
                 client.Timeout = Observability.HealthProbeTimeout;
             })
-            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-            {
-                AllowAutoRedirect = false,
-                ConnectTimeout = Observability.HealthProbeTimeout
-            })
+            .ConfigurePrimaryHttpMessageHandler(() => ConfigureNetworkHandler(
+                new SocketsHttpHandler
+                {
+                    AllowAutoRedirect = false,
+                    ConnectTimeout = Observability.HealthProbeTimeout
+                },
+                builder.Configuration))
             .ConfigureAdditionalHttpMessageHandlers((handlers, _) => handlers.Clear());
         // LLM calls: no handler-level retries (the orchestrator retries only before the first token); the connect
         // timeout comes from Resilience:ConnectTimeoutSeconds, the 10-minute cap bounds a whole streamed answer.
@@ -95,11 +104,13 @@ public static class AsterlyHost
             // call site that could walk their redirects, and SocketsHttpHandler exposes no per-hop callback on this
             // runtime (measured by reflection: no OnRedirect property). Redirects are off on the inner handler and
             // replayed by EndpointRedirectPolicy, which vets each hop and keeps the POST body the default replay drops.
-            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-            {
-                AllowAutoRedirect = false,
-                ConnectTimeout = llmConnectTimeout
-            })
+            .ConfigurePrimaryHttpMessageHandler(() => ConfigureNetworkHandler(
+                new SocketsHttpHandler
+                {
+                    AllowAutoRedirect = false,
+                    ConnectTimeout = llmConnectTimeout
+                },
+                builder.Configuration))
             // Added after handlers.Clear() on purpose: the Clear stays authoritative (no handler-level retries),
             // and the vetting handler is the only thing that survives it.
             .ConfigureAdditionalHttpMessageHandlers((handlers, services) =>
@@ -549,6 +560,14 @@ public static class AsterlyHost
         {
             // An invalid connection string is reported by EF Core at startup.
         }
+    }
+
+    private static SocketsHttpHandler ConfigureNetworkHandler(
+        SocketsHttpHandler handler,
+        IConfiguration configuration)
+    {
+        NetworkProxyConfiguration.Configure(handler, configuration);
+        return handler;
     }
 
     private static void EnsureSqliteDirectoryExists(string connectionString)

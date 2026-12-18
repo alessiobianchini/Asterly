@@ -240,6 +240,8 @@ public sealed class ConfigurationDefaultsDocTests
         ["Automation:Rooms:N:HeartbeatPrompt"] = "Documented in prose; the exact text is pinned by RoomAutomationTests.",
         ["Automation:Rooms:N:WatchdogMessage"] = "Unset means null, i.e. the built-in nudge; its markers are pinned by RoomAutomationTextTests.",
         ["Compaction:DisableThinkingForEndpoints"] = "Documented as \"empty\"; the code default is an empty list.",
+        ["Network:Proxy:UseDefaultCredentials"] = "The default is platform-dependent: the code follows OperatingSystem.IsWindows().",
+        ["Network:Proxy:Url"] = "Optional override; an unset value delegates to the platform's default proxy configuration.",
     };
 
     [Fact]

@@ -87,7 +87,7 @@ public sealed class McpPluginProvider(McpClientPool? pool = null) : IBotPluginPr
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeoutCts.CancelAfter(TimeSpan.FromSeconds(10));
 
-            await using var client = await McpClientPool.ConnectAsync(entry, timeoutCts.Token);
+            await using var client = await _pool.ConnectUnpooledAsync(entry, timeoutCts.Token);
             var tools = await client.ListToolsAsync(cancellationToken: timeoutCts.Token);
             var names = tools.Select(t => t.Name).Take(5);
             return new PluginTestResult(true, $"Connected to MCP server ({tools.Count} tools: {string.Join(", ", names)}).");
