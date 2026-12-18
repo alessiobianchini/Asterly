@@ -1,6 +1,7 @@
 using System.Data.Common;
 using System.Text.Json.Serialization;
 using Asterly.Api.Agents;
+using Asterly.Api.Bridges;
 using Asterly.Api.Data;
 using Asterly.Api.Endpoints;
 using Asterly.Api.Orchestration;
@@ -53,6 +54,12 @@ public static class AsterlyHost
         }
 
         builder.Services.AddSingleton<SecretProtector>();
+        builder.Services.AddHttpClient(nameof(TelegramChatBridgeProvider),
+            client => client.Timeout = TimeSpan.FromSeconds(35));
+        builder.Services.AddSingleton<TelegramChatBridgeProvider>();
+        builder.Services.AddSingleton<IChatBridgeProvider>(sp =>
+            sp.GetRequiredService<TelegramChatBridgeProvider>());
+        builder.Services.AddHostedService<ChatBridgeService>();
         builder.AddAsterlyAccessControl(keysPath);
 
         builder.Services.AddProblemDetails();
@@ -405,6 +412,7 @@ public static class AsterlyHost
         app.MapPluginsEndpoints();
         app.MapSettingsTransferEndpoints();
         app.MapAppSettingsApi();
+        app.MapChatBridgeEndpoints();
         app.MapChatAguiEndpoints();
         app.MapAuditEndpoints();
         app.MapSystemBackupEndpoint();

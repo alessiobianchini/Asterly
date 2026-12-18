@@ -15,6 +15,7 @@ knowledge for the bots) is a different feature.
 
 - [Administrator guide](admin-guide.md): system requirements, silent install, where settings and data live, upgrades, uninstall, and moving a machine.
 - [Configuration](configuration.md): every application setting, room automation, memory compaction, the GitHub and CLI plugins, the token budget and remote access.
+- [Telegram chat bridge](chat-bridge.md): outbound-only Telegram setup, pairing, allowlisting, commands and reply behavior.
 - [Resilience](resilience.md): LLM and plugin retries, timeouts, unexpected exits and the watchdog.
 - [Architecture and security](architecture-security.md): components, the security model, approvals, the local terminal, Turbo Mode and the audit log, backup and restore.
 - [Threat model](threat-model.md): the trust boundaries, what crosses them, and which control answers which attack.

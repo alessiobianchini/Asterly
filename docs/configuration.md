@@ -39,6 +39,7 @@ environment variables using double underscores, for example `Limits__MaxTokensPe
 | `Resilience:AutoRestart:WindowMinutes` | `10` | Sliding window that counts those restarts, so a crash loop stops spinning without blocking a later run. |
 | `Support:LogsDirectory` | `<database folder>/logs` | Folder whose `*.log` files the support bundle includes. |
 | `Access:AllowRemote` | `false` | Allow non-loopback API access. Requires HTTPS, see "Remote access" below, and the [security model](architecture-security.md#security-model) before enabling. |
+| (Settings) Telegram chat bridge | `disabled` | Outbound Telegram polling, bot token, pairing code, allowlist and bound room are stored in the existing `AppSettings` key/value table. The token is Data Protection encrypted and never returned in Settings responses. See [Telegram chat bridge](chat-bridge.md). |
 | `RateLimiting:ChatPermitsPerMinute` | `60` | Chat requests per client IP per minute. |
 | `RateLimiting:ApiPermitsPerMinute` | `300` | Protected API requests per client IP per minute. |
 | `Cors:AllowedOrigins` | `http://localhost:5173` | Browser origins allowed by the API. |
