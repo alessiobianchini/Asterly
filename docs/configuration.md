@@ -44,6 +44,8 @@ environment variables using double underscores, for example `Limits__MaxTokensPe
 | `Cors:AllowedOrigins` | `http://localhost:5173` | Browser origins allowed by the API. |
 | `ForwardedHeaders:KnownProxies` | unset | Proxy IP addresses permitted to supply forwarded headers. |
 | `ForwardedHeaders:KnownNetworks` | unset | Proxy networks permitted to supply forwarded headers. |
+| `Network:Proxy:UseDefaultCredentials` | `true` on Windows; `false` elsewhere | Use the current Windows identity to authenticate to the outbound proxy. Credentials are sent to the proxy only, never as origin-server credentials. |
+| `Network:Proxy:Url` | unset | Optional explicit HTTP or HTTPS outbound proxy URL. When unset, use the system proxy configuration, including its PAC settings where supported. |
 | `Logging:LogLevel:Default` | `Information` | Default .NET logging level. |
 | `Logging:LogLevel:Microsoft.AspNetCore` | `Warning` | ASP.NET Core logging level. |
 | `Logging:Console:FormatterName` | `json` | Console log formatter. |
@@ -64,6 +66,10 @@ The token budget has its own rule, below. `Resilience:MaxAttempts` is capped at 
 The API can also be bound through the standard `urls` or `Kestrel:Endpoints` settings. With remote access disabled,
 configure loopback addresses only. Provider credentials and plugin settings are managed in the application and
 stored in SQLite; secret-valued fields are encrypted at rest.
+
+Set `Network:Proxy:Url` to override the system proxy for API HTTP clients and the Windows updater. If it is unset,
+the platform's default proxy configuration is used. On Windows, default proxy credentials are enabled unless
+`Network:Proxy:UseDefaultCredentials=false` is set. The updater reads the same effective configuration as the API.
 
 Bot-level `skillProfile`, `defaultSkillsEnabled`, and `skillOverridesJson` settings are managed under
 **Settings > Bots > Default skills**, persisted in SQLite, and included in settings export/import. They affect

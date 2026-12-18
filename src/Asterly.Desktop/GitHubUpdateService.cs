@@ -4,6 +4,8 @@ using System.Net.Http.Headers;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
+using Asterly.Api.Network;
+using Microsoft.Extensions.Configuration;
 
 namespace Asterly.Desktop;
 
@@ -54,7 +56,7 @@ internal static class GitHubUpdateService
     /// <see cref="SendVettedRequestAsync"/> is what checks every hop - and a hop it follows silently is a hop that never
     /// reaches the host allowlist, which is how a <c>*.github.com</c> response could probe loopback.
     /// </summary>
-    public static HttpClient CreateUpdateClient() => new(CreateUpdateHandler())
+    public static HttpClient CreateUpdateClient(IConfiguration? configuration = null) => new(CreateUpdateHandler(configuration))
     {
         Timeout = TimeSpan.FromSeconds(30),
     };
@@ -63,7 +65,12 @@ internal static class GitHubUpdateService
     /// Kept as a separate factory, and as a <see cref="SocketsHttpHandler"/> rather than the <c>HttpClientHandler</c>
     /// that wraps it, so the redirect policy is readable from a test without a live server.
     /// </summary>
-    internal static SocketsHttpHandler CreateUpdateHandler() => new() { AllowAutoRedirect = false };
+    internal static SocketsHttpHandler CreateUpdateHandler(IConfiguration? configuration = null)
+    {
+        var handler = new SocketsHttpHandler { AllowAutoRedirect = false };
+        NetworkProxyConfiguration.Configure(handler, configuration);
+        return handler;
+    }
 
     public static Version GetCurrentVersion()
     {
