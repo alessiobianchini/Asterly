@@ -561,6 +561,62 @@ describe('RoomsSettingsTab per-room automation', () => {
       'v2',
     ))
   })
+
+  it('shows the new room loading notice instead of the values read for the previous room', async () => {
+    // Issue 744: since #742 the section is cleared by openEditForm, not by the load effect, so nothing else
+    // proved that a read which already landed cannot survive into the next room's editor. Dropping that clear
+    // would paint room A's intervals while room B is still loading, and CI would stay green.
+    const otherRoom: RoomResponse = {
+      id: 'other',
+      name: 'archive',
+      maxConsecutiveTurns: 8,
+      createdAt: '2026-11-30T10:00:00Z',
+      bots: [],
+      turboModeEnabled: false,
+    }
+    let resolveSecond: (value: RoomAutomationState) => void = () => {}
+    vi.mocked(getRoomAutomation)
+      .mockResolvedValueOnce({ ...automationDefaults, heartbeatMinutes: 9 })
+      .mockReturnValueOnce(new Promise<RoomAutomationState>((resolve) => { resolveSecond = resolve }))
+    render(<RoomsSettingsTab rooms={[groupRoom, otherRoom]} bots={[]} plugins={[]} onRoomsChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit release' }))
+    await waitFor(() => expect(screen.getByLabelText(/heartbeat interval in minutes/i)).toHaveValue(9))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit archive' }))
+    await waitFor(() => expect(getRoomAutomation).toHaveBeenCalledTimes(2))
+    expect(screen.queryByLabelText(/heartbeat interval in minutes/i)).not.toBeInTheDocument()
+    const status = await screen.findByRole('status')
+    expect(status).toHaveAttribute('aria-busy', 'true')
+    expect(status).toHaveTextContent(/loading the automation state for this room/i)
+
+    resolveSecond({ ...automationDefaults, heartbeatMinutes: 7, etag: 'v2' })
+    expect(await screen.findByLabelText(/heartbeat interval in minutes/i)).toHaveValue(7)
+  })
+
+  it('reports the failed read for the new room without keeping the previous room section', async () => {
+    // Issue 744: the error alert and the section are gated independently, so an error from room B next to room
+    // A's values is only prevented by openEditForm clearing both. This pins that combination.
+    const otherRoom: RoomResponse = {
+      id: 'other',
+      name: 'archive',
+      maxConsecutiveTurns: 8,
+      createdAt: '2026-11-30T10:00:00Z',
+      bots: [],
+      turboModeEnabled: false,
+    }
+    vi.mocked(getRoomAutomation)
+      .mockResolvedValueOnce({ ...automationDefaults, heartbeatMinutes: 9 })
+      .mockRejectedValueOnce(new Error('offline'))
+    render(<RoomsSettingsTab rooms={[groupRoom, otherRoom]} bots={[]} plugins={[]} onRoomsChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit release' }))
+    await waitFor(() => expect(screen.getByLabelText(/heartbeat interval in minutes/i)).toHaveValue(9))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit archive' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(/automation/i)
+    expect(screen.queryByLabelText(/heartbeat interval in minutes/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/loading the automation state/i)).not.toBeInTheDocument()
+  })
 })
 
 // Issue 581: the two automation texts become editable per room. The server answers with the text that is actually
