@@ -102,6 +102,8 @@ public sealed class ConfigurationDefaultsDocTests
 
         return new Dictionary<string, string>(StringComparer.Ordinal)
         {
+            ["Audit:EventLog:Enabled"] = B(AuditForwarder.IsEnabled(new ConfigurationBuilder().Build())),
+            ["Audit:EventLog:Source"] = EventLogAuditSink.DefaultSource,
             ["Limits:MaxTurnsPerRun"] = N(limits.MaxTurnsPerRun),
             ["Limits:MaxTokensPerRun"] = N(limits.MaxTokensPerRun),
             ["Approvals:TimeoutMinutes"] = N(GroupChatOrchestrator.ReadApprovalTimeout(null).TotalMinutes),

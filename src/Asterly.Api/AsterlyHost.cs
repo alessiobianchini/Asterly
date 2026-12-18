@@ -86,9 +86,16 @@ public static class AsterlyHost
         builder.Services.AddSingleton(applicationStart);
         builder.Services.AddSingleton<Asterly.Api.Endpoints.AppSettingsNotifier>();
         builder.Services.AddSingleton<IWikiService, WikiService>();
-        builder.Services.AddDbContext<AsterlyDbContext>(options =>
+        builder.Services.AddSingleton<IEventLogWriter, WindowsEventLogWriter>();
+        builder.Services.AddSingleton<IAuditSink, EventLogAuditSink>();
+        builder.Services.AddSingleton<AuditForwarder>();
+        builder.Services.AddScoped<AuditForwardingState>();
+        builder.Services.AddScoped<AuditSaveInterceptor>();
+        builder.Services.AddScoped<AuditTransactionInterceptor>();
+        builder.Services.AddDbContext<AsterlyDbContext>((services, options) =>
             options.UseSqlite(connectionString)
-                .AddInterceptors(new SqliteBusyTimeoutInterceptor(), SecretProtectionInterceptor.Instance));
+                .AddInterceptors(new SqliteBusyTimeoutInterceptor(), SecretProtectionInterceptor.Instance,
+                    services.GetRequiredService<AuditSaveInterceptor>(), services.GetRequiredService<AuditTransactionInterceptor>()));
         builder.Services.AddSingleton<IDiskSpaceInfoProvider, DriveInfoDiskSpaceProvider>();
         builder.Services.AddHttpClient(string.Empty)
             .ConfigurePrimaryHttpMessageHandler(() =>
