@@ -16,6 +16,28 @@ public static class DatabaseMaintenance
     /// <summary>Chat history is kept forever unless the operator sets <c>Chat:RetentionDays</c> (#597).</summary>
     public const int DefaultChatRetentionDays = 0;
 
+    internal static string? FindNewestBackupPath(string? dataSource)
+    {
+        if (string.IsNullOrWhiteSpace(dataSource) ||
+            dataSource.Contains(":memory:", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var backupDirectory = Path.GetFullPath(dataSource) + ".backups";
+        if (!Directory.Exists(backupDirectory))
+        {
+            return null;
+        }
+
+        return Directory.EnumerateFiles(backupDirectory, "*.db")
+            .Select(path => new FileInfo(path))
+            .OrderByDescending(file => file.LastWriteTimeUtc)
+            .ThenByDescending(file => file.Name, StringComparer.Ordinal)
+            .Select(file => file.FullName)
+            .FirstOrDefault();
+    }
+
     /// <summary>
     /// Writes a consistent copy with <c>VACUUM INTO</c> (safe while the app runs in WAL mode, unlike a file copy)
     /// to <c>&lt;db&gt;.backups</c>, readable only by the current user, keeping the newest <paramref name="keep"/>
