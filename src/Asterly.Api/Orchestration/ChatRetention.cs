@@ -56,9 +56,11 @@ internal sealed class ChatRetentionService(
                 // One clock read: the cutoff used to find the rooms and the one used to delete must agree.
                 var now = timeProvider.GetUtcNow();
                 var cutoff = now.AddDays(-retentionDays);
-                var busy = await ChatRetention.BusyRoomsAsync(db, cutoff, runRegistry, stoppingToken);
-
-                var result = await DatabaseMaintenance.PurgeChatAsync(db, retentionDays, now, busy, stoppingToken);
+                var result = await runRegistry.WithRunRegistrationBarrierAsync(async ct =>
+                {
+                    var busy = await ChatRetention.BusyRoomsAsync(db, cutoff, runRegistry, ct);
+                    return await DatabaseMaintenance.PurgeChatAsync(db, retentionDays, now, busy, ct);
+                }, stoppingToken);
                 if (result.MessagesDeleted > 0 || result.ChunksDeleted > 0)
                 {
                     logger.LogInformation(
