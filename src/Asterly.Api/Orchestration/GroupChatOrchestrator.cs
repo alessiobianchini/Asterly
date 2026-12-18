@@ -493,7 +493,7 @@ public sealed class GroupChatOrchestrator(
                     : JsonSerializer.Deserialize<List<string>>(room.AllowedFoldersJson) ?? [];
                 var roomBotModelIdOverride = room.RoomBots.FirstOrDefault(rb => rb.BotDefinitionId == nextBot.Id)?.ModelIdOverride;
                 await agentFactory.PrepareAsync(nextBot, enabledPlugins, roomPluginBindings, turboMode, runCt);
-                var agent = agentFactory.CreateAgent(
+                var runtimeAgent = agentFactory.CreateRuntimeAgent(
                     nextBot,
                     botEndpoint,
                     enabledPlugins,
@@ -504,6 +504,7 @@ public sealed class GroupChatOrchestrator(
                     roomBotModelIdOverride: roomBotModelIdOverride,
                     roomModelIdOverride: room.ModelIdOverride,
                     tokenMeter: tokenMeter);
+                var agent = runtimeAgent.Agent;
                 var modelName = ResolveModelName(RuntimeAgentFactory.ResolveModelId(
                     roomBotModelIdOverride, room.ModelIdOverride, nextBot.ModelIdOverride, botEndpoint.ModelId));
                 var messageId = Guid.NewGuid();
@@ -686,13 +687,15 @@ public sealed class GroupChatOrchestrator(
                                     ? (long)Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds
                                     : null;
                                 var sentArgs = ToolCallArguments.Format(callArgs);
+                                var toolName = callIdx >= 0 ? turnToolCalls[callIdx].Name : "unknown";
+                                runtimeAgent.PluginByToolName.TryGetValue(toolName, out var pluginName);
                                 db.AuditEntries.Add(AuditLog.Create(
                                     "tool.call",
                                     roomId,
                                     nextBot.Name,
-                                    callIdx >= 0 ? turnToolCalls[callIdx].Name : "unknown",
+                                    toolName,
                                     error is null ? status : $"{status}: {error}",
-                                    AuditLog.RedactArguments(callArgs),
+                                    AuditLog.ToolCallDetail(pluginName, callArgs),
                                     runId: runId));
                                 await db.SaveChangesAsync(runCt);
 
