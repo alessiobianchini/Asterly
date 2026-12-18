@@ -1,4 +1,10 @@
-import { useEffect, useRef } from 'react'
+import { useLayoutEffect, useRef } from 'react'
+import {
+  FOCUSABLE_SELECTOR,
+  isTopDialogLayer,
+  popDialogLayer,
+  pushDialogLayer,
+} from './ui/SlideOver/dialogLayers'
 
 const SHORTCUTS: ReadonlyArray<readonly [keys: string, action: string]> = [
   ['Enter', 'Send the message'],
@@ -13,26 +19,80 @@ const SHORTCUTS: ReadonlyArray<readonly [keys: string, action: string]> = [
 
 /** Lists every global and composer shortcut (issue 419). Escape closes it and focus returns to where it was. */
 export function KeyboardShortcutsDialog({ onClose }: { onClose: () => void }) {
+  const panelRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef<HTMLButtonElement | null>(null)
+  // The caller passes an inline handler; reading it through a ref keeps the effect
+  // that owns the layer stack from tearing down and re-focusing on every render.
+  const onCloseRef = useRef(onClose)
 
-  useEffect(() => {
-    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  useLayoutEffect(() => {
+    onCloseRef.current = onClose
+  }, [onClose])
+
+  // Layout effect, not a passive one: a test (or a user pressing Escape right away)
+  // can act on the dialog in the same commit, and a stack that is only pushed later
+  // lets the panel underneath answer the keystroke first.
+  useLayoutEffect(() => {
+    const panel = panelRef.current
+    if (!panel) return
+
+    const previous =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null
+    // Joins the stack shared with SlideOver and the confirm dialog, so this layer -
+    // not the editor behind it - owns Escape and Tab, and the scroll lock is ref-counted.
+    pushDialogLayer(panel)
+
+    const visibleFocusables = () =>
+      Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+        (el) => el.offsetParent !== null,
+      )
+
     closeRef.current?.focus()
-    return () => previous?.focus()
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (!isTopDialogLayer(panel)) return
+
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        onCloseRef.current()
+        return
+      }
+
+      if (event.key !== 'Tab') return
+
+      const focusable = visibleFocusables()
+      if (focusable.length === 0) return
+
+      const first = focusable[0]
+      const last = focusable[focusable.length - 1]
+
+      if (event.shiftKey) {
+        if (document.activeElement === first || !panel.contains(document.activeElement)) {
+          event.preventDefault()
+          last.focus()
+        }
+      } else if (document.activeElement === last || !panel.contains(document.activeElement)) {
+        event.preventDefault()
+        first.focus()
+      }
+    }
+
+    document.addEventListener('keydown', handleKeyDown)
+
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown)
+      popDialogLayer(panel)
+      previous?.focus()
+    }
   }, [])
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
       <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="keyboard-shortcuts-title"
-        onKeyDown={(event) => {
-          if (event.key === 'Escape') {
-            event.stopPropagation()
-            onClose()
-          }
-        }}
         className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-4 shadow-lg"
       >
         <div className="flex items-center justify-between gap-2">
