@@ -43,7 +43,7 @@ internal static class GitHubUpdateService
 
     /// <summary>
     /// Where installers land on a real machine: <c>%LOCALAPPDATA%\MAFBot\updates</c>. Issue #672: it is a property and not
-    /// an inline <c>Path.Combine</c> so <see cref="DownloadSetupAsync(HttpClient,string,string?,string,CancellationToken,long,TimeSpan?,string?)"/>
+    /// an inline <c>Path.Combine</c> so <see cref="DownloadSetupAsync"/>
     /// can take an override - a test that resolved this folder itself deleted a live app's setup.exe.
     /// </summary>
     internal static string UpdatesDirectory => Path.Combine(
@@ -196,11 +196,14 @@ internal static class GitHubUpdateService
     /// <param name="updatesDirectory">Where the installer and its <c>.part</c> file are written; <see cref="UpdatesDirectory"/>
     /// when not overridden. Tests must pass a temporary folder: writing into the real one collides with a live app that is
     /// downloading at the same time, and its cleanup pass can delete a real setup.exe (#672).</param>
+    /// <param name="log">Where the cleanup pass explains a file it could not delete; required and never defaulted to
+    /// <see cref="Program.AppendLog"/>, which is the leak #234 removed from <see cref="RestartSupervisor"/>.</param>
     public static async Task<string> DownloadSetupAsync(
         HttpClient httpClient,
         string downloadUrl,
         string? checksumsUrl,
         string tag,
+        Action<string> log,
         CancellationToken ct,
         long maxBytes = MaxInstallerBytes,
         TimeSpan? deadline = null,
@@ -262,7 +265,7 @@ internal static class GitHubUpdateService
         }
 
         File.Move(partPath, targetPath, overwrite: true);
-        PruneSupersededInstallers(updatesDir, targetPath);
+        PruneSupersededInstallers(updatesDir, targetPath, log);
         return targetPath;
     }
 
@@ -277,9 +280,13 @@ internal static class GitHubUpdateService
     /// the same way) and deliberately <em>not</em> to <c>.part</c> files: those belong to a download another instance may
     /// be streaming right now, which is the lesson of #672. Anything the deletion can fail on - a file locked by a
     /// crashed installer process, a folder that vanished mid-pass - is swallowed: the update itself already succeeded,
-    /// and a cleanup that could abort it would trade a disk leak for a broken update button.
+    /// and a cleanup that could abort it would trade a disk leak for a broken update button. It is swallowed <em>loudly</em>
+    /// through <paramref name="log"/> because a folder this code can never clear leaks ~120 MB per update, and silent
+    /// disk pressure on a desktop install surfaces weeks later as an unrelated failure.
     /// </remarks>
-    private static void PruneSupersededInstallers(string updatesDir, string keepPath)
+    /// <param name="log">Where an undeletable installer is reported. A parameter rather than <see cref="Program.AppendLog"/>
+    /// so the locked-file test can assert the line instead of appending it to the machine's own desktop.log (#234).</param>
+    private static void PruneSupersededInstallers(string updatesDir, string keepPath, Action<string> log)
     {
         foreach (var pattern in new[] { "Asterly-Setup-*.exe", "MAFBot-Setup-*.exe" })
         {
@@ -307,7 +314,7 @@ internal static class GitHubUpdateService
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
-                    // Left in place; the next successful update tries again.
+                    log($"Update cleanup: could not delete {candidate} ({ex.Message}); it stays on disk until the next update.");
                 }
             }
         }

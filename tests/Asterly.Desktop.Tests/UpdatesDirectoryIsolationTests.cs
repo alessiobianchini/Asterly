@@ -50,6 +50,26 @@ public sealed class UpdatesDirectoryIsolationTests
             + "the real path and use it for both the target and the .part file.");
     }
 
+    [Fact]
+    public void TheInstallerDownloadTakesARequiredLogSink()
+    {
+        // #818 review: the prune pass logs an installer it could not delete. Logged through Program.AppendLog directly,
+        // that wrote a fake "Update cleanup" line into the machine's own desktop.log on every test run - the leak #234
+        // removed from RestartSupervisor by making the sink required rather than defaulted. Pinned by reflection for the
+        // same reason as the override above: a defaulted parameter compiles fine and leaks anyway.
+        var download = typeof(GitHubUpdateService)
+            .GetMethods(BindingFlags.Public | BindingFlags.Static)
+            .Single(m => m.Name == nameof(GitHubUpdateService.DownloadSetupAsync));
+
+        var sink = download.GetParameters().SingleOrDefault(p => p.Name == "log");
+
+        Assert.NotNull(sink);
+        Assert.Equal(typeof(Action<string>), sink!.ParameterType);
+        Assert.False(sink.HasDefaultValue,
+            "a log sink that defaults to Program.AppendLog lets a test forget it and write to the real desktop.log "
+            + "(#234). Make the parameter required and pass the sink at every call site.");
+    }
+
     /// <summary>
     /// Every .cs file of this test project, located the same way <see cref="UpdateRelaunchTests"/> locates the
     /// installer script. Asserts the enumeration is non-empty so the guard above can never pass vacuously.
