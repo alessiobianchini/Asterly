@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import {
   createChatBridgePairingCode,
   fetchAppSettings,
@@ -19,6 +19,9 @@ export function SettingsGeneralTab() {
   const [pairingCode, setPairingCode] = useState('')
   const [pairingExpiresAt, setPairingExpiresAt] = useState('')
 
+  const statusId = useId()
+  const [reloadKey, setReloadKey] = useState(0)
+
   useEffect(() => {
     let cancelled = false
     Promise.all([fetchAppSettings(), fetchChatBridgeSettings(), fetchRooms()])
@@ -30,9 +33,11 @@ export function SettingsGeneralTab() {
           setRooms(loadedRooms.filter((room) => !room.isDirect && !room.isArchived))
         }
       })
-      .catch(() => { if (!cancelled) setError('Failed to load general settings.') })
+      .catch((err: unknown) => {
+        if (!cancelled) setError(err instanceof Error ? err.message : 'Failed to load general settings.')
+      })
     return () => { cancelled = true }
-  }, [])
+  }, [reloadKey])
 
   async function toggle(enabled: boolean) {
     setError(null)
@@ -40,9 +45,9 @@ export function SettingsGeneralTab() {
     setKeepAwake(enabled)
     try {
       await updateAppSettings({ keepAwakeEnabled: enabled })
-    } catch {
+    } catch (err) {
       setKeepAwake(previous)
-      setError('Failed to save the keep-awake setting.')
+      setError(err instanceof Error ? err.message : 'Failed to save the keep-awake setting.')
     }
   }
 
@@ -92,6 +97,7 @@ export function SettingsGeneralTab() {
             className="mt-0.5 h-4 w-4"
             checked={keepAwake ?? false}
             disabled={keepAwake === null}
+            aria-describedby={keepAwake === null ? statusId : undefined}
             onChange={(e) => void toggle(e.target.checked)}
           />
           <span>
@@ -101,6 +107,25 @@ export function SettingsGeneralTab() {
             </span>
           </span>
         </label>
+        {keepAwake === null && !error && (
+          <p id={statusId} role="status" className="mt-2 text-xs text-slate-500">
+            Loading current value…
+          </p>
+        )}
+        {keepAwake === null && error && (
+          <p id={statusId} className="mt-2 text-xs text-slate-500">
+            Current value unavailable.
+          </p>
+        )}
+        {keepAwake === null && error && (
+          <button
+            type="button"
+            onClick={() => { setError(null); setReloadKey((key) => key + 1) }}
+            className="mt-3 rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-800"
+          >
+            Retry
+          </button>
+        )}
       </section>
 
       {bridge && (
