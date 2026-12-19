@@ -262,7 +262,55 @@ internal static class GitHubUpdateService
         }
 
         File.Move(partPath, targetPath, overwrite: true);
+        PruneSupersededInstallers(updatesDir, targetPath);
         return targetPath;
+    }
+
+    /// <summary>
+    /// Removes installers left by earlier updates, keeping only the one just downloaded. Issue #810: every completed
+    /// download used to stay in the updates folder forever, so a machine that updated a dozen times carried ~1.5 GB of
+    /// dead installers that nothing ever reads - the installer runs from <paramref name="keepPath"/> and the tray only
+    /// ever uses the path <see cref="DownloadSetupAsync"/> returns.
+    /// </summary>
+    /// <remarks>
+    /// Scoped to the <c>Asterly-Setup-*.exe</c> / <c>MAFBot-Setup-*.exe</c> shapes (the pre-rename name, #433, accumulated
+    /// the same way) and deliberately <em>not</em> to <c>.part</c> files: those belong to a download another instance may
+    /// be streaming right now, which is the lesson of #672. Anything the deletion can fail on - a file locked by a
+    /// crashed installer process, a folder that vanished mid-pass - is swallowed: the update itself already succeeded,
+    /// and a cleanup that could abort it would trade a disk leak for a broken update button.
+    /// </remarks>
+    private static void PruneSupersededInstallers(string updatesDir, string keepPath)
+    {
+        foreach (var pattern in new[] { "Asterly-Setup-*.exe", "MAFBot-Setup-*.exe" })
+        {
+            string[] candidates;
+            try
+            {
+                candidates = Directory.GetFiles(updatesDir, pattern);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                continue;
+            }
+
+            foreach (var candidate in candidates)
+            {
+                if (string.Equals(Path.GetFullPath(candidate), keepPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    File.SetAttributes(candidate, FileAttributes.Normal);
+                    File.Delete(candidate);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Left in place; the next successful update tries again.
+                }
+            }
+        }
     }
 
     /// <summary>Copies at most <paramref name="maxBytes"/>; exceeding the ceiling or running out of time throws.</summary>
