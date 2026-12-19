@@ -41,9 +41,18 @@ public sealed class ReadinessProbeCacheTests : IDisposable
     private string DbPath => Path.Combine(_root, "asterly.db");
     private string KeysPath => Path.Combine(_root, "keys");
 
-    private WebApplicationFactory<Program> CreateHost(CountingProbeHandler handler, IDictionary<string, string?>? settings = null) =>
+    private WebApplicationFactory<Program> CreateHost(
+        CountingProbeHandler handler,
+        IDictionary<string, string?>? settings = null,
+        Action<IServiceCollection>? configureServices = null) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
+            if (configureServices is not null)
+            {
+                // Deferred, so it runs after the app's own registrations and can replace TimeProvider.System.
+                builder.ConfigureServices(configureServices);
+            }
+
             builder.UseSetting("ConnectionStrings:DefaultConnection", $"Data Source={DbPath}");
             builder.UseSetting("DataProtection:KeysPath", KeysPath);
             foreach (var (key, value) in settings ?? new Dictionary<string, string?>())
@@ -80,6 +89,36 @@ public sealed class ReadinessProbeCacheTests : IDisposable
         }
 
         Assert.Equal(probesAfterFirst, handler.ProbeCount);
+    }
+
+    [Fact]
+    public async Task AnExpiredVerdict_IsProbedAgain_SoAnOutageIsNotHiddenForever()
+    {
+        // The other half of "cache for a few seconds": the four tests above all use the system clock, so
+        // a cache that never expired would pass them. A pinned clock makes the TTL observable: the verdict
+        // is reused inside it and re-probed past it, otherwise a cached "ready" could mask an outage.
+        var handler = new CountingProbeHandler();
+        var time = new ManualTimeProvider();
+        using var factory = CreateHost(handler, configureServices: services =>
+        {
+            services.AddSingleton<TimeProvider>(time);
+        });
+        using var client = factory.CreateClient();
+
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/health/ready")).StatusCode);
+        var probesAfterFirst = handler.ProbeCount;
+        Assert.True(probesAfterFirst >= 1);
+
+        // Still inside the TTL window: no new probe.
+        time.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/health/ready")).StatusCode);
+        Assert.Equal(probesAfterFirst, handler.ProbeCount);
+
+        // Past the TTL: the verdict must be recomputed, not served forever.
+        time.Advance(ReadinessProbeCache.Ttl + TimeSpan.FromSeconds(1));
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/health/ready")).StatusCode);
+        Assert.True(handler.ProbeCount > probesAfterFirst,
+            $"advancing past the {ReadinessProbeCache.Ttl} TTL must re-probe, but the count stayed at {handler.ProbeCount}.");
     }
 
     [Fact]
