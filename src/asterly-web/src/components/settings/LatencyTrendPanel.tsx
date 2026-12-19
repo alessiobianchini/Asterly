@@ -96,10 +96,13 @@ export function LatencyTrendPanel({ rangeMinutes, refreshToken }: LatencyTrendPa
   const [series, setSeries] = useState<LatencySeriesResponse | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [showTable, setShowTable] = useState(false)
-  /** True while a load is in flight, so a refetch of an already-drawn chart is announced too. */
-  const [pending, setPending] = useState(false)
+  /** Key of the request whose response is on screen; `pending` is derived from it, so no effect sets state. */
+  const [loadedKey, setLoadedKey] = useState<string | null>(null)
 
-  const load = useCallback(async () => {
+  // Identifies a window+refresh pair. refreshToken is folded in so a parent tick re-runs the subscription.
+  const requestKey = `${rangeMinutes}:${refreshToken}`
+
+  const load = useCallback(async (key: string) => {
     const since = new Date(Date.now() - rangeMinutes * 60_000).toISOString()
     try {
       const loaded = await fetchObservabilitySeries(since)
@@ -108,17 +111,20 @@ export function LatencyTrendPanel({ rangeMinutes, refreshToken }: LatencyTrendPa
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load the latency trend.')
     } finally {
-      setPending(false)
+      // Only a settled request clears pending; a response for a superseded key leaves it set.
+      setLoadedKey(key)
     }
   }, [rangeMinutes])
 
   // refreshToken lets the parent tab drive this panel from its own auto-refresh timer.
   // The timeout keeps this effect a pure subscription: a newer refresh cancels an in-flight load.
   useEffect(() => {
-    setPending(true)
-    const timer = setTimeout(() => void load(), 0)
+    const timer = setTimeout(() => void load(requestKey), 0)
     return () => clearTimeout(timer)
-  }, [load, refreshToken])
+  }, [load, requestKey])
+
+  // A refetch of an already-drawn chart must still say so: the old buckets stay visible until it lands.
+  const pending = loadedKey !== requestKey
 
   const points = series?.points ?? []
   const populated = points.filter((p) => p.count > 0)
