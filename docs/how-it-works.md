@@ -58,9 +58,13 @@ sequenceDiagram
 
 ## Turbo Mode in one paragraph
 
-Turbo Mode is a room flag, but what actually runs is the flag **clamped by** the machine-wide `TurboMode:Allowed`
-policy: the user-writable `appsettings.user.json` cannot lift that policy, only install-folder configuration or the
-environment can (`src/Asterly.Api/Orchestration/TurboModePolicy.cs`, `src/Asterly.Api/AsterlyHost.cs`). In Turbo Mode
+Turbo Mode is a room flag, but what actually runs is the flag **clamped by** the `TurboMode:Allowed` policy: the
+user-writable `appsettings.user.json` cannot lift it, only `appsettings.json` in the install folder or the environment
+can, and a value that cannot be read as a boolean forbids Turbo Mode rather than allowing it
+(`src/Asterly.Api/Orchestration/TurboModePolicy.cs`, `src/Asterly.Api/AsterlyHost.cs`). "Cannot lift it" is scoped to a
+browser session or a leaked access token, not to the Windows account Asterly runs as: the shipped installer is
+per-user, so that account owns all three channels. See
+[what configuration can enforce](configuration.md#what-configuration-can-enforce). In Turbo Mode
 no tool call is approval-gated; the surviving gates are listed in the
 [Turbo Mode section of the README](../README.md#turbo-mode) and [decision 0008](decisions/0008-turbo-mode-full-permissions.md).
 

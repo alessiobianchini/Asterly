@@ -45,18 +45,29 @@ program files: the data folder stays in the signed-in user's profile
 
 ## Where settings live
 
-Two files, read in this order (last one wins):
+Three sources, read in this order (last one wins):
 
 1. `appsettings.json` next to `Asterly.exe` in the install folder — shipped defaults
    (`src/Asterly.Api/appsettings.json`). **Overwritten by every upgrade.**
 2. Environment variables, using the standard ASP.NET Core double-underscore syntax, for example
    `Limits__MaxTokensPerRun=2000000` ([configuration](configuration.md#application-settings)).
 3. `appsettings.user.json` **next to the database**, read last so it overrides the other two and survives reinstalls
-   (`src/Asterly.Api/AsterlyHost.cs:486-510`). Put anything site-specific here:
+   (`src/Asterly.Api/AsterlyHost.cs:48`, implementation at `:622`). Put anything site-specific here:
    `Automation`, `Resilience`, `Support:LogsDirectory`, `Access:AllowRemote`.
 
 The in-memory override in the desktop host (`src/Asterly.Desktop/TrayApplicationContext.cs:181-183`) sets the database
 path last of all, so the connection string in `appsettings.json` does not move the desktop app's data.
+
+All three live in folders and environment scopes the signed-in user owns — the install folder is `%LocalAppData%` with
+`PrivilegesRequired=lowest` (`installer/Asterly.iss:11,13`). So configuration here is an administrator's channel against
+*other* accounts and against a leaked access token, not against the account Asterly runs as. HKLM and the machine-scope
+environment are genuinely not writable by a standard user, but a same-named user-scope variable shadows a machine-scope
+one in the process environment block ASP.NET Core reads, so neither is enforceable on its own. An enforced policy needs
+the server-side policy layer tracked in
+[issue 584](https://github.com/alessiobianchini/Asterly/issues/584); the per-machine install in
+[issue 603](https://github.com/alessiobianchini/Asterly/issues/603) is the separate packaging half and does not by itself
+make any setting here enforceable. That is why the fleet checklist below cannot include "lock down Turbo Mode".
+See [what configuration can enforce](configuration.md#what-configuration-can-enforce).
 
 ## Where data lives
 
