@@ -84,6 +84,21 @@ describe('LatencyTrendPanel', () => {
     await waitFor(() => expect(status).toHaveTextContent(/refreshing latency trend/i))
   })
 
+  it('says the trend is stale when a refresh fails after a successful load', async () => {
+    vi.mocked(fetchObservabilitySeries).mockResolvedValueOnce(series())
+    const { rerender } = render(<LatencyTrendPanel rangeMinutes={15} refreshToken={0} />)
+    const status = await screen.findByRole('status', { name: 'Latency trend status' })
+    await waitFor(() => expect(status).toHaveTextContent(/latency trend loaded/i))
+
+    vi.mocked(fetchObservabilitySeries).mockRejectedValueOnce(new Error('HTTP 503'))
+    rerender(<LatencyTrendPanel rangeMinutes={15} refreshToken={1} />)
+
+    // The failed refresh keeps the previous buckets on screen: without this sentence they read as current.
+    await waitFor(() => expect(status).toHaveTextContent(/stale/i))
+    expect(screen.getByRole('img', { name: /latency chart/i })).toBeInTheDocument()
+    expect(status).not.toHaveTextContent(/refreshing/i)
+  })
+
   it('falls back to an accessible table', async () => {
     vi.mocked(fetchObservabilitySeries).mockResolvedValue(series())
     render(<LatencyTrendPanel rangeMinutes={15} refreshToken={0} />)
