@@ -315,15 +315,28 @@ public sealed class UpdateDownloadGuardsTests : IDisposable
         var sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(body)).ToLowerInvariant();
         using var client = new HttpClient(new InstallerHandler(checksumsBody: $"{sha}  Asterly-Setup.exe\n", body: body));
 
+        var logged = new List<string>();
         using (new FileStream(stuck, FileMode.Open, FileAccess.Read, FileShare.None))
         {
-            var path = await DownloadAsync(client, maxBytes: 1 << 20);
+            var path = await DownloadAsync(client, maxBytes: 1 << 20, log: logged.Add);
             Assert.True(File.Exists(path), "the downloaded update must survive a file the cleanup pass could not remove");
             Assert.True(File.Exists(stuck), "an undeletable installer is left for the next update, not forced");
         }
+
+        // #818: the leak has to be diagnosable from desktop.log alone, so the line names the file it could not remove -
+        // and it lands here, in a collector, rather than in the machine's own log.
+        var line = Assert.Single(logged);
+        Assert.Contains(Path.GetFileName(stuck), line, StringComparison.Ordinal);
     }
 
     private static string ChecksumsLine(string sha) => $"{sha}  MAFBot-Setup.exe\n";
+
+    /// <summary>
+    /// The sink the production call site would pass (<c>Program.AppendLog</c>). Never the real one: #818 makes the prune
+    /// pass log an installer it could not delete, and a test that let that reach desktop.log is the leak #234 removed
+    /// from <see cref="RestartSupervisor"/>. The locked-file test swaps in a collector and asserts the line names the file.
+    /// </summary>
+    private static void ThrowawayLog(string message) { }
 
     /// <summary>
     /// The asset URL the real code builds when a token is available (<see cref="GetAssetDownloadUrl"/>): the API host,
@@ -336,6 +349,7 @@ public sealed class UpdateDownloadGuardsTests : IDisposable
             "https://api.github.com/repos/alessiobianchini/Asterly/releases/assets/12345",
             "https://github.com/alessiobianchini/Asterly/releases/download/v9.9.9/SHA256SUMS",
             "v9.9.9",
+            ThrowawayLog,
             CancellationToken.None,
             maxBytes,
             TimeSpan.FromMinutes(5),
@@ -346,12 +360,14 @@ public sealed class UpdateDownloadGuardsTests : IDisposable
     private Task<string> DownloadAsync(
         HttpClient client,
         long maxBytes,
-        TimeSpan? deadline = null) =>
+        TimeSpan? deadline = null,
+        Action<string>? log = null) =>
         GitHubUpdateService.DownloadSetupAsync(
             client,
             "https://github.com/alessiobianchini/Asterly/releases/download/v9.9.9/MAFBot-Setup.exe",
             "https://github.com/alessiobianchini/Asterly/releases/download/v9.9.9/SHA256SUMS",
             "v9.9.9",
+            log ?? ThrowawayLog,
             CancellationToken.None,
             maxBytes,
             deadline ?? TimeSpan.FromMinutes(5),

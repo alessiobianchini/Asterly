@@ -503,6 +503,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 update.SetupDownloadUrl,
                 update.ChecksumsDownloadUrl,
                 update.LatestTag,
+                Program.AppendLog,
                 _cts.Token);
             // #224: RelaunchViaInstaller writes the clean-exit marker *before* starting the setup, so a Restart Manager
             // kill during the silent install cannot be misread as a crash and restarted from the old files. When the
