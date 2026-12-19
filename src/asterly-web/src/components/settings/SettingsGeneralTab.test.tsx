@@ -1,4 +1,4 @@
-import { expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { SettingsGeneralTab } from './SettingsGeneralTab'
 
@@ -91,4 +91,108 @@ it('shows allowed rooms next to the bound room and saves the selection', async (
     expect(JSON.parse(String(put?.[1]?.body)).allowedRoomIds).toEqual(['room-a', 'room-b'])
   })
   fetchMock.mockRestore()
+})
+
+/** JSON answer with the shape the tab's `Promise.all` needs (app settings, bridge, rooms). */
+function jsonAnswer(status: number, body: Record<string, unknown>) {
+  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+}
+
+function answerOtherEndpoints(input: string, init?: RequestInit) {
+  const url = String(input)
+  if (url.endsWith('/api/rooms')) return jsonAnswer(200, [])
+  if (url.endsWith('/api/chat-bridge/telegram')) {
+    return jsonAnswer(200, {
+      enabled: false,
+      writeEnabled: false,
+      tokenConfigured: false,
+      secretUnreadable: false,
+      boundRoomId: null,
+      allowedChatIds: [],
+      allowedRoomIds: [],
+      pairingCodeActive: false,
+      ...JSON.parse(String(init?.body ?? '{}')),
+    })
+  }
+  return jsonAnswer(200, {})
+}
+
+describe('General settings load states (issue 831)', () => {
+  it('labels the pending state instead of claiming an unchecked keep-awake value', async () => {
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      await gate
+      if (String(input).endsWith('/api/app-settings') && init?.method !== 'PUT') {
+        return jsonAnswer(200, { keepAwakeEnabled: true, automationEnabled: false })
+      }
+      return answerOtherEndpoints(String(input), init)
+    })
+
+    render(<SettingsGeneralTab />)
+    const checkbox = screen.getByRole('checkbox', { name: /keep windows awake/i })
+    // While the request is in flight the control is not merely "false": the user must be told it is loading.
+    expect(checkbox).toBeDisabled()
+    expect(screen.getByRole('status')).toHaveTextContent(/loading/i)
+    const describedBy = checkbox.getAttribute('aria-describedby')
+    expect(describedBy).toBeTruthy()
+    expect(document.getElementById(describedBy as string)).toHaveTextContent(/loading/i)
+
+    release()
+    await waitFor(() => expect(checkbox).toBeEnabled())
+    expect(checkbox).toBeChecked()
+    fetchMock.mockRestore()
+  })
+
+  it('offers a working Retry after a failed load instead of a permanently dead checkbox', async () => {
+    let loadFails = true
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (String(input).endsWith('/api/app-settings') && init?.method !== 'PUT') {
+        return loadFails
+          ? jsonAnswer(503, { error: 'The settings store is still starting up.' })
+          : jsonAnswer(200, { keepAwakeEnabled: true, automationEnabled: false })
+      }
+      return answerOtherEndpoints(String(input), init)
+    })
+
+    render(<SettingsGeneralTab />)
+    const checkbox = await screen.findByRole('checkbox', { name: /keep windows awake/i })
+    expect(await screen.findByRole('alert')).toHaveTextContent(/start/i)
+    expect(checkbox).toBeDisabled()
+
+    const retry = screen.getByRole('button', { name: /retry/i })
+    loadFails = false
+    fireEvent.click(retry)
+
+    await waitFor(() => expect(checkbox).toBeEnabled())
+    expect(checkbox).toBeChecked()
+    expect(screen.queryByRole('alert')).toBeNull()
+    const appSettingsGets = fetchMock.mock.calls.filter(
+      ([url, init]) => String(url).endsWith('/api/app-settings') && init?.method !== 'PUT')
+    expect(appSettingsGets).toHaveLength(2)
+    fetchMock.mockRestore()
+  })
+
+  it('restores the previous value and surfaces the server reason when saving fails', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (String(input).endsWith('/api/app-settings')) {
+        return init?.method === 'PUT'
+          ? jsonAnswer(403, { error: 'Keep-awake is locked by the administrator approval policy.' })
+          : jsonAnswer(200, { keepAwakeEnabled: true, automationEnabled: false })
+      }
+      return answerOtherEndpoints(String(input), init)
+    })
+
+    render(<SettingsGeneralTab />)
+    const checkbox = await screen.findByRole('checkbox', { name: /keep windows awake/i })
+    await waitFor(() => expect(checkbox).toBeChecked())
+
+    fireEvent.click(checkbox)
+
+    const alert = await screen.findByRole('alert')
+    // The backend's reason must reach the user, as it does in the other settings tabs.
+    expect(alert).toHaveTextContent(/administrator approval policy/i)
+    await waitFor(() => expect(checkbox).toBeChecked())
+    fetchMock.mockRestore()
+  })
 })
