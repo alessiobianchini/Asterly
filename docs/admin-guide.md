@@ -45,7 +45,7 @@ program files: the data folder stays in the signed-in user's profile
 
 ## Where settings live
 
-Two files, read in this order (last one wins):
+Three sources, read in this order (last one wins):
 
 1. `appsettings.json` next to `Asterly.exe` in the install folder — shipped defaults
    (`src/Asterly.Api/appsettings.json`). **Overwritten by every upgrade.**
