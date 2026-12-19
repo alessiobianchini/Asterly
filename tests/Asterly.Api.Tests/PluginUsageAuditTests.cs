@@ -34,13 +34,32 @@ public class PluginUsageAuditTests : IAsyncDisposable
         await db.SaveChangesAsync();
     }
 
+    /// <summary>Seeds a live plugin so the usage endpoint can resolve ids and rename aliases (#808).</summary>
+    private async Task SeedPluginAsync(Guid id, string name)
+    {
+        using var client = _factory.CreateAuthenticatedClient();
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AsterlyDbContext>();
+        db.PluginRegistryEntries.RemoveRange(db.PluginRegistryEntries);
+        db.PluginRegistryEntries.Add(new PluginRegistryEntry
+        {
+            Id = id,
+            Name = name,
+            Kind = "mcp",
+            EndpointOrCommand = "https://example.invalid/sse",
+            ConfigJson = "{}",
+        });
+        await db.SaveChangesAsync();
+    }
+
     private static AuditEntry ToolCall(
         string plugin,
         string bot,
         string tool,
         string outcome,
         DateTimeOffset at,
-        Guid? roomId = null) => new()
+        Guid? roomId = null,
+        Guid? pluginId = null) => new()
     {
         Id = Guid.NewGuid(),
         CreatedAt = at,
@@ -49,7 +68,10 @@ public class PluginUsageAuditTests : IAsyncDisposable
         BotName = bot,
         Target = tool,
         Outcome = outcome,
-        Detail = AuditLog.ToolCallDetail(plugin == "unknown" ? null : plugin, new Dictionary<string, object?> { ["q"] = tool })
+        Detail = AuditLog.ToolCallDetail(
+            plugin == "unknown" ? null : plugin,
+            new Dictionary<string, object?> { ["q"] = tool },
+            pluginId)
     };
 
     [Fact]
@@ -280,6 +302,103 @@ public class PluginUsageAuditTests : IAsyncDisposable
         var root = JsonDocument.Parse(detail).RootElement;
         Assert.Equal("writer", root.GetProperty("plugin").GetString());
         Assert.Equal(["plugin"], root.EnumerateObject().Select(p => p.Name).ToArray());
+    }
+
+    [Fact]
+    public async Task PluginUsage_IdKeyedRow_GroupsUnderThePluginsCurrentName()
+    {
+        // #808: usage is grouped by plugin id and labelled with the current registry name, so a plugin that was
+        // recorded under an older name still reads as one series under the name the user sees today.
+        var id = Guid.NewGuid();
+        await SeedPluginAsync(id, "writer-v2");
+        await SeedAsync(
+            ToolCall("writer", "BotA", "github_create_issue", "done", DateTimeOffset.UtcNow.AddHours(-2), pluginId: id),
+            ToolCall("writer-v2", "BotA", "github_create_issue", "done", DateTimeOffset.UtcNow, pluginId: id));
+
+        using var client = _factory.CreateAuthenticatedClient();
+        using var response = await client.GetAsync("/api/audit/plugin-usage");
+
+        var root = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        var plugins = Group(root, "byPlugin");
+        var writer = Assert.Single(plugins, p => Name(p) == "writer-v2");
+        Assert.Equal(2, Prop(writer, "calls"));
+    }
+
+    [Fact]
+    public async Task PluginUsage_LegacyNameOnlyRow_JoinsTheIdKeyedSeries()
+    {
+        // Rows written before #808 carry only the name. They must land in the same group as the id-keyed rows,
+        // otherwise shipping the id split every existing plugin in two.
+        var id = Guid.NewGuid();
+        await SeedPluginAsync(id, "writer");
+        var t0 = new DateTimeOffset(2026, 11, 1, 0, 0, 0, TimeSpan.Zero);
+        await SeedAsync(
+            ToolCall("writer", "BotA", "github_create_issue", "done", t0),                    // no id: pre-#808
+            ToolCall("writer", "BotB", "github_create_issue", "done", t0.AddHours(1), pluginId: id));
+
+        using var client = _factory.CreateAuthenticatedClient();
+        using var response = await client.GetAsync("/api/audit/plugin-usage");
+
+        var root = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        var writer = Assert.Single(Group(root, "byPlugin"), p => Name(p) == "writer");
+        Assert.Equal(2, Prop(writer, "calls"));
+    }
+
+    [Fact]
+    public async Task PluginUsage_UnregisteredId_FallsBackToTheRecordedName()
+    {
+        // A row whose plugin is gone from the registry (deleted, or the id written by a build that no longer
+        // matches) cannot be resolved, so it keeps its own group under the name it recorded rather than being
+        // folded into a live plugin's series.
+        var live = Guid.NewGuid();
+        await SeedPluginAsync(live, "writer");
+        var t0 = new DateTimeOffset(2026, 11, 1, 0, 0, 0, TimeSpan.Zero);
+        await SeedAsync(
+            ToolCall("writer", "BotA", "github_create_issue", "done", t0, pluginId: live),
+            ToolCall("archived", "BotA", "github_create_issue", "done", t0.AddHours(1), pluginId: Guid.NewGuid()));
+
+        using var client = _factory.CreateAuthenticatedClient();
+        using var response = await client.GetAsync("/api/audit/plugin-usage");
+
+        var root = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        var plugins = Group(root, "byPlugin");
+        var writer = Assert.Single(plugins, p => Name(p) == "writer");
+        Assert.Equal(1, Prop(writer, "calls"));
+        var archived = Assert.Single(plugins, p => Name(p) == "archived");
+        Assert.Equal(1, Prop(archived, "calls"));
+    }
+
+    [Fact]
+    public void ToolCallDetail_PlusId_WritesNameFirstThenIdAndIgnoresAnIdArgument()
+    {
+        var id = Guid.NewGuid();
+        var detail = AuditLog.ToolCallDetail(
+            "writer",
+            new Dictionary<string, object?> { ["pluginId"] = id, ["q"] = "hello" },
+            id);
+
+        // Name first so truncation cannot drop it (#609 invariant), id second, and a tool argument literally
+        // named "pluginId" must not forge the attribution.
+        Assert.StartsWith($$"""{"plugin":"writer","pluginId":"{{id}}",""", detail);
+        var root = JsonDocument.Parse(detail).RootElement;
+        Assert.Equal([AuditLog.PluginDetailKey, AuditLog.PluginIdDetailKey, "q"],
+            root.EnumerateObject().Select(p => p.Name).ToArray());
+    }
+
+    [Fact]
+    public void ToolCallDetail_PlusEmptyId_OmitsTheKeyRatherThanWritingZeros()
+    {
+        var detail = AuditLog.ToolCallDetail("writer", null, Guid.Empty);
+
+        Assert.Equal("""{"plugin":"writer"}""", detail);
+    }
+
+    [Fact]
+    public void ToolCallDetail_PlusId_PlaysThePluginFirstSoTruncationKeepsTheName()
+    {
+        var detail = AuditLog.ToolCallDetail("writer", new Dictionary<string, object?> { ["q"] = "x" }, Guid.NewGuid());
+
+        Assert.StartsWith("""{"plugin":"writer",""", detail);
     }
 
     private static IReadOnlyList<JsonElement> Group(JsonElement root, string property)

@@ -689,13 +689,18 @@ public sealed class GroupChatOrchestrator(
                                 var sentArgs = ToolCallArguments.Format(callArgs);
                                 var toolName = callIdx >= 0 ? turnToolCalls[callIdx].Name : "unknown";
                                 runtimeAgent.PluginByToolName.TryGetValue(toolName, out var pluginName);
+                                // #808: the id is what usage is grouped by, so a renamed plugin keeps one history.
+                                Guid? pluginId = runtimeAgent.PluginIdsByToolName is { } pluginIds &&
+                                                 pluginIds.TryGetValue(toolName, out var toolPluginId)
+                                    ? toolPluginId
+                                    : null;
                                 db.AuditEntries.Add(AuditLog.Create(
                                     "tool.call",
                                     roomId,
                                     nextBot.Name,
                                     toolName,
                                     error is null ? status : $"{status}: {error}",
-                                    AuditLog.ToolCallDetail(pluginName, callArgs),
+                                    AuditLog.ToolCallDetail(pluginName, callArgs, pluginId),
                                     runId: runId));
                                 await db.SaveChangesAsync(runCt);
 

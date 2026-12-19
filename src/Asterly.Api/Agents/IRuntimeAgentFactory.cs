@@ -60,8 +60,13 @@ public interface IRuntimeAgentFactory
 /// <summary>
 /// An agent plus the tool name to plugin name map used to attribute its tool calls (#609). Tools that are
 /// built in (room files, <c>skill_load</c>, the research subagent) have no plugin and are absent from the map.
+/// <see cref="PluginIdsByToolName"/> adds the rename-stable id of the plugin that provided each tool (#808);
+/// it is null when the implementation cannot attribute tools at all.
 /// </summary>
-public sealed record RuntimeAgent(AIAgent Agent, IReadOnlyDictionary<string, string> PluginByToolName)
+public sealed record RuntimeAgent(
+    AIAgent Agent,
+    IReadOnlyDictionary<string, string> PluginByToolName,
+    IReadOnlyDictionary<string, Guid>? PluginIdsByToolName = null)
 {
     internal static readonly IReadOnlyDictionary<string, string> NoPluginByToolName =
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);

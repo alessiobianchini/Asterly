@@ -134,6 +134,7 @@ public sealed class RuntimeAgentFactory(
 
         var tools = new List<AITool>();
         var pluginByToolName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var pluginIdsByToolName = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
         var trustedTerminalTools = new HashSet<AITool>();
         if (bot.ApprovalPolicy != ApprovalPolicy.None && !turboMode)
         {
@@ -193,6 +194,7 @@ public sealed class RuntimeAgentFactory(
 
                 tools.Add(tool);
                 pluginByToolName[tool.Name] = plugin.Name;
+                pluginIdsByToolName[tool.Name] = plugin.Id;
             }
         }
 
@@ -239,7 +241,8 @@ public sealed class RuntimeAgentFactory(
 
         return new RuntimeAgent(
             new ChatClientAgent(chatClient, options),
-            pluginByToolName.Count == 0 ? RuntimeAgent.NoPluginByToolName : pluginByToolName);
+            pluginByToolName.Count == 0 ? RuntimeAgent.NoPluginByToolName : pluginByToolName,
+            pluginIdsByToolName.Count == 0 ? null : pluginIdsByToolName);
     }
 
     /// <summary>
