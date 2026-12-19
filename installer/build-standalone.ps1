@@ -70,6 +70,7 @@ dotnet publish (Join-Path $DesktopDir "Asterly.Desktop.csproj") `
     -r $Runtime `
     --self-contained true `
     -p:PublishSingleFile=true `
+    -p:RestoreLockedMode=true `
     -p:IncludeNativeLibrariesForSelfExtract=true `
     -p:Version=$Version `
     -o $PublishOut

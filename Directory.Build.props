@@ -1,5 +1,10 @@
 <Project>
   <PropertyGroup>
     <Version>1.17.42</Version>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Asterly.Desktop' Or '$(MSBuildProjectName)' == 'Asterly.Api' Or '$(MSBuildProjectName)' == 'Asterly.ServiceDefaults'">
+    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
+    <EnableSingleFileAnalyzer>true</EnableSingleFileAnalyzer>
   </PropertyGroup>
 </Project>
