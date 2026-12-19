@@ -23,9 +23,9 @@ interface DisplayRow extends PluginUsageRow {
   neverUsed?: boolean
 }
 
-function UsageRows({ rows, caption }: { rows: DisplayRow[]; caption: string }) {
+function UsageRows({ rows, caption, busy }: { rows: DisplayRow[]; caption: string; busy: boolean }) {
   return (
-    <table className="w-full text-left text-sm text-slate-700">
+    <table aria-busy={busy} className="w-full text-left text-sm text-slate-700">
       <caption className="px-3 pt-2 text-left text-xs font-medium text-slate-500">{caption}</caption>
       <thead>
         <tr className="border-b border-slate-200 text-xs uppercase text-slate-500">
@@ -64,13 +64,18 @@ function UsageRows({ rows, caption }: { rows: DisplayRow[]; caption: string }) {
 export function PluginUsageTable({ plugins, from, to }: PluginUsageTableProps) {
   const [usage, setUsage] = useState<PluginUsageResponse | null>(null)
   const [error, setError] = useState<string | null>(null)
+  /** True while a request is in flight, so a refetch is announced too, not only the first load. */
+  const [pending, setPending] = useState(true)
 
   const load = useCallback(async () => {
+    setPending(true)
     try {
       setUsage(await fetchPluginUsage({ from, to }))
       setError(null)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load plugin usage.')
+    } finally {
+      setPending(false)
     }
   }, [from, to])
 
@@ -93,6 +98,7 @@ export function PluginUsageTable({ plugins, from, to }: PluginUsageTableProps) {
   return (
     <section
       aria-labelledby="plugin-usage-heading"
+      aria-busy={pending}
       className="space-y-3 overflow-x-auto rounded-xl border border-slate-200 bg-white p-6 shadow-sm"
     >
       <div>
@@ -108,6 +114,12 @@ export function PluginUsageTable({ plugins, from, to }: PluginUsageTableProps) {
         </p>
       )}
 
+      {!error && (
+        <p role="status" className="text-sm text-slate-600">
+          {pending ? 'Loading plugin usage…' : 'Plugin usage loaded.'}
+        </p>
+      )}
+
       {usage === null && !error && (
         <div aria-hidden="true" className="h-32 animate-pulse rounded-xl border border-slate-200 bg-slate-100" />
       )}
@@ -120,9 +132,9 @@ export function PluginUsageTable({ plugins, from, to }: PluginUsageTableProps) {
 
       {usage !== null && !isEmpty && (
         <div className="space-y-4">
-          <UsageRows rows={pluginDisplay} caption="By plugin" />
+          <UsageRows rows={pluginDisplay} caption="By plugin" busy={pending} />
 
-          <UsageRows rows={usage.byBot} caption="By bot" />
+          <UsageRows rows={usage.byBot} caption="By bot" busy={pending} />
 
           {pluginRows.some((row) => row.name.toLowerCase() === UNKNOWN) && (
             <p className="text-xs text-slate-400">
