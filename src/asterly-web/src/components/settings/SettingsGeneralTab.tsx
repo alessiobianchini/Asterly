@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import {
   createChatBridgePairingCode,
   fetchAppSettings,
@@ -20,30 +20,24 @@ export function SettingsGeneralTab() {
   const [pairingExpiresAt, setPairingExpiresAt] = useState('')
 
   const statusId = useId()
-  // Bumping the token invalidates responses that are still in flight, so a retry or an unmount can never
-  // write stale values over newer ones.
-  const loadToken = useRef(0)
-  const load = useCallback(() => {
-    const token = ++loadToken.current
-    setError(null)
-    Promise.all([fetchAppSettings(), fetchChatBridgeSettings(), fetchRooms()])
-      .then(([appSettings, bridgeSettings, loadedRooms]) => {
-        if (token !== loadToken.current) return
-        setKeepAwake(appSettings.keepAwakeEnabled)
-        setBridge(bridgeSettings)
-        setAllowedChats(bridgeSettings.allowedChatIds.join(', '))
-        setRooms(loadedRooms.filter((room) => !room.isDirect && !room.isArchived))
-      })
-      .catch((err: unknown) => {
-        if (token !== loadToken.current) return
-        setError(err instanceof Error ? err.message : 'Failed to load general settings.')
-      })
-  }, [])
+  const [reloadKey, setReloadKey] = useState(0)
 
   useEffect(() => {
-    load()
-    return () => { loadToken.current++ }
-  }, [load])
+    let cancelled = false
+    Promise.all([fetchAppSettings(), fetchChatBridgeSettings(), fetchRooms()])
+      .then(([appSettings, bridgeSettings, loadedRooms]) => {
+        if (!cancelled) {
+          setKeepAwake(appSettings.keepAwakeEnabled)
+          setBridge(bridgeSettings)
+          setAllowedChats(bridgeSettings.allowedChatIds.join(', '))
+          setRooms(loadedRooms.filter((room) => !room.isDirect && !room.isArchived))
+        }
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setError(err instanceof Error ? err.message : 'Failed to load general settings.')
+      })
+    return () => { cancelled = true }
+  }, [reloadKey])
 
   async function toggle(enabled: boolean) {
     setError(null)
@@ -126,7 +120,7 @@ export function SettingsGeneralTab() {
         {keepAwake === null && error && (
           <button
             type="button"
-            onClick={() => load()}
+            onClick={() => { setError(null); setReloadKey((key) => key + 1) }}
             className="mt-3 rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-800"
           >
             Retry
