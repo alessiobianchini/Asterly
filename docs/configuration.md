@@ -31,7 +31,7 @@ together when bumping the SDK. The committed release runtime graph is `win-x64`.
 | `Limits:MaxTurnsPerRun` | `50` | Global maximum bot turns per run. A room may set a lower cap. |
 | `Limits:MaxTokensPerRun` | `5000000` | Fallback per-run token budget across model calls (`0` = unlimited). An LLM endpoint and a room can override it, see "Token budget" below. Provider usage is used when available; otherwise MAFBot estimates at four characters per token. |
 | (fixed) chat message length | `100000` characters | `POST /api/rooms/{id}/chat` returns 400 "Message is too long" above this and stores nothing. Not configurable yet. |
-| `TurboMode:Allowed` | `true` | Administrator policy for Turbo Mode. `false` forbids it everywhere: enabling it in a room returns 403 and writes a `turbo.policy_denied` audit entry, every room reports it off, and a run started under the policy uses normal approvals even where the room's stored flag is still on. Read-only at runtime - not in the database and not writable through the settings API, so a token holder cannot lift it. A value that is present but cannot be read as a boolean (`"TurboMode": null`, `"TurboMode": false` written where the object belongs, an empty environment variable) also forbids it, so a mistake fails closed. Set it in `appsettings.json` or as `TurboMode__Allowed=false`; `appsettings.user.json` sits beside the database and is user-writable, so it cannot raise this key: when the other sources forbid it - including forbidding it only in a form that cannot be read as a boolean - that verdict is pinned after the file is read. Startup logs the resolved policy verdict and whether an administrator pin was applied. A malformed or unreadable `appsettings.user.json` is skipped, not fatal, and startup warns once with the file path (without logging its contents); it applies none of its settings. The file can still restrict Turbo Mode on itself. |
+| `TurboMode:Allowed` | `true` | Administrator policy for Turbo Mode. `false` forbids it everywhere: enabling it in a room returns 403 and writes a `turbo.policy_denied` audit entry, every room reports it off, and a run started under the policy uses normal approvals even where the room's stored flag is still on. Read-only at runtime - not in the database and not writable through the settings API, so it cannot be lifted from a browser session or with the access token alone. It is not, however, enforced against the Windows account that owns the install: see [what configuration can enforce](#what-configuration-can-enforce). A value that is present but cannot be read as a boolean (`"TurboMode": null`, `"TurboMode": false` written where the object belongs, an empty environment variable) also forbids it, so a mistake fails closed. Set it in `appsettings.json` or as `TurboMode__Allowed=false`; `appsettings.user.json` sits beside the database and is user-writable, so it cannot raise this key: when the other sources forbid it - including forbidding it only in a form that cannot be read as a boolean - that verdict is pinned after the file is read. Startup logs the resolved policy verdict and whether an administrator pin was applied. A malformed or unreadable `appsettings.user.json` is skipped, not fatal, and startup warns once with the file path (without logging its contents); it applies none of its settings. The file can still restrict Turbo Mode on itself. |
 | `Plugins:Mcp:AllowedCommands` | unset | Administrator allowlist for configured MCP stdio executables. Unset preserves existing behavior; an empty or malformed list denies all commands. See "MCP command policy" below. HTTP and HTTPS endpoints are unaffected. |
 | `TurboMode:Tier3Supervisor:Enabled` | `false` | **Security warning.** When on, an LLM (the default endpoint) reviews escalated Tier 3 calls and can *allow* one without a human; when it is unsure it escalates. A model's verdict is not a deterministic check and can be wrong or manipulated through tool arguments, so enabling it weakens the human-approval guarantee. The room rules are not part of its prompt (decision 0007). Only reachable in a gated Turbo mode: in Turbo Mode as it is today (full permissions, decision 0008) nothing reaches it. |
 | `TurboMode:Tier3Supervisor:TimeoutSeconds` | `30` | How long that review may take before the call is escalated to a human. |
@@ -87,10 +87,28 @@ The API can also be bound through the standard `urls` or `Kestrel:Endpoints` set
 configure loopback addresses only. Provider credentials and plugin settings are managed in the application and
 stored in SQLite; secret-valued fields are encrypted at rest.
 
+### What configuration can enforce
+
+The shipped installer is per-user: `PrivilegesRequired=lowest` and the install folder under `%LocalAppData%\Programs`
+(`installer/Asterly.iss:11,13`). The same Windows account therefore owns `appsettings.json`, the user-scope environment
+variables ASP.NET Core layers in, and `appsettings.user.json`. Configuration marked "administrator" below restricts
+*other* accounts and misconfiguration — it protects against a leaked access token or a browser session, not against a
+person who can edit the files and environment of the account Asterly runs as. A per-machine install that would give an
+administrator a channel the local user cannot write is [issue 603](https://github.com/alessiobianchini/Asterly/issues/603),
+and until it lands no setting described here is enforceable against that account. See
+[decision 0013](decisions/0013-identity-model-single-local-user.md) for why there is no second identity to check against.
+
+Two properties do hold regardless of who edits the files:
+
+- **Fail closed.** `TurboMode:Allowed` present but not readable as a boolean forbids Turbo Mode, exactly like `false`.
+- **Deny-only ratchet.** `appsettings.user.json` can restrict `TurboMode:Allowed` on itself but cannot raise a verdict
+  that another source already forbade; the pin is applied after the file is read.
+
 ### MCP command policy
 
-Set `Plugins:Mcp:AllowedCommands` in the administrator-controlled `appsettings.json`, environment, or command line,
-then restart Asterly. For example:
+Set `Plugins:Mcp:AllowedCommands` in `appsettings.json`, the environment, or the command line, then restart Asterly.
+These are the channels described under [what configuration can enforce](#what-configuration-can-enforce): on the
+shipped per-user install they are writable by the account Asterly runs as. For example:
 
 ```json
 { "Plugins": { "Mcp": { "AllowedCommands": ["npx", "C:\\Program Files\\Trusted\\server.exe"] } } }

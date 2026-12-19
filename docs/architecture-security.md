@@ -41,7 +41,9 @@ Asterly is designed for one trusted local user; it does not have user roles or p
 An MCP stdio server starts as the Asterly user, before individual tool approvals. The optional administrator-only
 `Plugins:Mcp:AllowedCommands` policy checks the configured executable on save, import and connection, and audits
 refusals; URL-based servers are unaffected. It is not a sandbox or a binary-integrity check: arguments, child processes,
-PATH resolution and users who can edit administrator configuration remain outside its protection. See
+PATH resolution and users who can edit administrator configuration remain outside its protection — on the shipped
+per-user install that is the account Asterly runs as, see
+[what configuration can enforce](configuration.md#what-configuration-can-enforce). See
 [configuration](configuration.md#mcp-command-policy) before enabling it.
 
 ### Human approval

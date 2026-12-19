@@ -58,6 +58,13 @@ Two files, read in this order (last one wins):
 The in-memory override in the desktop host (`src/Asterly.Desktop/TrayApplicationContext.cs:181-183`) sets the database
 path last of all, so the connection string in `appsettings.json` does not move the desktop app's data.
 
+All three live in folders and environment scopes the signed-in user owns — the install folder is `%LocalAppData%` with
+`PrivilegesRequired=lowest` (`installer/Asterly.iss:11,13`). So configuration here is an administrator's channel against
+*other* accounts and against a leaked access token, not against the account Asterly runs as; there is no channel on this
+install mode that a standard user cannot write. An enforced policy needs the per-machine install tracked in
+[issue 603](https://github.com/alessiobianchini/Asterly/issues/603), which is why a fleet checklist below cannot include
+"lock down Turbo Mode". See [what configuration can enforce](configuration.md#what-configuration-can-enforce).
+
 ## Where data lives
 
 All of it under `%LocalAppData%\MAFBot` — the folder keeps its pre-rename name
