@@ -254,6 +254,75 @@ public sealed class UpdateDownloadGuardsTests : IDisposable
         Assert.Same(CredentialCache.DefaultCredentials, handler.DefaultProxyCredentials);
     }
 
+    // ---- Issue #810: the downloaded installer is kept forever, so every update leaves ~120 MB in the updates folder.
+
+    [Fact]
+    public async Task ACompletedUpdateLeavesOnlyTheInstallerItDownloaded()
+    {
+        // The shape of a machine that updated three times: one completed installer per release, none of them ever removed.
+        var older = Path.Combine(_updatesDir, "Asterly-Setup-v9.9.7.exe");
+        var recent = Path.Combine(_updatesDir, "Asterly-Setup-v9.9.8.exe");
+        var legacy = Path.Combine(_updatesDir, "MAFBot-Setup-v9.9.6.exe");
+        var unrelated = Path.Combine(_updatesDir, "release-notes.txt");
+        Directory.CreateDirectory(_updatesDir);
+        foreach (var file in new[] { older, recent, legacy, unrelated })
+        {
+            File.WriteAllText(file, "stale");
+        }
+
+        var body = new byte[256];
+        var sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(body)).ToLowerInvariant();
+        using var client = new HttpClient(new InstallerHandler(checksumsBody: $"{sha}  Asterly-Setup.exe\n", body: body));
+
+        var path = await DownloadAsync(client, maxBytes: 1 << 20);
+
+        Assert.True(File.Exists(path), "the installer just downloaded must survive its own cleanup pass");
+        Assert.False(File.Exists(older), "a superseded installer is dead weight the update folder never releases (#810)");
+        Assert.False(File.Exists(recent), "a superseded installer is dead weight the update folder never releases (#810)");
+        Assert.False(File.Exists(legacy), "the pre-rename installer name accumulates the same way and must go too (#810)");
+        Assert.True(File.Exists(unrelated), "the cleanup pass is scoped to installers and must not sweep the folder");
+    }
+
+    [Fact]
+    public async Task PruningNeverTouchesAnotherInstancesPartialDownload()
+    {
+        // #672 is the reason this folder was made injectable: a live second instance may be mid-download right now.
+        // Its .part file belongs to a running transfer, so the prune pass is restricted to completed installers.
+        var foreignPart = Path.Combine(_updatesDir, "Asterly-Setup-v10.0.0.exe.part");
+        Directory.CreateDirectory(_updatesDir);
+        File.WriteAllText(foreignPart, "in flight");
+
+        var body = new byte[256];
+        var sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(body)).ToLowerInvariant();
+        using var client = new HttpClient(new InstallerHandler(checksumsBody: $"{sha}  Asterly-Setup.exe\n", body: body));
+
+        var path = await DownloadAsync(client, maxBytes: 1 << 20);
+
+        Assert.True(File.Exists(path));
+        Assert.True(File.Exists(foreignPart), "deleting another process's .part breaks its download (#672 lesson)");
+    }
+
+    [Fact]
+    public async Task AnInstallerThatCannotBeDeletedDoesNotFailTheUpdate()
+    {
+        // A stale installer held open by a crashed setup process is routine on a real machine; the user already got the
+        // update they asked for, so cleanup must degrade to a no-op, never to a failed update.
+        var stuck = Path.Combine(_updatesDir, "Asterly-Setup-v9.9.8.exe");
+        Directory.CreateDirectory(_updatesDir);
+        File.WriteAllText(stuck, "stale");
+
+        var body = new byte[256];
+        var sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(body)).ToLowerInvariant();
+        using var client = new HttpClient(new InstallerHandler(checksumsBody: $"{sha}  Asterly-Setup.exe\n", body: body));
+
+        using (new FileStream(stuck, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            var path = await DownloadAsync(client, maxBytes: 1 << 20);
+            Assert.True(File.Exists(path), "the downloaded update must survive a file the cleanup pass could not remove");
+            Assert.True(File.Exists(stuck), "an undeletable installer is left for the next update, not forced");
+        }
+    }
+
     private static string ChecksumsLine(string sha) => $"{sha}  MAFBot-Setup.exe\n";
 
     /// <summary>
