@@ -94,7 +94,7 @@ it('shows allowed rooms next to the bound room and saves the selection', async (
 })
 
 /** JSON answer with the shape the tab's `Promise.all` needs (app settings, bridge, rooms). */
-function jsonAnswer(status: number, body: Record<string, unknown>) {
+function jsonAnswer(status: number, body: unknown) {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 }
 
