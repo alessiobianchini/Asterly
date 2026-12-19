@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import {
   createChatBridgePairingCode,
   fetchAppSettings,
@@ -19,20 +19,31 @@ export function SettingsGeneralTab() {
   const [pairingCode, setPairingCode] = useState('')
   const [pairingExpiresAt, setPairingExpiresAt] = useState('')
 
-  useEffect(() => {
-    let cancelled = false
+  const statusId = useId()
+  // Bumping the token invalidates responses that are still in flight, so a retry or an unmount can never
+  // write stale values over newer ones.
+  const loadToken = useRef(0)
+  const load = useCallback(() => {
+    const token = ++loadToken.current
+    setError(null)
     Promise.all([fetchAppSettings(), fetchChatBridgeSettings(), fetchRooms()])
       .then(([appSettings, bridgeSettings, loadedRooms]) => {
-        if (!cancelled) {
-          setKeepAwake(appSettings.keepAwakeEnabled)
-          setBridge(bridgeSettings)
-          setAllowedChats(bridgeSettings.allowedChatIds.join(', '))
-          setRooms(loadedRooms.filter((room) => !room.isDirect && !room.isArchived))
-        }
+        if (token !== loadToken.current) return
+        setKeepAwake(appSettings.keepAwakeEnabled)
+        setBridge(bridgeSettings)
+        setAllowedChats(bridgeSettings.allowedChatIds.join(', '))
+        setRooms(loadedRooms.filter((room) => !room.isDirect && !room.isArchived))
       })
-      .catch(() => { if (!cancelled) setError('Failed to load general settings.') })
-    return () => { cancelled = true }
+      .catch((err: unknown) => {
+        if (token !== loadToken.current) return
+        setError(err instanceof Error ? err.message : 'Failed to load general settings.')
+      })
   }, [])
+
+  useEffect(() => {
+    load()
+    return () => { loadToken.current++ }
+  }, [load])
 
   async function toggle(enabled: boolean) {
     setError(null)
@@ -40,9 +51,9 @@ export function SettingsGeneralTab() {
     setKeepAwake(enabled)
     try {
       await updateAppSettings({ keepAwakeEnabled: enabled })
-    } catch {
+    } catch (err) {
       setKeepAwake(previous)
-      setError('Failed to save the keep-awake setting.')
+      setError(err instanceof Error ? err.message : 'Failed to save the keep-awake setting.')
     }
   }
 
@@ -92,6 +103,7 @@ export function SettingsGeneralTab() {
             className="mt-0.5 h-4 w-4"
             checked={keepAwake ?? false}
             disabled={keepAwake === null}
+            aria-describedby={keepAwake === null ? statusId : undefined}
             onChange={(e) => void toggle(e.target.checked)}
           />
           <span>
@@ -101,6 +113,25 @@ export function SettingsGeneralTab() {
             </span>
           </span>
         </label>
+        {keepAwake === null && !error && (
+          <p id={statusId} role="status" className="mt-2 text-xs text-slate-500">
+            Loading current value…
+          </p>
+        )}
+        {keepAwake === null && error && (
+          <p id={statusId} className="mt-2 text-xs text-slate-500">
+            Current value unavailable.
+          </p>
+        )}
+        {keepAwake === null && error && (
+          <button
+            type="button"
+            onClick={() => load()}
+            className="mt-3 rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-800"
+          >
+            Retry
+          </button>
+        )}
       </section>
 
       {bridge && (
