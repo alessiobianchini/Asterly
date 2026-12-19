@@ -307,7 +307,10 @@ internal static class GitHubUpdateService
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
-                    // Left in place; the next successful update tries again.
+                    // Left in place; the next successful update tries again. Logged because a folder this code can
+                    // never clear - an ACL, or a crashed installer holding the file open - leaks ~120 MB per update
+                    // silently, and disk pressure on a desktop install shows up as an unrelated failure weeks later.
+                    Program.AppendLog($"Update cleanup: could not delete {candidate} ({ex.Message}); it stays on disk until the next update.");
                 }
             }
         }
