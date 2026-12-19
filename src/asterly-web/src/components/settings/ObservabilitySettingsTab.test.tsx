@@ -101,7 +101,8 @@ describe('ObservabilitySettingsTab', () => {
     render(<ObservabilitySettingsTab />)
 
     // The skeletons alone are silent for a screen reader, so the announcement must be a live status.
-    expect(screen.getByRole('status')).toHaveTextContent(/loading observability data/i)
+    // Named because the nested latency panel announces its own status line inside the same section.
+    expect(screen.getByRole('status', { name: 'Observability status' })).toHaveTextContent(/loading observability data/i)
     expect(screen.getByRole('region', { name: 'Observability' })).toHaveAttribute('aria-busy', 'true')
   })
 
@@ -109,7 +110,7 @@ describe('ObservabilitySettingsTab', () => {
     mockData()
     render(<ObservabilitySettingsTab />)
     await screen.findByText(/^Updated /)
-    expect(screen.getByRole('status')).toHaveTextContent(/observability data loaded/i)
+    expect(screen.getByRole('status', { name: 'Observability status' })).toHaveTextContent(/observability data loaded/i)
     expect(screen.getByRole('region', { name: 'Observability' })).toHaveAttribute('aria-busy', 'false')
 
     vi.mocked(fetchObservabilityMetrics).mockReturnValueOnce(new Promise<never>(() => undefined))
@@ -118,7 +119,7 @@ describe('ObservabilitySettingsTab', () => {
     fireEvent.change(screen.getByLabelText('Time range'), { target: { value: '60' } })
 
     // The previous window's rows are still on screen: they must not keep presenting themselves as current.
-    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/loading observability data/i))
+    await waitFor(() => expect(screen.getByRole('status', { name: 'Observability status' })).toHaveTextContent(/loading observability data/i))
     expect(screen.getByRole('cell', { name: '/api/rooms' })).toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'Observability' })).toHaveAttribute('aria-busy', 'true')
   })
@@ -132,7 +133,7 @@ describe('ObservabilitySettingsTab', () => {
     fireEvent.click(screen.getByRole('button', { name: /refresh/i }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('HTTP 503')
-    expect(screen.getByRole('status')).toHaveTextContent(/out of date/i)
+    expect(screen.getByRole('status', { name: 'Observability status' })).toHaveTextContent(/out of date/i)
     expect(screen.getByRole('region', { name: 'Observability' })).toHaveAttribute('aria-busy', 'false')
   })
 

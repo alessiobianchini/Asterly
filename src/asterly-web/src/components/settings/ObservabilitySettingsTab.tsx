@@ -162,7 +162,7 @@ export function ObservabilitySettingsTab() {
       )}
 
       {/* Polite status: the rows below keep the previous window while a reload is in flight or after it failed. */}
-      <p role="status" className="text-sm text-slate-600">
+      <p role="status" aria-label="Observability status" className="text-sm text-slate-600">
         {isLoading
           ? 'Loading observability data…'
           : error

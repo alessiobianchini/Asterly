@@ -71,6 +71,19 @@ describe('LatencyTrendPanel', () => {
     expect(within(region).getByRole('img', { name: /latency chart/i })).toBeInTheDocument()
   })
 
+  it('says in words that the chart is refreshing, not only via aria-busy', async () => {
+    vi.mocked(fetchObservabilitySeries).mockResolvedValueOnce(series())
+    const { rerender } = render(<LatencyTrendPanel rangeMinutes={15} refreshToken={0} />)
+    const status = await screen.findByRole('status', { name: 'Latency trend status' })
+    await waitFor(() => expect(status).toHaveTextContent(/latency trend loaded/i))
+
+    vi.mocked(fetchObservabilitySeries).mockReturnValueOnce(new Promise<LatencySeriesResponse>(() => undefined))
+    rerender(<LatencyTrendPanel rangeMinutes={15} refreshToken={1} />)
+
+    // aria-busy alone is not announced by every screen reader, so the stale buckets need a sentence.
+    await waitFor(() => expect(status).toHaveTextContent(/refreshing latency trend/i))
+  })
+
   it('falls back to an accessible table', async () => {
     vi.mocked(fetchObservabilitySeries).mockResolvedValue(series())
     render(<LatencyTrendPanel rangeMinutes={15} refreshToken={0} />)

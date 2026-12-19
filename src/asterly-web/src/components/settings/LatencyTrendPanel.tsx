@@ -173,6 +173,19 @@ export function LatencyTrendPanel({ rangeMinutes, refreshToken }: LatencyTrendPa
         </p>
       )}
 
+      {/* Named so it is distinguishable from the tab's own status line, which it is nested inside. */}
+      <p role="status" aria-label="Latency trend status" className="text-xs text-slate-500">
+        {pending
+          ? series
+            ? 'Refreshing latency trend…'
+            : 'Loading latency trend…'
+          : error
+            ? series
+              ? 'Latency trend is stale: showing the last successful refresh.'
+              : 'Latency trend unavailable.'
+            : 'Latency trend loaded.'}
+      </p>
+
       {series && series.partial && (
         <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-800">
           Partial data: this installation only keeps request timings since{' '}
