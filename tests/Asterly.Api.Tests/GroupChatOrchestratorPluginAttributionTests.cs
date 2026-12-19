@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Asterly.Api.Data;
 using Asterly.Api.Orchestration;
 using Microsoft.EntityFrameworkCore;
@@ -19,9 +20,10 @@ public partial class GroupChatOrchestratorTests
         await using var __ = db;
         var endpoint = CreateDefaultEndpoint();
         var room = await SeedRoomAsync(db, endpoint, 1, CreateBot("BotA", endpoint));
+        var pluginId = Guid.NewGuid();
         db.PluginRegistryEntries.Add(new PluginRegistryEntry
         {
-            Id = Guid.NewGuid(),
+            Id = pluginId,
             Name = "writer",
             Kind = CountingWriteToolProvider.PluginKind,
             IsEnabled = true,
@@ -40,6 +42,10 @@ public partial class GroupChatOrchestratorTests
 
         var entry = Assert.Single(await db.AuditEntries.AsNoTracking().ToListAsync(), a => a.Action == "tool.call");
         Assert.Equal(CountingWriteToolProvider.ToolName, entry.Target);
-        Assert.Contains("""{"plugin":"writer"}""", entry.Detail);
+        // #609 requires the name; #808 adds the id it is grouped by, written after the name so truncation keeps it.
+        var detail = JsonDocument.Parse(entry.Detail).RootElement;
+        Assert.Equal("writer", detail.GetProperty("plugin").GetString());
+        Assert.Equal(pluginId.ToString(), detail.GetProperty("pluginId").GetString());
+        Assert.Equal(["plugin", "pluginId"], detail.EnumerateObject().Select(p => p.Name).ToArray());
     }
 }

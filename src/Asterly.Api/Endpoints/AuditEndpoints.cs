@@ -128,10 +128,17 @@ public static class AuditEndpoints
                 .Select(a => new ToolCallRow(a.CreatedAt, a.BotName, a.Outcome, a.Detail))
                 .ToListAsync(ct);
 
+            // #808: the registry is what turns a recorded name into a plugin id, so rows written before the
+            // id existed join the same group as the rows that carry it.
+            var registry = new PluginRegistry((await db.PluginRegistryEntries.AsNoTracking()
+                    .Select(p => new { p.Id, p.Name })
+                    .ToListAsync(ct))
+                .ToDictionary(entry => entry.Id, entry => entry.Name));
+
             return Results.Ok(new
             {
-                byPlugin = Summarise(rows, row => PluginOf(row)),
-                byBot = Summarise(rows, row => row.BotName is { Length: > 0 } bot ? bot : AuditLog.UnknownPlugin),
+                byPlugin = SummarisePlugins(rows, registry),
+                byBot = SummariseNames(rows, row => row.BotName is { Length: > 0 } bot ? bot : AuditLog.UnknownPlugin),
             });
         });
 
@@ -141,51 +148,128 @@ public static class AuditEndpoints
     /// <summary>One <c>tool.call</c> row, projected so the summary does not materialise whole entities.</summary>
     private sealed record ToolCallRow(DateTimeOffset CreatedAt, string? BotName, string Outcome, string Detail);
 
-    private static List<PluginUsageRow> Summarise(List<ToolCallRow> rows, Func<ToolCallRow, string> keyOf) =>
-        rows.GroupBy(keyOf)
-            .Select(group => new PluginUsageRow(
-                group.Key,
-                group.Count(),
-                group.Count(row => row.Outcome.StartsWith("failed", StringComparison.OrdinalIgnoreCase)),
-                group.Max(row => (DateTimeOffset?)row.CreatedAt)))
-            .OrderByDescending(usage => usage.Calls)
-            .ThenBy(usage => usage.Name, StringComparer.OrdinalIgnoreCase)
-            .Select(usage => usage with { Name = SecretRedactor.Redact(usage.Name) })
-            .ToList();
+    /// <summary>
+    /// The registry as the usage summary sees it: the current id to name map, and the case-insensitive name to id
+    /// map used to give pre-#808 rows (which recorded only the name) the same group as the id-keyed ones. Plugin
+    /// names are unique case-insensitively (<c>PluginsEndpoints.ValidatePluginRequestAsync</c>), so the second map
+    /// is deterministic. A delete followed by a re-create under the same name is the documented exception: the two
+    /// plugins share a name, so the old rows join the new plugin's group.
+    /// </summary>
+    private sealed class PluginRegistry(IReadOnlyDictionary<Guid, string> byId)
+    {
+        public IReadOnlyDictionary<Guid, string> ById { get; } = byId;
+
+        public Dictionary<string, Guid> IdByName { get; } =
+            byId.GroupBy(kv => kv.Value, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First().Key, StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// The grouping key of one <c>tool.call</c> row (#808): the plugin's id when the row carries one that is still
+    /// registered, the id of the registered plugin that currently holds the recorded name otherwise, and the bare
+    /// name when neither matches. Keying on the id is what keeps one usage series across a rename; resolving an
+    /// unknown id or a name-only row through the registry is what keeps pre-#808 rows in that same series instead
+    /// of splitting the plugin in two the day this ships.
+    /// </summary>
+    private static UsageKey PluginUsageKey(ToolCallRow row, PluginRegistry registry)
+    {
+        var (id, name) = PluginIdentity(row);
+        if (id is { } pluginId && registry.ById.ContainsKey(pluginId))
+        {
+            return new UsageKey(pluginId, null);
+        }
+
+        if (!string.Equals(name, AuditLog.UnknownPlugin, StringComparison.Ordinal) &&
+            registry.IdByName.TryGetValue(name, out var resolved))
+        {
+            return new UsageKey(resolved, null);
+        }
+
+        return new UsageKey(null, name);
+    }
+
+    /// <summary>Either a plugin id or, for rows that never carried one, the name the entry recorded.</summary>
+    private sealed record UsageKey(Guid? PluginId, string? Name);
+
+    private static List<PluginUsageRow> SummariseNames(
+        List<ToolCallRow> rows,
+        Func<ToolCallRow, string> nameOf) =>
+        Ordered(rows.GroupBy(nameOf).Select(group => Count(group, group.Key)));
+
+    /// <summary>Usage grouped by plugin identity (#808), reported under each plugin's current name.</summary>
+    private static List<PluginUsageRow> SummarisePlugins(List<ToolCallRow> rows, PluginRegistry registry) =>
+        Ordered(rows.GroupBy(row => PluginUsageKey(row, registry)).Select(group => Count(group, LabelOf(group, registry))));
+
+    private static PluginUsageRow Count(IEnumerable<ToolCallRow> group, string name) => new(
+        name,
+        group.Count(),
+        group.Count(row => row.Outcome.StartsWith("failed", StringComparison.OrdinalIgnoreCase)),
+        group.Max(row => (DateTimeOffset?)row.CreatedAt));
+
+    private static List<PluginUsageRow> Ordered(IEnumerable<PluginUsageRow> usage) => usage
+        .OrderByDescending(entry => entry.Calls)
+        .ThenBy(entry => entry.Name, StringComparer.OrdinalIgnoreCase)
+        .Select(entry => entry with { Name = SecretRedactor.Redact(entry.Name) })
+        .ToList();
+
+    /// <summary>
+    /// The name a plugin group is reported under: the plugin's current name, so a renamed plugin's history reads as
+    /// one series under the name the user sees today. A group whose plugin is gone falls back to the name its most
+    /// recent entry recorded.
+    /// </summary>
+    private static string LabelOf(IGrouping<UsageKey, ToolCallRow> group, PluginRegistry registry) =>
+        group.Key.PluginId is { } id && registry.ById.TryGetValue(id, out var current)
+            ? current
+            : group.Key.Name ?? group.OrderByDescending(row => row.CreatedAt).Select(PluginOf).First();
 
     /// <summary>One row of the #609 usage summary: a plugin or bot name with its call and failure counts.</summary>
     internal sealed record PluginUsageRow(string Name, int Calls, int Failures, DateTimeOffset? LastUsedAt);
 
     /// <summary>
-    /// Reads the plugin out of a <c>tool.call</c> detail. Entries written before #609 have no such key, and an
-    /// entry whose arguments exceeded <see cref="AuditLog.MaxDetailChars"/> is truncated mid-JSON, so a strict
-    /// parse is tried first and the known prefix is scanned when it fails — the plugin is written first
-    /// (<c>AuditLog.ToolCallDetail</c>) precisely so it survives that truncation. Anything unreadable groups
-    /// as <c>unknown</c> rather than dropping the row.
+    /// Reads the plugin id and name out of a <c>tool.call</c> detail. Entries written before #808 carry no
+    /// <c>pluginId</c>, and an entry whose arguments exceeded <see cref="AuditLog.MaxDetailChars"/> is truncated
+    /// mid-JSON, so a strict parse is tried first and the known prefix is scanned when it fails — the plugin name
+    /// is written first (<c>AuditLog.ToolCallDetail</c>) precisely so it survives that truncation. A truncated
+    /// entry therefore resolves by name only. Anything unreadable reports <see cref="AuditLog.UnknownPlugin"/>.
     /// </summary>
-    private static string PluginOf(ToolCallRow row)
+    private static (Guid? Id, string Name) PluginIdentity(ToolCallRow row)
     {
         var detail = row.Detail;
         if (string.IsNullOrEmpty(detail))
         {
-            return AuditLog.UnknownPlugin;
+            return (null, AuditLog.UnknownPlugin);
         }
 
         try
         {
             using var parsed = JsonDocument.Parse(detail);
-            return parsed.RootElement.ValueKind == JsonValueKind.Object &&
-                   parsed.RootElement.TryGetProperty(AuditLog.PluginDetailKey, out var plugin) &&
-                   plugin.ValueKind == JsonValueKind.String &&
-                   plugin.GetString() is { Length: > 0 } name
-                ? name
+            var root = parsed.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                return (null, AuditLog.UnknownPlugin);
+            }
+
+            var name = root.TryGetProperty(AuditLog.PluginDetailKey, out var plugin) &&
+                       plugin.ValueKind == JsonValueKind.String &&
+                       plugin.GetString() is { Length: > 0 } pluginName
+                ? pluginName
                 : AuditLog.UnknownPlugin;
+
+            Guid? id = root.TryGetProperty(AuditLog.PluginIdDetailKey, out var idElement) &&
+                       idElement.ValueKind == JsonValueKind.String &&
+                       Guid.TryParse(idElement.GetString(), out var parsedId) && parsedId != Guid.Empty
+                ? parsedId
+                : null;
+
+            return (id, name);
         }
         catch (JsonException)
         {
-            return PrefixPlugin(detail) ?? AuditLog.UnknownPlugin;
+            return (null, PrefixPlugin(detail) ?? AuditLog.UnknownPlugin);
         }
     }
+
+    private static string PluginOf(ToolCallRow row) => PluginIdentity(row).Name;
 
     // Matches how AuditLog.ToolCallDetail serialises the first key, so a truncated detail is still attributed.
     private static readonly string PluginPrefix = "{\"" + AuditLog.PluginDetailKey + "\":\"";

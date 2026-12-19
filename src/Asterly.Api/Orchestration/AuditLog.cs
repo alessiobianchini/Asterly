@@ -46,17 +46,28 @@ internal static class AuditLog
     /// Builds the <c>tool.call</c> detail (#609): the plugin that provided the tool comes <em>first</em>, ahead of
     /// the redacted arguments, so a call whose arguments exceed <see cref="MaxDetailChars"/> and get truncated
     /// still reports which plugin ran. Unknown plugins are recorded as <see cref="UnknownPlugin"/>.
+    /// <para>
+    /// #808 adds <c>pluginId</c>, which is what usage is grouped by. It goes <em>second</em> on purpose: the name
+    /// must stay first so a truncated entry still names its plugin, and the id is only needed when the name is
+    /// ambiguous (after a rename), which truncation already excludes.
+    /// </para>
     /// </summary>
-    internal static string ToolCallDetail(string? pluginName, IDictionary<string, object?>? arguments)
+    internal static string ToolCallDetail(string? pluginName, IDictionary<string, object?>? arguments, Guid? pluginId = null)
     {
         var detail = new JsonObject { [PluginDetailKey] = string.IsNullOrWhiteSpace(pluginName) ? UnknownPlugin : pluginName };
+        if (pluginId is { } id && id != Guid.Empty)
+        {
+            detail[PluginIdDetailKey] = id.ToString();
+        }
+
         if (JsonNode.Parse(RedactArguments(arguments)) is JsonObject args)
         {
             foreach (var property in args)
             {
-                // A tool argument literally named "plugin" must not overwrite the attribution: it would be
-                // reported as the plugin that provided the tool.
-                if (string.Equals(property.Key, PluginDetailKey, StringComparison.OrdinalIgnoreCase))
+                // A tool argument literally named "plugin" or "pluginId" must not overwrite the attribution:
+                // it would be reported as the plugin that provided the tool.
+                if (string.Equals(property.Key, PluginDetailKey, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(property.Key, PluginIdDetailKey, StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
                 }
@@ -77,6 +88,13 @@ internal static class AuditLog
 
     /// <summary>The <c>tool.call</c> detail key holding the plugin that provided the tool (#609).</summary>
     internal const string PluginDetailKey = "plugin";
+
+    /// <summary>
+    /// The <c>tool.call</c> detail key holding the plugin's stable id (#808). Written only when the plugin is
+    /// known; it is what usage is grouped by, because <see cref="PluginDetailKey"/> alone splits a plugin's
+    /// history when it is renamed and merges two different plugins that share a name after delete/re-add.
+    /// </summary>
+    internal const string PluginIdDetailKey = "pluginId";
 
     internal static AuditForwardedEntry Forwardable(AuditEntry entry)
     {
