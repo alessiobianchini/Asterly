@@ -135,6 +135,21 @@ export interface PluginUpsertRequest {
   configJson?: string | null
 }
 
+/** One row of the tool-usage summary (issue 609): a plugin or bot name with its call and failure counts. */
+export interface PluginUsageRow {
+  name: string
+  calls: number
+  failures: number
+  /** ISO timestamp of the newest matching entry, or null when the group has no usable timestamp. */
+  lastUsedAt: string | null
+}
+
+/** GET /api/audit/plugin-usage. Rows without a plugin are grouped under the name "unknown". */
+export interface PluginUsageResponse {
+  byPlugin: PluginUsageRow[]
+  byBot: PluginUsageRow[]
+}
+
 export interface RoomBotSummary {
   id: string
   name: string

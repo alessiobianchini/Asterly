@@ -88,6 +88,29 @@ public sealed class RuntimeAgentFactory(
         Guid? roomId = null,
         string? roomBotModelIdOverride = null,
         string? roomModelIdOverride = null,
+        RunTokenMeter? tokenMeter = null) =>
+        CreateRuntimeAgent(
+            bot,
+            endpoint,
+            enabledPlugins,
+            additionalPluginBindings,
+            turboMode,
+            allowedFolders,
+            roomId,
+            roomBotModelIdOverride,
+            roomModelIdOverride,
+            tokenMeter).Agent;
+
+    public RuntimeAgent CreateRuntimeAgent(
+        BotDefinition bot,
+        LlmEndpoint endpoint,
+        IReadOnlyList<PluginRegistryEntry>? enabledPlugins = null,
+        IReadOnlyList<string>? additionalPluginBindings = null,
+        bool turboMode = false,
+        IReadOnlyList<string>? allowedFolders = null,
+        Guid? roomId = null,
+        string? roomBotModelIdOverride = null,
+        string? roomModelIdOverride = null,
         RunTokenMeter? tokenMeter = null)
     {
         ArgumentNullException.ThrowIfNull(bot);
@@ -110,6 +133,7 @@ public sealed class RuntimeAgentFactory(
         var chatClient = clientFactory.CreateClient(effectiveEndpoint);
 
         var tools = new List<AITool>();
+        var pluginByToolName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var trustedTerminalTools = new HashSet<AITool>();
         if (bot.ApprovalPolicy != ApprovalPolicy.None && !turboMode)
         {
@@ -168,6 +192,7 @@ public sealed class RuntimeAgentFactory(
                 }
 
                 tools.Add(tool);
+                pluginByToolName[tool.Name] = plugin.Name;
             }
         }
 
@@ -212,7 +237,9 @@ public sealed class RuntimeAgentFactory(
             }
         };
 
-        return new ChatClientAgent(chatClient, options);
+        return new RuntimeAgent(
+            new ChatClientAgent(chatClient, options),
+            pluginByToolName.Count == 0 ? RuntimeAgent.NoPluginByToolName : pluginByToolName);
     }
 
     /// <summary>

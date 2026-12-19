@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Asterly.Api.Data;
 using Asterly.Api.Plugins;
 
@@ -39,6 +41,42 @@ internal static class AuditLog
 
     internal static string RedactArguments(IDictionary<string, object?>? arguments) =>
         SecretRedactor.RedactArguments(arguments);
+
+    /// <summary>
+    /// Builds the <c>tool.call</c> detail (#609): the plugin that provided the tool comes <em>first</em>, ahead of
+    /// the redacted arguments, so a call whose arguments exceed <see cref="MaxDetailChars"/> and get truncated
+    /// still reports which plugin ran. Unknown plugins are recorded as <see cref="UnknownPlugin"/>.
+    /// </summary>
+    internal static string ToolCallDetail(string? pluginName, IDictionary<string, object?>? arguments)
+    {
+        var detail = new JsonObject { [PluginDetailKey] = string.IsNullOrWhiteSpace(pluginName) ? UnknownPlugin : pluginName };
+        if (JsonNode.Parse(RedactArguments(arguments)) is JsonObject args)
+        {
+            foreach (var property in args)
+            {
+                // A tool argument literally named "plugin" must not overwrite the attribution: it would be
+                // reported as the plugin that provided the tool.
+                if (string.Equals(property.Key, PluginDetailKey, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                detail[property.Key] = property.Value?.DeepClone();
+            }
+        }
+
+        return detail.ToJsonString(DetailJson);
+    }
+
+    private static readonly JsonSerializerOptions DetailJson = new()
+    {
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
+    internal const string UnknownPlugin = "unknown";
+
+    /// <summary>The <c>tool.call</c> detail key holding the plugin that provided the tool (#609).</summary>
+    internal const string PluginDetailKey = "plugin";
 
     internal static AuditForwardedEntry Forwardable(AuditEntry entry)
     {

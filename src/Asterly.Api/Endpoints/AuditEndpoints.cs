@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Asterly.Api.Data;
+using Asterly.Api.Orchestration;
 using Asterly.Api.Plugins;
 using Microsoft.EntityFrameworkCore;
 
@@ -87,7 +88,117 @@ public static class AuditEndpoints
             return Results.Empty;
         });
 
+        routes.MapGet("/api/audit/plugin-usage", async (
+            Guid? roomId,
+            string? from,
+            string? to,
+            AsterlyDbContext db,
+            CancellationToken ct) =>
+        {
+            if (!TryParseInstant(from, out var fromAt) || !TryParseInstant(to, out var toAt))
+            {
+                return Results.BadRequest(new { error = "from and to must be ISO 8601 dates (e.g. 2026-12-01 or 2026-12-01T10:00:00Z)." });
+            }
+
+            if (fromAt is { } start && toAt is { } end && start > end)
+            {
+                return Results.BadRequest(new { error = "from must not be after to." });
+            }
+
+            var calls = db.AuditEntries.AsNoTracking().Where(a => a.Action == "tool.call");
+            if (roomId is { } room)
+            {
+                calls = calls.Where(a => a.ChatRoomId == room);
+            }
+
+            if (fromAt is { } f)
+            {
+                calls = calls.Where(a => a.CreatedAt >= f);
+            }
+
+            if (toAt is { } t)
+            {
+                calls = calls.Where(a => a.CreatedAt <= t);
+            }
+
+            // Only the fields the summary needs leave the database; detail stays raw here because the
+            // grouping key is read below, and every value the response echoes goes through RedactOrNull.
+            var rows = await calls
+                .OrderBy(a => a.CreatedAt)
+                .Select(a => new ToolCallRow(a.CreatedAt, a.BotName, a.Outcome, a.Detail))
+                .ToListAsync(ct);
+
+            return Results.Ok(new
+            {
+                byPlugin = Summarise(rows, row => PluginOf(row)),
+                byBot = Summarise(rows, row => row.BotName is { Length: > 0 } bot ? bot : AuditLog.UnknownPlugin),
+            });
+        });
+
         return routes;
+    }
+
+    /// <summary>One <c>tool.call</c> row, projected so the summary does not materialise whole entities.</summary>
+    private sealed record ToolCallRow(DateTimeOffset CreatedAt, string? BotName, string Outcome, string Detail);
+
+    private static List<PluginUsageRow> Summarise(List<ToolCallRow> rows, Func<ToolCallRow, string> keyOf) =>
+        rows.GroupBy(keyOf)
+            .Select(group => new PluginUsageRow(
+                group.Key,
+                group.Count(),
+                group.Count(row => row.Outcome.StartsWith("failed", StringComparison.OrdinalIgnoreCase)),
+                group.Max(row => (DateTimeOffset?)row.CreatedAt)))
+            .OrderByDescending(usage => usage.Calls)
+            .ThenBy(usage => usage.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(usage => usage with { Name = SecretRedactor.Redact(usage.Name) })
+            .ToList();
+
+    /// <summary>One row of the #609 usage summary: a plugin or bot name with its call and failure counts.</summary>
+    internal sealed record PluginUsageRow(string Name, int Calls, int Failures, DateTimeOffset? LastUsedAt);
+
+    /// <summary>
+    /// Reads the plugin out of a <c>tool.call</c> detail. Entries written before #609 have no such key, and an
+    /// entry whose arguments exceeded <see cref="AuditLog.MaxDetailChars"/> is truncated mid-JSON, so a strict
+    /// parse is tried first and the known prefix is scanned when it fails — the plugin is written first
+    /// (<c>AuditLog.ToolCallDetail</c>) precisely so it survives that truncation. Anything unreadable groups
+    /// as <c>unknown</c> rather than dropping the row.
+    /// </summary>
+    private static string PluginOf(ToolCallRow row)
+    {
+        var detail = row.Detail;
+        if (string.IsNullOrEmpty(detail))
+        {
+            return AuditLog.UnknownPlugin;
+        }
+
+        try
+        {
+            using var parsed = JsonDocument.Parse(detail);
+            return parsed.RootElement.ValueKind == JsonValueKind.Object &&
+                   parsed.RootElement.TryGetProperty(AuditLog.PluginDetailKey, out var plugin) &&
+                   plugin.ValueKind == JsonValueKind.String &&
+                   plugin.GetString() is { Length: > 0 } name
+                ? name
+                : AuditLog.UnknownPlugin;
+        }
+        catch (JsonException)
+        {
+            return PrefixPlugin(detail) ?? AuditLog.UnknownPlugin;
+        }
+    }
+
+    // Matches how AuditLog.ToolCallDetail serialises the first key, so a truncated detail is still attributed.
+    private static readonly string PluginPrefix = "{\"" + AuditLog.PluginDetailKey + "\":\"";
+
+    private static string? PrefixPlugin(string detail)
+    {
+        if (!detail.StartsWith(PluginPrefix, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var end = detail.IndexOf('"', PluginPrefix.Length);
+        return end > PluginPrefix.Length ? detail[PluginPrefix.Length..end] : null;
     }
 
     private static bool TryParseInstant(string? value, out DateTimeOffset? instant)

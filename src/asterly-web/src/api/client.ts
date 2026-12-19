@@ -20,6 +20,7 @@ import type {
   PendingApprovalResponse,
   PluginResponse,
   PluginUpsertRequest,
+  PluginUsageResponse,
   ResolveApprovalRequest,
   ResolveApprovalResponse,
   RoomUpsertRequest,
@@ -460,6 +461,15 @@ export async function exportAuditLog(filters: AuditExportFilters): Promise<Blob>
     throw await toApiError(response)
   }
   return response.blob()
+}
+
+/** Tool usage per plugin and per bot, read from the audit trail (issue 609). Filters match the export's. */
+export function fetchPluginUsage(filters: { from?: string; to?: string } = {}): Promise<PluginUsageResponse> {
+  const params = new URLSearchParams()
+  if (filters.from) params.set('from', `${filters.from}T00:00:00Z`)
+  if (filters.to) params.set('to', `${filters.to}T23:59:59Z`)
+  const query = params.toString()
+  return requestJson<PluginUsageResponse>(`/api/audit/plugin-usage${query ? `?${query}` : ''}`)
 }
 
 export async function downloadSupportBundle(): Promise<Blob> {
