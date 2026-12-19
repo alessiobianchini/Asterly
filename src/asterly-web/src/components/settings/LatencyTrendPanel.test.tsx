@@ -57,6 +57,20 @@ describe('LatencyTrendPanel', () => {
     await waitFor(() => expect(fetchObservabilitySeries).toHaveBeenCalledTimes(2))
   })
 
+  it('marks the chart busy while a refresh is in flight', async () => {
+    vi.mocked(fetchObservabilitySeries).mockResolvedValueOnce(series())
+    const { rerender } = render(<LatencyTrendPanel rangeMinutes={15} refreshToken={0} />)
+    const region = await screen.findByRole('region', { name: /request latency/i })
+    expect(region).toHaveAttribute('aria-busy', 'false')
+
+    vi.mocked(fetchObservabilitySeries).mockReturnValueOnce(new Promise<LatencySeriesResponse>(() => undefined))
+    rerender(<LatencyTrendPanel rangeMinutes={15} refreshToken={1} />)
+
+    // The already-drawn buckets stay on screen during the reload, so the region has to say they are stale.
+    await waitFor(() => expect(region).toHaveAttribute('aria-busy', 'true'))
+    expect(within(region).getByRole('img', { name: /latency chart/i })).toBeInTheDocument()
+  })
+
   it('falls back to an accessible table', async () => {
     vi.mocked(fetchObservabilitySeries).mockResolvedValue(series())
     render(<LatencyTrendPanel rangeMinutes={15} refreshToken={0} />)

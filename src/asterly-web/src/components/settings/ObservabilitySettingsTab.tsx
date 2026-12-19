@@ -70,7 +70,8 @@ export function ObservabilitySettingsTab() {
   const [traces, setTraces] = useState<RequestTrace[]>([])
   const [logs, setLogs] = useState<LogsResponse | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [isLoading, setIsLoading] = useState(false)
+  /** True from mount until the first response lands, and again on every reload, so a refetch is announced too. */
+  const [isLoading, setIsLoading] = useState(true)
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null)
   // Bumped on every reload so child panels (latency trend) follow the same timer without a second one.
   const [refreshToken, setRefreshToken] = useState(0)
@@ -115,7 +116,7 @@ export function ObservabilitySettingsTab() {
   const rows = new Map((metrics?.metrics ?? []).map((m) => [m.name, m]))
 
   return (
-    <section aria-labelledby="settings-observability-heading" className="space-y-6">
+    <section aria-labelledby="settings-observability-heading" aria-busy={isLoading} className="space-y-6">
       <div>
         <h2 id="settings-observability-heading" className="text-lg font-semibold text-slate-900">Observability</h2>
         <p className="text-sm text-slate-500">
@@ -160,7 +161,18 @@ export function ObservabilitySettingsTab() {
         <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>
       )}
 
-      <section aria-labelledby="obs-metrics-heading" className="space-y-2">
+      {/* Polite status: the rows below keep the previous window while a reload is in flight or after it failed. */}
+      <p role="status" className="text-sm text-slate-600">
+        {isLoading
+          ? 'Loading observability data…'
+          : error
+            ? (updatedAt === null
+                ? 'No data loaded yet.'
+                : `Showing data from ${updatedAt.toLocaleTimeString()}; it is out of date.`)
+            : 'Observability data loaded.'}
+      </p>
+
+      <section aria-labelledby="obs-metrics-heading" aria-busy={isLoading} className="space-y-2">
         <h3 id="obs-metrics-heading" className="text-sm font-semibold text-slate-900">Metrics</h3>
         <p className="text-xs text-slate-500">
           {metrics ? `Totals since the app started (${new Date(metrics.startedAt).toLocaleString()}); the time range does not apply.` : 'Loading…'}
@@ -181,7 +193,7 @@ export function ObservabilitySettingsTab() {
 
       <LatencyTrendPanel rangeMinutes={rangeMinutes} refreshToken={refreshToken} />
 
-      <section aria-labelledby="obs-traces-heading" className="space-y-2">
+      <section aria-labelledby="obs-traces-heading" aria-busy={isLoading} className="space-y-2">
         <h3 id="obs-traces-heading" className="text-sm font-semibold text-slate-900">Recent API requests</h3>
         {updatedAt === null ? (
           <p className="text-sm text-slate-500">Loading…</p>
@@ -222,7 +234,7 @@ export function ObservabilitySettingsTab() {
         )}
       </section>
 
-      <section aria-labelledby="obs-logs-heading" className="space-y-3">
+      <section aria-labelledby="obs-logs-heading" aria-busy={isLoading} className="space-y-3">
         <h3 id="obs-logs-heading" className="text-sm font-semibold text-slate-900">Log</h3>
         <div className="flex flex-wrap items-end gap-4">
           <fieldset className="flex flex-wrap items-center gap-3">

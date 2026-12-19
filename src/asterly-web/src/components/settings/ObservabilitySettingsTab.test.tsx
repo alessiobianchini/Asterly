@@ -92,6 +92,50 @@ describe('ObservabilitySettingsTab', () => {
     expect(await screen.findByText(/partial data/i)).toBeInTheDocument()
   })
 
+  it('announces the loading state before the first response arrives', () => {
+    const never = new Promise<never>(() => undefined)
+    vi.mocked(fetchObservabilityMetrics).mockReturnValue(never)
+    vi.mocked(fetchObservabilityTraces).mockReturnValue(never)
+    vi.mocked(fetchObservabilityLogs).mockReturnValue(never)
+    vi.mocked(fetchObservabilitySeries).mockReturnValue(never)
+    render(<ObservabilitySettingsTab />)
+
+    // The skeletons alone are silent for a screen reader, so the announcement must be a live status.
+    expect(screen.getByRole('status')).toHaveTextContent(/loading observability data/i)
+    expect(screen.getByRole('region', { name: 'Observability' })).toHaveAttribute('aria-busy', 'true')
+  })
+
+  it('re-announces loading on a range change instead of leaving stale rows looking current', async () => {
+    mockData()
+    render(<ObservabilitySettingsTab />)
+    await screen.findByText(/^Updated /)
+    expect(screen.getByRole('status')).toHaveTextContent(/observability data loaded/i)
+    expect(screen.getByRole('region', { name: 'Observability' })).toHaveAttribute('aria-busy', 'false')
+
+    vi.mocked(fetchObservabilityMetrics).mockReturnValueOnce(new Promise<never>(() => undefined))
+    vi.mocked(fetchObservabilityTraces).mockReturnValueOnce(new Promise<never>(() => undefined))
+    vi.mocked(fetchObservabilityLogs).mockReturnValueOnce(new Promise<never>(() => undefined))
+    fireEvent.change(screen.getByLabelText('Time range'), { target: { value: '60' } })
+
+    // The previous window's rows are still on screen: they must not keep presenting themselves as current.
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/loading observability data/i))
+    expect(screen.getByRole('cell', { name: '/api/rooms' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Observability' })).toHaveAttribute('aria-busy', 'true')
+  })
+
+  it('marks the rows stale when a refresh fails after a successful load', async () => {
+    mockData()
+    render(<ObservabilitySettingsTab />)
+    await screen.findByText(/^Updated /)
+
+    vi.mocked(fetchObservabilityMetrics).mockRejectedValueOnce(new Error('HTTP 503'))
+    fireEvent.click(screen.getByRole('button', { name: /refresh/i }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('HTTP 503')
+    expect(screen.getByRole('status')).toHaveTextContent(/out of date/i)
+    expect(screen.getByRole('region', { name: 'Observability' })).toHaveAttribute('aria-busy', 'false')
+  })
+
   it('shows an alert when loading fails and recovers on refresh', async () => {
     mockData()
     vi.mocked(fetchObservabilityMetrics).mockRejectedValueOnce(new Error('HTTP 500'))

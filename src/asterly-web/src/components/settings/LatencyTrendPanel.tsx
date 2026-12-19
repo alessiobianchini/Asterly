@@ -96,8 +96,9 @@ export function LatencyTrendPanel({ rangeMinutes, refreshToken }: LatencyTrendPa
   const [series, setSeries] = useState<LatencySeriesResponse | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [showTable, setShowTable] = useState(false)
+  /** True while a load is in flight, so a refetch of an already-drawn chart is announced too. */
+  const [pending, setPending] = useState(false)
 
-  // No loading flag needed: before the first response resolves, series is still null and the skeleton renders.
   const load = useCallback(async () => {
     const since = new Date(Date.now() - rangeMinutes * 60_000).toISOString()
     try {
@@ -106,12 +107,15 @@ export function LatencyTrendPanel({ rangeMinutes, refreshToken }: LatencyTrendPa
       setError(null)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load the latency trend.')
+    } finally {
+      setPending(false)
     }
   }, [rangeMinutes])
 
   // refreshToken lets the parent tab drive this panel from its own auto-refresh timer.
   // The timeout keeps this effect a pure subscription: a newer refresh cancels an in-flight load.
   useEffect(() => {
+    setPending(true)
     const timer = setTimeout(() => void load(), 0)
     return () => clearTimeout(timer)
   }, [load, refreshToken])
@@ -135,7 +139,7 @@ export function LatencyTrendPanel({ rangeMinutes, refreshToken }: LatencyTrendPa
     : 'Latency chart, loading.'
 
   return (
-    <section aria-labelledby="obs-latency-heading" className="space-y-2">
+    <section aria-labelledby="obs-latency-heading" aria-busy={pending} className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 id="obs-latency-heading" className="text-sm font-semibold text-slate-900">Request latency</h3>
