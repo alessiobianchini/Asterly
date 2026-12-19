@@ -96,9 +96,13 @@ export function LatencyTrendPanel({ rangeMinutes, refreshToken }: LatencyTrendPa
   const [series, setSeries] = useState<LatencySeriesResponse | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [showTable, setShowTable] = useState(false)
+  /** Key of the request whose response is on screen; `pending` is derived from it, so no effect sets state. */
+  const [loadedKey, setLoadedKey] = useState<string | null>(null)
 
-  // No loading flag needed: before the first response resolves, series is still null and the skeleton renders.
-  const load = useCallback(async () => {
+  // Identifies a window+refresh pair. refreshToken is folded in so a parent tick re-runs the subscription.
+  const requestKey = `${rangeMinutes}:${refreshToken}`
+
+  const load = useCallback(async (key: string) => {
     const since = new Date(Date.now() - rangeMinutes * 60_000).toISOString()
     try {
       const loaded = await fetchObservabilitySeries(since)
@@ -106,15 +110,21 @@ export function LatencyTrendPanel({ rangeMinutes, refreshToken }: LatencyTrendPa
       setError(null)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load the latency trend.')
+    } finally {
+      // Only a settled request clears pending; a response for a superseded key leaves it set.
+      setLoadedKey(key)
     }
   }, [rangeMinutes])
 
   // refreshToken lets the parent tab drive this panel from its own auto-refresh timer.
   // The timeout keeps this effect a pure subscription: a newer refresh cancels an in-flight load.
   useEffect(() => {
-    const timer = setTimeout(() => void load(), 0)
+    const timer = setTimeout(() => void load(requestKey), 0)
     return () => clearTimeout(timer)
-  }, [load, refreshToken])
+  }, [load, requestKey])
+
+  // A refetch of an already-drawn chart must still say so: the old buckets stay visible until it lands.
+  const pending = loadedKey !== requestKey
 
   const points = series?.points ?? []
   const populated = points.filter((p) => p.count > 0)
@@ -135,7 +145,7 @@ export function LatencyTrendPanel({ rangeMinutes, refreshToken }: LatencyTrendPa
     : 'Latency chart, loading.'
 
   return (
-    <section aria-labelledby="obs-latency-heading" className="space-y-2">
+    <section aria-labelledby="obs-latency-heading" aria-busy={pending} className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 id="obs-latency-heading" className="text-sm font-semibold text-slate-900">Request latency</h3>
