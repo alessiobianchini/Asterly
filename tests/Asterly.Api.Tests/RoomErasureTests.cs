@@ -94,13 +94,15 @@ public sealed class RoomErasureTests
         using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
             builder.UseSetting("ConnectionStrings:DefaultConnection", $@"Data Source={Path.Combine(folder.Path, "asterly.db")}"));
 
+        // The PRAGMA lives in EF's connection-open interceptor, so the connection must be opened by EF for this to
+        // test what the product guarantees (#811): a raw conn.OpenAsync() bypasses the interceptor pipeline, and the
+        // result then depends on whether the pool hands back a handle an earlier EF open had already set, or a fresh
+        // one - which is what made this flaky. Draining the pool first forces the next EF open to be a fresh handle.
+        SqliteConnection.ClearAllPools();
         await using var scope = factory.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AsterlyDbContext>();
+        await db.Database.OpenConnectionAsync();
         var conn = db.Database.GetDbConnection();
-        if (conn.State != System.Data.ConnectionState.Open)
-        {
-            await conn.OpenAsync();
-        }
 
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = "PRAGMA secure_delete;";
