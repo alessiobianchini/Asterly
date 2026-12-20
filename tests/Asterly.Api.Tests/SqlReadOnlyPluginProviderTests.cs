@@ -80,7 +80,7 @@ public class SqlReadOnlyPluginProviderTests
                 IsEnabled = true,
                 ConfigJson = configJson
             },
-            new BotDefinition { Id = Guid.NewGuid(), Name = "Bot" })[0];
+            ApprovalPolicy.CriticalOnly)[0];
 
     private static AIFunctionArguments Args(string sql) =>
         new(new Dictionary<string, object?> { ["sql"] = sql });

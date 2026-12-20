@@ -75,7 +75,7 @@ public class CliAgentArgumentTests
         // Models usually omit it; a required parameter made every such call fail before the CLI ran.
         var tool = new CliAgentPluginProvider().CreateTools(
             new Asterly.Api.Data.PluginRegistryEntry { Name = "cli", Kind = CliAgentPluginProvider.PluginKind, EndpointOrCommand = "agy", ConfigJson = "{}" },
-            new Asterly.Api.Data.BotDefinition { Name = "Bot", ApprovalPolicy = Asterly.Api.Data.ApprovalPolicy.None }).Single();
+            Asterly.Api.Data.ApprovalPolicy.None).Single();
 
         var function = Assert.IsAssignableFrom<Microsoft.Extensions.AI.AIFunction>(tool);
         var required = function.JsonSchema.GetProperty("required").EnumerateArray().Select(e => e.GetString()).ToList();

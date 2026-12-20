@@ -19,7 +19,7 @@ public sealed partial class SqlReadOnlyPluginProvider : IBotPluginProvider
 
     public string Kind => PluginKind;
 
-    public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, BotDefinition bot)
+    public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, ApprovalPolicy approvalPolicy)
     {
         var config = PluginConfigHelper.ReadStringMap(entry.ConfigJson);
         var connString = string.IsNullOrWhiteSpace(entry.EndpointOrCommand)

@@ -181,8 +181,8 @@ public sealed class RuntimeAgentFactory(
         foreach (var (plugin, provider) in SelectBoundPlugins(bot, enabledPlugins, additionalPluginBindings))
         {
             var pluginTools = turboMode && provider is ITurboModePluginProvider turboProvider
-                ? turboProvider.CreateTurboModeTools(plugin, bot)
-                : provider.CreateTools(plugin, bot);
+                ? turboProvider.CreateTurboModeTools(plugin, approvalPolicy)
+                : provider.CreateTools(plugin, approvalPolicy);
             foreach (var tool in pluginTools)
             {
                 var trusted = IsTrustedToolProvider(provider, tool.Name);

@@ -40,7 +40,7 @@ public class GitHubPullRequestToolsTests
     };
 
     private static IReadOnlyList<AITool> Tools(Recorder recorder, Func<HttpRequestMessage, (HttpStatusCode, string)> route, ApprovalPolicy policy = ApprovalPolicy.None) =>
-        new GitHubPluginProvider(new RoutingFactory(recorder, route)).CreateTools(Entry(), new BotDefinition { ApprovalPolicy = policy });
+        new GitHubPluginProvider(new RoutingFactory(recorder, route)).CreateTools(Entry(), policy);
 
     private static AIFunction Tool(IReadOnlyList<AITool> tools, string name)
     {

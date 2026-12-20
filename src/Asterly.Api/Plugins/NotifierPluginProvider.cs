@@ -14,7 +14,7 @@ public sealed class NotifierPluginProvider(IHttpClientFactory httpClientFactory)
 
     public string Kind => PluginKind;
 
-    public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, BotDefinition bot)
+    public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, ApprovalPolicy approvalPolicy)
     {
         var webhookUrl = entry.EndpointOrCommand?.Trim() ?? string.Empty;
 
@@ -44,7 +44,7 @@ public sealed class NotifierPluginProvider(IHttpClientFactory httpClientFactory)
             name: "notify_webhook",
             description: "Sends a notification message to the configured Slack, Teams, Discord, or custom webhook.");
 
-        AITool tool = bot.ApprovalPolicy != ApprovalPolicy.None
+        AITool tool = approvalPolicy != ApprovalPolicy.None
             ? new ApprovalRequiredAIFunction(notifyCore)
             : notifyCore;
 

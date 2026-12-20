@@ -12,7 +12,13 @@ public interface IBotPluginProvider
 {
     string Kind { get; }
 
-    IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, BotDefinition bot);
+    /// <summary>
+    /// Builds the plugin's tools for a bot whose <paramref name="approvalPolicy"/> is the policy the run actually
+    /// enforces, not necessarily the one stored: #829 lets an administrator floor it, and the tool shape a provider
+    /// picks here has to match that floor, so the effective value is handed in and the stored row is never reachable
+    /// from here.
+    /// </summary>
+    IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, ApprovalPolicy approvalPolicy);
 
     Task<PluginTestResult> TestConnectionAsync(PluginRegistryEntry entry, CancellationToken ct);
 }
@@ -25,5 +31,5 @@ public interface IAsyncToolPreloader
 
 public interface ITurboModePluginProvider
 {
-    IReadOnlyList<AITool> CreateTurboModeTools(PluginRegistryEntry entry, BotDefinition bot);
+    IReadOnlyList<AITool> CreateTurboModeTools(PluginRegistryEntry entry, ApprovalPolicy approvalPolicy);
 }

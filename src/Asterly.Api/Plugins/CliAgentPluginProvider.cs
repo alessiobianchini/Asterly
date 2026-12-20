@@ -24,7 +24,7 @@ public sealed class CliAgentPluginProvider : IBotPluginProvider
 
     public string Kind => PluginKind;
 
-    public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, BotDefinition bot)
+    public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, ApprovalPolicy approvalPolicy)
     {
         var config = PluginConfigHelper.ReadStringMap(entry.ConfigJson);
         var command = string.IsNullOrWhiteSpace(entry.EndpointOrCommand)
@@ -84,7 +84,7 @@ public sealed class CliAgentPluginProvider : IBotPluginProvider
             name: "cli_run_agent",
             description: $"Runs the configured desktop CLI tool ({command}) inside an allowed workspace directory.");
 
-        AITool tool = bot.ApprovalPolicy != ApprovalPolicy.None
+        AITool tool = approvalPolicy != ApprovalPolicy.None
             ? new ApprovalRequiredAIFunction(runCliCore)
             : runCliCore;
 

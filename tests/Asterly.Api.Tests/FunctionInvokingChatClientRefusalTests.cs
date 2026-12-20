@@ -35,7 +35,7 @@ public sealed class FunctionInvokingChatClientRefusalTests
                 Name = "Dev",
                 ApprovalPolicy = ApprovalPolicy.CriticalOnly
             };
-            var tool = Assert.IsAssignableFrom<AIFunction>(provider.CreateTools(entry, bot).First());
+            var tool = Assert.IsAssignableFrom<AIFunction>(provider.CreateTools(entry, bot.ApprovalPolicy).First());
 
             var modelToolResult = await InvokeToolAsync(
                 tool,

@@ -69,7 +69,7 @@ public class PluginProviderSsrfTests
 
         var provider = new NotifierPluginProvider(recorder.Factory);
         var entry = new PluginRegistryEntry { Name = "hook", Kind = NotifierPluginProvider.PluginKind, EndpointOrCommand = "http://hooks.example/incoming" };
-        var tool = Assert.IsAssignableFrom<AIFunction>(provider.CreateTools(entry, Bot()).Single(t => t.Name == "notify_webhook"));
+        var tool = Assert.IsAssignableFrom<AIFunction>(provider.CreateTools(entry, Bot().ApprovalPolicy).Single(t => t.Name == "notify_webhook"));
 
         var output = await InvokeAsync(tool, ("message", "deploy finished"), ("title", null));
 
@@ -135,7 +135,7 @@ public class PluginProviderSsrfTests
             ConfigJson = """{"provider":"searxng","apiKey":""}"""
         };
         return Assert.IsAssignableFrom<AIFunction>(provider
-            .CreateTools(entry, Bot())
+            .CreateTools(entry, Bot().ApprovalPolicy)
             .Single(t => t.Name == "web_search"));
     }
 

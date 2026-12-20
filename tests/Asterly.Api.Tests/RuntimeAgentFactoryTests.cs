@@ -192,6 +192,86 @@ public class RuntimeAgentFactoryTests
             tool => tool.Name == CriticalDecisionTools.ProposeCriticalDecisionToolName);
     }
 
+    // #829 AC2's other half, and the supervisor's review item: the plugin providers pick their tool *shape* from the
+    // stored policy before the factory's approval pass runs, so clamping only in the factory leaves a below-floor bot
+    // holding an ungated tool the floor was meant to replace. Discriminator is the terminal plugin, which is the only
+    // provider whose tool set differs by policy at all (LocalTerminalPluginProvider.cs:122-146): stored CriticalOnly
+    // gets a read-only terminal_exec plus an approval-gated terminal_exec_critical, stored None gets one plain
+    // ungated terminal_exec. Comparing against a bot actually stored at the floor makes the assertion self-evident
+    // rather than a hand-written tool list, and it is exactly the parity a floor promises.
+    [Fact]
+    public void RuntimeAgentFactory_FloorRaisesStoredNoneToTheToolShapeOfTheFloorPolicy()
+    {
+        var provider = new LocalTerminalPluginProvider();
+        var plugin = new PluginRegistryEntry
+        {
+            Id = Guid.NewGuid(),
+            Name = "term",
+            Kind = LocalTerminalPluginProvider.PluginKind,
+            IsEnabled = true,
+            ConfigJson = "{}"
+        };
+        var flooredBot = CreateBot(policy: ApprovalPolicy.None);
+
+        var flooredTools = ToolsOf(new RuntimeAgentFactory(
+            new StubLlmClientFactory(new FakeChatClient()),
+            [provider],
+            configuration: FloorConfiguration("CriticalOnly")).CreateAgent(
+                flooredBot, CreateEndpoint(), [plugin], [plugin.Id.ToString()]));
+
+        // The reference agent: a bot whose owner genuinely chose CriticalOnly, no floor involved.
+        var referenceTools = ToolsOf(new RuntimeAgentFactory(
+            new StubLlmClientFactory(new FakeChatClient()),
+            [provider]).CreateAgent(
+                CreateBot(policy: ApprovalPolicy.CriticalOnly), CreateEndpoint(), [plugin], [plugin.Id.ToString()]));
+
+        Assert.Equal(referenceTools.Select(tool => tool.Name).Order(), flooredTools.Select(tool => tool.Name).Order());
+        // Named explicitly as well: an equality of two one-tool lists would otherwise pass this test.
+        Assert.Contains("terminal_exec_critical", flooredTools.Select(tool => tool.Name));
+        // Effective-only: the row keeps what its owner chose, so deleting the key restores the plain tool.
+        Assert.Equal(ApprovalPolicy.None, flooredBot.ApprovalPolicy);
+    }
+
+    // Floor Always over a stored CriticalOnly: the providers gate on "!= None" (7 of them) and on "== Always" (MCP),
+    // so a bot that is merely CriticalOnly today gets one unrestricted tool from the terminal plugin where an Always
+    // bot gets a single approval-gated one. Same parity argument, opposite direction.
+    [Fact]
+    public void RuntimeAgentFactory_FloorAlwaysRaisesStoredCriticalOnlyToTheToolShapeOfAlways()
+    {
+        var provider = new LocalTerminalPluginProvider();
+        var plugin = new PluginRegistryEntry
+        {
+            Id = Guid.NewGuid(),
+            Name = "term",
+            Kind = LocalTerminalPluginProvider.PluginKind,
+            IsEnabled = true,
+            ConfigJson = "{}"
+        };
+        var flooredBot = CreateBot(policy: ApprovalPolicy.CriticalOnly);
+
+        var flooredTools = ToolsOf(new RuntimeAgentFactory(
+            new StubLlmClientFactory(new FakeChatClient()),
+            [provider],
+            configuration: FloorConfiguration("Always")).CreateAgent(
+                flooredBot, CreateEndpoint(), [plugin], [plugin.Id.ToString()]));
+
+        var referenceTools = ToolsOf(new RuntimeAgentFactory(
+            new StubLlmClientFactory(new FakeChatClient()),
+            [provider]).CreateAgent(
+                CreateBot(policy: ApprovalPolicy.Always), CreateEndpoint(), [plugin], [plugin.Id.ToString()]));
+
+        Assert.Equal(referenceTools.Select(tool => tool.Name).Order(), flooredTools.Select(tool => tool.Name).Order());
+        Assert.Single(flooredTools, tool => tool.Name == "terminal_exec");
+        Assert.Equal(ApprovalPolicy.CriticalOnly, flooredBot.ApprovalPolicy);
+    }
+
+    private static IReadOnlyList<AITool> ToolsOf(Microsoft.Agents.AI.AIAgent agent)
+    {
+        var tools = Assert.IsType<ChatClientAgent>(agent).GetService<ChatClientAgentOptions>()?.ChatOptions?.Tools;
+        Assert.NotNull(tools);
+        return tools.ToList();
+    }
+
     private static IConfigurationRoot FloorConfiguration(string value) => new ConfigurationBuilder()
         .AddInMemoryCollection(new Dictionary<string, string?> { ["Approval:MinimumPolicy"] = value })
         .Build();
@@ -598,7 +678,7 @@ public class RuntimeAgentFactoryTests
     {
         public string Kind => kind;
 
-        public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, BotDefinition bot) =>
+        public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, ApprovalPolicy approvalPolicy) =>
             [AIFunctionFactory.Create(() => "ok", toolName, "Stub room tool")];
 
         public Task<PluginTestResult> TestConnectionAsync(PluginRegistryEntry entry, CancellationToken ct) =>
@@ -609,7 +689,7 @@ public class RuntimeAgentFactoryTests
     {
         public string Kind => "TieredStub";
 
-        public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, BotDefinition bot) =>
+        public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, ApprovalPolicy approvalPolicy) =>
         new[]
         {
             "file_create",
