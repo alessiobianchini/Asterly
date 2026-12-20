@@ -54,13 +54,7 @@ jobs:
 
       - name: Ensure Inno Setup 6
         shell: pwsh
-        run: |
-          $found = (Get-Command iscc -ErrorAction SilentlyContinue) -or
-            (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe") -or
-            (Test-Path "${env:LOCALAPPDATA}\Programs\Inno Setup 6\ISCC.exe")
-          if (-not $found) {
-            choco install innosetup -y --no-progress
-          }
+        run: & ./.github/scripts/Install-InnoSetup.ps1
 
       - name: Prepare code signing
         shell: pwsh

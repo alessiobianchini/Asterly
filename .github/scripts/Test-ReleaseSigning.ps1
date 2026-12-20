@@ -172,6 +172,47 @@ Assert-Passes 'Publisher in its own secretless job' @(Get-PublisherJobFailures -
     '      uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6'
 ))
 
+# --- Rule 4: Inno Setup must come from an exact, hash-verified installer ------------------------
+$innoInstallerPath = Join-Path $PSScriptRoot 'Install-InnoSetup.ps1'
+$repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
+$innoRecordPath = Join-Path $repoRoot 'installer\inno-setup-integrity.json'
+if (-not (Test-Path -LiteralPath $innoInstallerPath)) { throw 'Install-InnoSetup.ps1 is missing; the release must not install mutable Inno Setup.' }
+if (-not (Test-Path -LiteralPath $innoRecordPath)) { throw 'installer/inno-setup-integrity.json is missing; Inno Setup has no pinned installer hash.' }
+
+. $innoInstallerPath
+$innoRecord = Get-Content -Raw -LiteralPath $innoRecordPath | ConvertFrom-Json
+Assert-Passes 'Exact Inno versioned source and hash' @(Get-InnoSetupRecordFailures -Record $innoRecord)
+Assert-Passes 'Matching Inno installer hash' @(Get-InnoSetupHashFailures -Record $innoRecord -ObservedHash $innoRecord.sha256)
+Assert-Blocks 'Floating Inno version' @(Get-InnoSetupRecordFailures -Record ([pscustomobject]@{
+    version = '6.7.*'
+    url = $innoRecord.url
+    sha256 = $innoRecord.sha256
+})) 'exact'
+Assert-Blocks 'Mutable Inno download URL' @(Get-InnoSetupRecordFailures -Record ([pscustomobject]@{
+    version = $innoRecord.version
+    url = 'https://github.com/jrsoftware/issrc/releases/latest/download/innosetup.exe'
+    sha256 = $innoRecord.sha256
+})) 'versioned official release URL'
+Assert-Blocks 'Malformed Inno installer hash' @(Get-InnoSetupRecordFailures -Record ([pscustomobject]@{
+    version = $innoRecord.version
+    url = $innoRecord.url
+    sha256 = 'not-a-hash'
+})) '64 hexadecimal'
+Assert-Blocks 'Unverified Inno installer bytes' @(Get-InnoSetupHashFailures -Record $innoRecord -ObservedHash ('b' * 64)) 'does not match'
+Assert-Blocks 'Inno installer was not hashed' @(Get-InnoSetupHashFailures -Record $innoRecord -ObservedHash '') 'not produced'
+
+$workflow = Get-Content -Raw -LiteralPath $workflowPath
+if ($workflow -notmatch 'Install-InnoSetup\.ps1') { throw 'release-desktop.yml does not install Inno Setup through the verified script.' }
+if ($workflow -match '(?im)choco\s+install\s+innosetup') { throw 'release-desktop.yml still installs Inno Setup from mutable Chocolatey metadata.' }
+$innoScriptText = (Get-Content -LiteralPath $innoInstallerPath | Where-Object { $_ -notmatch '^\s*#' }) -join "`n"
+$downloadIndex = $innoScriptText.IndexOf('Invoke-WebRequest')
+$hashIndex = $innoScriptText.IndexOf('Get-FileHash')
+$verifyIndex = $innoScriptText.IndexOf('Get-InnoSetupHashFailures -Record $record -ObservedHash $actualHash')
+$runInstallerIndex = $innoScriptText.IndexOf('Start-Process -FilePath $installerPath')
+if ($downloadIndex -lt 0 -or $hashIndex -le $downloadIndex -or $verifyIndex -le $hashIndex -or $runInstallerIndex -le $verifyIndex) {
+    throw 'Install-InnoSetup.ps1 must download, hash, compare with the pin, and only then run the installer.'
+}
+
 # The shipped workflow must obey rule 3, and the build job must keep verifying what it signs.
 $workflowLines = @(Get-Content -LiteralPath $workflowPath)
 foreach ($failure in @(Get-PublisherJobFailures -Lines $workflowLines)) { throw "release-desktop.yml: $failure" }
@@ -181,4 +222,4 @@ if ($buildText -notlike '*upload-artifact*') { throw 'The build job no longer up
 if ($buildText -notlike '*Assert-ReleaseSignerPinned.ps1*') { throw 'The build job no longer asserts the release signer pin (issue 588).' }
 if ($buildText -like '*action-gh-release*') { throw "'Create GitHub Release' is back inside the build job that holds the signing secrets (issue 591)." }
 
-Write-Output 'Release signing tests passed: a v* tag build without signing secrets or without a pinned signer blocks, a manual dispatch build stays allowed unsigned, and the release publisher runs in a job that holds no signing secret.'
+Write-Output 'Release signing tests passed: tag signing fails closed, the publisher holds no signing secret, and Inno Setup requires an exact versioned source with a matching SHA-256 before execution.'
