@@ -196,3 +196,123 @@ describe('General settings load states (issue 831)', () => {
     fetchMock.mockRestore()
   })
 })
+
+type LoadEndpoint = 'app-settings' | 'chat-bridge' | 'rooms'
+
+/** Each load answers 200 unless its flag is set; the flags stay mutable so a Retry can be made to succeed. */
+function setupLoadFailure(failing: Partial<Record<LoadEndpoint, boolean>>, rooms: { id: string, name: string, isDirect: boolean }[] = []) {
+  const state: Record<LoadEndpoint, boolean> = { 'app-settings': false, 'chat-bridge': false, rooms: false, ...failing }
+  const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const url = String(input)
+    if (url.endsWith('/api/rooms')) {
+      return state.rooms
+        ? jsonAnswer(500, { error: 'The room list is unavailable.' })
+        : jsonAnswer(200, rooms)
+    }
+    if (url.endsWith('/api/app-settings')) {
+      const body = init?.method === 'PUT' ? String(init.body) : '{"keepAwakeEnabled":true,"automationEnabled":false}'
+      return state['app-settings'] && init?.method !== 'PUT'
+        ? jsonAnswer(503, { error: 'The settings store is still starting up.' })
+        : jsonAnswer(200, JSON.parse(body))
+    }
+    if (url.endsWith('/api/chat-bridge/telegram') && init?.method !== 'PUT' && state['chat-bridge']) {
+      return jsonAnswer(502, { error: 'Telegram bridge settings are unavailable.' })
+    }
+    return answerOtherEndpoints(url, init)
+  })
+  return { fetchMock, state }
+}
+
+// Issue 833: the three reads are independent, so one rejected GET must not disable or hide the sections that answered.
+// Constraint shared with the existing tests above: only ONE role="status" and ONE role="alert" may be in the tree at a
+// time, so failed reads report an alert per section while the pending state keeps the single #832 status line.
+describe('General settings partial load states (issue 833)', () => {
+  it('keeps keep-awake and the bridge card working when only the room list fails', async () => {
+    const { fetchMock, state } = setupLoadFailure({ rooms: true }, [{ id: 'room-a', name: 'Alpha', isDirect: false }])
+    render(<SettingsGeneralTab />)
+
+    const checkbox = await screen.findByRole('checkbox', { name: /keep windows awake/i })
+    await waitFor(() => expect(checkbox).toBeEnabled())
+    expect(checkbox).toBeChecked()
+    expect(await screen.findByRole('checkbox', { name: /enable telegram bridge/i })).toBeEnabled()
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/room/i)
+    // A failed read must not be rendered as "there are no rooms".
+    expect(screen.queryByText(/no rooms available/i)).toBeNull()
+
+    state.rooms = false
+    fireEvent.click(screen.getByRole('button', { name: /retry/i }))
+    expect(await screen.findByRole('checkbox', { name: /alpha/i })).not.toBeChecked()
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    fetchMock.mockRestore()
+  })
+
+  it('keeps keep-awake working when only the Telegram bridge settings fail', async () => {
+    const { fetchMock, state } = setupLoadFailure({ 'chat-bridge': true })
+    render(<SettingsGeneralTab />)
+
+    const checkbox = await screen.findByRole('checkbox', { name: /keep windows awake/i })
+    await waitFor(() => expect(checkbox).toBeEnabled())
+    expect(checkbox).toBeChecked()
+    // The card the user needs in order to fix the problem must still be there, not hidden.
+    expect(screen.getByRole('heading', { name: /telegram bridge/i })).toBeTruthy()
+    expect(await screen.findByRole('alert')).toHaveTextContent(/telegram/i)
+
+    state['chat-bridge'] = false
+    fireEvent.click(screen.getByRole('button', { name: /retry/i }))
+    expect(await screen.findByRole('checkbox', { name: /enable telegram bridge/i })).toBeEnabled()
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    fetchMock.mockRestore()
+  })
+
+  it('keeps the bridge card working when only the app settings fail', async () => {
+    const { fetchMock, state } = setupLoadFailure({ 'app-settings': true })
+    render(<SettingsGeneralTab />)
+
+    const checkbox = await screen.findByRole('checkbox', { name: /keep windows awake/i })
+    expect(checkbox).toBeDisabled()
+    expect(await screen.findByRole('alert')).toHaveTextContent(/start/i)
+    // The unrelated section loaded fine, so it must be usable, not gone.
+    const bridgeEnabled = screen.getByRole('checkbox', { name: /enable telegram bridge/i })
+    expect(bridgeEnabled).toBeEnabled()
+
+    state['app-settings'] = false
+    fireEvent.click(screen.getByRole('button', { name: /retry/i }))
+    await waitFor(() => expect(checkbox).toBeEnabled())
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    fetchMock.mockRestore()
+  })
+
+  // The rooms alert lived only inside the bridge card, so a room-list failure that lands while the bridge
+  // request is still in flight was invisible and unretryable.
+  it('surfaces the room-list failure even while the bridge card is still loading', async () => {
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    let roomsFails = true
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input)
+      if (url.endsWith('/api/rooms')) {
+        return roomsFails
+          ? jsonAnswer(500, { error: 'The room list is unavailable.' })
+          : jsonAnswer(200, [{ id: 'room-a', name: 'Alpha', isDirect: false }])
+      }
+      if (url.endsWith('/api/chat-bridge/telegram') && init?.method !== 'PUT') await gate
+      return answerOtherEndpoints(url, init)
+    })
+
+    render(<SettingsGeneralTab />)
+    const checkbox = await screen.findByRole('checkbox', { name: /keep windows awake/i })
+    await waitFor(() => expect(checkbox).toBeEnabled())
+    expect(await screen.findByRole('alert')).toHaveTextContent(/room/i)
+    expect(screen.getByRole('button', { name: /retry/i })).toBeTruthy()
+    expect(screen.queryByText(/no rooms available/i)).toBeNull()
+
+    roomsFails = false
+    fireEvent.click(screen.getByRole('button', { name: /retry/i }))
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+
+    release()
+    await screen.findByRole('checkbox', { name: /enable telegram bridge/i })
+    fetchMock.mockRestore()
+  })
+})

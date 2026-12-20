@@ -9,35 +9,76 @@ import {
 } from '../../api/client'
 import type { ChatBridgeSettings, RoomResponse } from '../../types/api'
 
+type LoadSection = 'appSettings' | 'bridge' | 'rooms'
+
+/** The three reads below are independent, so each one owns its value and its failure message. */
+function failureMessage(err: unknown, fallback: string) {
+  return err instanceof Error && err.message ? err.message : fallback
+}
+
 export function SettingsGeneralTab() {
   const [keepAwake, setKeepAwake] = useState<boolean | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [rooms, setRooms] = useState<RoomResponse[]>([])
+  const [rooms, setRooms] = useState<RoomResponse[] | null>(null)
   const [bridge, setBridge] = useState<ChatBridgeSettings | null>(null)
+  const [loadErrors, setLoadErrors] = useState<Partial<Record<LoadSection, string>>>({})
   const [botToken, setBotToken] = useState('')
   const [allowedChats, setAllowedChats] = useState('')
   const [pairingCode, setPairingCode] = useState('')
   const [pairingExpiresAt, setPairingExpiresAt] = useState('')
 
   const statusId = useId()
-  const [reloadKey, setReloadKey] = useState(0)
+  const [retryKeys, setRetryKeys] = useState<Record<LoadSection, number>>({ appSettings: 0, bridge: 0, rooms: 0 })
+  const { appSettings: appSettingsKey, bridge: bridgeKey, rooms: roomsKey } = retryKeys
 
   useEffect(() => {
     let cancelled = false
-    Promise.all([fetchAppSettings(), fetchChatBridgeSettings(), fetchRooms()])
-      .then(([appSettings, bridgeSettings, loadedRooms]) => {
-        if (!cancelled) {
-          setKeepAwake(appSettings.keepAwakeEnabled)
-          setBridge(bridgeSettings)
-          setAllowedChats(bridgeSettings.allowedChatIds.join(', '))
-          setRooms(loadedRooms.filter((room) => !room.isDirect && !room.isArchived))
-        }
+    fetchAppSettings()
+      .then((appSettings) => {
+        if (cancelled) return
+        setKeepAwake(appSettings.keepAwakeEnabled)
+        setLoadErrors((current) => ({ ...current, appSettings: undefined }))
       })
       .catch((err: unknown) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : 'Failed to load general settings.')
+        if (!cancelled) setLoadErrors((current) => ({ ...current, appSettings: failureMessage(err, 'Failed to load the keep-awake setting.') }))
       })
     return () => { cancelled = true }
-  }, [reloadKey])
+  }, [appSettingsKey])
+
+  useEffect(() => {
+    let cancelled = false
+    fetchChatBridgeSettings()
+      .then((bridgeSettings) => {
+        if (cancelled) return
+        setBridge(bridgeSettings)
+        setAllowedChats(bridgeSettings.allowedChatIds.join(', '))
+        setLoadErrors((current) => ({ ...current, bridge: undefined }))
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setLoadErrors((current) => ({ ...current, bridge: failureMessage(err, 'Failed to load the Telegram bridge settings.') }))
+      })
+    return () => { cancelled = true }
+  }, [bridgeKey])
+
+  useEffect(() => {
+    let cancelled = false
+    fetchRooms()
+      .then((loadedRooms) => {
+        if (cancelled) return
+        setRooms(loadedRooms.filter((room) => !room.isDirect && !room.isArchived))
+        setLoadErrors((current) => ({ ...current, rooms: undefined }))
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setLoadErrors((current) => ({ ...current, rooms: failureMessage(err, 'Failed to load the room list.') }))
+      })
+    return () => { cancelled = true }
+  }, [roomsKey])
+
+  function retry(section: LoadSection) {
+    setError(null)
+    setLoadErrors((current): Partial<Record<LoadSection, string>> => ({ ...current, [section]: undefined }))
+    setRetryKeys((current): Record<LoadSection, number> => ({ ...current, [section]: current[section] + 1 }))
+  }
 
   async function toggle(enabled: boolean) {
     setError(null)
@@ -87,6 +128,8 @@ export function SettingsGeneralTab() {
     }
   }
 
+  const visibleRooms = rooms ?? []
+
   return (
     <div className="space-y-4">
       <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
@@ -107,33 +150,60 @@ export function SettingsGeneralTab() {
             </span>
           </span>
         </label>
-        {keepAwake === null && !error && (
+        {keepAwake === null && !error && !loadErrors.appSettings && (
           <p id={statusId} role="status" className="mt-2 text-xs text-slate-500">
             Loading current value…
           </p>
         )}
-        {keepAwake === null && error && (
-          <p id={statusId} className="mt-2 text-xs text-slate-500">
-            Current value unavailable.
-          </p>
-        )}
-        {keepAwake === null && error && (
-          <button
-            type="button"
-            onClick={() => { setError(null); setReloadKey((key) => key + 1) }}
-            className="mt-3 rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-800"
-          >
-            Retry
-          </button>
+        {keepAwake === null && loadErrors.appSettings && (
+          <>
+            <p role="alert" className="mt-2 text-sm text-red-700">{loadErrors.appSettings}</p>
+            <p id={statusId} className="mt-1 text-xs text-slate-500">Current value unavailable.</p>
+            <button
+              type="button"
+              onClick={() => retry('appSettings')}
+              className="mt-3 rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-800"
+            >
+              Retry
+            </button>
+          </>
         )}
       </section>
 
-      {bridge && (
-        <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
-          <h2 className="text-lg font-semibold text-slate-900">Telegram bridge</h2>
-          <p className="mt-1 text-sm text-slate-500">
-            Outbound-only polling. The bridge has no public inbound endpoint and no shell or file commands.
-          </p>
+      <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+        <h2 className="text-lg font-semibold text-slate-900">Telegram bridge</h2>
+        <p className="mt-1 text-sm text-slate-500">
+          Outbound-only polling. The bridge has no public inbound endpoint and no shell or file commands.
+        </p>
+        {!bridge && loadErrors.bridge && (
+          <>
+            <p role="alert" className="mt-3 text-sm text-red-700">{loadErrors.bridge}</p>
+            <button
+              type="button"
+              onClick={() => retry('bridge')}
+              className="mt-3 rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-800"
+            >
+              Retry
+            </button>
+          </>
+        )}
+        {!bridge && !loadErrors.bridge && (
+          <p className="mt-3 text-xs text-slate-500">Loading Telegram bridge settings…</p>
+        )}
+        {!bridge && !loadErrors.bridge && loadErrors.rooms && (
+          <div className="mt-3">
+            <p role="alert" className="text-sm text-red-700">{loadErrors.rooms}</p>
+            <button
+              type="button"
+              onClick={() => retry('rooms')}
+              className="mt-2 rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-800"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+        {bridge && (
+          <>
           <label className="mt-4 flex items-start gap-3 text-sm">
             <input
               type="checkbox"
@@ -187,14 +257,27 @@ export function SettingsGeneralTab() {
                 className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"
               >
                 <option value="">No room selected</option>
-                {rooms.map((room) => <option key={room.id} value={room.id}>{room.name}</option>)}
+                {visibleRooms.map((room) => <option key={room.id} value={room.id}>{room.name}</option>)}
               </select>
             </label>
             <fieldset className="text-sm md:col-span-2">
               <legend className="font-medium text-slate-800">Allowed rooms for /room</legend>
               <p className="mt-1 text-slate-500">Choose rooms that Telegram may switch to. The bound room is also allowed when the list is not empty. With no rooms selected, switching is disabled.</p>
-              {rooms.length === 0 && <p className="mt-1 text-slate-500">No rooms available.</p>}
-              {rooms.map((room) => (
+              {loadErrors.rooms && (
+                <>
+                  <p role="alert" className="mt-1 text-sm text-red-700">{loadErrors.rooms}</p>
+                  <button
+                    type="button"
+                    onClick={() => retry('rooms')}
+                    className="mt-2 rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-800"
+                  >
+                    Retry
+                  </button>
+                </>
+              )}
+              {rooms === null && !loadErrors.rooms && <p className="mt-1 text-xs text-slate-500">Loading rooms…</p>}
+              {rooms !== null && visibleRooms.length === 0 && <p className="mt-1 text-slate-500">No rooms available.</p>}
+              {visibleRooms.map((room) => (
                 <label key={room.id} className="mt-2 flex items-center gap-2">
                   <input
                     type="checkbox"
@@ -212,7 +295,7 @@ export function SettingsGeneralTab() {
                   {room.name}
                 </label>
               ))}
-              {bridge.allowedRoomIds.filter((id) => !rooms.some((room) => room.id === id)).map((id) => (
+              {bridge.allowedRoomIds.filter((id) => !visibleRooms.some((room) => room.id === id)).map((id) => (
                 <label key={id} className="mt-2 flex items-center gap-2">
                   <input
                     type="checkbox"
@@ -240,8 +323,9 @@ export function SettingsGeneralTab() {
               Pairing code <strong>{pairingCode}</strong> expires at {pairingExpiresAt}. Send <strong>/pair {pairingCode}</strong> from Telegram.
             </p>
           )}
-        </section>
-      )}
+          </>
+        )}
+      </section>
       {error && <p role="alert" className="mt-3 text-sm text-red-700">{error}</p>}
     </div>
   )
