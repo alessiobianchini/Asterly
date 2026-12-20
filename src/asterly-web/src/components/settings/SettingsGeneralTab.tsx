@@ -190,6 +190,18 @@ export function SettingsGeneralTab() {
         {!bridge && !loadErrors.bridge && (
           <p className="mt-3 text-xs text-slate-500">Loading Telegram bridge settings…</p>
         )}
+        {!bridge && !loadErrors.bridge && loadErrors.rooms && (
+          <div className="mt-3">
+            <p role="alert" className="text-sm text-red-700">{loadErrors.rooms}</p>
+            <button
+              type="button"
+              onClick={() => retry('rooms')}
+              className="mt-2 rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-800"
+            >
+              Retry
+            </button>
+          </div>
+        )}
         {bridge && (
           <>
           <label className="mt-4 flex items-start gap-3 text-sm">

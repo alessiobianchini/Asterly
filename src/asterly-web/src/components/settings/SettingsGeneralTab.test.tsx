@@ -282,4 +282,37 @@ describe('General settings partial load states (issue 833)', () => {
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
     fetchMock.mockRestore()
   })
+
+  // The rooms alert lived only inside the bridge card, so a room-list failure that lands while the bridge
+  // request is still in flight was invisible and unretryable.
+  it('surfaces the room-list failure even while the bridge card is still loading', async () => {
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    let roomsFails = true
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input)
+      if (url.endsWith('/api/rooms')) {
+        return roomsFails
+          ? jsonAnswer(500, { error: 'The room list is unavailable.' })
+          : jsonAnswer(200, [{ id: 'room-a', name: 'Alpha', isDirect: false }])
+      }
+      if (url.endsWith('/api/chat-bridge/telegram') && init?.method !== 'PUT') await gate
+      return answerOtherEndpoints(url, init)
+    })
+
+    render(<SettingsGeneralTab />)
+    const checkbox = await screen.findByRole('checkbox', { name: /keep windows awake/i })
+    await waitFor(() => expect(checkbox).toBeEnabled())
+    expect(await screen.findByRole('alert')).toHaveTextContent(/room/i)
+    expect(screen.getByRole('button', { name: /retry/i })).toBeTruthy()
+    expect(screen.queryByText(/no rooms available/i)).toBeNull()
+
+    roomsFails = false
+    fireEvent.click(screen.getByRole('button', { name: /retry/i }))
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+
+    release()
+    await screen.findByRole('checkbox', { name: /enable telegram bridge/i })
+    fetchMock.mockRestore()
+  })
 })
