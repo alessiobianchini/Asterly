@@ -71,11 +71,11 @@ public class ApprovalPolicyFloorTests
         return await db.Bots.AsNoTracking().Where(b => b.Id == botId).Select(b => b.ApprovalPolicy).FirstAsync();
     }
 
-    private static async Task<int> BotCountAsync(WebApplicationFactory<Program> factory)
+    private static async Task<bool> HasBotAsync(WebApplicationFactory<Program> factory, string name)
     {
         await using var scope = factory.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AsterlyDbContext>();
-        return await db.Bots.CountAsync();
+        return await db.Bots.AsNoTracking().AnyAsync(b => b.Name == name);
     }
 
     // ---- AC1: the create path ----
@@ -99,7 +99,9 @@ public class ApprovalPolicyFloorTests
         var body = await response.Content.ReadAsStringAsync();
         // The operator has to find the key without grepping source (same style as TurboModePolicyEndpointsTests:74).
         Assert.Contains(MinimumPolicyKey, body, StringComparison.Ordinal);
-        Assert.Equal(0, await BotCountAsync(factory));
+        // Name-based: DbSeeder plants the built-in bots in every fresh database (DbSeeder.cs:31-37), so a total row
+        // count can never be the oracle for "the refusal wrote nothing".
+        Assert.False(await HasBotAsync(factory, "FloorCreateBot"));
     }
 
     // The floor must not over-reach: a policy at or above it is stored as asked.
@@ -160,7 +162,7 @@ public class ApprovalPolicyFloorTests
         });
 
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
-        Assert.Equal(0, await BotCountAsync(factory));
+        Assert.False(await HasBotAsync(factory, "TypoFloorBot"));
     }
 
     // ---- AC1: the update path (the second write path that #679's single-path fix missed) ----
