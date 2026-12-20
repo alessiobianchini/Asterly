@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Asterly.Api.Agents;
 using Asterly.Api.Data;
+using Asterly.Api.Orchestration;
 using Microsoft.EntityFrameworkCore;
 
 namespace Asterly.Api.Endpoints;
@@ -25,7 +26,7 @@ public static partial class BotsEndpoints
             licenseNotice = DefaultSkillCatalog.LicenseNotice
         }));
 
-        group.MapGet("/", async (AsterlyDbContext db, CancellationToken ct) =>
+        group.MapGet("/", async (AsterlyDbContext db, IConfiguration configuration, CancellationToken ct) =>
         {
             var bots = await db.Bots
                 .AsNoTracking()
@@ -33,21 +34,44 @@ public static partial class BotsEndpoints
                 .ThenBy(b => b.Name)
                 .ToListAsync(ct);
 
-            return Results.Ok(bots.Select(ToResponse).ToList());
+            // #829 AC2: what the settings screen shows is what the bot does, so the stored row is read through the
+            // floor. A row stored below it would otherwise render as an option that every save then refuses.
+            var floor = ApprovalPolicyFloor.Resolve(configuration);
+
+            return Results.Ok(bots.Select(bot => ToResponse(bot, floor)).ToList());
         });
 
-        group.MapGet("/{id:guid}", async (Guid id, AsterlyDbContext db, CancellationToken ct) =>
+        group.MapGet("/{id:guid}", async (Guid id, AsterlyDbContext db, IConfiguration configuration, CancellationToken ct) =>
         {
             var bot = await db.Bots.AsNoTracking().FirstOrDefaultAsync(b => b.Id == id, ct);
-            return bot is null ? Results.NotFound() : Results.Ok(ToResponse(bot));
+            return bot is null
+                ? Results.NotFound()
+                : Results.Ok(ToResponse(bot, ApprovalPolicyFloor.Resolve(configuration)));
         });
 
-        group.MapPost("/", async (BotUpsertRequest request, AsterlyDbContext db, HttpContext httpContext, CancellationToken ct) =>
+        group.MapPost("/", async (BotUpsertRequest request, AsterlyDbContext db, HttpContext httpContext, IConfiguration configuration, CancellationToken ct) =>
         {
             var validationError = await ValidateBotRequestAsync(db, request, existingId: null, ct);
             if (validationError is not null)
             {
                 return validationError;
+            }
+
+            if (BelowFloor(request.ApprovalPolicy, configuration, out var floorValue))
+            {
+                // Issue 680 AC3's rule, applied here: the refusal is recorded under its own action, never as
+                // bot.created, so an operator can see who tried without it looking like a row was written.
+                db.AuditEntries.Add(AuditLog.Create(
+                    "bot.policy_denied",
+                    roomId: null,
+                    botName: request.Name,
+                    target: "approval-policy",
+                    outcome: "denied",
+                    detail: $"{ApprovalPolicyFloor.RefusalMessage(configuration)} Requested {request.ApprovalPolicy!.Value}, floor {floorValue}. No row was written.",
+                    clientIp: httpContext.Connection.RemoteIpAddress?.ToString()));
+                await db.SaveChangesAsync(ct);
+
+                return FloorRefusal(configuration);
             }
 
             if (!JsonBindingHelpers.TryNormalizeStringArrayJson(request.PluginBindingsJson, "PluginBindingsJson", out var normalizedPlugins, out var pluginErr))
@@ -72,7 +96,9 @@ public static partial class BotsEndpoints
                 BaseUrlOverride = NormalizeOptional(request.BaseUrlOverride),
                 ApiKeyOverride = NormalizeOptional(request.ApiKeyOverride),
                 ModelIdOverride = NormalizeOptional(request.ModelIdOverride),
-                ApprovalPolicy = request.ApprovalPolicy ?? ApprovalPolicy.CriticalOnly,
+                // An unspecified policy takes the floor when the default would sit below it (#829 AC1: a write path
+                // may never leave a below-floor row, whatever route the value took to get here).
+                ApprovalPolicy = ApprovalPolicyFloor.Effective(request.ApprovalPolicy ?? ApprovalPolicy.CriticalOnly, configuration),
                 PluginBindingsJson = normalizedPlugins,
                 McpServerIdsJson = normalizedMcp,
                 SkillProfile = request.SkillProfile ?? "auto",
@@ -92,7 +118,7 @@ public static partial class BotsEndpoints
             return Results.Created($"/api/bots/{bot.Id}", ToResponse(bot));
         });
 
-        group.MapPut("/{id:guid}", async (Guid id, BotUpsertRequest request, AsterlyDbContext db, HttpContext httpContext, CancellationToken ct) =>
+        group.MapPut("/{id:guid}", async (Guid id, BotUpsertRequest request, AsterlyDbContext db, HttpContext httpContext, IConfiguration configuration, CancellationToken ct) =>
         {
             var bot = await db.Bots.FirstOrDefaultAsync(b => b.Id == id, ct);
             if (bot is null)
@@ -104,6 +130,23 @@ public static partial class BotsEndpoints
             if (validationError is not null)
             {
                 return validationError;
+            }
+
+            if (BelowFloor(request.ApprovalPolicy, configuration, out var floorValue))
+            {
+                // A refusal is not a change: nothing on the row is touched, and the attempt is recorded under its
+                // own action so it cannot be mistaken for the bot.updated that did not happen (#680 AC3).
+                db.AuditEntries.Add(AuditLog.Create(
+                    "bot.policy_denied",
+                    roomId: null,
+                    botName: bot.Name,
+                    target: "approval-policy",
+                    outcome: "denied",
+                    detail: $"{ApprovalPolicyFloor.RefusalMessage(configuration)} Requested {request.ApprovalPolicy!.Value}, floor {floorValue}. The stored value was not changed.",
+                    clientIp: httpContext.Connection.RemoteIpAddress?.ToString()));
+                await db.SaveChangesAsync(ct);
+
+                return FloorRefusal(configuration);
             }
 
             // Issue 583: the audit detail lists only the fields this request actually changed.
@@ -197,6 +240,25 @@ public static partial class BotsEndpoints
         return routes;
     }
 
+    /// <summary>
+    /// True when the request names a policy explicitly and that policy sits below the configured floor. A null
+    /// field is not a request to go below it - the caller stores the default through the floor instead - so only
+    /// an explicit ask can be refused (#829 AC1).
+    /// </summary>
+    private static bool BelowFloor(ApprovalPolicy? requested, IConfiguration configuration, out ApprovalPolicy floor)
+    {
+        floor = ApprovalPolicyFloor.Resolve(configuration);
+        return requested.HasValue && requested.Value < floor;
+    }
+
+    /// <summary>
+    /// The refusal for a below-floor write: 403 with the key in the body, so the operator edits configuration
+    /// instead of grepping source (same contract TurboModePolicyEndpointsTests.cs:74 asserts for #680).
+    /// </summary>
+    private static IResult FloorRefusal(IConfiguration configuration) => Results.Json(
+        new { error = ApprovalPolicyFloor.RefusalMessage(configuration) },
+        statusCode: StatusCodes.Status403Forbidden);
+
     private static async Task<IResult?> ValidateBotRequestAsync(
         AsterlyDbContext db,
         BotUpsertRequest request,
@@ -283,7 +345,9 @@ public static partial class BotsEndpoints
     private static string? NormalizeOptional(string? value)
         => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
-    private static BotResponse ToResponse(BotDefinition bot) => new(
+    // The floor is applied on the way out as well as on the way in: a row stored before the floor existed stays
+    // as it is in the database but must not be shown as a choice the next save will refuse (#829 AC2).
+    private static BotResponse ToResponse(BotDefinition bot, ApprovalPolicy? floor = null) => new(
         bot.Id,
         bot.Name,
         bot.RoleDescription,
@@ -295,7 +359,7 @@ public static partial class BotsEndpoints
         bot.BaseUrlOverride,
         !string.IsNullOrWhiteSpace(SecretProtector.Readable(bot.ApiKeyOverride)),
         bot.ModelIdOverride,
-        bot.ApprovalPolicy,
+        ApprovalPolicyFloor.Effective(bot.ApprovalPolicy, floor ?? ApprovalPolicyFloor.NoFloor),
         bot.PluginBindingsJson,
         bot.McpServerIdsJson,
         bot.CreatedAt,

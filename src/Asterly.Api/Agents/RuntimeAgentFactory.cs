@@ -17,7 +17,8 @@ public sealed class RuntimeAgentFactory(
     ApprovalClassificationOptions? approvalOptions = null,
     RoomCodeIndexService? roomCodeIndex = null,
     IServiceScopeFactory? scopeFactory = null,
-    string? globalSkillsRoot = null) : IRuntimeAgentFactory
+    string? globalSkillsRoot = null,
+    IConfiguration? configuration = null) : IRuntimeAgentFactory
 {
     private readonly ApprovalClassificationOptions approvalOptions =
         approvalOptions ?? new ApprovalClassificationOptions(new Dictionary<string, ApprovalTier>(StringComparer.OrdinalIgnoreCase));
@@ -132,11 +133,17 @@ public sealed class RuntimeAgentFactory(
 
         var chatClient = clientFactory.CreateClient(effectiveEndpoint);
 
+        // #829 AC2: what this agent actually enforces is the bot's stored policy raised to the administrator's floor.
+        // Computed per call and never written back: BotDefinition reaches here as an EF-tracked entity
+        // (GroupChatOrchestrator.cs:148-151), so mutating it would persist a row its owner never saved, and removing
+        // the floor has to restore what the user had chosen before it.
+        var approvalPolicy = ApprovalPolicyFloor.Effective(bot.ApprovalPolicy, configuration);
+
         var tools = new List<AITool>();
         var pluginByToolName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var pluginIdsByToolName = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
         var trustedTerminalTools = new HashSet<AITool>();
-        if (bot.ApprovalPolicy != ApprovalPolicy.None && !turboMode)
+        if (approvalPolicy != ApprovalPolicy.None && !turboMode)
         {
             tools.Add(CriticalDecisionTools.CreateProposeCriticalDecisionTool());
         }
@@ -207,8 +214,8 @@ public sealed class RuntimeAgentFactory(
 
             var wasApprovalRequired = function is ApprovalRequiredAIFunction;
             var shouldRequireApproval = !turboMode && (wasApprovalRequired ||
-                bot.ApprovalPolicy == ApprovalPolicy.Always ||
-                bot.ApprovalPolicy == ApprovalPolicy.CriticalOnly &&
+                approvalPolicy == ApprovalPolicy.Always ||
+                approvalPolicy == ApprovalPolicy.CriticalOnly &&
                 !(function.Name == "terminal_exec" && trustedTerminalTools.Contains(function) &&
                   (!approvalOptions.Overrides.TryGetValue(function.Name, out var terminalOverride) ||
                    terminalOverride == ApprovalTier.Tier0)) &&
@@ -223,7 +230,7 @@ public sealed class RuntimeAgentFactory(
                 suppressApproval: !shouldRequireApproval);
             tools[index] = shouldRequireApproval
                 ? new ApprovalRequiredAIFunction(annotatedFunction)
-                : !turboMode && bot.ApprovalPolicy == ApprovalPolicy.CriticalOnly && RunTaint.IsOutbound(function.Name)
+                : !turboMode && approvalPolicy == ApprovalPolicy.CriticalOnly && RunTaint.IsOutbound(function.Name)
                     ? new TaintGatedAIFunction(annotatedFunction) // #109: approval once the run has read private data
                     : annotatedFunction;
         }
