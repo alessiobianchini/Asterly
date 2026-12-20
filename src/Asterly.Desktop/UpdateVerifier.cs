@@ -7,12 +7,26 @@ namespace Asterly.Desktop;
 
 /// <summary>
 /// Checks a downloaded installer before it is run: its SHA-256 must match the release's SHA256SUMS asset and,
-/// when this build pins a signer (signed release builds), it must carry a valid Authenticode signature from that signer.
+/// when this build pins a signer (signed release builds), its signer must match the pinned public key and subject.
 /// Every failure throws, so nothing is run unless all checks pass.
 /// </summary>
 internal static class UpdateVerifier
 {
     public const string ChecksumsAssetName = "SHA256SUMS";
+    private static readonly string[] PinnedSignerPublicKeySha256 =
+    [
+        // Ship both pins with the current signer before rotating the release certificate.
+        "D35CD8F03D6C7D6EFC42DE6AC3D5233760B936A9A326AC3223EF811AF69B01B6",
+    ];
+
+    internal static bool IsSignerPublicKeyPinned(X509Certificate2 signer) =>
+        HasPinnedSignerPublicKey(signer, PinnedSignerPublicKeySha256);
+
+    internal static bool HasPinnedSignerPublicKey(X509Certificate2 signer, IEnumerable<string> pinnedSpkiSha256)
+    {
+        var actual = Convert.ToHexString(SHA256.HashData(signer.PublicKey.ExportSubjectPublicKeyInfo()));
+        return pinnedSpkiSha256.Contains(actual, StringComparer.OrdinalIgnoreCase);
+    }
 
     /// <summary>Certificate subject pinned at build time from the release signing certificate; null for unsigned builds.</summary>
     public static string? PinnedSignerSubject { get; } = typeof(UpdateVerifier).Assembly
@@ -65,17 +79,24 @@ internal static class UpdateVerifier
             throw new InvalidOperationException("The downloaded installer has no valid Authenticode signature.");
         }
 
+        bool publicKeyPinned;
         string? subject;
         try
         {
 #pragma warning disable SYSLIB0057 // Reads the signer of a file whose signature WinVerifyTrust has just validated.
             using var signer = new X509Certificate2(X509Certificate.CreateFromSignedFile(filePath));
 #pragma warning restore SYSLIB0057
+            publicKeyPinned = IsSignerPublicKeyPinned(signer);
             subject = signer.Subject;
         }
         catch (CryptographicException)
         {
-            subject = null;
+            throw new InvalidOperationException("The downloaded installer signer certificate could not be read.");
+        }
+
+        if (!publicKeyPinned)
+        {
+            throw new InvalidOperationException("The downloaded installer is signed by an unpinned public key.");
         }
 
         if (!string.Equals(subject, expectedSignerSubject, StringComparison.Ordinal))
