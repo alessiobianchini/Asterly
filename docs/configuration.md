@@ -18,6 +18,15 @@ lock-file diff. Ordinary restores of the Desktop project and its API dependencie
 analyzer (`Microsoft.NET.ILLink.Tasks`). Its version follows the SDK, so update `global.json` and the lock files
 together when bumping the SDK. The committed release runtime graph is `win-x64`.
 
+Dependabot scans NuGet projects under `/src/*` and `/tests/*`; its grouped updates combine the same package across
+project directories. The `/.config` dotnet-tool manifest is intentionally excluded: `aspire.cli` is protected by a
+separate SHA-256 and signature record in `.github/aspire-cli-integrity.json`, so a tool bump needs a coordinated
+integrity-record update. If a Dependabot project update omits a changed lock file, run the restore command above and
+commit the generated lock files in that PR. The repository cannot run Dependabot's updater locally; the first
+post-merge project update is needed to confirm that its NuGet updater refreshes these lock files. If it does not, a
+small follow-up can add a repository-owned lock-refresh script and wire it into a Dependabot-only CI path; workflow
+changes are outside the approved scope of this change.
+
 ## Application settings
 
 | Key | Default | Description |
