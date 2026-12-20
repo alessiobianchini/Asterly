@@ -115,7 +115,9 @@ public static partial class BotsEndpoints
                 httpContext, outcome: "created"));
             await db.SaveChangesAsync(ct);
 
-            return Results.Created($"/api/bots/{bot.Id}", ToResponse(bot));
+            // The created row is echoed through the floor too: a write response that reported the unclamped value
+            // would be the last place a below-floor policy could still be shown (#829 AC2).
+            return Results.Created($"/api/bots/{bot.Id}", ToResponse(bot, ApprovalPolicyFloor.Resolve(configuration)));
         });
 
         group.MapPut("/{id:guid}", async (Guid id, BotUpsertRequest request, AsterlyDbContext db, HttpContext httpContext, IConfiguration configuration, CancellationToken ct) =>
@@ -209,7 +211,7 @@ public static partial class BotsEndpoints
             db.AuditEntries.Add(ConfigAudit.Change(
                 "bot.updated", bot.Name, beforeBot, ConfigAudit.Snapshot(bot), httpContext, botName: bot.Name));
             await db.SaveChangesAsync(ct);
-            return Results.Ok(ToResponse(bot));
+            return Results.Ok(ToResponse(bot, ApprovalPolicyFloor.Resolve(configuration)));
         });
 
         group.MapDelete("/{id:guid}", async (Guid id, AsterlyDbContext db, HttpContext httpContext, CancellationToken ct) =>

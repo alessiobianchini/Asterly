@@ -5,6 +5,7 @@ using Asterly.Api.Orchestration;
 using Asterly.Api.Plugins;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Asterly.Api.Tests;
@@ -154,6 +155,46 @@ public class RuntimeAgentFactoryTests
             Directory.Delete(root, recursive: true);
         }
     }
+
+    // #829 AC2 at the seam that actually enforces it. The run path is the one place the floor matters for safety, and
+    // RuntimeAgentFactory takes IConfiguration as its LAST OPTIONAL parameter (Agents/RuntimeAgentFactory.cs:14-21),
+    // so a construction site that drops it yields ApprovalPolicyFloor.NoFloor and the bot runs unmonitored with green
+    // CI. Asserting here, not only over HTTP, means the plumbing itself is covered: a removed argument turns this red.
+    // Discriminator is the propose_critical_decision tool, present exactly when the effective policy is not None
+    // (Agents/RuntimeAgentFactory.cs:146) - an approval-policy difference the HTTP layer cannot observe directly.
+    // It uses Always rather than None as the "must raise" case because a below-floor None never prompts anyway.
+
+    [Fact]
+    public void RuntimeAgentFactory_AppliesAdminFloorToStoredNoneAtTheRunSeam()
+    {
+        var bot = CreateBot(policy: ApprovalPolicy.None);
+        var agent = Assert.IsType<ChatClientAgent>(
+            new RuntimeAgentFactory(
+                new StubLlmClientFactory(new FakeChatClient()),
+                configuration: FloorConfiguration("CriticalOnly")).CreateAgent(bot, CreateEndpoint()));
+
+        Assert.Contains(agent.GetService<ChatClientAgentOptions>()!.ChatOptions!.Tools!,
+            tool => tool.Name == CriticalDecisionTools.ProposeCriticalDecisionToolName);
+        // Effective-only: the stored row is what it was, so deleting the key restores the user's own choice.
+        Assert.Equal(ApprovalPolicy.None, bot.ApprovalPolicy);
+    }
+
+    [Fact]
+    public void RuntimeAgentFactory_WithoutAFloorKeepsNoneUnmonitored()
+    {
+        var bot = CreateBot(policy: ApprovalPolicy.None);
+        var agent = Assert.IsType<ChatClientAgent>(
+            new RuntimeAgentFactory(new StubLlmClientFactory(new FakeChatClient())).CreateAgent(bot, CreateEndpoint()));
+
+        // The pre-829 behaviour, kept as the control: this is what the test above would also pass on if the floor
+        // plumbing were missing, so the pair is what makes the positive case meaningful.
+        Assert.DoesNotContain(agent.GetService<ChatClientAgentOptions>()!.ChatOptions!.Tools!,
+            tool => tool.Name == CriticalDecisionTools.ProposeCriticalDecisionToolName);
+    }
+
+    private static IConfigurationRoot FloorConfiguration(string value) => new ConfigurationBuilder()
+        .AddInMemoryCollection(new Dictionary<string, string?> { ["Approval:MinimumPolicy"] = value })
+        .Build();
 
     private static LlmEndpoint CreateEndpoint(
         string baseUrl = "http://localhost:8080/v1",

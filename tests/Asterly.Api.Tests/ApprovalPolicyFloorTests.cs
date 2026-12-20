@@ -244,6 +244,94 @@ public class ApprovalPolicyFloorTests
         Assert.Equal("CriticalOnly", bot.GetProperty("approvalPolicy").GetString());
     }
 
+    // ---- AC2 on the third path: what a successful write answers ----
+    // BotsEndpoints.cs:352 defaults its floor parameter to null, so a ToResponse(bot) call echoes the raw row. A PUT
+    // that changes only another field of a below-floor bot would then answer None while the next GET answers
+    // CriticalOnly: the display-vs-run split #679 was wrong for, moved into the write response itself.
+
+    [Fact]
+    public async Task UpdatingAnotherFieldOfABelowFloorBotAnswersTheEffectivePolicy()
+    {
+        using var factory = Factory((MinimumPolicyKey, "CriticalOnly"));
+        using var client = factory.CreateAuthenticatedClient();
+        // Seeded directly: this is the pre-floor row, and no write path is allowed to have clamped it yet.
+        var bot = await SeedBotAsync(factory, "PartialUpdateBot", ApprovalPolicy.None);
+
+        var response = await client.PutAsJsonAsync($"$/api/bots/{bot.Id}".TrimStart('$'), new
+        {
+            name = "PartialUpdateBot",
+            roleDescription = "changed",
+            systemPrompt = "s",
+        });
+
+        response.EnsureSuccessStatusCode();
+        var updated = await response.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+        Assert.Equal("CriticalOnly", updated.GetProperty("approvalPolicy").GetString());
+        // Still effective-only: the row keeps the value its owner chose.
+        Assert.Equal(ApprovalPolicy.None, await StoredPolicyAsync(factory, bot.Id));
+    }
+
+    // ---- The refusal must be visible to the operator (#680 AC3's rule, second policy) ----
+    // Without an audit entry a floor is unenforceable in practice: nobody can tell whether the policy is working or
+    // somebody disabled it. Recorded under its own action so a refusal cannot be read as a change that happened.
+
+    [Fact]
+    public async Task ARefusedCreateWritesItsOwnAuditActionAndNotBotCreated()
+    {
+        using var factory = Factory((MinimumPolicyKey, "CriticalOnly"));
+        using var client = factory.CreateAuthenticatedClient();
+
+        var response = await client.PostAsJsonAsync("/api/bots", new
+        {
+            name = "DeniedCreateAuditBot",
+            roleDescription = "r",
+            systemPrompt = "s",
+            approvalPolicy = "None",
+        });
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AsterlyDbContext>();
+        var entries = await db.AuditEntries.AsNoTracking()
+            .Where(a => a.BotName == "DeniedCreateAuditBot").ToListAsync();
+        var entry = Assert.Single(entries);
+        Assert.Equal("bot.policy_denied", entry.Action);
+        Assert.Equal("denied", entry.Outcome);
+        Assert.Equal("approval-policy", entry.Target);
+        // The operator has to see both sides of the refusal: what was asked and what forbids it, by key name.
+        Assert.Contains(MinimumPolicyKey, entry.Detail, StringComparison.Ordinal);
+        Assert.Contains("None", entry.Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ARefusedUpdateWritesItsOwnAuditActionAndNotBotUpdated()
+    {
+        using var factory = Factory((MinimumPolicyKey, "Always"));
+        using var client = factory.CreateAuthenticatedClient();
+        var bot = await SeedBotAsync(factory, "DeniedUpdateAuditBot", ApprovalPolicy.Always);
+
+        var response = await client.PutAsJsonAsync($"/api/bots/{bot.Id}", new
+        {
+            name = "DeniedUpdateAuditBot",
+            roleDescription = "r",
+            systemPrompt = "s",
+            approvalPolicy = "None",
+        });
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AsterlyDbContext>();
+        var entry = Assert.Single(await db.AuditEntries.AsNoTracking()
+            .Where(a => a.BotName == "DeniedUpdateAuditBot" && a.Action != "bot.created").ToListAsync());
+        Assert.Equal("bot.policy_denied", entry.Action);
+        Assert.Equal("denied", entry.Outcome);
+        Assert.Equal(ApprovalPolicy.Always, await StoredPolicyAsync(factory, bot.Id));
+    }
+
+    // AC2's run path is asserted at the factory seam in RuntimeAgentFactoryTests: FakeChatClient and
+    // StubLlmClientFactory are private nested types of that class, so a copy of this test cannot reach them
+    // (CS0246 in the first draft). It belongs beside the policy it raises.
+
     // ---- AC3: the user-writable file must not lift an administrator's floor ----
 
     // AC3 without any process-global state: the same composition startup performs. A base source is added in the
