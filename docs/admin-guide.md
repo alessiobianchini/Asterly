@@ -58,6 +58,27 @@ For a per-machine install, Asterly's database, keys, logs and other data remain 
 service (`src/Asterly.Desktop/WatchdogTask.cs`). Start-up via the optional `startup` task is also per-user. The
 per-machine install only changes where the program files are installed.
 
+## Third-party notices
+
+The installer places `THIRD-PARTY-NOTICES.txt` beside `Asterly.exe`. It lists the bundled NuGet and production npm
+dependencies, their license identifiers or license files, copyright notices, included license texts, and the .NET
+runtime notices. Entries under `NEEDS REVIEW` are unresolved licensing items, not approvals; review them before
+changing the dependency set.
+
+The standalone build runs the generator after its self-contained `win-x64` publish restores the runtime package
+metadata. After a deliberate dependency change, run the same build command from the repository root to regenerate the
+file:
+
+```powershell
+powershell -NoProfile -File installer\build-standalone.ps1
+```
+
+After a successful standalone publish, check direct dependency coverage without rewriting the file:
+
+```powershell
+powershell -NoProfile -File installer\Generate-ThirdPartyNotices.ps1 -Check
+```
+
 ## Where settings live
 
 Three sources, read in this order (last one wins):
