@@ -43,6 +43,27 @@ A silent run still launches the app at the end, by design (`installer/Asterly.is
 program files: the data folder stays in the signed-in user's profile
 (`src/Asterly.Desktop/Program.cs:26-28`), so a custom install path does not give you a portable or shared data dir.
 
+## Third-party notices
+
+The installer places `THIRD-PARTY-NOTICES.txt` beside `Asterly.exe`. It lists the bundled NuGet and production npm
+dependencies, their license identifiers or license files, copyright notices, included license texts, and the .NET
+runtime notices. Entries under `NEEDS REVIEW` are unresolved licensing items, not approvals; review them before
+changing the dependency set.
+
+The standalone build runs the generator after its self-contained `win-x64` publish restores the runtime package
+metadata. After a deliberate dependency change, run the same build command from the repository root to regenerate the
+file:
+
+```powershell
+powershell -NoProfile -File installer\build-standalone.ps1
+```
+
+After a successful standalone publish, check direct dependency coverage without rewriting the file:
+
+```powershell
+powershell -NoProfile -File installer\Generate-ThirdPartyNotices.ps1 -Check
+```
+
 ## Where settings live
 
 Three sources, read in this order (last one wins):

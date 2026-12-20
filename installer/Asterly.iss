@@ -38,6 +38,7 @@ Type: files; Name: "{app}\MAFBot.exe"
 
 [Files]
 Source: "..\publish\Asterly-win-x64\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

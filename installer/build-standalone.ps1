@@ -76,6 +76,10 @@ dotnet publish (Join-Path $DesktopDir "Asterly.Desktop.csproj") `
     -o $PublishOut
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+Write-Host "==> 3.1 Generating third-party notices..." -ForegroundColor Cyan
+& (Join-Path $PSScriptRoot "Generate-ThirdPartyNotices.ps1")
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
 Invoke-CodeSigning (Join-Path $PublishOut "Asterly.exe")
 Write-Host "==> Standalone build ready at: $PublishOut\Asterly.exe" -ForegroundColor Green
 
