@@ -7,8 +7,8 @@ what a setting *does*, see [configuration](configuration.md); for retries and th
 ## System requirements
 
 - 64-bit Windows. The published build is a self-contained `win-x64` executable
-  ([README](../README.md#standalone-windows-build)), and the installer is per-user with no administrator rights
-  (`PrivilegesRequired=lowest`, `installer/Asterly.iss:13`).
+  ([README](../README.md#standalone-windows-build)). The installer defaults to per-user with no administrator rights;
+  an elevated `/ALLUSERS` install is available for managed fleets (`installer/Asterly.iss:11-14`).
 - No .NET or Node.js install: the app ships as a self-contained single-file executable
   ([README](../README.md#architecture)). The .NET 11 SDK, Node 24+ and pnpm 11+ in
   [README > Prerequisites](../README.md#prerequisites) are for *building*, not for running.
@@ -21,9 +21,9 @@ what a setting *does*, see [configuration](configuration.md); for retries and th
 
 | Item | Value | Source |
 | --- | --- | --- |
-| Install folder | `%LocalAppData%\Programs\Asterly` | `installer/Asterly.iss:11` |
+| Install folder | `%LocalAppData%\Programs\Asterly` by default; `Program Files\Asterly` with `/ALLUSERS` | `installer/Asterly.iss:11` |
 | Executable | `Asterly.exe` | `installer/Asterly.iss:4` |
-| Scope | per-user (the signed-in user only) | `installer/Asterly.iss:13` |
+| Scope | per-user by default; machine-wide with `/ALLUSERS` | `installer/Asterly.iss:13-14` |
 | Start with Windows | optional task `startup`, creates `HKCU\...\CurrentVersion\Run` value `Asterly` | `installer/Asterly.iss:28,31` |
 | Desktop icon | optional task `desktopicon`, **off by default** | `installer/Asterly.iss:27,45` |
 | Launch after install | yes, also in silent mode, as the current user | `installer/Asterly.iss:47-52` |
@@ -35,13 +35,28 @@ at `installer/Asterly.iss:48-51`):
 .\Asterly-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
 .\Asterly-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /TASKS="startup"
 .\Asterly-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="D:\Apps\Asterly"
+# Machine-wide install; run elevated or from an elevated deployment tool.
+.\Asterly-Setup.exe /ALLUSERS /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
 ```
 
-`/VERYSILENT`, `/SUPPRESSMSGBOXES`, `/NORESTART`, `/TASKS` and `/DIR` are the standard Inno Setup switches, not
-Asterly-specific. Leaving `startup` out of `/TASKS` installs no run key; `/TASKS=""` installs neither optional task.
-A silent run still launches the app at the end, by design (`installer/Asterly.iss:47-52`). `/DIR` moves only the
-program files: the data folder stays in the signed-in user's profile
+`/ALLUSERS` selects Inno Setup's administrative install mode; `PrivilegesRequiredOverridesAllowed=commandline` enables
+it while keeping the ordinary double-click install per-user. `/VERYSILENT`, `/SUPPRESSMSGBOXES`, `/NORESTART`,
+`/TASKS` and `/DIR` are standard Inno Setup switches, not Asterly-specific. Leaving `startup` out of `/TASKS` installs
+no Run entry; `/TASKS=""` installs neither optional task. The startup entry remains under `HKCU`, not machine-wide.
+A silent run still launches the app at the end as the original user, by design (`installer/Asterly.iss:48-53`). `/DIR`
+moves only the program files: the data folder stays in the signed-in user's profile
 (`src/Asterly.Desktop/Program.cs:26-28`), so a custom install path does not give you a portable or shared data dir.
+Use the default destination for `/ALLUSERS`; do not combine it with a custom `/DIR`.
+Inno Setup registers a machine-wide uninstall entry for `/ALLUSERS` installations in **Settings > Apps**.
+Per-machine Setup does not launch Asterly from the elevated installer; after deployment, start it from the standard
+user's Start menu so it runs in that user's session.
+If the deployment tool runs as `SYSTEM`, append `/TASKS=""` so the optional `HKCU` startup task is not created in the
+`SYSTEM` profile; the standard user can enable startup from Asterly's tray menu.
+
+For a per-machine install, Asterly's database, keys, logs and other data remain in the current user's
+`%LocalAppData%\MAFBot`; the `AsterlyWatchdog` remains the existing per-user scheduled task and is not a Windows
+service (`src/Asterly.Desktop/WatchdogTask.cs`). Start-up via the optional `startup` task is also per-user. The
+per-machine install only changes where the program files are installed.
 
 ## Where settings live
 
@@ -58,12 +73,13 @@ Three sources, read in this order (last one wins):
 The in-memory override in the desktop host (`src/Asterly.Desktop/TrayApplicationContext.cs:181-183`) sets the database
 path last of all, so the connection string in `appsettings.json` does not move the desktop app's data.
 
-All three live in folders and environment scopes the signed-in user owns — the install folder is `%LocalAppData%` with
-`PrivilegesRequired=lowest` (`installer/Asterly.iss:11,13`). So configuration here is an administrator's channel against
-*other* accounts and against a leaked access token, not against the account Asterly runs as. HKLM and the machine-scope
-environment are genuinely not writable by a standard user, but a same-named user-scope variable shadows a machine-scope
-one in the process environment block ASP.NET Core reads, so neither is enforceable on its own. An enforced policy needs
-the server-side policy layer tracked in
+On the default per-user install, all three live in folders and environment scopes the signed-in user owns
+(`installer/Asterly.iss:11-14`). In `/ALLUSERS` mode, Program Files protects `appsettings.json`, but the user-scope
+environment and `appsettings.user.json` remain writable by the account running Asterly. So configuration here is an
+administrator's channel against *other* accounts and against a leaked access token, not against the account Asterly
+runs as. HKLM and the machine-scope environment are genuinely not writable by a standard user, but a same-named
+user-scope variable shadows a machine-scope one in the process environment block ASP.NET Core reads, so neither is
+enforceable on its own. An enforced policy needs the server-side policy layer tracked in
 [issue 584](https://github.com/alessiobianchini/Asterly/issues/584); the per-machine install in
 [issue 603](https://github.com/alessiobianchini/Asterly/issues/603) is the separate packaging half and does not by itself
 make any setting here enforceable. That is why the fleet checklist below cannot include "lock down Turbo Mode".
@@ -148,9 +164,13 @@ run's activity or `api.log`, so a silently missing host looks like a model probl
 
 ## Upgrades
 
-- **Update checks run on their own; the update does not.** Every 6 h, and once 10 s after start, the tray asks GitHub
+- **Per-user installs:** update checks run on their own; the update does not. Every 6 h, and once 10 s after start, the tray asks GitHub
   for the latest release and, if one exists, changes its menu text and shows a balloon (`src/Asterly.Desktop/TrayApplicationContext.cs:367-406`).
   Nothing is downloaded at that point, and a failed check only logs (`:402-405`).
+- **Per-machine installs:** the updater does not check GitHub or download/start an installer. The tray says **Updates
+  managed by IT**; install upgrades with the same `/ALLUSERS` command through your elevated deployment tool. This
+  avoids attempting to overwrite protected Program Files or displaying a UAC prompt that a background deployment
+  could not answer (`src/Asterly.Desktop/TrayApplicationContext.cs`).
 - **Installing takes a person.** Clicking the balloon or the tray item (`src/Asterly.Desktop/TrayApplicationContext.cs:144-147,408-419`)
   opens a Yes/No prompt, then `PromptAndInstallUpdateAsync` (`:460-531`): confirm any active runs are cancelled, download
   the installer, verify its SHA-256 against `SHA256SUMS` and the Authenticode signature (`GitHubUpdateService.cs:172-204`),
@@ -171,8 +191,8 @@ run's activity or `api.log`, so a silently missing host looks like a model probl
   ([README > Release signing](../README.md#release-signing-and-update-verification)). To find out which case your fleet
   is in, run `Get-AuthenticodeSignature Asterly-Setup.exe` on a downloaded installer: `NotSigned` means no pinned
   signer, `Valid` means the updater also checks the subject.
-- **Manual.** Run the new `Asterly-Setup.exe`; it upgrades in place. Verify with
-  `Get-FileHash Asterly-Setup.exe` against `SHA256SUMS`.
+- **Manual.** Run the new `Asterly-Setup.exe`; a per-user install upgrades in place, while a per-machine upgrade must
+  use `/ALLUSERS`. Verify with `Get-FileHash Asterly-Setup.exe` against `SHA256SUMS`.
 - **What survives an upgrade:** `mafbot.db`, its keys folder, its backups, logs, wiki, and `appsettings.user.json` —
   all outside the install folder. **What is replaced:** `appsettings.json`, so keep site overrides in
   `appsettings.user.json`.
@@ -183,11 +203,17 @@ Uninstall from *Settings > Apps* or:
 
 ```powershell
 & "$env:LOCALAPPDATA\Programs\Asterly\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+# For a per-machine install, run the elevated uninstaller from Program Files.
+& "$env:ProgramFiles\Asterly\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
 ```
 
 It removes the program folder, the `HKCU\...\Run` entry (`installer/Asterly.iss:31`) and the `AsterlyWatchdog`
 scheduled task, by running `Asterly.exe --unregister-watchdog` before the files go
 (`installer/Asterly.iss:54-58`, `src/Asterly.Desktop/WatchdogTask.cs:16-19`).
+
+An existing per-user install does not convert in place: uninstall it first, then run Setup with `/ALLUSERS`. This
+does not delete or move `%LocalAppData%\MAFBot`. Per-machine uninstall requires an elevated process; the app data
+remains per-user afterward.
 
 **It leaves all data behind.** `installer/Asterly.iss` has no `[UninstallDelete]` section, so
 `%LocalAppData%\MAFBot` — the database with every chat message, the keys folder, the backups folder, logs and wiki —
@@ -236,5 +262,5 @@ work around by copying:
 6. Leave `Access:AllowRemote` at `false` unless you have read the
    [remote access notes](configuration.md#remote-access) first.
 
-The installer registers no Windows service and no per-machine run key: a per-machine install for managed fleets is
-[issue 603](https://github.com/alessiobianchini/Asterly/issues/603).
+The installer registers no Windows service or all-users Run key. A per-machine install changes the program-file
+location only; each user's startup setting, watchdog task and data remain per-user.

@@ -109,7 +109,8 @@ person who can edit the files and environment of the account Asterly runs as. Th
 enforced by the server on the write and run paths rather than merely stored, so a browser session or a leaked access
 token cannot get around them — while the per-machine install in
 [issue 603](https://github.com/alessiobianchini/Asterly/issues/603) is packaging only and makes nothing here enforceable
-against that account. Every other setting in the table stays as described above. See
+against that account. Every other setting in the table stays as described above. An elevated `/ALLUSERS` install (issue 603) puts the program files, including `appsettings.json`, under Program Files, where a standard user cannot edit them; the user-scope environment variables and `appsettings.user.json` stay writable by that user.
+See
 [decision 0013](decisions/0013-identity-model-single-local-user.md) for why there is no second identity to check against.
 
 Two properties do hold regardless of who edits the files:
