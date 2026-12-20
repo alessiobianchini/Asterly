@@ -78,7 +78,8 @@ public class RuntimeAgentFactoryTests
         var bot = CreateBot(policy: ApprovalPolicy.None);
         bot.SkillProfile = "developer";
         bot.SkillOverridesJson = """{"test-driven-development":"Use the team's regression checklist.","systematic-debugging":null}""";
-        var factory = new RuntimeAgentFactory(new StubLlmClientFactory(new FakeChatClient()));
+        var factory = new RuntimeAgentFactory(new StubLlmClientFactory(new FakeChatClient()),
+            configuration: TestConfiguration.NoFloor());
 
         var agent = Assert.IsType<ChatClientAgent>(factory.CreateAgent(bot, CreateEndpoint()));
         Assert.Contains("Use the team's regression checklist.", agent.Instructions);
@@ -380,7 +381,7 @@ public class RuntimeAgentFactoryTests
     {
         var fakeChatClient = new FakeChatClient();
         var clientFactory = new StubLlmClientFactory(fakeChatClient);
-        var agentFactory = new RuntimeAgentFactory(clientFactory);
+        var agentFactory = new RuntimeAgentFactory(clientFactory, configuration: TestConfiguration.NoFloor());
         var endpoint = CreateEndpoint();
         var bot = CreateBot(policy: ApprovalPolicy.None);
 
@@ -464,7 +465,8 @@ public class RuntimeAgentFactoryTests
     {
         var fakeChat = new FakeChatClient();
         var fakeProvider = new StubPluginProvider("RoomToolKind", "room_custom_tool");
-        var agentFactory = new RuntimeAgentFactory(new StubLlmClientFactory(fakeChat), [fakeProvider]);
+        var agentFactory = new RuntimeAgentFactory(new StubLlmClientFactory(fakeChat), [fakeProvider],
+            configuration: TestConfiguration.NoFloor());
         var bot = CreateBot();
         bot.ApprovalPolicy = ApprovalPolicy.None;
         var endpoint = CreateEndpoint();
@@ -623,7 +625,8 @@ public class RuntimeAgentFactoryTests
     public void RuntimeAgentFactory_GatesWebToolsOnRunTaint(ApprovalPolicy policy, bool turboMode, bool expectGate)
     {
         var provider = new WebSearchPluginProvider(new NoHttpClientFactory());
-        var factory = new RuntimeAgentFactory(new StubLlmClientFactory(new FakeChatClient()), [provider]);
+        var factory = new RuntimeAgentFactory(new StubLlmClientFactory(new FakeChatClient()), [provider],
+            configuration: TestConfiguration.NoFloor());
         var plugin = new PluginRegistryEntry
         {
             Id = Guid.NewGuid(),
