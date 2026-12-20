@@ -184,11 +184,29 @@ public class RuntimeAgentFactoryTests
     {
         var bot = CreateBot(policy: ApprovalPolicy.None);
         var agent = Assert.IsType<ChatClientAgent>(
-            new RuntimeAgentFactory(new StubLlmClientFactory(new FakeChatClient())).CreateAgent(bot, CreateEndpoint()));
+            new RuntimeAgentFactory(new StubLlmClientFactory(new FakeChatClient()),
+                configuration: NoFloorConfiguration()).CreateAgent(bot, CreateEndpoint()));
 
         // The pre-829 behaviour, kept as the control: this is what the test above would also pass on if the floor
-        // plumbing were missing, so the pair is what makes the positive case meaningful.
+        // plumbing were missing, so the pair is what makes the positive case meaningful. The configuration is an
+        // install that mentions the key nowhere (#852): omitting the argument is not how that is expressed.
         Assert.DoesNotContain(agent.GetService<ChatClientAgentOptions>()!.ChatOptions!.Tools!,
+            tool => tool.Name == CriticalDecisionTools.ProposeCriticalDecisionToolName);
+    }
+
+    // #852: IConfiguration is the LAST OPTIONAL constructor parameter (Agents/RuntimeAgentFactory.cs:21), so a site
+    // that drops it made ApprovalPolicyFloor.Resolve(null) answer NoFloor and every bot ran unmonitored with green
+    // CI. Not knowing the floor is not the same as having none: it has to read as the restrictive answer, the way an
+    // unreadable value already does (ApprovalPolicyFloor.cs:15-18). The control above is what a real no-floor install
+    // does, so the pair pins both halves of the rule.
+    [Fact]
+    public void RuntimeAgentFactory_WithoutAnyConfigurationFailsClosedInsteadOfRunningUnmonitored()
+    {
+        var bot = CreateBot(policy: ApprovalPolicy.None);
+        var agent = Assert.IsType<ChatClientAgent>(
+            new RuntimeAgentFactory(new StubLlmClientFactory(new FakeChatClient())).CreateAgent(bot, CreateEndpoint()));
+
+        Assert.Contains(agent.GetService<ChatClientAgentOptions>()!.ChatOptions!.Tools!,
             tool => tool.Name == CriticalDecisionTools.ProposeCriticalDecisionToolName);
     }
 
@@ -274,6 +292,12 @@ public class RuntimeAgentFactoryTests
 
     private static IConfigurationRoot FloorConfiguration(string value) => new ConfigurationBuilder()
         .AddInMemoryCollection(new Dictionary<string, string?> { ["Approval:MinimumPolicy"] = value })
+        .Build();
+
+    // An install that says nothing about the floor: a real configuration source with no mention of the key, which is
+    // the only honest way to express "no floor" now that a missing source reads as the restrictive answer (#852).
+    private static IConfigurationRoot NoFloorConfiguration() => new ConfigurationBuilder()
+        .AddInMemoryCollection(new Dictionary<string, string?>())
         .Build();
 
     private static LlmEndpoint CreateEndpoint(
