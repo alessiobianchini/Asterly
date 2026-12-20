@@ -18,6 +18,15 @@ lock-file diff. Ordinary restores of the Desktop project and its API dependencie
 analyzer (`Microsoft.NET.ILLink.Tasks`). Its version follows the SDK, so update `global.json` and the lock files
 together when bumping the SDK. The committed release runtime graph is `win-x64`.
 
+Dependabot scans NuGet projects under `/src/*` and `/tests/*`; its grouped updates combine the same package across
+project directories. The `/.config` dotnet-tool manifest is intentionally excluded: `aspire.cli` is protected by a
+separate SHA-256 and signature record in `.github/aspire-cli-integrity.json`, so a tool bump needs a coordinated
+integrity-record update. If a Dependabot project update omits a changed lock file, run the restore command above and
+commit the generated lock files in that PR. The repository cannot run Dependabot's updater locally; the first
+post-merge project update is needed to confirm that its NuGet updater refreshes these lock files. If it does not, a
+small follow-up can add a repository-owned lock-refresh script and wire it into a Dependabot-only CI path; workflow
+changes are outside the approved scope of this change.
+
 ## Application settings
 
 | Key | Default | Description |
@@ -31,7 +40,8 @@ together when bumping the SDK. The committed release runtime graph is `win-x64`.
 | `Limits:MaxTurnsPerRun` | `50` | Global maximum bot turns per run. A room may set a lower cap. |
 | `Limits:MaxTokensPerRun` | `5000000` | Fallback per-run token budget across model calls (`0` = unlimited). An LLM endpoint and a room can override it, see "Token budget" below. Provider usage is used when available; otherwise MAFBot estimates at four characters per token. |
 | (fixed) chat message length | `100000` characters | `POST /api/rooms/{id}/chat` returns 400 "Message is too long" above this and stores nothing. Not configurable yet. |
-| `TurboMode:Allowed` | `true` | Administrator policy for Turbo Mode. `false` forbids it everywhere: enabling it in a room returns 403 and writes a `turbo.policy_denied` audit entry, every room reports it off, and a run started under the policy uses normal approvals even where the room's stored flag is still on. Read-only at runtime - not in the database and not writable through the settings API, so it cannot be lifted from a browser session or with the access token alone. It is not, however, enforced against the Windows account that owns the install: see [what configuration can enforce](#what-configuration-can-enforce). A value that is present but cannot be read as a boolean (`"TurboMode": null`, `"TurboMode": false` written where the object belongs, an empty environment variable) also forbids it, so a mistake fails closed. Set it in `appsettings.json` or as `TurboMode__Allowed=false`; `appsettings.user.json` sits beside the database and is user-writable, so it cannot raise this key: when the other sources forbid it - including forbidding it only in a form that cannot be read as a boolean - that verdict is pinned after the file is read. Startup logs the resolved policy verdict and whether an administrator pin was applied. A malformed or unreadable `appsettings.user.json` is skipped, not fatal, and startup warns once with the file path (without logging its contents); it applies none of its settings. The file can still restrict Turbo Mode on itself. |
+| `TurboMode:Allowed` | `true` | Administrator policy for Turbo Mode. `false` forbids it everywhere: enabling it in a room returns 403 and writes a `turbo.policy_denied` audit entry, every room reports it off, and a run started under the policy uses normal approvals even where the room's stored flag is still on. Read-only at runtime - not in the database and not writable through the settings API, so it cannot be lifted from a browser session or with the access token alone. It is not, however, enforced against the Windows account that owns the install: see [what configuration can enforce](#what-configuration-can-enforce). A value that is present but cannot be read as a boolean (`"TurboMode": null`, `"TurboMode": false` written where the object belongs, an empty environment variable) also forbids it, so a mistake fails closed. Set it in `appsettings.json` or as `TurboMode__Allowed=false`; `appsettings.user.json` sits beside the database and is user-writable, so it cannot raise this key: when the other sources forbid it - including forbidding it only in a form that cannot be read as a boolean - that verdict is pinned after the file is read. The same pin rule applies to `Approval:MinimumPolicy` below. Startup logs the resolved policy verdict and whether an administrator pin was applied. A malformed or unreadable `appsettings.user.json` is skipped, not fatal, and startup warns once with the file path (without logging its contents); it applies none of its settings. The file can still restrict Turbo Mode on itself. |
+| `Approval:MinimumPolicy` | unset (no floor) | Administrator floor for each bot's approval policy: `CriticalOnly` or `Always`. A write below it returns 403 naming this key and records a `bot.policy_denied` audit entry instead of a row; a bot already stored below it runs and reads as the floor while the stored value stays untouched, so removing the floor restores the user's own choice. Present but unreadable (typo, `null`, empty environment variable) applies `CriticalOnly` and logs a startup warning, so a mistake fails closed, and `appsettings.user.json` cannot lift it - same pin rule as `TurboMode:Allowed`. Unset means no floor, i.e. the pre-829 behaviour. It restricts misconfiguration and a leaked access token, not the account that owns the install: see [what configuration can enforce](#what-configuration-can-enforce). Turbo Mode is unaffected by it. |
 | `Plugins:Mcp:AllowedCommands` | unset | Administrator allowlist for configured MCP stdio executables. Unset preserves existing behavior; an empty or malformed list denies all commands. See "MCP command policy" below. HTTP and HTTPS endpoints are unaffected. |
 | `TurboMode:Tier3Supervisor:Enabled` | `false` | **Security warning.** When on, an LLM (the default endpoint) reviews escalated Tier 3 calls and can *allow* one without a human; when it is unsure it escalates. A model's verdict is not a deterministic check and can be wrong or manipulated through tool arguments, so enabling it weakens the human-approval guarantee. The room rules are not part of its prompt (decision 0007). Only reachable in a gated Turbo mode: in Turbo Mode as it is today (full permissions, decision 0008) nothing reaches it. |
 | `TurboMode:Tier3Supervisor:TimeoutSeconds` | `30` | How long that review may take before the call is escalated to a human. |
@@ -89,15 +99,18 @@ stored in SQLite; secret-valued fields are encrypted at rest.
 
 ### What configuration can enforce
 
-The installer defaults to per-user: `PrivilegesRequired=lowest` and `{autopf}` resolves under
-`%LocalAppData%\Programs` (`installer/Asterly.iss:11-15`). An elevated `/ALLUSERS` install puts program files under
-Program Files, protecting `appsettings.json` from a standard user. The user-scope environment variables ASP.NET Core
-layers in, and `appsettings.user.json`, remain writable by the account Asterly runs as. Configuration marked
-"administrator" below therefore restricts *other* accounts and misconfiguration — it protects against a leaked access
-token or a browser session, not against a person who can edit that account's settings. The server-side policy layer in
-[issue 584](https://github.com/alessiobianchini/Asterly/issues/584) is what would give an administrator a channel the
-local user cannot override; the per-machine install is packaging only and does not by itself make any setting here
-enforceable. Until 584 lands no setting described here is enforceable against that account. See
+The shipped installer is per-user: `PrivilegesRequired=lowest` and the install folder under `%LocalAppData%\Programs`
+(`installer/Asterly.iss:11,13`). The same Windows account therefore owns `appsettings.json`, the user-scope environment
+variables ASP.NET Core layers in, and `appsettings.user.json`. Configuration marked "administrator" below restricts
+*other* accounts and misconfiguration — it protects against a leaked access token or a browser session, not against a
+person who can edit the files and environment of the account Asterly runs as. The server-side policy layer landed in
+[issue 584](https://github.com/alessiobianchini/Asterly/issues/584) for Turbo Mode and in
+[issue 829](https://github.com/alessiobianchini/Asterly/issues/829) for `Approval:MinimumPolicy`: those two keys are
+enforced by the server on the write and run paths rather than merely stored, so a browser session or a leaked access
+token cannot get around them — while the per-machine install in
+[issue 603](https://github.com/alessiobianchini/Asterly/issues/603) is packaging only and makes nothing here enforceable
+against that account. Every other setting in the table stays as described above. An elevated `/ALLUSERS` install (issue 603) puts the program files, including `appsettings.json`, under Program Files, where a standard user cannot edit them; the user-scope environment variables and `appsettings.user.json` stay writable by that user.
+See
 [decision 0013](decisions/0013-identity-model-single-local-user.md) for why there is no second identity to check against.
 
 Two properties do hold regardless of who edits the files:

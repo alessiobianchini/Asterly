@@ -24,13 +24,13 @@ public sealed class LocalTerminalPluginProvider : IBotPluginProvider, ITurboMode
 
     public string Kind => PluginKind;
 
-    public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, BotDefinition bot) =>
-        CreateTools(entry, bot, turboMode: false);
+    public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, ApprovalPolicy approvalPolicy) =>
+        CreateTools(entry, approvalPolicy, turboMode: false);
 
-    public IReadOnlyList<AITool> CreateTurboModeTools(PluginRegistryEntry entry, BotDefinition bot) =>
-        CreateTools(entry, bot, turboMode: true);
+    public IReadOnlyList<AITool> CreateTurboModeTools(PluginRegistryEntry entry, ApprovalPolicy approvalPolicy) =>
+        CreateTools(entry, approvalPolicy, turboMode: true);
 
-    private static IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, BotDefinition bot, bool turboMode)
+    private static IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, ApprovalPolicy approvalPolicy, bool turboMode)
     {
         var config = PluginConfigHelper.ReadStringMap(entry.ConfigJson);
         var shell = ResolveConfiguredShell(entry, config);
@@ -119,7 +119,7 @@ public sealed class LocalTerminalPluginProvider : IBotPluginProvider, ITurboMode
             return await ExecuteShellAsync(shell, command, resolvedTarget, timeoutSeconds, ct);
         }
 
-        if (bot.ApprovalPolicy == ApprovalPolicy.CriticalOnly)
+        if (approvalPolicy == ApprovalPolicy.CriticalOnly)
         {
             // Read-only commands run autonomously; anything else needs a human decision.
             var readOnlyTool = AIFunctionFactory.Create(
@@ -141,7 +141,7 @@ public sealed class LocalTerminalPluginProvider : IBotPluginProvider, ITurboMode
             name: "terminal_exec",
             description: $"Executes a local terminal command using '{shell}' inside an allowed workspace directory.");
 
-        AITool tool = bot.ApprovalPolicy != ApprovalPolicy.None
+        AITool tool = approvalPolicy != ApprovalPolicy.None
             ? new ApprovalRequiredAIFunction(execTool)
             : execTool;
 

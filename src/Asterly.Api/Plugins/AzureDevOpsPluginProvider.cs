@@ -15,7 +15,7 @@ public sealed class AzureDevOpsPluginProvider(IHttpClientFactory httpClientFacto
 
     public string Kind => PluginKind;
 
-    public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, BotDefinition bot)
+    public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, ApprovalPolicy approvalPolicy)
     {
         var config = PluginConfigHelper.ReadStringMap(entry.ConfigJson);
         var baseUrl = (string.IsNullOrWhiteSpace(entry.EndpointOrCommand) ? "https://dev.azure.com" : entry.EndpointOrCommand.Trim()).TrimEnd('/');
@@ -105,7 +105,7 @@ public sealed class AzureDevOpsPluginProvider(IHttpClientFactory httpClientFacto
             name: "devops_create_work_item",
             description: "Creates a new Azure DevOps work item (e.g. User Story, Task, Bug) in the configured project.");
 
-        AITool createTool = bot.ApprovalPolicy != ApprovalPolicy.None
+        AITool createTool = approvalPolicy != ApprovalPolicy.None
             ? new ApprovalRequiredAIFunction(createWorkItemCore)
             : createWorkItemCore;
 

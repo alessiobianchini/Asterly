@@ -506,7 +506,7 @@ public class SystemDoctorTests
 
         public string Kind => kind;
 
-        public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, BotDefinition bot) => [];
+        public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, ApprovalPolicy approvalPolicy) => [];
 
         public Task<PluginTestResult> TestConnectionAsync(PluginRegistryEntry entry, CancellationToken ct) =>
             Task.FromResult(entry.Kind == OkKind

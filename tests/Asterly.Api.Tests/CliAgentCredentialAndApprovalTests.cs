@@ -63,7 +63,7 @@ public class CliAgentCredentialAndApprovalTests
                 })
             };
             var bot = new BotDefinition { Id = Guid.NewGuid(), Name = "Dev", ApprovalPolicy = ApprovalPolicy.None };
-            var fn = Assert.IsAssignableFrom<AIFunction>(Assert.Single(provider.CreateTools(entry, bot)));
+            var fn = Assert.IsAssignableFrom<AIFunction>(Assert.Single(provider.CreateTools(entry, bot.ApprovalPolicy)));
 
             var result = await fn.InvokeAsync(new AIFunctionArguments(new Dictionary<string, object?>
             {

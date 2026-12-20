@@ -15,7 +15,7 @@ public sealed class JiraPluginProvider(IHttpClientFactory httpClientFactory) : I
 
     public string Kind => PluginKind;
 
-    public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, BotDefinition bot)
+    public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, ApprovalPolicy approvalPolicy)
     {
         var config = PluginConfigHelper.ReadStringMap(entry.ConfigJson);
         var baseUrl = entry.EndpointOrCommand?.Trim().TrimEnd('/') ?? string.Empty;
@@ -110,7 +110,7 @@ public sealed class JiraPluginProvider(IHttpClientFactory httpClientFactory) : I
             name: "jira_create_issue",
             description: "Creates a new Jira story/issue in the configured project.");
 
-        AITool createTool = bot.ApprovalPolicy != ApprovalPolicy.None
+        AITool createTool = approvalPolicy != ApprovalPolicy.None
             ? new ApprovalRequiredAIFunction(createIssueCore)
             : createIssueCore;
 

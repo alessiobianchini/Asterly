@@ -100,7 +100,7 @@ public class GhMergeBypassTests
                 })
             };
             var bot = new BotDefinition { Id = Guid.NewGuid(), Name = "Dev", ApprovalPolicy = ApprovalPolicy.None };
-            var fn = Assert.IsAssignableFrom<AIFunction>(Assert.Single(provider.CreateTools(entry, bot)));
+            var fn = Assert.IsAssignableFrom<AIFunction>(Assert.Single(provider.CreateTools(entry, bot.ApprovalPolicy)));
 
             var result = await fn.InvokeAsync(new AIFunctionArguments(new Dictionary<string, object?>
             {
@@ -140,7 +140,7 @@ public class GhMergeBypassTests
                 })
             };
             var bot = new BotDefinition { Id = Guid.NewGuid(), Name = "Dev", ApprovalPolicy = ApprovalPolicy.None };
-            var fn = Assert.IsAssignableFrom<AIFunction>(Assert.Single(provider.CreateTools(entry, bot)));
+            var fn = Assert.IsAssignableFrom<AIFunction>(Assert.Single(provider.CreateTools(entry, bot.ApprovalPolicy)));
 
             // 673: a typed result preserves model guidance while letting the audit record a refusal.
             var refused = Assert.IsType<ToolRefusalResult>(ToolRefusalResult.FromFunctionResult(await fn.InvokeAsync(new AIFunctionArguments(new Dictionary<string, object?>
@@ -174,7 +174,7 @@ public class GhMergeBypassTests
                 ConfigJson = System.Text.Json.JsonSerializer.Serialize(new { allowedWorkspaces = tempDir.FullName })
             };
             var bot = new BotDefinition { Id = Guid.NewGuid(), Name = "Dev", ApprovalPolicy = ApprovalPolicy.None };
-            var fn = Assert.IsAssignableFrom<AIFunction>(Assert.Single(provider.CreateTurboModeTools(entry, bot)));
+            var fn = Assert.IsAssignableFrom<AIFunction>(Assert.Single(provider.CreateTurboModeTools(entry, bot.ApprovalPolicy)));
 
             // 673: Turbo Mode uses the same typed refusal result.
             var refused = Assert.IsType<ToolRefusalResult>(ToolRefusalResult.FromFunctionResult(await fn.InvokeAsync(new AIFunctionArguments(new Dictionary<string, object?>
