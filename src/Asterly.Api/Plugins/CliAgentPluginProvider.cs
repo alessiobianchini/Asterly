@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.Text;
 using Asterly.Api.Data;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Asterly.Api.Plugins;
 
@@ -23,6 +25,14 @@ public sealed class CliAgentPluginProvider : IBotPluginProvider
     };
 
     public string Kind => PluginKind;
+
+    // #860: a dropped bypass flag has to be visible server-side, otherwise "the model never tried" and "the model
+    // tried and was silently blocked" are indistinguishable in the logs. Optional so the 4 existing construction
+    // sites and the DI registration (AsterlyHost.cs:159) keep working unchanged.
+    private readonly ILogger _logger;
+
+    public CliAgentPluginProvider(ILogger<CliAgentPluginProvider>? logger = null)
+        => _logger = logger ?? NullLogger<CliAgentPluginProvider>.Instance;
 
     public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, ApprovalPolicy approvalPolicy)
     {
@@ -78,8 +88,26 @@ public sealed class CliAgentPluginProvider : IBotPluginProvider
                         + "Only the supervisor may do that (decision 0006).";
                 }
 
-                return await ExecuteProcessAsync(
-                    command, BuildProcessArguments(command, args, skipPermissions), targetDir, timeoutSeconds, ct);
+                var processArgs = BuildProcessArguments(command, args, skipPermissions);
+                var modelNamedTheFlag = args.Any(IsSkipPermissionFlag);
+                if (modelNamedTheFlag)
+                {
+                    // #860: the model named the bypass flag itself. It is gone from the vector, but the attempt
+                    // must leave a trace naming the plugin, or the gate looks like it was never tested. Comparing
+                    // vector lengths would miss the case where the plugin's own opt-in re-adds the flag.
+                    _logger.LogWarning(
+                        "Dropped a model-supplied {Flag} from plugin {PluginName}; the flag is only honoured from the plugin's own skipPermissions setting.",
+                        SkipPermissionsFlag, entry.Name);
+                }
+
+                if (modelNamedTheFlag && IsUnrunnableAfterStrip(processArgs))
+                {
+                    // #860: an emptied vector would start the CLI with nothing to do, and the call would end as an
+                    // unexplained timeout. Say why instead.
+                    return $"Refused: after the approval-bypass flag was dropped, '{command}' would receive no arguments to run.";
+                }
+
+                return await ExecuteProcessAsync(command, processArgs, targetDir, timeoutSeconds, ct);
             },
             name: "cli_run_agent",
             description: $"Runs the configured desktop CLI tool ({command}) inside an allowed workspace directory.");
@@ -227,6 +255,50 @@ public sealed class CliAgentPluginProvider : IBotPluginProvider
     /// </summary>
     internal static string StripShellQuotes(string token) => token.Replace("'", string.Empty).Replace("\"", string.Empty);
 
+    // The one flag that turns Asterly's approvals off inside the external CLI. Spelled here once so every channel
+    // that can start a process checks the same thing (#858, #860).
+    internal const string SkipPermissionsFlag = "--dangerously-skip-permissions";
+
+    private static readonly string[] PromptFlags = ["-p", "--print", "--prompt"];
+
+    /// <summary>
+    /// True when a token names the approval-bypass flag: the bare flag, or it carrying a value in the
+    /// <c>name=value</c> / <c>name:value</c> form Go-style CLIs accept. Compared after shell-quote removal so a
+    /// split token cannot hide it (#455), and a longer name such as <c>--dangerously-skip-permissions-later</c>
+    /// does not match, so widening the check cannot swallow an unrelated flag (#860).
+    /// </summary>
+    public static bool IsSkipPermissionFlag(string token)
+    {
+        if (string.IsNullOrEmpty(token))
+        {
+            return false;
+        }
+
+        var name = StripShellQuotes(token);
+        if (!name.StartsWith(SkipPermissionsFlag, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return name.Length == SkipPermissionsFlag.Length || name[SkipPermissionsFlag.Length] is '=' or ':';
+    }
+
+    /// <summary>
+    /// True when an argument vector cannot do anything: empty, or ending in a prompt flag whose value a strip
+    /// removed. Launching such a vector starts the CLI with nothing to do, and the run then hangs until the
+    /// timeout and reports only "timed out" (#860 review).
+    /// </summary>
+    public static bool IsUnrunnableAfterStrip(IReadOnlyList<string> args)
+    {
+        if (args.Count == 0)
+        {
+            return true;
+        }
+
+        var last = StripShellQuotes(args[^1]);
+        return PromptFlags.Any(f => string.Equals(f, last, StringComparison.OrdinalIgnoreCase));
+    }
+
     /// <summary>
     /// True when <paramref name="second"/> follows <paramref name="first"/>, not necessarily adjacently: a flag value such as
     /// <c>--hostname github.com</c> may sit between them ("gh auth --hostname github.com token").
@@ -244,18 +316,19 @@ public sealed class CliAgentPluginProvider : IBotPluginProvider
     /// </summary>
     public static IReadOnlyList<string> BuildProcessArguments(string command, IReadOnlyList<string> args, bool skipPermissions)
     {
-        // 858: promptOrArgs is model-supplied and a leading '-' token passes straight through TokenizeArguments, so
-        // any copy of the flag is dropped here and re-added only from the plugin's own opt-in. StripShellQuotes
-        // covers the --dangerously-skip'-'permissions evasion already handled for --ad''min (455).
+        // 858/860: promptOrArgs is model-supplied and a leading '-' token passes straight through
+        // TokenizeArguments, so any copy of the flag - bare or with a =value - is dropped here and re-added only
+        // from the plugin's own opt-in. IsSkipPermissionFlag strips quotes, covering the --dangerously-skip'-'
+        // permissions evasion already handled for --ad''min (455).
         var stripped = StripSkipPermissionFlags(args);
         var isAgyPrint = string.Equals(Path.GetFileNameWithoutExtension(command), "agy", StringComparison.OrdinalIgnoreCase)
-            && stripped.Any(a => a is "-p" or "--print" or "--prompt");
+            && stripped.Any(a => IsPromptFlag(a));
         if (!skipPermissions || !isAgyPrint)
         {
             return stripped;
         }
 
-        return ["--dangerously-skip-permissions", .. stripped];
+        return [SkipPermissionsFlag, .. stripped];
     }
 
     /// <summary>
@@ -263,11 +336,10 @@ public sealed class CliAgentPluginProvider : IBotPluginProvider
     /// quoted fragment cannot hide it.
     /// </summary>
     internal static IReadOnlyList<string> StripSkipPermissionFlags(IReadOnlyList<string> args)
-    {
-        var unquoted = args.Select(StripShellQuotes).ToList();
-        return args.Where((t, i) => !string.Equals(
-            unquoted[i], "--dangerously-skip-permissions", StringComparison.OrdinalIgnoreCase)).ToList();
-    }
+        => args.Where(t => !IsSkipPermissionFlag(t)).ToList();
+
+    private static bool IsPromptFlag(string token)
+        => PromptFlags.Any(f => string.Equals(StripShellQuotes(token), f, StringComparison.OrdinalIgnoreCase));
 
     internal static IReadOnlyList<string> TokenizeArguments(string input)
     {

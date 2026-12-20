@@ -52,11 +52,12 @@ public sealed class LocalTerminalPluginProvider : IBotPluginProvider, ITurboMode
             }
 
             // 455: refused in every channel, so a single generic approval (or Turbo Mode) cannot land a merge
-            // that bypasses the required checks.
-            if (TerminalCommandClassifier.HasPrivilegeBypass(command))
+            // that bypasses the required checks. 860 widened the same predicate to the agent-CLI approval bypass,
+            // so the refusal names whichever one fired instead of always claiming --admin.
+            if (TerminalCommandClassifier.FindPrivilegeBypass(command) is { } bypass)
             {
                 return new ToolRefusalResult(
-                    "Refused: this command asks gh to merge despite failing checks (--admin). Only the supervisor may do that (decision 0006).");
+                    $"Refused: this command {bypass}. Only the supervisor may do that (decision 0006).");
             }
 
             if (readOnlyOnly && !TerminalCommandClassifier.IsReadOnly(command))
