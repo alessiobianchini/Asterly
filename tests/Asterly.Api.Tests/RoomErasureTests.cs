@@ -71,18 +71,36 @@ public sealed class RoomErasureTests
         // share-compatible: this checks the bytes on disk, not whether SQLite happens to be closed.
         SqliteConnection.ClearAllPools();
         var builder = new StringBuilder();
+        var readMainDatabase = false;
         foreach (var file in Directory.GetFiles(directory))
         {
             var name = Path.GetFileName(file);
-            if (name.EndsWith(".db", StringComparison.Ordinal) || name.EndsWith(".db-wal", StringComparison.Ordinal))
+            var isMainDatabase = name.EndsWith(".db", StringComparison.Ordinal);
+            if (!isMainDatabase && !name.EndsWith(".db-wal", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            try
             {
                 using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
                 var bytes = new byte[stream.Length];
                 stream.ReadExactly(bytes);
                 builder.Append(Encoding.UTF8.GetString(bytes));
+                readMainDatabase |= isMainDatabase;
+            }
+            catch (FileNotFoundException) when (!isMainDatabase)
+            {
+                // Draining the pool closes the last connection, and SQLite checkpoints and deletes the sidecar from
+                // that teardown, so it can disappear between the enumeration and this open (#837). That is not a
+                // survivor: WAL frames are zeroed in place before they are written back (secure_delete, #598), so
+                // content is either still in the sidecar or already in the main file, and both are read here.
             }
         }
 
+        // Keeps the catch above from turning the byte check into a vacuous pass: the main file is the destination of
+        // every checkpoint, so it must have been read for the returned text to mean anything.
+        Assert.True(readMainDatabase, $"No database file was read in {directory}, so this cannot prove erasure.");
         return builder.ToString();
     }
 
