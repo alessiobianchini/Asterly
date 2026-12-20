@@ -23,7 +23,7 @@ public class McpClientPoolTests
         var entry = Entry(server);
 
         await provider.PreloadAsync(entry, CancellationToken.None);
-        var tool = Assert.IsAssignableFrom<AIFunction>(Assert.Single(provider.CreateTools(entry, new BotDefinition())));
+        var tool = Assert.IsAssignableFrom<AIFunction>(Assert.Single(provider.CreateTools(entry, ApprovalPolicy.CriticalOnly)));
         await tool.InvokeAsync(new AIFunctionArguments());
         await tool.InvokeAsync(new AIFunctionArguments());
         await provider.PreloadAsync(entry, CancellationToken.None);
@@ -113,7 +113,7 @@ public class McpClientPoolTests
         var provider = new McpPluginProvider(pool);
         var entry = Entry(server);
         await provider.PreloadAsync(entry, CancellationToken.None);
-        var tool = Assert.IsAssignableFrom<AIFunction>(Assert.Single(provider.CreateTools(entry, new BotDefinition())));
+        var tool = Assert.IsAssignableFrom<AIFunction>(Assert.Single(provider.CreateTools(entry, ApprovalPolicy.CriticalOnly)));
         using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => tool.InvokeAsync(new AIFunctionArguments(), cts.Token).AsTask());
@@ -129,7 +129,7 @@ public class McpClientPoolTests
         var provider = new McpPluginProvider(new McpClientPool());
         var entry = new PluginRegistryEntry { Name = "cold", EndpointOrCommand = "http://127.0.0.1:1" };
 
-        var error = Assert.Throws<InvalidOperationException>(() => provider.CreateTools(entry, new BotDefinition()));
+        var error = Assert.Throws<InvalidOperationException>(() => provider.CreateTools(entry, ApprovalPolicy.CriticalOnly));
 
         Assert.Contains("not loaded", error.Message);
     }

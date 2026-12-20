@@ -43,7 +43,7 @@ public sealed class McpPluginProvider(McpClientPool? pool = null) : IBotPluginPr
         }
     }
 
-    public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, BotDefinition bot)
+    public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, ApprovalPolicy approvalPolicy)
     {
         RequireTarget(entry);
         var mcpTools = _pool.TryGetCachedTools(entry)
@@ -59,7 +59,7 @@ public sealed class McpPluginProvider(McpClientPool? pool = null) : IBotPluginPr
                 entry,
                 _pool);
 
-            result.Add(bot.ApprovalPolicy == ApprovalPolicy.Always
+            result.Add(approvalPolicy == ApprovalPolicy.Always
                 ? new ApprovalRequiredAIFunction(proxy)
                 : proxy);
         }

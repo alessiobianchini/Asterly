@@ -173,7 +173,8 @@ public static class AsterlyHost
             sp.GetService<ApprovalClassificationOptions>(),
             sp.GetService<RoomCodeIndexService>(),
             sp.GetService<IServiceScopeFactory>(),
-            sp.GetRequiredService<IConfiguration>()["Skills:GlobalFolder"]));
+            sp.GetRequiredService<IConfiguration>()["Skills:GlobalFolder"],
+            sp.GetRequiredService<IConfiguration>()));
         builder.Services.AddSingleton<InMemoryRunRegistry>();
         builder.Services.AddSingleton<LiveTurnTracker>();
         builder.Services.AddSingleton<RuntimeMetricsSnapshot>();
@@ -229,6 +230,17 @@ public static class AsterlyHost
             "TurboMode policy resolved to {TurboModeVerdict}; administrator pin {TurboModePinState}.",
             TurboModePolicy.IsAllowed(builder.Configuration) ? "allowed" : "forbidden",
             configurationDiagnostics.TurboModePinned ? "applied" : "not applied");
+
+        // #829 finding 1 from @Critic: a floor that is mentioned but unreadable still restricts (to CriticalOnly),
+        // and the substitution has to be visible in the log rather than silent, because the administrator who wrote
+        // the key asked for something else.
+        if (!ApprovalPolicyFloor.TryResolve(builder.Configuration, out var appliedApprovalFloor))
+        {
+            app.Logger.LogWarning(
+                "The approval floor {ApprovalFloorKey} could not be read as a policy; the applied floor is {AppliedApprovalFloor}.",
+                ApprovalPolicyFloor.MinimumPolicyKey,
+                appliedApprovalFloor);
+        }
 
         // Plugin providers reach SafeEndpointClient statically, so its refusals are traced through this logger (#281).
         SafeEndpointClient.Logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger(nameof(SafeEndpointClient));
@@ -643,6 +655,10 @@ public static class AsterlyHost
             // here exactly as it does everywhere else. Pinning the resolved answer also keeps a child path out of the
             // value, which is all a raw read of the section could have produced.
             var adminForbidsTurboMode = !TurboModePolicy.IsAllowed(configuration);
+            // Same rule for the approval floor (#829 AC3): what is pinned is the answer the earlier sources gave,
+            // resolved through ApprovalPolicyFloor itself so a mentioned-but-unreadable key fails closed here
+            // exactly as it does everywhere else.
+            var adminApprovalFloor = ApprovalPolicyFloor.Resolve(configuration);
             var adminMcpCommands = McpCommandPolicy.Capture(configuration);
             try
             {
@@ -659,6 +675,16 @@ public static class AsterlyHost
                 skippedUserSettingsPath = Path.Combine(dir, "appsettings.user.json");
             }
 
+            if (adminApprovalFloor != ApprovalPolicyFloor.NoFloor)
+            {
+                // Restrict-only, like the Turbo pin below: a floor of None needs no pin, and writing one would put a
+                // policy key in the source that no administrator set. The raw name round-trips through
+                // ApprovalPolicyFloor's own parser, so the pin and the reader cannot disagree.
+                configuration.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    [ApprovalPolicyFloor.MinimumPolicyKey] = adminApprovalFloor.ToString(),
+                });
+            }
             if (adminForbidsTurboMode)
             {
                 // Only ever in the restrictive direction. Pinning "true" would write a policy key no administrator

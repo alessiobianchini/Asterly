@@ -1912,6 +1912,46 @@ public partial class GroupChatOrchestratorTests
         Assert.True((await db.ChatRooms.AsNoTracking().SingleAsync(r => r.Id == room.Id)).TurboModeEnabled);
     }
 
+    /// <summary>
+    /// #829 AC2 at the second reader of the stored policy: the draft-approval step asks the stored value directly
+    /// (GroupChatOrchestrator.cs:901), so a bot under an Always floor replies to the group without a human even
+    /// though every tool call in that turn is approval-gated. #584 AC2's lesson applied to the second policy: the
+    /// floor has to clamp the run, not only the API response.
+    /// </summary>
+    [Fact]
+    public async Task RunRoomTurnAsync_ApprovalFloorAlways_AsksBeforePostingTheReply()
+    {
+        var (db, conn) = await CreateSqliteDbAsync();
+        await using var _ = conn;
+        await using var __ = db;
+
+        var endpoint = CreateDefaultEndpoint();
+        // Stored below the floor: an owner who chose per-tool approvals only.
+        var bot = CreateBot("BotA", endpoint, policy: ApprovalPolicy.CriticalOnly);
+        var room = await SeedRoomAsync(db, endpoint, 1, bot);
+        await db.SaveChangesAsync();
+
+        var fakeClient = new ScriptedChatClient(
+            selectorResponses: [],
+            botResponses: new Dictionary<string, Queue<string>> { ["BotA"] = new(["Worked on it."]) });
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Approval:MinimumPolicy"] = "Always"
+        }).Build();
+        var orchestrator = CreateOrchestrator(db, fakeClient, configuration: configuration);
+
+        await using var enumerator = orchestrator.RunRoomTurnAsync(room.Id, "@BotA go").GetAsyncEnumerator();
+        ApprovalRequiredEvent? draftApproval = null;
+        while (draftApproval is null && await enumerator.MoveNextAsync())
+        {
+            draftApproval = enumerator.Current as ApprovalRequiredEvent;
+        }
+
+        Assert.NotNull(draftApproval);
+        // The clamp is read-only: the row keeps what its owner chose, so removing the floor restores their setting.
+        Assert.Equal(ApprovalPolicy.CriticalOnly, (await db.Bots.AsNoTracking().SingleAsync(b => b.Id == bot.Id)).ApprovalPolicy);
+    }
+
     [Fact]
     public async Task ResolveApprovalAsync_RecordsDecisionWithClientIpInAuditLog()
     {
@@ -1957,7 +1997,7 @@ public partial class GroupChatOrchestratorTests
 
         public string Kind => PluginKind;
 
-        public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, BotDefinition bot) =>
+        public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, ApprovalPolicy approvalPolicy) =>
             [AIFunctionFactory.Create((string query, string apiKey) => $"echo: {query}", ToolName)];
 
         public Task<Asterly.Api.Plugins.PluginTestResult> TestConnectionAsync(PluginRegistryEntry entry, CancellationToken ct) =>
@@ -2404,7 +2444,7 @@ public partial class GroupChatOrchestratorTests
 
         public string Kind => PluginKind;
 
-        public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, BotDefinition bot) =>
+        public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, ApprovalPolicy approvalPolicy) =>
             [AIFunctionFactory.Create((Func<string>)(() => throw new InvalidOperationException("tool boom: password=hunter2")), ToolName)];
 
         public Task<Asterly.Api.Plugins.PluginTestResult> TestConnectionAsync(PluginRegistryEntry entry, CancellationToken ct) =>
@@ -2418,7 +2458,7 @@ public partial class GroupChatOrchestratorTests
 
         public string Kind => PluginKind;
 
-        public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, BotDefinition bot) =>
+        public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, ApprovalPolicy approvalPolicy) =>
             [AIFunctionFactory.Create((Func<Asterly.Api.Plugins.ToolRefusalResult>)(() => new("blocked by policy")), ToolName)];
 
         public Task<Asterly.Api.Plugins.PluginTestResult> TestConnectionAsync(PluginRegistryEntry entry, CancellationToken ct) =>

@@ -79,7 +79,7 @@ public class LocalTerminalPluginProviderTests
                 })
             };
             var bot = new BotDefinition { Id = Guid.NewGuid(), Name = "Dev", ApprovalPolicy = ApprovalPolicy.None };
-            var fn = Assert.IsAssignableFrom<AIFunction>(provider.CreateTools(entry, bot)[0]);
+            var fn = Assert.IsAssignableFrom<AIFunction>(provider.CreateTools(entry, bot.ApprovalPolicy)[0]);
             const string token = "ghp_0123456789abcdefghij0123456789ABCDEF";
 
             var result = await fn.InvokeAsync(new AIFunctionArguments(new Dictionary<string, object?>
@@ -126,7 +126,7 @@ public class LocalTerminalPluginProviderTests
                 Name = "Dev",
                 ApprovalPolicy = ApprovalPolicy.CriticalOnly
             };
-            var gatedTools = provider.CreateTools(entry, gatedBot);
+            var gatedTools = provider.CreateTools(entry, gatedBot.ApprovalPolicy);
             Assert.Equal(2, gatedTools.Count);
             Assert.False(gatedTools[0] is ApprovalRequiredAIFunction);
             Assert.Equal("terminal_exec", gatedTools[0].Name);
@@ -139,7 +139,7 @@ public class LocalTerminalPluginProviderTests
                 Name = "Dev",
                 ApprovalPolicy = ApprovalPolicy.Always
             };
-            var alwaysTools = provider.CreateTools(entry, alwaysBot);
+            var alwaysTools = provider.CreateTools(entry, alwaysBot.ApprovalPolicy);
             Assert.Single(alwaysTools);
             Assert.IsType<ApprovalRequiredAIFunction>(alwaysTools[0]);
 
@@ -171,7 +171,7 @@ public class LocalTerminalPluginProviderTests
                 Name = "Dev",
                 ApprovalPolicy = ApprovalPolicy.None
             };
-            var openTools = provider.CreateTools(entry, openBot);
+            var openTools = provider.CreateTools(entry, openBot.ApprovalPolicy);
             var fn = Assert.IsAssignableFrom<AIFunction>(openTools[0]);
 
             var blockedResult = Assert.IsType<Asterly.Api.Plugins.ToolRefusalResult>(Asterly.Api.Plugins.ToolRefusalResult.FromFunctionResult(await fn.InvokeAsync(new AIFunctionArguments(new Dictionary<string, object?>

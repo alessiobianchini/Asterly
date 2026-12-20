@@ -477,7 +477,7 @@ public partial class GroupChatOrchestratorTests
 
         public string Kind => PluginKind;
 
-        public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, BotDefinition bot) =>
+        public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, ApprovalPolicy approvalPolicy) =>
             [AIFunctionFactory.Create(async (CancellationToken ct) =>
             {
                 Interlocked.Increment(ref _invocations);

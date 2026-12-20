@@ -60,7 +60,7 @@ public class McpResilienceTests
         var provider = new McpPluginProvider();
         var entry = new PluginRegistryEntry { Name = "test", EndpointOrCommand = Address(server) };
         await provider.PreloadAsync(entry, CancellationToken.None);
-        var function = Assert.IsAssignableFrom<AIFunction>(Assert.Single(provider.CreateTools(entry, new BotDefinition())));
+        var function = Assert.IsAssignableFrom<AIFunction>(Assert.Single(provider.CreateTools(entry, ApprovalPolicy.CriticalOnly)));
 
         var error = await Assert.ThrowsAsync<TimeoutException>(() =>
             function.InvokeAsync(new AIFunctionArguments()).AsTask().WaitAsync(TimeSpan.FromSeconds(40)));
@@ -88,7 +88,7 @@ public class McpResilienceTests
         var provider = new McpPluginProvider();
         var entry = new PluginRegistryEntry { Name = "test", EndpointOrCommand = Address(server) };
         await provider.PreloadAsync(entry, CancellationToken.None);
-        var function = Assert.IsAssignableFrom<AIFunction>(Assert.Single(provider.CreateTools(entry, new BotDefinition())));
+        var function = Assert.IsAssignableFrom<AIFunction>(Assert.Single(provider.CreateTools(entry, ApprovalPolicy.CriticalOnly)));
 
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             function.InvokeAsync(new AIFunctionArguments()).AsTask());

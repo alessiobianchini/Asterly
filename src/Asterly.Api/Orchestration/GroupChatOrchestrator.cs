@@ -898,7 +898,9 @@ public sealed class GroupChatOrchestrator(
                     return;
                 }
 
-                if (nextBot.ApprovalPolicy == ApprovalPolicy.Always)
+                // #829 AC2: the floor decides whether a reply needs a human, not only what a tool call needs.
+                // nextBot is the EF-tracked row, so the clamp is read-only here as everywhere else.
+                if (ApprovalPolicyFloor.Effective(nextBot.ApprovalPolicy, configuration) == ApprovalPolicy.Always)
                 {
                     var draftContent = contentBuilder.ToString();
                     humanApprovalsRequested++;

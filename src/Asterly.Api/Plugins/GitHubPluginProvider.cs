@@ -15,7 +15,7 @@ public sealed class GitHubPluginProvider(IHttpClientFactory httpClientFactory) :
 
     public string Kind => PluginKind;
 
-    public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, BotDefinition bot)
+    public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, ApprovalPolicy approvalPolicy)
     {
         var config = PluginConfigHelper.ReadStringMap(entry.ConfigJson);
         var baseUrl = NormalizeBaseUrl(entry.EndpointOrCommand, "https://api.github.com");
@@ -107,7 +107,7 @@ public sealed class GitHubPluginProvider(IHttpClientFactory httpClientFactory) :
             name: "github_create_issue",
             description: "Creates a new issue/story in the configured GitHub repository.");
 
-        AITool createIssueTool = bot.ApprovalPolicy != ApprovalPolicy.None
+        AITool createIssueTool = approvalPolicy != ApprovalPolicy.None
             ? new ApprovalRequiredAIFunction(createIssueCore)
             : createIssueCore;
 
@@ -222,7 +222,7 @@ public sealed class GitHubPluginProvider(IHttpClientFactory httpClientFactory) :
             name: "github_comment",
             description: "Posts a comment on an issue or pull request of the configured repository (for example to claim an issue).");
 
-        AITool commentTool = bot.ApprovalPolicy != ApprovalPolicy.None
+        AITool commentTool = approvalPolicy != ApprovalPolicy.None
             ? new ApprovalRequiredAIFunction(commentCore)
             : commentCore;
 

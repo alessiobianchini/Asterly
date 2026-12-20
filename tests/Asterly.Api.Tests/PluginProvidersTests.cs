@@ -115,7 +115,7 @@ public class PluginProvidersTests
             ApprovalPolicy = ApprovalPolicy.CriticalOnly
         };
 
-        var tools = provider.CreateTools(entry, bot);
+        var tools = provider.CreateTools(entry, bot.ApprovalPolicy);
         var cliTool = Assert.Single(tools);
         Assert.Equal("cli_run_agent", cliTool.Name);
         Assert.IsType<ApprovalRequiredAIFunction>(cliTool);
@@ -138,12 +138,12 @@ public class PluginProvidersTests
 
         var jiraTools = new JiraPluginProvider(httpFactory).CreateTools(
             new PluginRegistryEntry { Name = "Jira", Kind = JiraPluginProvider.PluginKind, EndpointOrCommand = "https://acme.atlassian.net" },
-            bot);
+            bot.ApprovalPolicy);
         Assert.IsType<ApprovalRequiredAIFunction>(jiraTools.First(t => t.Name == "jira_create_issue"));
 
         var notifierTools = new NotifierPluginProvider(httpFactory).CreateTools(
             new PluginRegistryEntry { Name = "Notifier", Kind = NotifierPluginProvider.PluginKind, EndpointOrCommand = "https://hooks.slack.com/services/x" },
-            bot);
+            bot.ApprovalPolicy);
         Assert.IsType<ApprovalRequiredAIFunction>(Assert.Single(notifierTools));
     }
 
@@ -394,7 +394,7 @@ public class PluginProvidersTests
             EndpointOrCommand = "https://example.test",
             ConfigJson = """{"owner":"acme","repo":"repo","organization":"acme","project":"proj","projectKey":"PROJ"}"""
         };
-        var tool = Assert.IsAssignableFrom<AIFunction>(provider.CreateTools(entry, new BotDefinition { ApprovalPolicy = ApprovalPolicy.None })
+        var tool = Assert.IsAssignableFrom<AIFunction>(provider.CreateTools(entry, ApprovalPolicy.None)
             .Single(t => t.Name == toolName));
         var args = new AIFunctionArguments(new Dictionary<string, object?>
         {
@@ -432,7 +432,7 @@ public class PluginProvidersTests
     private sealed class StubMcpPluginProvider : IBotPluginProvider
     {
         public string Kind => McpPluginProvider.PluginKind;
-        public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, BotDefinition bot) =>
+        public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, ApprovalPolicy approvalPolicy) =>
             [AIFunctionFactory.Create(() => "ok", "mcp_test")];
         public Task<PluginTestResult> TestConnectionAsync(PluginRegistryEntry entry, CancellationToken ct) =>
             Task.FromResult(new PluginTestResult(true, "ok"));
@@ -446,7 +446,7 @@ public class PluginProvidersTests
         public const string GitHubToken = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
 
         public string Kind => PluginKind;
-        public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, BotDefinition bot) => [];
+        public IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, ApprovalPolicy approvalPolicy) => [];
         public Task<PluginTestResult> TestConnectionAsync(PluginRegistryEntry entry, CancellationToken ct) =>
             throw new InvalidOperationException(
                 $"Connection refused for https://alice:{Password}@plugins.example.test/path?token={QueryToken}&auth=ghp_abcdefghijklmnopqrstuvwxyz0123456789");

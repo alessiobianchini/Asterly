@@ -338,7 +338,9 @@ public static partial class SettingsTransferEndpoints
                     entity.ApiKeyOverride = item.ApiKeyOverride;
                 }
                 entity.ModelIdOverride = string.IsNullOrWhiteSpace(item.ModelIdOverride) ? null : item.ModelIdOverride.Trim();
-                entity.ApprovalPolicy = item.ApprovalPolicy;
+                // The import is the third write path: a bundle carrying a below-floor policy must not plant a row
+                // the floor then has to clamp at every run (#829 AC1b - the hole that made #584 incomplete).
+                entity.ApprovalPolicy = ApprovalPolicyFloor.Effective(item.ApprovalPolicy, configuration);
                 entity.PluginBindingsJson = ResolveNamesToPluginBindingsJson(item.PluginBindings, pluginsByName);
                 entity.McpServerIdsJson = ResolveNamesToPluginBindingsJson(item.McpServerIds, pluginsByName);
                 botsImported++;
