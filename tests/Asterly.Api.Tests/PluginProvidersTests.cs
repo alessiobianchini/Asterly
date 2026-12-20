@@ -198,7 +198,8 @@ public class PluginProvidersTests
         var httpFactory = new StubHttpClientFactory(_ => new HttpResponseMessage(HttpStatusCode.OK));
         var factory = new RuntimeAgentFactory(
             new OpenAiCompatibleClientFactory(),
-            [new WebSearchPluginProvider(httpFactory), new StubMcpPluginProvider()]);
+            [new WebSearchPluginProvider(httpFactory), new StubMcpPluginProvider()],
+            configuration: TestConfiguration.NoFloor());
 
         var withAgent = factory.CreateAgent(botWithWeb, endpoint, [webSearch, mcpEntry]);
         var withoutAgent = factory.CreateAgent(botWithoutPlugins, endpoint, [webSearch, mcpEntry]);

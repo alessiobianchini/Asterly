@@ -5,7 +5,7 @@ Context: #829 lets an administrator set `Approval:MinimumPolicy`. A bot stores i
 that row: the factory's approval pass, every plugin provider (which picks the tool *shape* - gated or ungated), and
 the draft-approval gate at `GroupChatOrchestrator.cs:901`. #584 shipped the same feature for Turbo Mode by clamping
 only the API response and left the run untouched, so a floor could be displayed but not enforced.
-Decision: one clamp, computed where the run starts (`ApprovalPolicyFloor.Effective`, `RuntimeAgentFactory.cs:140`), and
+Decision: one clamp, computed where the run starts (`ApprovalPolicyFloor.Effective`, `RuntimeAgentFactory.cs:142`), and
 consumers receive the resulting value instead of the entity: `IBotPluginProvider.CreateTools` and
 `CreateTurboModeTools` now take an `ApprovalPolicy`, so the stored row is not reachable from a provider at all and the
 compiler proves no stale read comes back. The stored value is never rewritten, which is what lets deleting the key
@@ -13,3 +13,10 @@ restore what the owner had chosen.
 Consequences: the 9 plugin providers and their test doubles had to follow the signature; a new provider cannot opt out of the
 floor, and cannot bind a plugin to a policy the administrator forbade. Revisit only if a provider ever needs another
 field of `BotDefinition` - then pass both, and keep the policy parameter the only policy any of them can see.
+
+Added in #852, same fail-closed rule one level down: a **missing configuration source** is not "no floor". `Resolve`
+returns the restrictive answer when it has no source to read, because the seams that take `IConfiguration` as an
+optional parameter or from a service provider can end up with none, and not knowing the floor is not the same as a
+floor that says nothing. An install genuinely without a floor is expressed by a configuration that omits
+`Approval:MinimumPolicy`, which keeps returning `NoFloor`. Tests that want that state say so with
+`TestConfiguration.NoFloor()` instead of dropping the argument.
