@@ -1,6 +1,7 @@
 using Asterly.Api.Data;
 using Asterly.Api.Plugins;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging;
 
 namespace Asterly.Api.Tests;
 
@@ -129,6 +130,139 @@ public class CliAgentCredentialAndApprovalTests
         var result = CliAgentPluginProvider.BuildProcessArguments("agy", args, skipPermissions: false);
 
         Assert.DoesNotContain(result, t => t.Contains("dangerously", StringComparison.OrdinalIgnoreCase));
+    }
+
+    // 860: #858 dropped the flag only on an exact comparison, so another spelling of the same flag - the
+    // --flag=value form Go/cobra-style CLIs accept, or the same form behind the quote-split of #455 - survived the
+    // seam. The sibling check matches --admin as a prefix for exactly this reason (455).
+    [Theory]
+    [InlineData("--dangerously-skip-permissions=true")]
+    [InlineData("--dangerously-skip-permissions=false")]
+    [InlineData("--DANGEROUSLY-SKIP-PERMISSIONS=1")]
+    [InlineData("--dangerously-skip-permissions:true")]
+    [InlineData("--dangerously-skip'-'permissions=true")]
+    public void ModelSuppliedSkipFlagVariants_NeverReachTheProcess(string flag)
+    {
+        var args = CliAgentPluginProvider.TokenizeArguments($"-p hi {flag}");
+
+        var unconfigured = CliAgentPluginProvider.BuildProcessArguments("agy", args, skipPermissions: false);
+        Assert.DoesNotContain(unconfigured, t => t.Contains("dangerously", StringComparison.OrdinalIgnoreCase));
+
+        // With the opt-in on, the plugin's own copy is added exactly once; the model's spelling must not survive.
+        var configured = CliAgentPluginProvider.BuildProcessArguments("agy", args, skipPermissions: true);
+        Assert.DoesNotContain(configured.Skip(1), t => t.Contains("dangerously", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(1, configured.Count(t => t.StartsWith("--dangerously", StringComparison.OrdinalIgnoreCase)));
+    }
+
+    [Fact]
+    public void StrippingTheWholeVector_LeavesAnUnrunnableArgumentList()
+    {
+        // Critic on #859: a promptOrArgs that is nothing but the flag becomes one token, the strip empties the
+        // vector, and the process would start with no arguments at all - a silent stall until the timeout.
+        var args = CliAgentPluginProvider.BuildArguments("agy", "--dangerously-skip-permissions=true");
+
+        var stripped = CliAgentPluginProvider.BuildProcessArguments("agy", args, skipPermissions: false);
+
+        Assert.True(CliAgentPluginProvider.IsUnrunnableAfterStrip(stripped),
+            "860: an argument list the strip emptied must be recognised, not launched.");
+    }
+
+    [Fact]
+    public void StrippingAPromptFlagValue_LeavesADanglingPromptFlag()
+    {
+        // "-p" needs a value; dropping the flag that was the value leaves agy reading an empty prompt.
+        var args = CliAgentPluginProvider.TokenizeArguments("-p --dangerously-skip-permissions");
+
+        var stripped = CliAgentPluginProvider.BuildProcessArguments("agy", args, skipPermissions: false);
+
+        Assert.True(CliAgentPluginProvider.IsUnrunnableAfterStrip(stripped),
+            "860: a dangling -p cannot run and must not be launched.");
+    }
+
+    [Theory]
+    [InlineData("-p", "fix the bug")]
+    [InlineData("--dangerously-skip-permissions", "-p", "fix the bug")]
+    public void RunnableVectors_AreNotFlaggedAsEmptied(params string[] args)
+    {
+        Assert.False(CliAgentPluginProvider.IsUnrunnableAfterStrip(args),
+            $"'agy {string.Join(' ', args)}' must stay runnable: only a stripped-empty list is refused.");
+    }
+
+    [Fact]
+    public async Task AVectorTheStripEmpties_IsRefusedInsteadOfLaunched()
+    {
+        // The guard has to live in the tool: a vector that only carried the bypass flag must not start the CLI.
+        var tempDir = Directory.CreateTempSubdirectory("mafbot-cli-860-");
+        try
+        {
+            var provider = new CliAgentPluginProvider();
+            var entry = new PluginRegistryEntry
+            {
+                Id = Guid.NewGuid(),
+                Name = "CliAgent860",
+                Kind = CliAgentPluginProvider.PluginKind,
+                EndpointOrCommand = "agy",
+                IsEnabled = true,
+                ConfigJson = System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    allowedWorkspaces = tempDir.FullName,
+                    timeoutSeconds = "2"
+                })
+            };
+            var bot = new BotDefinition { Id = Guid.NewGuid(), Name = "Dev", ApprovalPolicy = ApprovalPolicy.None };
+            var fn = Assert.IsAssignableFrom<AIFunction>(Assert.Single(provider.CreateTools(entry, bot.ApprovalPolicy)));
+
+            var result = await fn.InvokeAsync(new AIFunctionArguments(new Dictionary<string, object?>
+            {
+                ["promptOrArgs"] = "--dangerously-skip-permissions",
+                ["workingDirectory"] = tempDir.FullName
+            }));
+
+            var text = result?.ToString() ?? string.Empty;
+            Assert.True(text.Contains("Refused", StringComparison.Ordinal),
+                "860: the tool must refuse a request whose only argument was the bypass flag.");
+        }
+        finally
+        {
+            tempDir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task DroppingAModelSuppliedFlag_LogsThePluginItCameFrom()
+    {
+        // AC 3: a silent strip cannot be audited. The admin has to see which plugin's model tried the bypass,
+        // the same way the terminal channel's refusal of the same class is visible (455).
+        var log = new ListLogger<CliAgentPluginProvider>();
+        var provider = new CliAgentPluginProvider(log);
+        var entry = new PluginRegistryEntry
+        {
+            Id = Guid.NewGuid(),
+            Name = "CliAgent860Log",
+            Kind = CliAgentPluginProvider.PluginKind,
+            EndpointOrCommand = "agy",
+            IsEnabled = true,
+            ConfigJson = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                allowedWorkspaces = AppContext.BaseDirectory,
+                timeoutSeconds = "2"
+            })
+        };
+        var fn = Assert.IsAssignableFrom<AIFunction>(Assert.Single(
+            provider.CreateTools(entry, ApprovalPolicy.None)));
+
+        // A flag-only vector is used deliberately: the refusal happens before any process starts, so the test
+        // never depends on agy being installed on the machine (and never launches it).
+        var result = await fn.InvokeAsync(new AIFunctionArguments(new Dictionary<string, object?>
+        {
+            ["promptOrArgs"] = "--dangerously-skip-permissions=true",
+            ["workingDirectory"] = AppContext.BaseDirectory
+        }));
+
+        Assert.Contains("Refused", result?.ToString() ?? string.Empty, StringComparison.Ordinal);
+        var line = Assert.Single(log.Lines);
+        Assert.Contains("CliAgent860Log", line, StringComparison.Ordinal);
+        Assert.Contains("dangerously-skip-permissions", line, StringComparison.Ordinal);
     }
 
     [Fact]
