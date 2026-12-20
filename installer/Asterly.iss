@@ -8,14 +8,17 @@ AppId={{8D6B4F1C-2A77-4E90-9A1D-6C3D4B7E8F21}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
-DefaultDirName={localappdata}\Programs\{#MyAppName}
+DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=commandline
 OutputDir=..\publish
 OutputBaseFilename=Asterly-Setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\{#MyAppExeName}
 SetupIconFile=..\src\Asterly.Desktop\Assets\asterly.ico
 
@@ -45,11 +48,9 @@ Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
-; Issue #224: no skipifsilent here - that flag is what left Asterly stopped until the next sign-in after every silent
-; self-update, because GitHubUpdateService installs with /VERYSILENT. The app hands the relaunch to the installer and
-; exits with a clean marker, so this line is the only thing that brings it back; runascurrentuser keeps the tray in the
-; user's session rather than elevated.
-Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall runascurrentuser
+; Issue #224: per-user silent self-updates must relaunch the tray after the installer. Machine installs leave launch
+; to the standard user, never the elevated installer.
+Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall runascurrentuser; Check: not IsAdminInstallMode
 
 [UninstallRun]
 ; Issue #209: the watchdog task must not outlive the exe it points at, or it fails every minute forever and leaves a

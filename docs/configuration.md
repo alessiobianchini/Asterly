@@ -89,15 +89,15 @@ stored in SQLite; secret-valued fields are encrypted at rest.
 
 ### What configuration can enforce
 
-The shipped installer is per-user: `PrivilegesRequired=lowest` and the install folder under `%LocalAppData%\Programs`
-(`installer/Asterly.iss:11,13`). The same Windows account therefore owns `appsettings.json`, the user-scope environment
-variables ASP.NET Core layers in, and `appsettings.user.json`. Configuration marked "administrator" below restricts
-*other* accounts and misconfiguration — it protects against a leaked access token or a browser session, not against a
-person who can edit the files and environment of the account Asterly runs as. The server-side policy layer in
+The installer defaults to per-user: `PrivilegesRequired=lowest` and `{autopf}` resolves under
+`%LocalAppData%\Programs` (`installer/Asterly.iss:11-15`). An elevated `/ALLUSERS` install puts program files under
+Program Files, protecting `appsettings.json` from a standard user. The user-scope environment variables ASP.NET Core
+layers in, and `appsettings.user.json`, remain writable by the account Asterly runs as. Configuration marked
+"administrator" below therefore restricts *other* accounts and misconfiguration — it protects against a leaked access
+token or a browser session, not against a person who can edit that account's settings. The server-side policy layer in
 [issue 584](https://github.com/alessiobianchini/Asterly/issues/584) is what would give an administrator a channel the
-local user cannot override; the per-machine install in
-[issue 603](https://github.com/alessiobianchini/Asterly/issues/603) is packaging only and does not by itself make any
-setting here enforceable. Until 584 lands no setting described here is enforceable against that account. See
+local user cannot override; the per-machine install is packaging only and does not by itself make any setting here
+enforceable. Until 584 lands no setting described here is enforceable against that account. See
 [decision 0013](decisions/0013-identity-model-single-local-user.md) for why there is no second identity to check against.
 
 Two properties do hold regardless of who edits the files:

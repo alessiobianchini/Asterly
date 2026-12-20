@@ -392,6 +392,12 @@ internal sealed class TrayApplicationContext : ApplicationContext
     {
         try
         {
+            if (IsMachineWideInstall())
+            {
+                SetUpdateMenuItemText("Updates managed by IT");
+                return;
+            }
+
             var current = GitHubUpdateService.GetCurrentVersion();
             var result = await GitHubUpdateService.CheckForUpdateAsync(GetUpdateHttpClient(), current, _cts.Token);
             if (result is { UpdateAvailable: true })
@@ -416,6 +422,17 @@ internal sealed class TrayApplicationContext : ApplicationContext
     {
         if (_isUpdatingOrChecking)
         {
+            return;
+        }
+
+        if (IsMachineWideInstall())
+        {
+            SetUpdateMenuItemText("Updates managed by IT");
+            MessageBox.Show(
+                "Updates for this per-machine installation are managed by your IT administrator. Contact them to install updates.",
+                "Asterly Updates",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
             return;
         }
 
@@ -463,6 +480,10 @@ internal sealed class TrayApplicationContext : ApplicationContext
             _isUpdatingOrChecking = false;
         }
     }
+
+    private static bool IsMachineWideInstall() => GitHubUpdateService.IsInstalledUnderProgramFiles(
+        () => Environment.ProcessPath,
+        () => Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles));
 
     private async Task PromptAndInstallUpdateAsync(UpdateCheckResult update)
     {
