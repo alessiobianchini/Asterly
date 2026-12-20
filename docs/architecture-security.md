@@ -124,7 +124,9 @@ the terminal plugin, and it adds no shell. Two differences matter for the threat
   the compaction prompt. A secret split by the truncation limit stays masked because redaction runs first.
 - **`--dangerously-skip-permissions` is configuration, not behaviour.** `agy` in print mode used to get the flag
   automatically, which let an internal agent run an external CLI with approvals off. It is now gated behind the
-  plugin's `skipPermissions` setting (default `false`) and is never taken from model-supplied arguments.
+  plugin's `skipPermissions` setting (default `false`) and is never taken from model-supplied arguments: the final
+  argument seam drops any model-supplied copy (quotes stripped, so a split token cannot hide it) and re-adds the flag
+  only from that setting (#858).
 - **Credential dumps are refused.** `gh auth token` and `gh auth status -t` return a refusal instead of running,
   because `gh` is allowlisted and its arguments pass through. `gh` is kept in the allowlist: `pr view`, `issue list`
   and the connection test still need it.

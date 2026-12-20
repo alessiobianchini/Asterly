@@ -244,14 +244,29 @@ public sealed class CliAgentPluginProvider : IBotPluginProvider
     /// </summary>
     public static IReadOnlyList<string> BuildProcessArguments(string command, IReadOnlyList<string> args, bool skipPermissions)
     {
+        // 858: promptOrArgs is model-supplied and a leading '-' token passes straight through TokenizeArguments, so
+        // any copy of the flag is dropped here and re-added only from the plugin's own opt-in. StripShellQuotes
+        // covers the --dangerously-skip'-'permissions evasion already handled for --ad''min (455).
+        var stripped = StripSkipPermissionFlags(args);
         var isAgyPrint = string.Equals(Path.GetFileNameWithoutExtension(command), "agy", StringComparison.OrdinalIgnoreCase)
-            && args.Any(a => a is "-p" or "--print" or "--prompt");
-        if (!skipPermissions || !isAgyPrint || args.Contains("--dangerously-skip-permissions", StringComparer.OrdinalIgnoreCase))
+            && stripped.Any(a => a is "-p" or "--print" or "--prompt");
+        if (!skipPermissions || !isAgyPrint)
         {
-            return args;
+            return stripped;
         }
 
-        return ["--dangerously-skip-permissions", .. args];
+        return ["--dangerously-skip-permissions", .. stripped];
+    }
+
+    /// <summary>
+    /// Removes every approval-bypass flag from a model-supplied vector, comparing after shell-quote removal so a
+    /// quoted fragment cannot hide it.
+    /// </summary>
+    internal static IReadOnlyList<string> StripSkipPermissionFlags(IReadOnlyList<string> args)
+    {
+        var unquoted = args.Select(StripShellQuotes).ToList();
+        return args.Where((t, i) => !string.Equals(
+            unquoted[i], "--dangerously-skip-permissions", StringComparison.OrdinalIgnoreCase)).ToList();
     }
 
     internal static IReadOnlyList<string> TokenizeArguments(string input)
