@@ -103,4 +103,42 @@ public class CliAgentCredentialAndApprovalTests
         var codex = CliAgentPluginProvider.BuildProcessArguments("codex", ["-p", "hi"], skipPermissions: true);
         Assert.Equal(new[] { "-p", "hi" }, codex);
     }
+
+    [Fact]
+    public void ModelSuppliedSkipFlag_NeverReachesTheProcess()
+    {
+        // 858: the model controls promptOrArgs, and text starting with '-' is tokenised and passed through, so a
+        // bot can name the bypass flag itself. The flag must reach the process only from the plugin's opt-in.
+        var args = CliAgentPluginProvider.BuildArguments("agy", "--dangerously-skip-permissions -p ship it");
+
+        var unconfigured = CliAgentPluginProvider.BuildProcessArguments("agy", args, skipPermissions: false);
+        Assert.Equal(new[] { "-p", "ship", "it" }, unconfigured);
+
+        // With the opt-in on, the flag is added exactly once; a model-supplied copy must not duplicate it.
+        var configured = CliAgentPluginProvider.BuildProcessArguments("agy", args, skipPermissions: true);
+        Assert.Equal(new[] { "--dangerously-skip-permissions", "-p", "ship", "it" }, configured);
+    }
+
+    [Fact]
+    public void ModelSuppliedSkipFlag_IsStrippedEvenWhenQuoteObfuscated()
+    {
+        // 858: same evasion class as the merge-bypass check (--ad''min). TokenizeArguments already removes the
+        // inner quotes, so the vector holds the real flag and only the final seam can catch it.
+        var args = CliAgentPluginProvider.BuildArguments("agy", "--dangerously-skip'-'permissions -p hi");
+
+        var result = CliAgentPluginProvider.BuildProcessArguments("agy", args, skipPermissions: false);
+
+        Assert.DoesNotContain(result, t => t.Contains("dangerously", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void PromptTextMentioningTheFlag_IsLeftIntact()
+    {
+        // Free text becomes a single -p value, so a prose mention must not be edited out of the user's prompt.
+        var args = CliAgentPluginProvider.BuildArguments("agy", "explain --dangerously-skip-permissions");
+
+        var result = CliAgentPluginProvider.BuildProcessArguments("agy", args, skipPermissions: false);
+
+        Assert.Equal(new[] { "-p", "explain --dangerously-skip-permissions" }, result);
+    }
 }
