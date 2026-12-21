@@ -531,6 +531,18 @@ export interface AppSettings {
   keepAwakeEnabled: boolean
   /** App-wide automation master switch (`Automation:Enabled`); read-only, it has no runtime writer (#576). */
   automationEnabled: boolean
+  /**
+   * Configuration keys an administrator pinned against this user, so the settings UI renders them as managed (#830).
+   * Always present on the wire (the backend answers `[]` when nothing is locked), optional here so a consumer that
+   * predates the field, or a mocked response in a test, still type-checks.
+   */
+  lockedKeys?: string[]
+  /**
+   * The approval floor a bot run is actually clamped to, or null when this install sets no floor at all. Null is a
+   * different answer from `'None'`: the first restricts nothing, the second was deliberately set to restrict nothing
+   * (#881), so the dropdown must not render any choice as unavailable for either.
+   */
+  approvalEffectiveMinimumPolicy?: ApprovalPolicy | null
 }
 
 export interface ChatBridgeSettings {

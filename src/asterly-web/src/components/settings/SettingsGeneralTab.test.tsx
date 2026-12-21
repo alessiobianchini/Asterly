@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { SettingsGeneralTab } from './SettingsGeneralTab'
 
 function setupFetch(rooms: { id: string, name: string, isDirect: boolean }[] = [], allowedRoomIds: string[] = []) {
@@ -198,6 +198,69 @@ describe('General settings load states (issue 831)', () => {
 })
 
 type LoadEndpoint = 'app-settings' | 'chat-bridge' | 'rooms'
+
+// Issue 830: what an administrator pinned has to be stated here, where the user goes to change settings,
+// and must not be invented client-side. The answers come from the same GET that carries keep-awake.
+describe('administrator-managed settings card (issue 830)', () => {
+  function setupLockedKeys(body: Record<string, unknown>) {
+    return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (String(input).endsWith('/api/app-settings')) {
+        return init?.method === 'PUT'
+          ? jsonAnswer(200, String(init.body))
+          : jsonAnswer(200, body)
+      }
+      return answerOtherEndpoints(String(input), init)
+    })
+  }
+
+  it('names each managed setting and the value the backend enforces', async () => {
+    const fetchMock = setupLockedKeys({
+      keepAwakeEnabled: false,
+      automationEnabled: false,
+      lockedKeys: ['Approval:MinimumPolicy', 'TurboMode:Allowed'],
+      approvalEffectiveMinimumPolicy: 'Always',
+    })
+    render(<SettingsGeneralTab />)
+
+    const card = await screen.findByRole('region', { name: /administrator-managed settings/i })
+    expect(within(card).getByText('Approval policy')).toBeInTheDocument()
+    expect(within(card).getByText(/your organization sets the minimum approval policy/i)).toHaveTextContent(
+      /currently enforced: Always/i,
+    )
+    expect(within(card).getByText('Turbo Mode')).toBeInTheDocument()
+    expect(within(card).getByText(/your organization does not allow turbo mode/i)).toBeInTheDocument()
+    fetchMock.mockRestore()
+  })
+
+  it('renders nothing for an install that locks nothing', async () => {
+    const fetchMock = setupLockedKeys({
+      keepAwakeEnabled: false,
+      automationEnabled: false,
+      lockedKeys: [],
+      approvalEffectiveMinimumPolicy: null,
+    })
+    render(<SettingsGeneralTab />)
+
+    const checkbox = await screen.findByRole('checkbox', { name: /keep windows awake/i })
+    await waitFor(() => expect(checkbox).toBeEnabled())
+    expect(screen.queryByRole('region', { name: /administrator-managed settings/i })).toBeNull()
+    fetchMock.mockRestore()
+  })
+
+  it('claims no lock when the read failed, rather than implying the install is unrestricted', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (String(input).endsWith('/api/app-settings') && init?.method !== 'PUT') {
+        return jsonAnswer(503, { error: 'The settings store is still starting up.' })
+      }
+      return answerOtherEndpoints(String(input), init)
+    })
+    render(<SettingsGeneralTab />)
+
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: /administrator-managed settings/i })).toBeNull()
+    fetchMock.mockRestore()
+  })
+})
 
 /** Each load answers 200 unless its flag is set; the flags stay mutable so a Retry can be made to succeed. */
 function setupLoadFailure(failing: Partial<Record<LoadEndpoint, boolean>>, rooms: { id: string, name: string, isDirect: boolean }[] = []) {
