@@ -1,0 +1,65 @@
+using Asterly.Api.Data;
+using Asterly.Api.Plugins;
+
+namespace Asterly.Api.Orchestration;
+
+/// <summary>
+/// The configuration keys that are not the local user's to change, so the settings UI can render them as managed
+/// (#830, #881). "Locked" means the same thing it means to the enforcement: the value came from a channel that holds
+/// against the user-writable "appsettings.user.json" - the install folder, the environment, the command line - which
+/// is exactly the set of sources <see cref="AsterlyHost.AddUserConfigurationFile"/> reads before it layers that file
+/// and pins what they answered. A key the user file itself mentions is therefore not locked: it is a choice the user
+/// can lift by editing the file again, and labelling it managed would advertise a lock that does not exist.
+/// Derived, never stored: no table and no migration, and removing the administrator's setting removes the lock on the
+/// next start with nothing to clean up.
+/// </summary>
+public sealed record LockedSettings(IReadOnlyList<string> Keys, ApprovalPolicy? MinimumPolicy)
+{
+    /// <summary>What an install nobody restricted reports: empty, never null, so no consumer needs a null branch.</summary>
+    public static LockedSettings None { get; } = new([], null);
+
+    /// <summary>
+    /// Captures the locked keys from a configuration made of the sources that hold against the user file. Each policy
+    /// answers for itself, so a key that is mentioned but unreadable counts as locked exactly where that policy
+    /// already fails closed (#852 for the floor, #680 for Turbo Mode).
+    /// </summary>
+    public static LockedSettings Capture(IConfiguration? configuration)
+    {
+        // Nothing to read is not a locked install: a container that supplied no configuration knows nothing about
+        // what the administrator pinned, and claiming a lock would be the fail-open lie in the other direction.
+        if (configuration is null)
+        {
+            return None;
+        }
+
+        var keys = new List<string>(3);
+
+        // Restrict-only, exactly like the host's pin (#829 AC3): a floor of None restricts nothing, and a key that
+        // cannot be read counts as a lock because that is what ApprovalPolicyFloor does with it (#852). TryResolve
+        // is asked instead of Resolve so the two answers cannot drift apart on an unreadable value.
+        var hasFloor = ApprovalPolicyFloor.TryResolve(configuration, out var floor);
+        if (!hasFloor || floor != ApprovalPolicyFloor.NoFloor)
+        {
+            keys.Add(ApprovalPolicyFloor.MinimumPolicyKey);
+        }
+
+        // Only the restrictive direction of the Turbo switch is a lock: "true" still lets the user turn it off.
+        if (!TurboModePolicy.IsAllowed(configuration))
+        {
+            keys.Add(TurboModePolicy.AllowedKey);
+        }
+
+        if (McpCommandPolicy.IsConfigured(configuration))
+        {
+            keys.Add(McpCommandPolicy.AllowedCommandsKey);
+        }
+
+        // No floor is reported as null, not as None, so the UI can tell "this install restricts nothing" from
+        // "the floor is None", which are different answers to give an operator. An unreadable value resolves to
+        // CriticalOnly, which restricts, so it is reported the way the enforcement applies it (#852).
+        return new(keys, floor == ApprovalPolicyFloor.NoFloor ? null : floor);
+    }
+
+    public bool IsLocked(string key) =>
+        Keys.Any(locked => string.Equals(locked, key, StringComparison.OrdinalIgnoreCase));
+}

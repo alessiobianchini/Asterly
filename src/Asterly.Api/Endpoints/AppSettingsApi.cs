@@ -7,8 +7,23 @@ namespace Asterly.Api.Endpoints;
 /// <summary>
 /// Global settings. <see cref="AutomationEnabled"/> is the app-wide master switch ("Automation:Enabled"), read from
 /// configuration because it has no runtime writer; the room header uses it to say "paused app-wide" (#576).
+/// <see cref="LockedKeys"/> and <see cref="ApprovalEffectiveMinimumPolicy"/> are what #830 renders as "managed": the
+/// keys an administrator pinned against the user, and the floor a bot run is actually clamped to. Both are derived
+/// from configuration and never stored. An empty <see cref="LockedKeys"/> is always serialized as the honest "nothing
+/// is locked" answer, so the UI needs no null branch; a settings request that fails stays an error client-side instead
+/// of a DTO that would read as unlocked.
 /// </summary>
-public sealed record AppSettingsDto(bool KeepAwakeEnabled, bool AutomationEnabled);
+public sealed record AppSettingsDto(bool KeepAwakeEnabled, bool AutomationEnabled)
+{
+    /// <summary>Configuration keys that are not the local user's to change (<see cref="LockedSettings"/>).</summary>
+    public IReadOnlyList<string> LockedKeys { get; init; } = LockedSettings.None.Keys;
+
+    /// <summary>
+    /// The approval floor that applies to a run, or null when this install has no floor at all. The bot dropdown shows
+    /// this instead of the stored row, so the screen agrees with what the run does (#679, #829).
+    /// </summary>
+    public ApprovalPolicy? ApprovalEffectiveMinimumPolicy { get; init; }
+}
 
 /// <summary>Request body of PUT: the field is nullable so a missing or misspelled one is a 400, not "false" (#293).</summary>
 public sealed record AppSettingsRequest(bool? KeepAwakeEnabled);
@@ -31,7 +46,8 @@ public static class AppSettingsApi
         routes.MapGet("/api/app-settings", (IServiceProvider services, CancellationToken ct) => ReadAsync(services, ct));
 
         routes.MapPut("/api/app-settings", async (
-            AppSettingsRequest request, AsterlyDbContext db, AppSettingsNotifier notifier, IConfiguration configuration, HttpContext httpContext, CancellationToken ct) =>
+            AppSettingsRequest request, AsterlyDbContext db, AppSettingsNotifier notifier, IConfiguration configuration,
+            LockedSettings locked, HttpContext httpContext, CancellationToken ct) =>
         {
             if (request.KeepAwakeEnabled is not bool keepAwake)
             {
@@ -54,7 +70,7 @@ public static class AppSettingsApi
                 "appsettings.updated", KeepAwakeEnabledKey,
                 beforeSetting, ConfigAudit.Snapshot(row), httpContext));
             await db.SaveChangesAsync(ct);
-            var saved = new AppSettingsDto(keepAwake, AutomationEnabledOf(configuration));
+            var saved = WithLocked(new AppSettingsDto(keepAwake, AutomationEnabledOf(configuration)), locked);
             notifier.Raise(saved);
             return Results.Ok(saved);
         });
@@ -68,8 +84,18 @@ public static class AppSettingsApi
             .Where(s => s.Key == KeepAwakeEnabledKey)
             .Select(s => s.Value)
             .FirstOrDefaultAsync(ct);
-        return new AppSettingsDto(keepAwake == "true", AutomationEnabledOf(scope.ServiceProvider.GetService<IConfiguration>()));
+        return WithLocked(
+            new AppSettingsDto(keepAwake == "true", AutomationEnabledOf(scope.ServiceProvider.GetService<IConfiguration>())),
+            scope.ServiceProvider.GetRequiredService<LockedSettings>());
     }
+
+    /// <summary>
+    /// The locked answers belong to the startup capture, not to a live configuration read: a live read would call a
+    /// value that only appsettings.user.json mentions a lock, which is a pill the user can lift by editing the file.
+    /// Both fields sit after the legacy ones, so an old consumer keeps deserializing the same positional record.
+    /// </summary>
+    private static AppSettingsDto WithLocked(AppSettingsDto dto, LockedSettings locked) =>
+        dto with { LockedKeys = locked.Keys, ApprovalEffectiveMinimumPolicy = locked.MinimumPolicy };
 
     /// <summary>The master switch lives in configuration, not in the settings table: it has no runtime writer (#576).</summary>
     private static bool AutomationEnabledOf(IConfiguration? configuration) =>
