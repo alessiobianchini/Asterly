@@ -39,16 +39,22 @@ public static class ApprovalPolicyFloor
     }
 
     /// <summary>
-    /// Reads the floor. Returns false when the key is mentioned but cannot be read as a policy;
-    /// <paramref name="floor"/> is then <see cref="UnreadableFloor"/>, so a caller that ignores the return value
-    /// still gets the restrictive answer instead of failing open.
+    /// Reads the floor. Returns false when no source is supplied at all, or when the key is mentioned but cannot be
+    /// read as a policy; <paramref name="floor"/> is then <see cref="UnreadableFloor"/>, so a caller that ignores the
+    /// return value still gets the restrictive answer instead of failing open (#852). A configuration that mentions
+    /// the key nowhere is the honest "no floor" case and returns true with <see cref="NoFloor"/>.
     /// </summary>
     public static bool TryResolve(IConfiguration? configuration, out ApprovalPolicy floor)
     {
+        // #852: no source at all is not the same as a source that says nothing. Resolve is called with a nullable
+        // IConfiguration from seams that obtain it from a service provider (GroupChatOrchestrator.cs) or from an
+        // optional constructor parameter (RuntimeAgentFactory.cs:21), so a missing source has to read as the
+        // restrictive answer, the way an unreadable value already does below. An install with genuinely no floor
+        // says so by supplying a configuration that does not mention the key, which the branch after this one reads.
         if (configuration is null)
         {
-            floor = NoFloor;
-            return true;
+            floor = UnreadableFloor;
+            return false;
         }
 
         // The exact key first: a readable value is the only thing that decides the floor.
