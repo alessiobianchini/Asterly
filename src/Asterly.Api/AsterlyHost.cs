@@ -206,15 +206,24 @@ public static class AsterlyHost
         builder.Services.ConfigureHttpJsonOptions(options =>
             options.SerializerOptions.Converters.Add(new JsonStringEnumConverter(allowIntegerValues: false)));
 
-        var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()
-            ?? ["http://localhost:5173"];
-        var isDev = builder.Environment.IsDevelopment();
+        // Issue 892: the Development branch used to trust *any* absolute loopback origin together with
+        // AllowCredentials(), so a page served by any other local process could credentialed-read the
+        // unauthenticated endpoints (including the locked-key names). Nothing needs that escape: the web app
+        // is proxied by Vite (src/asterly-web/vite.config.ts) and calls the API same-origin, so the configured
+        // list is the whole policy in every environment.
+        var configuredOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
+        // A configured list of only blanks (the section exists, so nothing falls back above) would throw from
+        // WithOrigins and stop startup; treat it as the documented default instead.
+        var allowedOrigins = configuredOrigins.Where(origin => !string.IsNullOrWhiteSpace(origin)).ToArray();
+        if (allowedOrigins.Length == 0)
+        {
+            allowedOrigins = ["http://localhost:5173"];
+        }
+
         builder.Services.AddCors(options =>
         {
             options.AddPolicy("ViteDev", policy =>
-                policy.SetIsOriginAllowed(origin =>
-                    allowedOrigins.Contains(origin, StringComparer.OrdinalIgnoreCase) ||
-                    (isDev && Uri.TryCreate(origin, UriKind.Absolute, out var uri) && uri.IsLoopback))
+                policy.WithOrigins(allowedOrigins)
                     .AllowAnyHeader()
                     .AllowAnyMethod()
                     .AllowCredentials()
