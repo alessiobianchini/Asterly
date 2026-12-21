@@ -292,7 +292,7 @@ The CLI-agent plugin (`builtin:cli-agent`, tool `cli_run_agent`) runs one allowl
 | --- | --- | --- |
 | `command` / `EndpointOrCommand` | `claude` | Which allowlisted executable to run. |
 | `allowedWorkspaces` | none (required) | `;`-separated roots; the working directory must be inside one. |
-| `timeoutSeconds` | `120` (max `600`) | Wall-clock limit; exceeding it fails the tool call. |
+| `timeoutSeconds` | `120` (max `600`) | Wall-clock limit; exceeding it fails the tool call. Accepted quoted or unquoted (`"300"` and `300` behave the same); anything else keeps the default. |
 | `skipPermissions` | `false` | Adds `--dangerously-skip-permissions` to an `agy` print call. Off by default and never settable by the model: without it `agy -p` keeps its own approval prompts. Ignored whenever an `Approval:MinimumPolicy` floor is above `None`: the stricter setting wins and a warning names the plugin. |
 
 Two protections always apply, whatever the settings: output (stdout, stderr and the detail of a non-zero exit) goes
