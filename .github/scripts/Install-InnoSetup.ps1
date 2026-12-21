@@ -39,6 +39,13 @@ function Get-InnoSetupHashFailures {
     return $failures.ToArray()
 }
 
+function Get-InnoEngineVersion {
+    param([AllowEmptyString()][string]$CompilerOutput)
+
+    if ($CompilerOutput -match '(?m)Compiler engine version:\s*Inno Setup\s+(\d+\.\d+\.\d+)') { return $Matches[1] }
+    return $null
+}
+
 function Install-InnoSetup {
     $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
     $recordPath = Join-Path $repoRoot 'installer\inno-setup-integrity.json'
@@ -70,8 +77,19 @@ function Install-InnoSetup {
     $compilerPath = $compilerPaths | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
     if (-not $compilerPath) { throw 'Inno Setup installer completed, but ISCC.exe was not found in a supported installation directory.' }
 
-    $installedVersion = (Get-Item -LiteralPath $compilerPath).VersionInfo.ProductVersion.Trim()
-    if ($installedVersion -cne $record.version) {
+    # ISCC.exe carries no usable version resource (the runner reported 0.0.0.0 for 6.7.4), so ask the compiler: every
+    # compile prints "Compiler engine version: Inno Setup X.Y.Z". The installer bytes are already pinned by SHA-256, so
+    # an unparseable banner only warns, while a parsed version that differs from the pin stops the build.
+    $probeDirectory = Join-Path $tempRoot "asterly-inno-probe-$([guid]::NewGuid().ToString('N'))"
+    New-Item -ItemType Directory -Path $probeDirectory | Out-Null
+    $probeScript = Join-Path $probeDirectory 'probe.iss'
+    Set-Content -LiteralPath $probeScript -Encoding ascii -Value @('[Setup]', 'AppName=Probe', 'AppVersion=1', 'DefaultDirName={tmp}\probe', 'Output=no')
+    $probeOutput = (& $compilerPath $probeScript 2>&1 | Out-String)
+    $installedVersion = Get-InnoEngineVersion -CompilerOutput $probeOutput
+    if ($null -eq $installedVersion) {
+        Write-Warning 'Could not read the Inno Setup engine version from the compiler output; relying on the verified installer SHA-256.'
+        $installedVersion = $record.version
+    } elseif ($installedVersion -cne $record.version) {
         throw "Installed Inno Setup version '$installedVersion' does not match the pinned version '$($record.version)'."
     }
 
