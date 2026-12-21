@@ -172,7 +172,19 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: Asterly-win-x64-setup
-          path: .
+          path: artifact-stage
+
+      - name: Place downloaded build files under publish
+        shell: pwsh
+        run: |
+          # upload-artifact stores the files relative to their common folder, so they arrive flat; copy by name
+          # whatever the layout is (same approach as the publish job) so later steps can rely on publish/<name>.
+          New-Item -ItemType Directory -Force publish | Out-Null
+          Get-ChildItem artifact-stage -Recurse -File | ForEach-Object {
+            Move-Item -LiteralPath $_.FullName -Destination (Join-Path 'publish' $_.Name) -Force
+          }
+          Remove-Item artifact-stage -Recurse -Force
+          Get-ChildItem publish -File | ForEach-Object { Write-Host "publish/$($_.Name) ($($_.Length) bytes)" }
 
       - name: Verify and report downloaded release files
         shell: pwsh
@@ -243,7 +255,19 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: Asterly-win-x64-sbom
-          path: .
+          path: artifact-stage
+
+      - name: Place SBOM release files under publish
+        shell: pwsh
+        run: |
+          # upload-artifact stores the files relative to their common folder, so they arrive flat; copy by name
+          # whatever the layout is (same approach as the publish job) so later steps can rely on publish/<name>.
+          New-Item -ItemType Directory -Force publish | Out-Null
+          Get-ChildItem artifact-stage -Recurse -File | ForEach-Object {
+            Move-Item -LiteralPath $_.FullName -Destination (Join-Path 'publish' $_.Name) -Force
+          }
+          Remove-Item artifact-stage -Recurse -Force
+          Get-ChildItem publish -File | ForEach-Object { Write-Host "publish/$($_.Name) ($($_.Length) bytes)" }
 
       - name: Verify and report attestation subjects
         shell: pwsh
