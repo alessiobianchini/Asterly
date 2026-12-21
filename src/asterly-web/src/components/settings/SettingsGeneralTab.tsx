@@ -7,7 +7,8 @@ import {
   updateAppSettings,
   updateChatBridgeSettings,
 } from '../../api/client'
-import type { ChatBridgeSettings, RoomResponse } from '../../types/api'
+import type { ApprovalPolicy, ChatBridgeSettings, RoomResponse } from '../../types/api'
+import { ManagedSettingsCard } from './ManagedSettingsCard'
 
 type LoadSection = 'appSettings' | 'bridge' | 'rooms'
 
@@ -19,6 +20,12 @@ function failureMessage(err: unknown, fallback: string) {
 export function SettingsGeneralTab() {
   const [keepAwake, setKeepAwake] = useState<boolean | null>(null)
   const [error, setError] = useState<string | null>(null)
+  /**
+   * Which settings an administrator pinned, from the same response as `keepAwake` (#830). `null` means the read
+   * has not answered yet or failed, and an unanswered read must not render anything as managed or as unlocked.
+   */
+  const [lockedKeys, setLockedKeys] = useState<string[] | null>(null)
+  const [approvalFloor, setApprovalFloor] = useState<ApprovalPolicy | null>(null)
   const [rooms, setRooms] = useState<RoomResponse[] | null>(null)
   const [bridge, setBridge] = useState<ChatBridgeSettings | null>(null)
   const [loadErrors, setLoadErrors] = useState<Partial<Record<LoadSection, string>>>({})
@@ -37,10 +44,17 @@ export function SettingsGeneralTab() {
       .then((appSettings) => {
         if (cancelled) return
         setKeepAwake(appSettings.keepAwakeEnabled)
+        setLockedKeys(appSettings.lockedKeys ?? [])
+        setApprovalFloor(appSettings.approvalEffectiveMinimumPolicy ?? null)
         setLoadErrors((current) => ({ ...current, appSettings: undefined }))
       })
       .catch((err: unknown) => {
-        if (!cancelled) setLoadErrors((current) => ({ ...current, appSettings: failureMessage(err, 'Failed to load the keep-awake setting.') }))
+        if (cancelled) return
+        // A read that failed knows nothing: clear both answers so the tab claims neither "locked" nor "unlocked",
+        // and let the existing role="alert" + Retry state say so (#830 AC: error must not read as unlocked).
+        setLockedKeys(null)
+        setApprovalFloor(null)
+        setLoadErrors((current) => ({ ...current, appSettings: failureMessage(err, 'Failed to load the keep-awake setting.') }))
       })
     return () => { cancelled = true }
   }, [appSettingsKey])
@@ -326,6 +340,7 @@ export function SettingsGeneralTab() {
           </>
         )}
       </section>
+      <ManagedSettingsCard lockedKeys={lockedKeys} approvalFloor={approvalFloor} />
       {error && <p role="alert" className="mt-3 text-sm text-red-700">{error}</p>}
     </div>
   )
