@@ -335,6 +335,25 @@ describe('managed approval policy (issue 830)', () => {
     fireEvent.click(screen.getByRole('button', { name: /retry/i }))
     await waitFor(() => expect(screen.queryByText(/couldn.t read whether this setting is managed/i)).not.toBeInTheDocument())
   })
+
+  it('says the managed state is still being checked instead of reading as unlocked', async () => {
+    // A read that has not answered is not the answer "nothing is locked". Seeding an empty list would
+    // render the dropdown fully unlocked for the length of the fetch, which is the claim this checks.
+    let resolveSettings: (value: ReturnType<typeof approvalFloorResponse>) => void = () => {}
+    vi.mocked(fetchAppSettings).mockImplementationOnce(
+      () => new Promise((resolve) => { resolveSettings = resolve }),
+    )
+    openForm()
+
+    expect(await screen.findByText(/checking whether your organization manages this setting/i)).toBeInTheDocument()
+    expect(screen.queryByText('Managed')).not.toBeInTheDocument()
+
+    await act(async () => {
+      resolveSettings(approvalFloorResponse(['Approval:MinimumPolicy'], 'CriticalOnly'))
+    })
+    expect(await screen.findByText('Managed')).toBeInTheDocument()
+    expect(screen.queryByText(/checking whether your organization manages this setting/i)).not.toBeInTheDocument()
+  })
 })
 
 // Issue 731: the bulk dialog builds its copy from the same set the action acts on, and a
