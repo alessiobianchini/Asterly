@@ -97,7 +97,11 @@ public partial class GroupChatOrchestratorTests
         LlmOutageRegistry? outageRegistry = null)
     {
         var clientFactory = new StubLlmClientFactory(chatClient);
-        var agentFactory = new RuntimeAgentFactory(clientFactory, pluginProviders);
+        // #852: omitting the argument now means "floor unknown", which fails closed and would leave these turn tests
+        // waiting on an approval nobody answers. The configuration this helper already takes is for the orchestrator's
+        // own DI; the factory gets an explicit no-floor source unless the test supplied one.
+        var agentFactory = new RuntimeAgentFactory(clientFactory, pluginProviders,
+            configuration: configuration ?? TestConfiguration.NoFloor());
         var selector = new SpeakerSelector(clientFactory);
 
         var connection = db.Database.GetDbConnection();
