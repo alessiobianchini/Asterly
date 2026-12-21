@@ -91,6 +91,33 @@ function Get-JobNames {
     return @($Lines | ForEach-Object { if ($_ -match '^\s{2}([\w-]+):\s*$') { $Matches[1] } })
 }
 
+function Get-JobPermissionEntries {
+    param([string]$JobText)
+
+    $entries = [System.Collections.Generic.List[string]]::new()
+    $inPermissions = $false
+    foreach ($line in ($JobText -split '\r?\n')) {
+        if ($line -match '^\s{4}permissions:\s*$') { $inPermissions = $true; continue }
+        if (-not $inPermissions) { continue }
+        if ($line -match '^\s{6}([a-z-]+):\s*([a-z]+)\s*$') {
+            $entries.Add("$($Matches[1]):$($Matches[2])")
+            continue
+        }
+        if ($line -match '^\s{4}\S') { break }
+    }
+    return $entries.ToArray()
+}
+
+function Assert-JobPermissionSet {
+    param([string]$Name, [string]$JobText, [string[]]$Expected)
+
+    $actual = @(Get-JobPermissionEntries -JobText $JobText | Sort-Object)
+    $expectedSorted = @($Expected | Sort-Object)
+    if (($actual -join ',') -cne ($expectedSorted -join ',')) {
+        throw "$Name permissions must be [$($expectedSorted -join ', ')], got [$($actual -join ', ')]."
+    }
+}
+
 function Get-PublisherJobFailures {
     param([string[]]$Lines, [string]$PublisherAction = 'action-gh-release', [string]$SecretMarker = 'WINDOWS_SIGNING_')
 
@@ -172,7 +199,67 @@ Assert-Passes 'Publisher in its own secretless job' @(Get-PublisherJobFailures -
     '      uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6'
 ))
 
-# --- Rule 4: Inno Setup must come from an exact, hash-verified installer ------------------------
+# --- Rule 5: SBOM and provenance permissions stay isolated from signing and publishing ----------
+$workflowLines = @(Get-Content -LiteralPath $workflowPath)
+$sbomText = Get-JobText -Lines $workflowLines -JobName 'generate-release-sbom'
+if ($null -eq $sbomText) { throw 'release-desktop.yml has no generate-release-sbom job.' }
+$attestText = Get-JobText -Lines $workflowLines -JobName 'attest-release'
+if ($null -eq $attestText) { throw 'release-desktop.yml has no attest-release job.' }
+$buildText = Get-JobText -Lines $workflowLines -JobName 'build-standalone'
+if ($null -eq $buildText) { throw 'release-desktop.yml has no build-standalone job.' }
+$publishText = Get-JobText -Lines $workflowLines -JobName 'publish-release'
+if ($null -eq $publishText) { throw 'release-desktop.yml has no publish-release job.' }
+
+Assert-JobPermissionSet 'SBOM generation job' $sbomText @('actions:read', 'contents:read')
+Assert-JobPermissionSet 'Attestation job' $attestText @('actions:read', 'attestations:write', 'contents:read', 'id-token:write')
+Assert-JobPermissionSet 'Release publisher' $publishText @('actions:read', 'contents:write')
+if ((Get-JobPermissionEntries -JobText $buildText) | Where-Object { $_ -in @('id-token:write', 'attestations:write') }) {
+    throw 'The signing build job must not receive id-token: write or attestations: write.'
+}
+$defaultPermissionsMatch = [regex]::Match($workflow, '(?m)^permissions:\s*\r?\n(?<permissions>(?:^  [^\r\n]*\r?\n?)+)')
+if ($defaultPermissionsMatch.Groups['permissions'].Value -match '(?m)^\s+(?:id-token|attestations):\s*write\s*$') {
+    throw 'Workflow-level permissions must not grant attestation write access to the signing build job.'
+}
+if ($sbomText -match 'WINDOWS_SIGNING_') { throw 'The SBOM generation job must not map a signing secret.' }
+if ($attestText -match 'WINDOWS_SIGNING_') { throw 'The attestation job must not map a signing secret.' }
+if ($attestText -match 'anchore/sbom-action') { throw 'The SBOM generator must not run in the attestation job with OIDC permissions.' }
+if ($sbomText -match '(?m)^\s{6}(?:id-token|attestations):\s*write\s*$') { throw 'The SBOM generator must not receive attestation permissions.' }
+if ($sbomText -notmatch '(?m)^\s{4}needs:\s*build-standalone\s*$') { throw 'The SBOM job must consume the completed build job.' }
+if ($attestText -notmatch '(?m)^\s{4}needs:\s*generate-release-sbom\s*$') { throw 'The attestation job must consume the completed SBOM job.' }
+if ($publishText -notmatch '(?m)^\s{4}needs:\s*attest-release\s*$') { throw 'The publisher must consume the attested artifact job.' }
+
+if ($sbomText -notmatch 'anchore/sbom-action@[0-9a-f]{40}\s*#\s*v\d+\.\d+\.\d+') {
+    throw 'The SBOM generator must be pinned to a full commit SHA with a version comment.'
+}
+if ($sbomText -notmatch '(?m)^\s+format:\s*cyclonedx-json\s*$' -or
+    $sbomText -notmatch '(?m)^\s+syft-version:\s*v\d+\.\d+\.\d+\s*$' -or
+    $sbomText -notmatch '(?m)^\s+output-file:\s*publish/asterly-sbom\.cdx\.json\s*$' -or
+    $sbomText -notmatch '(?m)^\s+upload-artifact:\s*false\s*$' -or
+    $sbomText -notmatch '(?m)^\s+upload-release-assets:\s*false\s*$') {
+    throw 'The SBOM job must emit a pinned CycloneDX JSON file without uploading it directly.'
+}
+if ($attestText -notmatch 'actions/attest-build-provenance@[0-9a-f]{40}\s*#\s*v\d+\.\d+\.\d+') {
+    throw 'Build provenance must use the GitHub attestation action pinned by full SHA and version.'
+}
+$subjectPathsMatch = [regex]::Match($attestText, '(?m)^[ \t]{10}subject-path:[ \t]*\|[ \t]*\r?\n(?<paths>(?:^[ \t]{12}[^\r\n]+\r?\n?)+)')
+$subjectPaths = $subjectPathsMatch.Groups['paths'].Value
+foreach ($subject in @('publish/Asterly-Setup.exe', 'publish/Asterly-win-x64.zip', 'publish/asterly-sbom.cdx.json')) {
+    if ($subject -cnotin @($subjectPaths -split '\r?\n' | ForEach-Object { $_.Trim() })) {
+        throw "The provenance attestation does not include '$subject'."
+    }
+}
+if ($sbomText -notmatch 'actions/download-artifact@[0-9a-f]{40}') { throw 'The SBOM job must download build files through a pinned action.' }
+if ($sbomText -notmatch 'actions/upload-artifact@[0-9a-f]{40}') { throw 'The SBOM job must upload its output through a pinned action.' }
+if ($attestText -notmatch 'actions/download-artifact@[0-9a-f]{40}') { throw 'The attestation job must download the build artifact through a pinned action.' }
+if ($attestText -notmatch 'actions/upload-artifact@[0-9a-f]{40}') { throw 'The attestation job must upload the final release artifact through a pinned action.' }
+if ($sbomText -notmatch 'SHA256SUMS' -or $sbomText -notmatch 'asterly-sbom\.cdx\.json') {
+    throw 'The final artifact and SHA256SUMS must include the CycloneDX SBOM.'
+}
+if ($publishText -notmatch 'asterly-sbom\.cdx\.json' -or $publishText -notmatch 'SHA256SUMS') {
+    throw 'The release publisher must publish the SBOM and its SHA256SUMS entry.'
+}
+
+# --- Rule 6: Inno Setup must come from an exact, hash-verified installer ------------------------
 $innoInstallerPath = Join-Path $PSScriptRoot 'Install-InnoSetup.ps1'
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 $innoRecordPath = Join-Path $repoRoot 'installer\inno-setup-integrity.json'
@@ -227,4 +314,4 @@ if ($buildText -notlike '*upload-artifact*') { throw 'The build job no longer up
 if ($buildText -notlike '*Assert-ReleaseSignerPinned.ps1*') { throw 'The build job no longer asserts the release signer pin (issue 588).' }
 if ($buildText -like '*action-gh-release*') { throw "'Create GitHub Release' is back inside the build job that holds the signing secrets (issue 591)." }
 
-Write-Output 'Release signing tests passed: tag signing fails closed, the publisher holds no signing secret, and Inno Setup requires an exact versioned source with a matching SHA-256 before execution.'
+Write-Output 'Release signing tests passed: tag signing fails closed; the publisher stays secretless; and read-only SBOM generation and least-privilege provenance attestation are isolated from signing.'
