@@ -30,14 +30,19 @@ public sealed class LocalTerminalPluginProvider : IBotPluginProvider, ITurboMode
     public IReadOnlyList<AITool> CreateTurboModeTools(PluginRegistryEntry entry, ApprovalPolicy approvalPolicy) =>
         CreateTools(entry, approvalPolicy, turboMode: true);
 
+    /// <summary>
+    /// 872: 60 s default, 300 s ceiling. Read from the document rather than the string map so the unquoted
+    /// spelling an admin writes by hand (timeoutSeconds: 300) is not silently replaced by the default.
+    /// </summary>
+    internal static int ReadTimeoutSeconds(string? configJson)
+        => PluginConfigHelper.ReadInt(configJson, "timeoutSeconds", 60, 300);
+
     private static IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, ApprovalPolicy approvalPolicy, bool turboMode)
     {
         var config = PluginConfigHelper.ReadStringMap(entry.ConfigJson);
         var shell = ResolveConfiguredShell(entry, config);
         var allowedWorkspacesRaw = config.GetValueOrDefault("allowedWorkspaces", string.Empty);
-        var timeoutSeconds = int.TryParse(config.GetValueOrDefault("timeoutSeconds", "60"), out var parsedTimeout) && parsedTimeout > 0
-            ? Math.Min(parsedTimeout, 300)
-            : 60;
+        var timeoutSeconds = ReadTimeoutSeconds(entry.ConfigJson);
 
         async Task<object> ExecuteAsync(string command, string? workingDirectory, bool readOnlyOnly, CancellationToken ct)
         {
@@ -52,11 +57,12 @@ public sealed class LocalTerminalPluginProvider : IBotPluginProvider, ITurboMode
             }
 
             // 455: refused in every channel, so a single generic approval (or Turbo Mode) cannot land a merge
-            // that bypasses the required checks.
-            if (TerminalCommandClassifier.HasPrivilegeBypass(command))
+            // that bypasses the required checks. 860 widened the same predicate to the agent-CLI approval bypass,
+            // so the refusal names whichever one fired instead of always claiming --admin.
+            if (TerminalCommandClassifier.FindPrivilegeBypass(command) is { } bypass)
             {
                 return new ToolRefusalResult(
-                    "Refused: this command asks gh to merge despite failing checks (--admin). Only the supervisor may do that (decision 0006).");
+                    $"Refused: this command {bypass}. Only the supervisor may do that (decision 0006).");
             }
 
             if (readOnlyOnly && !TerminalCommandClassifier.IsReadOnly(command))
