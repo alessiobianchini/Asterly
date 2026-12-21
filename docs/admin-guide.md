@@ -79,6 +79,24 @@ After a successful standalone publish, check direct dependency coverage without 
 powershell -NoProfile -File installer\Generate-ThirdPartyNotices.ps1 -Check
 ```
 
+## Release integrity and provenance
+
+New releases include `asterly-sbom.cdx.json`, a CycloneDX inventory generated from the repository's .NET and npm
+dependency manifests, and `SHA256SUMS`, which includes the SBOM. GitHub Actions also publishes build provenance
+attestations for `Asterly-Setup.exe`, `Asterly-win-x64.zip` and the SBOM. Older releases do not have these attestations.
+
+After downloading an asset, first compare its SHA-256 with the matching entry in `SHA256SUMS`. Then use the GitHub CLI
+to verify its attestation against this repository:
+
+```powershell
+gh attestation verify .\Asterly-Setup.exe --repo alessiobianchini/Asterly
+gh attestation verify .\Asterly-win-x64.zip --repo alessiobianchini/Asterly
+gh attestation verify .\asterly-sbom.cdx.json --repo alessiobianchini/Asterly
+```
+
+Verification requires a recent `gh` version with `attestation verify` support and an online connection to GitHub.
+Do not install an artifact if the checksum or provenance verification fails.
+
 ## Where settings live
 
 Three sources, read in this order (last one wins):
