@@ -86,15 +86,23 @@ public static class TerminalCommandClassifier
     private static readonly Regex CmdSwitch = new(@"^/[A-Za-z?][A-Za-z0-9:]*$", RegexOptions.Compiled);
 
     /// <summary>
-    /// True when any segment of the command asks gh to merge despite failing checks (--admin). Branch protection
-    /// runs here as the owner's admin login and does not enforce admins, so decision 0006's "red PRs cannot merge"
-    /// needs code, not only instructions (455). Checked in every channel, including the approved/Turbo ones.
+    /// True when any segment of the command asks gh to merge despite failing checks (--admin), or asks an agent CLI
+    /// to run with approvals off (--dangerously-skip-permissions). Branch protection runs here as the owner's admin
+    /// login and does not enforce admins, so decision 0006's "red PRs cannot merge" needs code, not only
+    /// instructions (455). Checked in every channel, including the approved/Turbo ones.
     /// </summary>
-    public static bool HasPrivilegeBypass(string command)
+    public static bool HasPrivilegeBypass(string command) => FindPrivilegeBypass(command) is not null;
+
+    /// <summary>
+    /// The same check as <see cref="HasPrivilegeBypass"/>, but naming which bypass fired so the refusal a human
+    /// reads is true for the command in front of them (#860): the predicate now covers two different flags, and a
+    /// message that always says "--admin" would misdescribe an agent-CLI bypass attempt.
+    /// </summary>
+    public static string? FindPrivilegeBypass(string command)
     {
         if (string.IsNullOrWhiteSpace(command))
         {
-            return false;
+            return null;
         }
 
         foreach (var segment in Separators.Split(command))
@@ -111,11 +119,20 @@ public static class TerminalCommandClassifier
             if (string.Equals(name, "gh", StringComparison.OrdinalIgnoreCase) &&
                 CliAgentPluginProvider.IsMergeBypass("gh", tokens[1..]))
             {
-                return true;
+                return "asks gh to merge despite failing checks (--admin, or the REST merge endpoint)";
+            }
+
+            // 860: the same binary the CLI plugin runs is reachable through a shell, where StripSkipPermissionFlags
+            // never sees it. The flag is honoured only by the plugin's own opt-in, so naming it here is a bypass
+            // attempt in every channel, and the refusal stays visible to the human (as --admin already does).
+            if (CliAgentPluginProvider.IsAllowedCommand(name) &&
+                tokens[1..].Any(CliAgentPluginProvider.IsSkipPermissionFlag))
+            {
+                return $"asks {name} to run with Asterly's approvals off ({CliAgentPluginProvider.SkipPermissionsFlag})";
             }
         }
 
-        return false;
+        return null;
     }
 
     /// <summary>

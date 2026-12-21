@@ -63,7 +63,8 @@ user-writable `appsettings.user.json` cannot lift it, only `appsettings.json` in
 can, and a value that cannot be read as a boolean forbids Turbo Mode rather than allowing it
 (`src/Asterly.Api/Orchestration/TurboModePolicy.cs`, `src/Asterly.Api/AsterlyHost.cs`). "Cannot lift it" is scoped to a
 browser session or a leaked access token, not to the Windows account Asterly runs as: the shipped installer is
-per-user, so that account owns all three channels. See
+per-user by default, so that account owns all three channels. The optional `/ALLUSERS` install protects
+`appsettings.json` under Program Files, but not user-scope environment variables or `appsettings.user.json`. See
 [what configuration can enforce](configuration.md#what-configuration-can-enforce). In Turbo Mode
 no tool call is approval-gated; the surviving gates are listed in the
 [Turbo Mode section of the README](../README.md#turbo-mode) and [decision 0008](decisions/0008-turbo-mode-full-permissions.md).

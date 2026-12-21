@@ -347,4 +347,99 @@ public static partial class PluginConfigHelper
 
         return result;
     }
+
+    /// <summary>
+    /// 866: ReadStringMap keeps only JSON string values, so a boolean setting written the way the docs phrase it
+    /// (skipPermissions: true, unquoted) was invisible to every provider: the flag stayed off with no log line, and
+    /// after 853 even the "the floor suppressed it" warning could not fire. This reads one boolean key straight from
+    /// the document and accepts both the quoted and the unquoted spelling.
+    /// </summary>
+    public static bool ReadBool(string? configJson, string key, bool defaultValue = false)
+    {
+        if (string.IsNullOrWhiteSpace(configJson))
+        {
+            return defaultValue;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(configJson);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return defaultValue;
+            }
+
+            foreach (var prop in doc.RootElement.EnumerateObject())
+            {
+                if (!string.Equals(prop.Name, key, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (prop.Value.ValueKind == JsonValueKind.String)
+                {
+                    // bool.TryParse is case-insensitive and rejects "yes"/"1", so a value that is not a bool
+                    // spelling stays off instead of being guessed at.
+                    return bool.TryParse(prop.Value.GetString(), out var parsed) ? parsed : defaultValue;
+                }
+
+                return prop.Value.ValueKind == JsonValueKind.True;
+            }
+        }
+        catch (JsonException)
+        {
+            // Ignore malformed JSON here; endpoints validate syntax on write.
+        }
+
+        return defaultValue;
+    }
+
+    /// <summary>
+    /// 872: the numeric twin of <see cref="ReadBool"/>. ReadStringMap keeps only JSON string values, so a setting
+    /// written the way an admin writes a number (timeoutSeconds: 300, unquoted) was invisible and the provider
+    /// silently used its default - the call then timed out earlier than configured, with nothing in the logs or the
+    /// plugin UI contradicting it. Quoted and unquoted spellings behave identically; anything else, or anything not
+    /// positive, keeps the caller's default, and a parsed value is clamped to <paramref name="max"/>.
+    /// </summary>
+    public static int ReadInt(string? configJson, string key, int defaultValue, int max)
+    {
+        if (string.IsNullOrWhiteSpace(configJson))
+        {
+            return defaultValue;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(configJson);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return defaultValue;
+            }
+
+            foreach (var prop in doc.RootElement.EnumerateObject())
+            {
+                if (!string.Equals(prop.Name, key, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                // Same rule as the old int.TryParse on the string map: only a plain integer spelling counts, so
+                // "1e9", null, true or "yes" fall back instead of being guessed at.
+                var parsed = prop.Value.ValueKind switch
+                {
+                    JsonValueKind.Number => prop.Value.TryGetInt32(out var n) ? n : defaultValue,
+                    JsonValueKind.String => int.TryParse(prop.Value.GetString(), out var s) ? s : defaultValue,
+                    _ => defaultValue,
+                };
+
+                return parsed > 0 ? Math.Min(parsed, max) : defaultValue;
+            }
+        }
+        catch (JsonException)
+        {
+            // Ignore malformed JSON here; endpoints validate syntax on write.
+        }
+
+        return defaultValue;
+    }
 }

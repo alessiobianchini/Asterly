@@ -5,9 +5,10 @@ access to the installation (`docs/decisions/0013-identity-model-single-local-use
 
 ## 1. Install and start Asterly
 
-Download `Asterly-Setup.exe` from the current release and run it. The installer is per-user and does not require
-administrator rights. It starts Asterly after installation and adds an optional Windows startup entry
-(`installer/Asterly.iss`).
+Download `Asterly-Setup.exe` from the current release and run it. By default, the installer is per-user and does not
+require administrator rights. Managed fleets can use the optional elevated `/ALLUSERS` mode; see the
+[administrator guide](admin-guide.md#install). Setup starts Asterly after installation and adds an optional Windows
+startup entry (`installer/Asterly.iss`).
 
 Open Asterly from the tray icon. It opens the local web client and signs this Windows user in automatically.
 The default loopback address is `http://127.0.0.1:5288`; the API and browser data stay on this machine unless remote

@@ -51,6 +51,30 @@ internal static class GitHubUpdateService
         "MAFBot",
         "updates");
 
+    internal static bool IsInstalledUnderProgramFiles(
+        Func<string?> executablePathProbe,
+        Func<string?> programFilesPathProbe)
+    {
+        ArgumentNullException.ThrowIfNull(executablePathProbe);
+        ArgumentNullException.ThrowIfNull(programFilesPathProbe);
+
+        var executablePath = executablePathProbe();
+        var programFilesPath = programFilesPathProbe();
+        if (string.IsNullOrWhiteSpace(executablePath) || string.IsNullOrWhiteSpace(programFilesPath))
+        {
+            // An unknown location must not authorize a self-update into a potentially protected folder.
+            return true;
+        }
+
+        var relativePath = Path.GetRelativePath(
+            Path.GetFullPath(programFilesPath),
+            Path.GetFullPath(executablePath));
+
+        return !Path.IsPathRooted(relativePath)
+            && relativePath != ".."
+            && !relativePath.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal);
+    }
+
     /// <summary>
     /// The one way the update client is built. Issue #302: the framework's own redirect handling has to be off, because
     /// <see cref="SendVettedRequestAsync"/> is what checks every hop - and a hop it follows silently is a hop that never

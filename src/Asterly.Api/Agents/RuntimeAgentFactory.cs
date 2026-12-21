@@ -137,6 +137,8 @@ public sealed class RuntimeAgentFactory(
         // Computed per call and never written back: BotDefinition reaches here as an EF-tracked entity
         // (GroupChatOrchestrator.cs:148-151), so mutating it would persist a row its owner never saved, and removing
         // the floor has to restore what the user had chosen before it.
+        // #852: this parameter is the LAST OPTIONAL one, so a site that drops it must not read as "no floor" -
+        // ApprovalPolicyFloor resolves a missing source to the restrictive answer, which is what makes omitting it safe.
         var approvalPolicy = ApprovalPolicyFloor.Effective(bot.ApprovalPolicy, configuration);
 
         var tools = new List<AITool>();
