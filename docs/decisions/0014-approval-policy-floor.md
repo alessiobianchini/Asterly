@@ -20,3 +20,12 @@ optional parameter or from a service provider can end up with none, and not know
 floor that says nothing. An install genuinely without a floor is expressed by a configuration that omits
 `Approval:MinimumPolicy`, which keeps returning `NoFloor`. Tests that want that state say so with
 `TestConfiguration.NoFloor()` instead of dropping the argument.
+
+Added in #853, the boundary this clamp can actually hold. Line 14's "cannot bind a plugin to a policy the administrator
+forbade" was incomplete: `skipPermissions` on a CLI-agent plugin is also administrator-authored, and it turns approvals
+off *inside the child process*, so a bot at a gated policy could still run unapproved actions there. Both values live in
+the same trust domain, so the rule is simply the stricter one wins: the flag is passed only when the effective policy is
+`None`, and a suppressed opt-in logs a warning naming the plugin. What the floor still cannot do is police a CLI it has
+already launched without that flag - `agy` and friends keep their own approval settings, and an `agy` started by some
+other route is outside Asterly's reach. The floor governs Asterly's prompts and the arguments Asterly itself builds;
+that is the honest scope, and re-check it before claiming more.
