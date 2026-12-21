@@ -23,7 +23,8 @@ public static class AsterlyHost
 {
     private sealed record StartupConfigurationDiagnostics(
         string? SkippedUserSettingsPath,
-        bool TurboModePinned);
+        bool TurboModePinned,
+        LockedSettings Locked);
 
     public static async Task<WebApplication> BuildWebApplicationAsync(
         string[] args,
@@ -85,6 +86,9 @@ public static class AsterlyHost
         builder.Services.AddSingleton(TimeProvider.System);
         builder.Services.AddSingleton(applicationStart);
         builder.Services.AddSingleton<Asterly.Api.Endpoints.AppSettingsNotifier>();
+        // #881: what the settings API reports as "managed" is the answer captured here, from the sources that hold
+        // against the user file, so the screen can never advertise a lock that editing appsettings.user.json lifts.
+        builder.Services.AddSingleton(configurationDiagnostics.Locked);
         builder.Services.AddSingleton<ReadinessProbeCache>();
         builder.Services.AddSingleton<IWikiService, WikiService>();
         builder.Services.AddSingleton<IEventLogWriter, WindowsEventLogWriter>();
@@ -639,13 +643,13 @@ public static class AsterlyHost
             var dataSource = new SqliteConnectionStringBuilder(connectionString).DataSource;
             if (string.IsNullOrWhiteSpace(dataSource) || dataSource.Contains(":memory:", StringComparison.OrdinalIgnoreCase))
             {
-                return new StartupConfigurationDiagnostics(null, false);
+                return new StartupConfigurationDiagnostics(null, false, LockedSettings.Capture(configuration));
             }
 
             var dir = Path.GetDirectoryName(Path.GetFullPath(dataSource));
             if (string.IsNullOrWhiteSpace(dir))
             {
-                return new StartupConfigurationDiagnostics(null, false);
+                return new StartupConfigurationDiagnostics(null, false, LockedSettings.Capture(configuration));
             }
 
             // This file sits next to the database where the local user can write it, and it is read last, so it must
@@ -660,6 +664,10 @@ public static class AsterlyHost
             // exactly as it does everywhere else.
             var adminApprovalFloor = ApprovalPolicyFloor.Resolve(configuration);
             var adminMcpCommands = McpCommandPolicy.Capture(configuration);
+            // #881: captured from these same sources at this same moment - before the user file is layered in - and
+            // through the same policies that decide the pins below, so the contract the UI renders can never disagree
+            // with what enforcement actually holds against the user.
+            var locked = LockedSettings.Capture(configuration);
             try
             {
                 var userSettingsPath = Path.Combine(dir, "appsettings.user.json");
@@ -699,12 +707,12 @@ public static class AsterlyHost
             {
                 [McpCommandPolicy.SnapshotKey] = adminMcpCommands,
             });
-            return new StartupConfigurationDiagnostics(skippedUserSettingsPath, adminForbidsTurboMode);
+            return new StartupConfigurationDiagnostics(skippedUserSettingsPath, adminForbidsTurboMode, locked);
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidDataException or FormatException)
         {
             // An invalid connection string is reported by EF Core at startup.
-            return new StartupConfigurationDiagnostics(skippedUserSettingsPath, false);
+            return new StartupConfigurationDiagnostics(skippedUserSettingsPath, false, LockedSettings.None);
         }
     }
 

@@ -39,6 +39,9 @@ internal static class McpCommandPolicy
             OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
     }
 
+    /// <summary>Whether an administrator restricted the command list at all, which is what makes it locked (#881).</summary>
+    internal static bool IsConfigured(IConfiguration configuration) => ReadConfiguredList(configuration) is not null;
+
     private static string[]? ReadConfiguredList(IConfiguration configuration)
     {
         var section = configuration.GetSection(AllowedCommandsKey);
