@@ -109,7 +109,8 @@ person who can edit the files and environment of the account Asterly runs as. Th
 enforced by the server on the write and run paths rather than merely stored, so a browser session or a leaked access
 token cannot get around them — while the per-machine install in
 [issue 603](https://github.com/alessiobianchini/Asterly/issues/603) is packaging only and makes nothing here enforceable
-against that account. Every other setting in the table stays as described above. See
+against that account. Every other setting in the table stays as described above. An elevated `/ALLUSERS` install (issue 603) puts the program files, including `appsettings.json`, under Program Files, where a standard user cannot edit them; the user-scope environment variables and `appsettings.user.json` stay writable by that user.
+See
 [decision 0013](decisions/0013-identity-model-single-local-user.md) for why there is no second identity to check against.
 
 Two properties do hold regardless of who edits the files:
@@ -291,8 +292,8 @@ The CLI-agent plugin (`builtin:cli-agent`, tool `cli_run_agent`) runs one allowl
 | --- | --- | --- |
 | `command` / `EndpointOrCommand` | `claude` | Which allowlisted executable to run. |
 | `allowedWorkspaces` | none (required) | `;`-separated roots; the working directory must be inside one. |
-| `timeoutSeconds` | `120` (max `600`) | Wall-clock limit; exceeding it fails the tool call. |
-| `skipPermissions` | `false` | Adds `--dangerously-skip-permissions` to an `agy` print call. Off by default and never settable by the model: without it `agy -p` keeps its own approval prompts. |
+| `timeoutSeconds` | `120` (max `600`) | Wall-clock limit; exceeding it fails the tool call. Accepted quoted or unquoted (`"300"` and `300` behave the same); anything else keeps the default. |
+| `skipPermissions` | `false` | Adds `--dangerously-skip-permissions` to an `agy` print call. Off by default and never settable by the model: without it `agy -p` keeps its own approval prompts. Ignored whenever an `Approval:MinimumPolicy` floor is above `None`: the stricter setting wins and a warning names the plugin. |
 
 Two protections always apply, whatever the settings: output (stdout, stderr and the detail of a non-zero exit) goes
 through `SecretRedactor` before it reaches the model or the transcript, and a `gh` call that prints a live credential

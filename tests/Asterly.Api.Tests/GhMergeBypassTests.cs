@@ -60,10 +60,19 @@ public class GhMergeBypassTests
     [InlineData("gh pr merge 455 --ad''min")]
     [InlineData("gh.exe pr merge 455 --admin")]
     [InlineData("gh api -X PUT repos/owner/repo/pulls/455/merge")]
+    // 860 AC2: the CLI plugin strips the flag, but the terminal plugin allowlists shells that can start the same
+    // binaries, where that strip never runs. The bypass has to be caught on that path too.
+    [InlineData("agy -p fix the bug --dangerously-skip-permissions")]
+    [InlineData("agy -p hi --dangerously-skip-permissions=true")]
+    [InlineData("agy --dangerously-skip'-'permissions")]
+    [InlineData("claude --dangerously-skip-permissions")]
+    [InlineData("codex exec --dangerously-skip-permissions")]
+    [InlineData("C:\\tools\\agy.exe -p hi --dangerously-skip-permissions")]
+    [InlineData("git status && agy -p hi --DANGEROUSLY-SKIP-PERMISSIONS")]
     public void TerminalMergeBypass_IsRefused(string command)
     {
         Assert.True(TerminalCommandClassifier.HasPrivilegeBypass(command),
-            $"455: '{command}' merges over red checks and must be refused in the terminal channel.");
+            $"'{command}' bypasses a supervisor-only limit and must be refused in the terminal channel.");
     }
 
     [Theory]
@@ -71,10 +80,40 @@ public class GhMergeBypassTests
     [InlineData("gh pr view 455")]
     [InlineData("git push -u origin fix/455-admin-bypass")]
     [InlineData("Select-String -Path src\\a.cs -Pattern admin")]
+    // 860: widening HasPrivilegeBypass to the agent CLIs must not turn ordinary runs of those same binaries into
+    // bypass attempts - only naming the flag may.
+    [InlineData("agy -p fix the bug")]
+    [InlineData("agy --help")]
+    [InlineData("claude -p hi --model sonnet")]
+    [InlineData("codex exec --sandbox read-only build it")]
+    [InlineData("gh pr checks 860")]
+    [InlineData("git log --oneline -3")]
     public void TerminalNormalCommands_StayAllowed(string command)
     {
         Assert.False(TerminalCommandClassifier.HasPrivilegeBypass(command),
-            $"455: '{command}' must stay allowed.");
+            $"'{command}' must stay allowed.");
+    }
+
+    // The predicate now answers for two different bypasses, so the refusal a human reads must name the one that
+    // fired: an always-"--admin" message would misdescribe an agent-CLI attempt (#860).
+    [Theory]
+    [InlineData("agy -p hi --dangerously-skip-permissions", "dangerously-skip-permissions")]
+    [InlineData("claude --dangerously-skip-permissions=true", "dangerously-skip-permissions")]
+    [InlineData("gh pr merge 455 --admin", "--admin")]
+    [InlineData("gh api -X PUT repos/owner/repo/pulls/455/merge", "merge")]
+    public void PrivilegeBypass_NamesTheKindThatFired(string command, string expectedInReason)
+    {
+        var reason = TerminalCommandClassifier.FindPrivilegeBypass(command);
+
+        Assert.NotNull(reason);
+        Assert.Contains(expectedInReason, reason, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void PrivilegeBypass_NoBypass_HasNoReason()
+    {
+        Assert.Null(TerminalCommandClassifier.FindPrivilegeBypass("git status"));
+        Assert.Null(TerminalCommandClassifier.FindPrivilegeBypass(""));
     }
 
     [Fact]
@@ -184,6 +223,41 @@ public class GhMergeBypassTests
             }))));
 
             Assert.Contains("--admin", refused.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            tempDir.Delete(recursive: true);
+        }
+    }
+
+    // 860 AC2 at the seam that enforces it: the terminal plugin runs shells, so agy/claude/codex are reachable here
+    // even though cli_run_agent's own strip never sees that path. The refusal must come before the process starts.
+    [Fact]
+    public async Task TerminalCritical_RefusesAgentCliApprovalBypass()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("mafbot-term-860-");
+        try
+        {
+            var provider = new LocalTerminalPluginProvider();
+            var entry = new PluginRegistryEntry
+            {
+                Id = Guid.NewGuid(),
+                Name = "term",
+                Kind = LocalTerminalPluginProvider.PluginKind,
+                EndpointOrCommand = OperatingSystem.IsWindows() ? "cmd" : "sh",
+                ConfigJson = System.Text.Json.JsonSerializer.Serialize(new { allowedWorkspaces = tempDir.FullName })
+            };
+            var bot = new BotDefinition { Id = Guid.NewGuid(), Name = "Dev", ApprovalPolicy = ApprovalPolicy.None };
+            var fn = Assert.IsAssignableFrom<AIFunction>(Assert.Single(provider.CreateTools(entry, bot.ApprovalPolicy)));
+
+            var refused = Assert.IsType<ToolRefusalResult>(ToolRefusalResult.FromFunctionResult(await fn.InvokeAsync(new AIFunctionArguments(new Dictionary<string, object?>
+            {
+                ["command"] = "agy -p hi --dangerously-skip-permissions",
+                ["workingDirectory"] = tempDir.FullName
+            }))));
+
+            Assert.Contains("dangerously-skip-permissions", refused.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("--admin", refused.Message, StringComparison.Ordinal);
         }
         finally
         {
