@@ -204,6 +204,8 @@ Assert-Blocks 'Inno installer was not hashed' @(Get-InnoSetupHashFailures -Recor
 $workflow = Get-Content -Raw -LiteralPath $workflowPath
 if ($workflow -notmatch 'Install-InnoSetup\.ps1') { throw 'release-desktop.yml does not install Inno Setup through the verified script.' }
 if ($workflow -match '(?im)choco\s+install\s+innosetup') { throw 'release-desktop.yml still installs Inno Setup from mutable Chocolatey metadata.' }
+# A plain scalar that starts with "&" is a YAML anchor, not a PowerShell call operator: GitHub rejects the whole file ("workflow file issue") and no tag run starts.
+if ($workflow -match '(?m)^\s*(-\s+)?run:\s+&\s') { throw 'release-desktop.yml has a run: value starting with "& " (a YAML anchor); drop the call operator or quote the value.' }
 $innoScriptText = (Get-Content -LiteralPath $innoInstallerPath | Where-Object { $_ -notmatch '^\s*#' }) -join "`n"
 $downloadIndex = $innoScriptText.IndexOf('Invoke-WebRequest')
 $hashIndex = $innoScriptText.IndexOf('Get-FileHash')
