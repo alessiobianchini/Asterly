@@ -200,6 +200,9 @@ Assert-Blocks 'Malformed Inno installer hash' @(Get-InnoSetupRecordFailures -Rec
 })) '64 hexadecimal'
 Assert-Blocks 'Unverified Inno installer bytes' @(Get-InnoSetupHashFailures -Record $innoRecord -ObservedHash ('b' * 64)) 'does not match'
 Assert-Blocks 'Inno installer was not hashed' @(Get-InnoSetupHashFailures -Record $innoRecord -ObservedHash '') 'not produced'
+$engineBanner = "Inno Setup 6 Command-Line Compiler`nCompiler engine version: Inno Setup $($innoRecord.version)`n"
+if ((Get-InnoEngineVersion -CompilerOutput $engineBanner) -cne $innoRecord.version) { throw 'Get-InnoEngineVersion does not read the compiler engine banner.' }
+if ($null -ne (Get-InnoEngineVersion -CompilerOutput "Inno Setup 6 Command-Line Compiler`nProductVersion 0.0.0.0")) { throw 'Get-InnoEngineVersion must return null when the banner has no engine version.' }
 
 $workflow = Get-Content -Raw -LiteralPath $workflowPath
 if ($workflow -notmatch 'Install-InnoSetup\.ps1') { throw 'release-desktop.yml does not install Inno Setup through the verified script.' }
