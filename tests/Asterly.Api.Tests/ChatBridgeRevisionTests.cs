@@ -468,9 +468,19 @@ public sealed class ChatBridgeRevisionTests
             bool replaceActiveRun = false,
             string senderName = "User")
         {
-            using var registration = ct.Register(() => Cancelled.TrySetResult());
             Started.TrySetResult();
-            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            try
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            }
+            finally
+            {
+                // Signal from iterator teardown, not a second token callback that can race its disposal.
+                if (ct.IsCancellationRequested)
+                {
+                    Cancelled.TrySetResult();
+                }
+            }
             yield break;
         }
 
