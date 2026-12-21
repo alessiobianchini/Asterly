@@ -41,8 +41,9 @@ public class ApprovalPolicyOrderDriftTests
             .Where(entry => entry.Length > 0)
             .ToArray();
 
-        // Enum.GetNames returns members in declaration order, which is exactly the weakest -> strongest order
-        // isBelowApprovalFloor compares indexes on.
+        // Enum.GetNames returns members sorted by underlying value, not by declaration order. That is still the
+        // weakest -> strongest order isBelowApprovalFloor compares indexes on, because the test below pins the
+        // declaration order to be ascending by value; do not replace this with a declaration-order assumption.
         var backendOrder = Enum.GetNames<ApprovalPolicy>();
 
         Assert.Equal(backendOrder, clientOrder);
