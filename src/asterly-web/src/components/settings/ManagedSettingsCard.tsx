@@ -1,4 +1,4 @@
-import { describeLockedSetting } from './settingsLocks'
+import { APPROVAL_FLOOR_KEY, describeLockedSetting } from './settingsLocks'
 import type { ApprovalPolicy } from '../../types/api'
 
 /**
@@ -38,7 +38,7 @@ export function ManagedSettingsCard({
               <span className="font-medium text-slate-800">{described.label}</span>
               <span className="block text-xs text-slate-500">
                 {described.reason}
-                {described.key === 'Approval:MinimumPolicy' && approvalFloor
+                {described.key === APPROVAL_FLOOR_KEY && approvalFloor
                   ? ` Currently enforced: ${approvalFloor}.`
                   : ''}
               </span>
