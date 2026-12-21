@@ -100,7 +100,8 @@ stored in SQLite; secret-valued fields are encrypted at rest.
 ### What configuration can enforce
 
 The installer defaults to a per-user install: `PrivilegesRequired=lowest`, `DefaultDirName={autopf}\Asterly` and
-`PrivilegesRequiredOverridesAllowed=commandline` (`installer/Asterly.iss:11,13,14`). Under that default the same Windows
+`PrivilegesRequiredOverridesAllowed=commandline` (`installer/Asterly.iss`, `[Setup]` keys `PrivilegesRequired`,
+`DefaultDirName`, `PrivilegesRequiredOverridesAllowed`). Under that default the same Windows
 account owns the install folder's `appsettings.json`, the user-scope environment variables ASP.NET Core layers in, and
 `appsettings.user.json`; an elevated `/ALLUSERS` install moves the program files under `%ProgramFiles%`, where a
 standard user cannot edit them, while the user-scope sources stay writable either way. Configuration marked
@@ -112,7 +113,19 @@ person who can edit the files and environment of the account Asterly runs as. Th
 enforced by the server on the write and run paths rather than merely stored, so a browser session or a leaked access
 token cannot get around them. The per-machine install option in
 [issue 603](https://github.com/alessiobianchini/Asterly/issues/603) only moves the install folder out of that account's
-writable path; it makes nothing here enforceable against a person who can edit the user-scope sources. Every other
+writable path; it makes nothing here enforceable against a person who can edit the user-scope sources.
+
+**The one channel that does hold in both modes is `%ProgramData%\Asterly\policy.json`**
+([issue 898](https://github.com/alessiobianchini/Asterly/issues/898)), written by an elevated administrator. Sources are
+layered in one order, later winning over earlier except where a pin is re-applied: `appsettings.json`, the environment
+and the command line, then `policy.json`, then `appsettings.user.json`, then the pins. The policy file is read *before* the host
+captures what to pin, so a value it sets is pinned above the user file and that file cannot raise it — which is what
+makes the deny-only ratchet hold against the account Asterly runs as. A test fails if the file is ever loaded after the
+capture instead. It accepts only the three keys that already have both an enforcement pin and a managed-settings entry:
+`TurboMode:Allowed`, `Approval:MinimumPolicy` and `Plugins:Mcp:AllowedCommands`. Any other key rejects the whole file
+with a startup error naming it, because a key with no pin would be silently overridden by the user file while the
+settings screen honestly reported nothing managed. A missing file changes nothing; a file that cannot be parsed as JSON
+fails closed on those three keys and says so in the log. Every other
 setting in the table stays as described above.
 See
 [decision 0013](decisions/0013-identity-model-single-local-user.md) for why there is no second identity to check against.

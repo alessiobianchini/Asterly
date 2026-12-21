@@ -29,13 +29,21 @@ public static class AsterlyHost
     public static async Task<WebApplication> BuildWebApplicationAsync(
         string[] args,
         Action<WebApplicationBuilder>? configureBuilder = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? machinePolicyFilePath = null)
     {
         var applicationStart = ApplicationStartInfo.CaptureFromCurrentProcess();
         var builder = WebApplication.CreateBuilder(args);
         configureBuilder?.Invoke(builder);
 
         builder.AddServiceDefaults();
+
+        // #898: the admin-only per-machine policy file. Must stay before AddUserConfigurationFile below, which is
+        // where the pins are captured: added after it, its values would land above the pin that exists to protect
+        // them, and an administrator's policy would silently lose to itself. The path is a parameter rather than a
+        // configuration key for the same reason the settings it carries are pinned: an account that could point this
+        // somewhere it can write could author the highest-precedence source.
+        var machinePolicy = MachinePolicy.Apply(builder.Configuration, machinePolicyFilePath ?? MachinePolicy.DefaultFilePath);
 
         var approvalOptions = ApprovalClassificationOptions.Read(builder.Configuration);
         var configuredConnection = builder.Configuration.GetConnectionString("DefaultConnection");
@@ -231,6 +239,20 @@ public static class AsterlyHost
         });
 
         var app = builder.Build();
+
+        if (machinePolicy.Result is MachinePolicy.Status.RejectedUnknownSettings)
+        {
+            app.Logger.LogError(
+                "The administrator policy file {MachinePolicyPath} names settings that are not policy: {UnknownSettings}. None of it was applied.",
+                machinePolicy.Path,
+                string.Join(", ", machinePolicy.UnknownSettings ?? []));
+        }
+        else if (machinePolicy.Result is MachinePolicy.Status.Malformed)
+        {
+            app.Logger.LogError(
+                "The administrator policy file {MachinePolicyPath} could not be read as JSON; the settings it can restrict fail closed.",
+                machinePolicy.Path);
+        }
 
         if (configurationDiagnostics.SkippedUserSettingsPath is not null)
         {
