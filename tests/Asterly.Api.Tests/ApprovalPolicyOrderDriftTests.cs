@@ -47,4 +47,22 @@ public class ApprovalPolicyOrderDriftTests
 
         Assert.Equal(backendOrder, clientOrder);
     }
+
+    /// <summary>
+    /// The client compares array indexes (settingsLocks.ts:39) while the server clamps on enum values
+    /// (ApprovalPolicyFloor.cs:89, stored >= floor). Those two orders are only the same order if the enum's
+    /// declaration order is also ascending by value. Without this, a member added with an out-of-order explicit
+    /// value - or two members sharing one value - would keep the name-order guard green while the UI advertised a
+    /// weaker choice as refused, or a refused one as selectable, until the save endpoint rejected it.
+    /// </summary>
+    [Fact]
+    public void ApprovalPolicyDeclarationOrder_IsAscendingByValue()
+    {
+        var declaredValues = Enum.GetNames<ApprovalPolicy>()
+            .Select(name => (int)Enum.Parse<ApprovalPolicy>(name))
+            .ToArray();
+
+        Assert.Equal(declaredValues.Length, declaredValues.Distinct().Count());
+        Assert.Equal(declaredValues, declaredValues.Order().ToArray());
+    }
 }
