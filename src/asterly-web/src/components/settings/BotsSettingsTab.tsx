@@ -290,7 +290,7 @@ export function BotsSettingsTab({
   // #830: which approval choices the organization ruled out, and whether it pinned the floor at all. Both come
   // from the same read, and a read that has not answered or that failed must leave the select fully usable -
   // claiming a lock the backend never reported would hide a choice the save endpoint would have accepted.
-  const { approvalFloor, isLocked, failed: locksFailed, retry: retryLocks } = useLockedSettings()
+  const { approvalFloor, isLocked, pending: locksPending, failed: locksFailed, retry: retryLocks } = useLockedSettings()
   const approvalIsLocked = isLocked(APPROVAL_FLOOR_KEY)
   // Issue 717: the confirm `action` runs whenever the user answers, possibly after a
   // refresh replaced `bots`; the write-back must resolve against the latest list.
@@ -1026,6 +1026,11 @@ export function BotsSettingsTab({
                   </option>
                 ))}
               </select>
+              {locksPending && (
+                <p role="status" className="mt-1 text-xs text-slate-500">
+                  Checking whether your organization manages this setting…
+                </p>
+              )}
               {locksFailed && (
                 <p className="mt-1 text-xs text-amber-700">
                   Couldn't read whether this setting is managed.{' '}

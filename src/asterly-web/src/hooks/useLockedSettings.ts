@@ -12,17 +12,20 @@ import { APPROVAL_FLOOR_KEY, MCP_ALLOWLIST_KEY, TURBO_LOCK_KEY, isLockedSetting 
  * control as plainly editable: it says the managed state is unavailable and offers a retry.
  */
 export interface LockedSettingsState {
-  lockedKeys: string[]
+  /** `null` while the read has not answered: an empty array only ever means the backend said "nothing is locked". */
+  lockedKeys: string[] | null
   approvalFloor: ApprovalPolicy | null
   /** The read resolved: an empty `lockedKeys` is then the honest "this install locks nothing" answer. */
   loaded: boolean
   failed: boolean
+  /** A read still in flight. Surfaces say so instead of rendering a control that looks plainly editable (#830). */
+  pending: boolean
   isLocked: (key: string) => boolean
   retry: () => void
 }
 
 export function useLockedSettings(): LockedSettingsState {
-  const [lockedKeys, setLockedKeys] = useState<string[]>([])
+  const [lockedKeys, setLockedKeys] = useState<string[] | null>(null)
   const [approvalFloor, setApprovalFloor] = useState<ApprovalPolicy | null>(null)
   const [loaded, setLoaded] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -56,8 +59,9 @@ export function useLockedSettings(): LockedSettingsState {
 
   const retry = useCallback(() => setReloadKey((key) => key + 1), [])
   const isLocked = useCallback((key: string) => isLockedSetting(lockedKeys, key), [lockedKeys])
+  const pending = !loaded && !failed
 
-  return { lockedKeys, approvalFloor, loaded, failed, isLocked, retry }
+  return { lockedKeys, approvalFloor, loaded, failed, pending, isLocked, retry }
 }
 
 /** Convenience accessors for the three settings that can be locked today, so no surface hardcodes a string. */
