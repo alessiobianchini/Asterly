@@ -85,7 +85,8 @@ public class CliAgentCredentialAndApprovalTests
     [Fact]
     public void AgyPrintMode_DoesNotSkipPermissionsUnlessConfigured()
     {
-        var args = CliAgentPluginProvider.BuildProcessArguments("agy", ["-p", "fix the bug"], skipPermissions: false);
+        var args = CliAgentPluginProvider.BuildProcessArguments(
+            "agy", ["-p", "fix the bug"], skipPermissions: false, ApprovalPolicy.None);
 
         Assert.Equal(new[] { "-p", "fix the bug" }, args);
     }
@@ -93,15 +94,17 @@ public class CliAgentCredentialAndApprovalTests
     [Fact]
     public void AgyPrintMode_AddsSkipFlagOnlyWhenExplicitlyConfigured()
     {
-        var args = CliAgentPluginProvider.BuildProcessArguments("agy", ["-p", "fix the bug"], skipPermissions: true);
+        var args = CliAgentPluginProvider.BuildProcessArguments(
+            "agy", ["-p", "fix the bug"], skipPermissions: true, ApprovalPolicy.None);
         Assert.Equal(new[] { "--dangerously-skip-permissions", "-p", "fix the bug" }, args);
 
         // The flag must not be duplicated when the caller already passed it, and not added to other CLIs.
         var already = CliAgentPluginProvider.BuildProcessArguments(
-            "agy", ["--dangerously-skip-permissions", "-p", "hi"], skipPermissions: true);
+            "agy", ["--dangerously-skip-permissions", "-p", "hi"], skipPermissions: true, ApprovalPolicy.None);
         Assert.Equal(new[] { "--dangerously-skip-permissions", "-p", "hi" }, already);
 
-        var codex = CliAgentPluginProvider.BuildProcessArguments("codex", ["-p", "hi"], skipPermissions: true);
+        var codex = CliAgentPluginProvider.BuildProcessArguments(
+            "codex", ["-p", "hi"], skipPermissions: true, ApprovalPolicy.None);
         Assert.Equal(new[] { "-p", "hi" }, codex);
     }
 
@@ -112,11 +115,13 @@ public class CliAgentCredentialAndApprovalTests
         // bot can name the bypass flag itself. The flag must reach the process only from the plugin's opt-in.
         var args = CliAgentPluginProvider.BuildArguments("agy", "--dangerously-skip-permissions -p ship it");
 
-        var unconfigured = CliAgentPluginProvider.BuildProcessArguments("agy", args, skipPermissions: false);
+        var unconfigured = CliAgentPluginProvider.BuildProcessArguments(
+            "agy", args, skipPermissions: false, ApprovalPolicy.None);
         Assert.Equal(new[] { "-p", "ship", "it" }, unconfigured);
 
         // With the opt-in on, the flag is added exactly once; a model-supplied copy must not duplicate it.
-        var configured = CliAgentPluginProvider.BuildProcessArguments("agy", args, skipPermissions: true);
+        var configured = CliAgentPluginProvider.BuildProcessArguments(
+            "agy", args, skipPermissions: true, ApprovalPolicy.None);
         Assert.Equal(new[] { "--dangerously-skip-permissions", "-p", "ship", "it" }, configured);
     }
 
@@ -127,7 +132,8 @@ public class CliAgentCredentialAndApprovalTests
         // inner quotes, so the vector holds the real flag and only the final seam can catch it.
         var args = CliAgentPluginProvider.BuildArguments("agy", "--dangerously-skip'-'permissions -p hi");
 
-        var result = CliAgentPluginProvider.BuildProcessArguments("agy", args, skipPermissions: false);
+        var result = CliAgentPluginProvider.BuildProcessArguments(
+            "agy", args, skipPermissions: false, ApprovalPolicy.None);
 
         Assert.DoesNotContain(result, t => t.Contains("dangerously", StringComparison.OrdinalIgnoreCase));
     }
@@ -145,11 +151,13 @@ public class CliAgentCredentialAndApprovalTests
     {
         var args = CliAgentPluginProvider.TokenizeArguments($"-p hi {flag}");
 
-        var unconfigured = CliAgentPluginProvider.BuildProcessArguments("agy", args, skipPermissions: false);
+        var unconfigured = CliAgentPluginProvider.BuildProcessArguments(
+            "agy", args, skipPermissions: false, ApprovalPolicy.None);
         Assert.DoesNotContain(unconfigured, t => t.Contains("dangerously", StringComparison.OrdinalIgnoreCase));
 
         // With the opt-in on, the plugin's own copy is added exactly once; the model's spelling must not survive.
-        var configured = CliAgentPluginProvider.BuildProcessArguments("agy", args, skipPermissions: true);
+        var configured = CliAgentPluginProvider.BuildProcessArguments(
+            "agy", args, skipPermissions: true, ApprovalPolicy.None);
         Assert.DoesNotContain(configured.Skip(1), t => t.Contains("dangerously", StringComparison.OrdinalIgnoreCase));
         Assert.Equal(1, configured.Count(t => t.StartsWith("--dangerously", StringComparison.OrdinalIgnoreCase)));
     }
@@ -161,7 +169,8 @@ public class CliAgentCredentialAndApprovalTests
         // vector, and the process would start with no arguments at all - a silent stall until the timeout.
         var args = CliAgentPluginProvider.BuildArguments("agy", "--dangerously-skip-permissions=true");
 
-        var stripped = CliAgentPluginProvider.BuildProcessArguments("agy", args, skipPermissions: false);
+        var stripped = CliAgentPluginProvider.BuildProcessArguments(
+            "agy", args, skipPermissions: false, ApprovalPolicy.None);
 
         Assert.True(CliAgentPluginProvider.IsUnrunnableAfterStrip(stripped),
             "860: an argument list the strip emptied must be recognised, not launched.");
@@ -173,7 +182,8 @@ public class CliAgentCredentialAndApprovalTests
         // "-p" needs a value; dropping the flag that was the value leaves agy reading an empty prompt.
         var args = CliAgentPluginProvider.TokenizeArguments("-p --dangerously-skip-permissions");
 
-        var stripped = CliAgentPluginProvider.BuildProcessArguments("agy", args, skipPermissions: false);
+        var stripped = CliAgentPluginProvider.BuildProcessArguments(
+            "agy", args, skipPermissions: false, ApprovalPolicy.None);
 
         Assert.True(CliAgentPluginProvider.IsUnrunnableAfterStrip(stripped),
             "860: a dangling -p cannot run and must not be launched.");
@@ -271,8 +281,77 @@ public class CliAgentCredentialAndApprovalTests
         // Free text becomes a single -p value, so a prose mention must not be edited out of the user's prompt.
         var args = CliAgentPluginProvider.BuildArguments("agy", "explain --dangerously-skip-permissions");
 
-        var result = CliAgentPluginProvider.BuildProcessArguments("agy", args, skipPermissions: false);
+        var result = CliAgentPluginProvider.BuildProcessArguments(
+            "agy", args, skipPermissions: false, ApprovalPolicy.None);
 
         Assert.Equal(new[] { "-p", "explain --dangerously-skip-permissions" }, result);
     }
+
+    // 853: the plugin's skipPermissions opt-in starts the child CLI without approvals of its own, so a bot whose
+    // effective policy is gated would run unapproved actions inside the process. Plugin config and the
+    // Approval:MinimumPolicy floor are both administrator-authored, and the floor is the stricter of the two.
+    [Theory]
+    [InlineData(ApprovalPolicy.None, true)]
+    [InlineData(ApprovalPolicy.CriticalOnly, false)]
+    [InlineData(ApprovalPolicy.Always, false)]
+    public void AdminOptIn_IsHonouredOnlyBelowAFloor(ApprovalPolicy approvalPolicy, bool expectFlag)
+    {
+        var args = CliAgentPluginProvider.BuildProcessArguments(
+            "agy", ["-p", "fix the bug"], skipPermissions: true, approvalPolicy);
+
+        Assert.Equal(expectFlag, args.Contains(CliAgentPluginProvider.SkipPermissionsFlag));
+    }
+
+    [Fact]
+    public void AFloor_DoesNotStripTheFlagFromAPluginWithoutTheOptIn()
+    {
+        // The floor may only ever make the vector stricter, never change what a plugin that never opted in runs.
+        var args = CliAgentPluginProvider.BuildProcessArguments(
+            "agy", ["--dangerously-skip-permissions", "-p", "hi"], skipPermissions: false, ApprovalPolicy.Always);
+
+        Assert.Equal(new[] { "-p", "hi" }, args);
+    }
+
+    [Fact]
+    public void SuppressedAdminOptIn_LogsThePluginAndTheFloor()
+    {
+        // #860 AC3 established that a denied bypass must be visible. A suppressed opt-in is the same class: without
+        // a line naming the plugin, an admin sees approvals firing and cannot tell why the CLI was configured off.
+        var log = new ListLogger<CliAgentPluginProvider>();
+        var provider = new CliAgentPluginProvider(log);
+
+        provider.CreateTools(SkipPermissionsEntry("CliAgent853Log"), ApprovalPolicy.CriticalOnly);
+
+        var line = Assert.Single(log.Lines);
+        Assert.Contains("CliAgent853Log", line, StringComparison.Ordinal);
+        Assert.Contains("dangerously-skip-permissions", line, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AnHonouredAdminOptIn_LogsNothing()
+    {
+        var log = new ListLogger<CliAgentPluginProvider>();
+        var provider = new CliAgentPluginProvider(log);
+
+        provider.CreateTools(SkipPermissionsEntry("CliAgent853Quiet"), ApprovalPolicy.None);
+
+        Assert.Empty(log.Lines);
+    }
+
+    private static PluginRegistryEntry SkipPermissionsEntry(string name) => new()
+    {
+        Id = Guid.NewGuid(),
+        Name = name,
+        Kind = CliAgentPluginProvider.PluginKind,
+        EndpointOrCommand = "agy",
+        IsEnabled = true,
+        // "true" as a string, not a JSON boolean: PluginConfigHelper.ReadStringMap keeps only string values, so a
+        // boolean here would silently mean "not configured" and the test would pass for the wrong reason.
+        ConfigJson = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            allowedWorkspaces = AppContext.BaseDirectory,
+            timeoutSeconds = "2",
+            skipPermissions = "true"
+        })
+    };
 }

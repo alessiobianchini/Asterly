@@ -46,6 +46,16 @@ public sealed class CliAgentPluginProvider : IBotPluginProvider
             : 120;
         // 458: the approval-bypass flag is opt-in per plugin, never implied by print mode.
         var skipPermissions = bool.TryParse(config.GetValueOrDefault("skipPermissions"), out var parsedSkip) && parsedSkip;
+        if (skipPermissions && approvalPolicy != ApprovalPolicy.None)
+        {
+            // 853: the administrator opted the plugin into an approval-free CLI session, but the effective floor
+            // wins - that flag is what turns Asterly's approvals off inside the child process. Logged once per bot
+            // build, not once per call: the conflict is a property of the configuration, and a test of it must not
+            // need to launch the CLI. Without this line an admin sees approvals fire and cannot tell why.
+            _logger.LogWarning(
+                "Plugin {PluginName} sets skipPermissions, but the effective approval policy ({Policy}) is stricter, so {Flag} is not passed to {Command}.",
+                entry.Name, approvalPolicy.ToString(), SkipPermissionsFlag, command);
+        }
 
         var runCliCore = AIFunctionFactory.Create(
             async (string promptOrArgs, string? workingDirectory = null, CancellationToken ct = default) =>
@@ -88,7 +98,7 @@ public sealed class CliAgentPluginProvider : IBotPluginProvider
                         + "Only the supervisor may do that (decision 0006).";
                 }
 
-                var processArgs = BuildProcessArguments(command, args, skipPermissions);
+                var processArgs = BuildProcessArguments(command, args, skipPermissions, approvalPolicy);
                 var modelNamedTheFlag = args.Any(IsSkipPermissionFlag);
                 if (modelNamedTheFlag)
                 {
@@ -312,9 +322,16 @@ public sealed class CliAgentPluginProvider : IBotPluginProvider
 
     /// <summary>
     /// The final argument vector for the process. The approval-bypass flag is added only when the plugin explicitly
-    /// opts in (458); it never comes from the model-supplied arguments alone.
+    /// opts in (458) and no stricter approval policy is in force (853); it never comes from the model-supplied
+    /// arguments alone.
     /// </summary>
-    public static IReadOnlyList<string> BuildProcessArguments(string command, IReadOnlyList<string> args, bool skipPermissions)
+    /// <remarks>
+    /// <paramref name="approvalPolicy"/> is the *effective* policy, i.e. the bot's value after
+    /// <see cref="ApprovalPolicyFloor"/> has clamped it, and it is required rather than optional on purpose: a
+    /// default of <see cref="ApprovalPolicy.None"/> here would let a new caller silently re-open the bypass.
+    /// </remarks>
+    public static IReadOnlyList<string> BuildProcessArguments(
+        string command, IReadOnlyList<string> args, bool skipPermissions, ApprovalPolicy approvalPolicy)
     {
         // 858/860: promptOrArgs is model-supplied and a leading '-' token passes straight through
         // TokenizeArguments, so any copy of the flag - bare or with a =value - is dropped here and re-added only
@@ -323,7 +340,7 @@ public sealed class CliAgentPluginProvider : IBotPluginProvider
         var stripped = StripSkipPermissionFlags(args);
         var isAgyPrint = string.Equals(Path.GetFileNameWithoutExtension(command), "agy", StringComparison.OrdinalIgnoreCase)
             && stripped.Any(a => IsPromptFlag(a));
-        if (!skipPermissions || !isAgyPrint)
+        if (!skipPermissions || !isAgyPrint || approvalPolicy != ApprovalPolicy.None)
         {
             return stripped;
         }
