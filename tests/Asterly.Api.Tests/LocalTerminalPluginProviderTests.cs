@@ -151,6 +151,22 @@ public class LocalTerminalPluginProviderTests
             }))));
             Assert.Contains("not read-only", rejected.Message);
 
+            const string privateCommandText = "do-not-echo-this-secret";
+            var forbiddenToken = Assert.IsType<Asterly.Api.Plugins.ToolRefusalResult>(Asterly.Api.Plugins.ToolRefusalResult.FromFunctionResult(await readOnlyFn.InvokeAsync(new AIFunctionArguments(new Dictionary<string, object?>
+            {
+                ["command"] = $"echo {{ {privateCommandText} }}",
+                ["workingDirectory"] = tempDir.FullName
+            }))));
+            Assert.Contains("contains '{'", forbiddenToken.Message);
+            Assert.DoesNotContain(privateCommandText, forbiddenToken.Message);
+
+            var nonPowerShellFilter = Assert.IsType<Asterly.Api.Plugins.ToolRefusalResult>(Asterly.Api.Plugins.ToolRefusalResult.FromFunctionResult(await readOnlyFn.InvokeAsync(new AIFunctionArguments(new Dictionary<string, object?>
+            {
+                ["command"] = "Where-Object { $_.Name -eq 'a' }",
+                ["workingDirectory"] = tempDir.FullName
+            }))));
+            Assert.Contains("contains '{'", nonPowerShellFilter.Message);
+
             var escaping = Assert.IsType<Asterly.Api.Plugins.ToolRefusalResult>(Asterly.Api.Plugins.ToolRefusalResult.FromFunctionResult(await readOnlyFn.InvokeAsync(new AIFunctionArguments(new Dictionary<string, object?>
             {
                 ["command"] = $"type \"{Path.Combine(outsideDir.FullName, "secret.txt")}\"",
@@ -289,6 +305,36 @@ public class LocalTerminalPluginProviderTests
     [InlineData("sort -n -k2 data.txt", true)]
     [InlineData("grep -n \"foo bar\" README.md", true)]
     [InlineData("git log --oneline -5", true)]
+    [InlineData("Select-String -Path a.ts,b.ts -Pattern 'foo'", true)]
+    [InlineData("Where-Object { $_.Name -eq 'a' }", true)]
+    [InlineData("Where-Object { $_.Name -ne 'a' }", true)]
+    [InlineData("Where-Object { $_.Name -like 'a*' }", true)]
+    [InlineData("Where-Object { $_.Name -notlike 'a*' }", true)]
+    [InlineData("Where-Object { $_.Name -match 'a' }", true)]
+    [InlineData("Where-Object { $_.Name -notmatch 'a' }", true)]
+    [InlineData("Where-Object { $_.Name -contains 'a' }", true)]
+    [InlineData("Where-Object { $_.Name -notcontains 'a' }", true)]
+    [InlineData("Get-ChildItem -Path src -Recurse -Include *.tsx -Exclude *.test.tsx | Where-Object { $_.FullName -notmatch 'node_modules' } | Select-Object -First 20", true)]
+    // Script blocks remain forbidden unless they match the single supported Where-Object comparison form.
+    [InlineData("Where-Object { Remove-Item $_ }", false)]
+    [InlineData("Where-Object { $_.Delete() }", false)]
+    [InlineData("Where-Object { & calc }", false)]
+    [InlineData("Where-Object { $_.Name -eq (Get-Secret) }", false)]
+    [InlineData("Where-Object { $x = 1 }", false)]
+    [InlineData("Where-Object { { } }", false)]
+    [InlineData("ForEach-Object { $_.Name }", false)]
+    [InlineData("Where-Object { $_.Name -eq 'a'; Remove-Item x }", false)]
+    [InlineData("Where-Object { $_.Name -eq '$(Get-Secret)' }", false)]
+    [InlineData("Where-Object { $_.Name -eq 'a`b' }", false)]
+    [InlineData("Where-Object { $_.Name -eq 'a\"b' }", false)]
+    [InlineData("Where-Object { $_.Name -eq 'a''b' }", false)]
+    [InlineData("Where-Object { $_.Name -eq '{' }", false)]
+    [InlineData("Where-Object { $_.Name-eq 'a' }", false)]
+    [InlineData("Where-Object { $_.Name -eq'a' }", false)]
+    [InlineData("Where-Object { $_.Name -eq 'a' } | Where-Object { $_.Name -eq 'b' }", false)]
+    [InlineData("Where-Object -FilterScript { $_.Name -eq 'a' }", false)]
+    [InlineData("Where-Object -FilterScript:$true { $_.Name -eq 'a' }", false)]
+    [InlineData("Select-String -Path a.ts,b.ts -Pattern'foo'", false)]
     [InlineData("ls src", true)]
     [InlineData("cat README.md", true)]
     // #457: the read-only commands AGENTS.md prescribes for worktree inspection.
@@ -327,6 +373,48 @@ public class LocalTerminalPluginProviderTests
     public void TerminalCommandClassifier_IsConservative(string command, bool expected)
     {
         Assert.Equal(expected, TerminalCommandClassifier.IsReadOnly(command));
+    }
+
+    [Theory]
+    [InlineData("Get-ChildItem -Path src -Recurse -Include *.tsx -Exclude *.test.tsx | Where-Object { $_.FullName -notmatch 'node_modules' } | Select-Object -First 20", true, null)]
+    [InlineData("Select-String -Path a.ts,b.ts -Pattern 'foo'", true, null)]
+    [InlineData("Select-String -Path a.ts,b.ts -Pattern'foo'", false, "contains a quote inside a token")]
+    public void TerminalCommandClassifier_ReportsWhyActualPowerShellFormsAreRejected(
+        string command,
+        bool expected,
+        string? expectedReason)
+    {
+        var actual = TerminalCommandClassifier.TryClassifyReadOnly(
+            command, out _, out var reason, allowPowerShellFilter: true);
+
+        Assert.Equal(expected, actual);
+        Assert.Equal(expectedReason, reason);
+        Assert.True(reason is null || reason.Length <= 40);
+    }
+
+    [Fact]
+    public void TerminalCommandClassifier_MasksOnlySafeWhereObjectFilterForWorkspaceCheck()
+    {
+        const string command = "Get-ChildItem -Path src -Recurse -Include *.tsx -Exclude *.test.tsx | Where-Object { $_.FullName -notmatch 'node_modules' } | Select-Object -First 20";
+        var tempDir = Directory.CreateTempSubdirectory("mafbot-ws-filter-");
+        try
+        {
+            Assert.True(TerminalCommandClassifier.TryClassifyReadOnly(
+                command, out var workspaceCommand, out _, allowPowerShellFilter: true));
+            Assert.DoesNotContain("$_", workspaceCommand);
+            Assert.False(TerminalCommandClassifier.ReferencesOutsideWorkspace(
+                workspaceCommand, tempDir.FullName, [tempDir.FullName], "powershell"));
+            Assert.False(TerminalCommandClassifier.TryClassifyReadOnly(
+                command,
+                out _,
+                out var nonPowerShellReason,
+                allowPowerShellFilter: false));
+            Assert.Equal("contains '{' in an unsupported form", nonPowerShellReason);
+        }
+        finally
+        {
+            tempDir.Delete(recursive: true);
+        }
     }
 
     private static readonly string Workspace = Path.Combine(Path.GetTempPath(), "mafbot-ws-root");

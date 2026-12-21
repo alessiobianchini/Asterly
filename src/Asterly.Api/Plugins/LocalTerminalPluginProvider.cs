@@ -65,10 +65,17 @@ public sealed class LocalTerminalPluginProvider : IBotPluginProvider, ITurboMode
                     $"Refused: this command {bypass}. Only the supervisor may do that (decision 0006).");
             }
 
-            if (readOnlyOnly && !TerminalCommandClassifier.IsReadOnly(command))
+            var commandForWorkspaceCheck = command;
+            if (readOnlyOnly &&
+                !TerminalCommandClassifier.TryClassifyReadOnly(
+                    command,
+                    out commandForWorkspaceCheck,
+                    out var refusalReason,
+                    allowPowerShellFilter: shell.Equals("powershell", StringComparison.OrdinalIgnoreCase) ||
+                                           shell.Equals("pwsh", StringComparison.OrdinalIgnoreCase)))
             {
                 return new ToolRefusalResult(
-                    "This command is not read-only, so it cannot run through 'terminal_exec'. " +
+                    $"This command is not read-only because it {refusalReason ?? "uses unsupported syntax"} and cannot run through 'terminal_exec'. " +
                     "Use 'terminal_exec_critical' (requires human approval) for commands that modify files, repositories or systems.");
             }
 
@@ -109,7 +116,7 @@ public sealed class LocalTerminalPluginProvider : IBotPluginProvider, ITurboMode
                 return new ToolRefusalResult($"Working directory '{targetDir}' is outside configured allowedWorkspaces.");
             }
 
-            if (readOnlyOnly && TerminalCommandClassifier.ReferencesOutsideWorkspace(command, resolvedTarget, allowedRoots, shell))
+            if (readOnlyOnly && TerminalCommandClassifier.ReferencesOutsideWorkspace(commandForWorkspaceCheck, resolvedTarget, allowedRoots, shell))
             {
                 return new ToolRefusalResult(
                     "This command references paths or variables outside the allowed workspaces, so it cannot run through 'terminal_exec'. " +
