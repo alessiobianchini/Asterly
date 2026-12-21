@@ -5,6 +5,8 @@ on:
     branches: [main, 'feat/**', 'fix/**', 'test/**', 'chore/**']
   pull_request:
     branches: [main]
+  # GITHUB_TOKEN pushes do not trigger CI; the Dependabot lockfile writer dispatches this workflow.
+  workflow_dispatch:
   schedule:
     # Weekly full run so new advisories against unchanged dependencies fail on main.
     - cron: '0 5 * * 1'
