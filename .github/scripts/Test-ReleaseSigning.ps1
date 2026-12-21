@@ -381,4 +381,6 @@ if ($buildText -notlike '*upload-artifact*') { throw 'The build job no longer up
 if ($buildText -notlike '*Assert-ReleaseSignerPinned.ps1*') { throw 'The build job no longer asserts the release signer pin (issue 588).' }
 if ($buildText -like '*action-gh-release*') { throw "'Create GitHub Release' is back inside the build job that holds the signing secrets (issue 591)." }
 
+# upload-artifact stores multi-file uploads flat, so a download straight into '.' leaves publish/<name> missing (v1.17.48 failed that way): downloads go to a stage folder and are placed under publish by name.
+if ($workflow -match '(?ms)download-artifact@[^\r\n]*\r?\n\s*with:\r?\n\s*name:[^\r\n]*\r?\n\s*path:\s*\.\s*\r?\n') { throw 'release-desktop.yml downloads an artifact straight into the workspace root; stage it and place the files under publish by name.' }
 Write-Output 'Release signing tests passed: the publisher stays secretless; SBOM and provenance permissions stay isolated; and third-party notices are checked, checksummed, included in the ZIP and attested.'
