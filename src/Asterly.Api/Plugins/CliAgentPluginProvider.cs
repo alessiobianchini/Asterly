@@ -45,7 +45,7 @@ public sealed class CliAgentPluginProvider : IBotPluginProvider
             ? Math.Min(parsedTimeout, 600)
             : 120;
         // 458: the approval-bypass flag is opt-in per plugin, never implied by print mode.
-        var skipPermissions = bool.TryParse(config.GetValueOrDefault("skipPermissions"), out var parsedSkip) && parsedSkip;
+        var skipPermissions = ReadSkipPermissions(entry.ConfigJson);
         if (skipPermissions && approvalPolicy != ApprovalPolicy.None)
         {
             // 853: the administrator opted the plugin into an approval-free CLI session, but the effective floor
@@ -154,6 +154,13 @@ public sealed class CliAgentPluginProvider : IBotPluginProvider
 
     public static bool IsAllowedCommand(string command)
         => !string.IsNullOrWhiteSpace(command) && AllowedCommands.Contains(command.Trim());
+
+    /// <summary>
+    /// 866: accepts both spellings of the opt-in - the string "true" the UI writes and the bare JSON true the
+    /// docs phrase it as. ReadStringMap drops non-string values, so the unquoted form used to mean "off" silently.
+    /// </summary>
+    internal static bool ReadSkipPermissions(string? configJson)
+        => PluginConfigHelper.ReadBool(configJson, "skipPermissions");
 
     public static List<string> ParseAllowedWorkspaces(string raw)
         => raw.Split([';', ',', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
