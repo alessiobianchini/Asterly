@@ -85,6 +85,15 @@ function Get-JobText {
     return ($text -join "`n")
 }
 
+function Get-JobStepText {
+    param([string]$JobText, [string]$StepName)
+
+    $pattern = "(?ms)^[ \t]{6}- name:\s*$([regex]::Escape($StepName))[ \t]*\r?\n(?<step>.*?)(?=^[ \t]{6}- name:|\z)"
+    $match = [regex]::Match($JobText, $pattern)
+    if (-not $match.Success) { return $null }
+    return $match.Groups['step'].Value
+}
+
 # Every job key of a workflow, so a publisher hidden in a renamed job cannot escape the rule.
 function Get-JobNames {
     param([string[]]$Lines)
@@ -259,6 +268,64 @@ if ($publishText -notmatch 'asterly-sbom\.cdx\.json' -or $publishText -notmatch 
     throw 'The release publisher must publish the SBOM and its SHA256SUMS entry.'
 }
 
+# --- Third-party notices are checked, packaged, checksummed and attested -------------------------
+$noticeCheckStep = Get-JobStepText -JobText $buildText -StepName 'Check third-party notices'
+if ($null -eq $noticeCheckStep -or $noticeCheckStep -notmatch 'Generate-ThirdPartyNotices\.ps1 -Check') {
+    throw 'The build job must run Generate-ThirdPartyNotices.ps1 -Check after the standalone publish.'
+}
+if ($noticeCheckStep -notmatch 'THIRD-PARTY-NOTICES\.txt' -or
+    $noticeCheckStep -notmatch 'Test-Path -LiteralPath \$noticesPath' -or
+    $noticeCheckStep -notmatch '\$notices\.Length -eq 0') {
+    throw 'The release must fail if the generated third-party notices file is missing or empty.'
+}
+$buildStandaloneIndex = $buildText.IndexOf('name: Build standalone Windows binary and single-file setup')
+$noticeCheckIndex = $buildText.IndexOf('name: Check third-party notices')
+if ($buildStandaloneIndex -lt 0 -or $noticeCheckIndex -le $buildStandaloneIndex) {
+    throw 'The notices coverage check must run after the standalone self-contained publish.'
+}
+$noticeStageStep = Get-JobStepText -JobText $buildText -StepName 'Stage third-party notices'
+if ($null -eq $noticeStageStep -or
+    $noticeStageStep -notmatch 'publish\\THIRD-PARTY-NOTICES\.txt' -or
+    $noticeStageStep -notmatch 'publish\\Asterly-win-x64\\THIRD-PARTY-NOTICES\.txt') {
+    throw 'The checked notices file must be staged as a release asset and inside the Windows ZIP payload.'
+}
+$noticeStageIndex = $buildText.IndexOf('name: Stage third-party notices')
+$archiveIndex = $buildText.IndexOf('name: Archive standalone package')
+if ($noticeStageIndex -lt 0 -or $archiveIndex -le $noticeStageIndex) {
+    throw 'The notices file must be staged in the ZIP payload before the archive is created.'
+}
+$buildArtifactStep = Get-JobStepText -JobText $buildText -StepName 'Upload workflow artifacts'
+if ($null -eq $buildArtifactStep -or $buildArtifactStep -notmatch 'publish\\THIRD-PARTY-NOTICES\.txt') {
+    throw 'The build artifact must carry the standalone third-party notices asset forward.'
+}
+$checksumStep = Get-JobStepText -JobText $sbomText -StepName 'Write release checksums'
+if ($null -eq $checksumStep -or
+    $checksumStep -notmatch '(?m)^[ \t]{10}\$names\s*=\s*@\([^)\r\n]*THIRD-PARTY-NOTICES\.txt') {
+    throw 'SHA256SUMS must include THIRD-PARTY-NOTICES.txt in the checksummed file list.'
+}
+$sbomArtifactStep = Get-JobStepText -JobText $sbomText -StepName 'Upload SBOM release artifact'
+if ($null -eq $sbomArtifactStep -or $sbomArtifactStep -notmatch 'publish\\THIRD-PARTY-NOTICES\.txt') {
+    throw 'The SBOM artifact must carry the third-party notices asset to the attestation job.'
+}
+$attestedNoticePath = 'publish/THIRD-PARTY-NOTICES.txt'
+if ($attestedNoticePath -cnotin @($subjectPaths -split '\r?\n' | ForEach-Object { $_.Trim() })) {
+    throw 'The provenance attestation does not include THIRD-PARTY-NOTICES.txt.'
+}
+$attestedArtifactStep = Get-JobStepText -JobText $attestText -StepName 'Upload attested release files'
+if ($null -eq $attestedArtifactStep -or $attestedArtifactStep -notmatch 'publish\\THIRD-PARTY-NOTICES\.txt') {
+    throw 'The attested artifact must carry THIRD-PARTY-NOTICES.txt to the publisher.'
+}
+$publisherDownloadStep = Get-JobStepText -JobText $publishText -StepName 'Download built release files'
+if ($null -eq $publisherDownloadStep -or
+    $publisherDownloadStep -notmatch "'Asterly-Setup\.exe'.*'THIRD-PARTY-NOTICES\.txt'") {
+    throw 'The publisher must fail if THIRD-PARTY-NOTICES.txt is missing or empty after download.'
+}
+$releaseAssetMatch = [regex]::Match($publishText, '(?m)^[ \t]{10}files:[ \t]*\|[ \t]*\r?\n(?<paths>(?:^[ \t]{12}[^\r\n]+\r?\n?)+)')
+$releaseAssetPaths = $releaseAssetMatch.Groups['paths'].Value -split '\r?\n' | ForEach-Object { $_.Trim() }
+if ('publish\THIRD-PARTY-NOTICES.txt' -cnotin $releaseAssetPaths) {
+    throw 'GitHub Release assets must include THIRD-PARTY-NOTICES.txt.'
+}
+
 # --- Rule 6: Inno Setup must come from an exact, hash-verified installer ------------------------
 $innoInstallerPath = Join-Path $PSScriptRoot 'Install-InnoSetup.ps1'
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
@@ -314,4 +381,4 @@ if ($buildText -notlike '*upload-artifact*') { throw 'The build job no longer up
 if ($buildText -notlike '*Assert-ReleaseSignerPinned.ps1*') { throw 'The build job no longer asserts the release signer pin (issue 588).' }
 if ($buildText -like '*action-gh-release*') { throw "'Create GitHub Release' is back inside the build job that holds the signing secrets (issue 591)." }
 
-Write-Output 'Release signing tests passed: tag signing fails closed; the publisher stays secretless; and read-only SBOM generation and least-privilege provenance attestation are isolated from signing.'
+Write-Output 'Release signing tests passed: the publisher stays secretless; SBOM and provenance permissions stay isolated; and third-party notices are checked, checksummed, included in the ZIP and attested.'

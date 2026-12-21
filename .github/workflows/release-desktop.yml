@@ -97,6 +97,35 @@ jobs:
             .\installer\build-standalone.ps1 -SigningCertificatePath "$env:SIGNING_CERT_PATH"
           }
 
+      - name: Check third-party notices
+        shell: pwsh
+        run: |
+          $noticesPath = Join-Path $PWD 'THIRD-PARTY-NOTICES.txt'
+          if (-not (Test-Path -LiteralPath $noticesPath -PathType Leaf)) { throw "Generated notices file '$noticesPath' is missing." }
+          $notices = Get-Item -LiteralPath $noticesPath
+          if ($notices.Length -eq 0) { throw "Generated notices file '$noticesPath' is empty." }
+          $hash = (Get-FileHash -LiteralPath $noticesPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Host "THIRD-PARTY-NOTICES.txt ($($notices.Length) bytes), SHA-256 $hash"
+          & ./installer/Generate-ThirdPartyNotices.ps1 -Check
+
+      - name: Stage third-party notices
+        shell: pwsh
+        run: |
+          $source = Join-Path $PWD 'THIRD-PARTY-NOTICES.txt'
+          $zipPayload = Join-Path $PWD 'publish\Asterly-win-x64'
+          if (-not (Test-Path -LiteralPath $zipPayload -PathType Container)) { throw "Windows ZIP payload '$zipPayload' is missing." }
+          $targets = @(
+            (Join-Path $PWD 'publish\THIRD-PARTY-NOTICES.txt'),
+            (Join-Path $PWD 'publish\Asterly-win-x64\THIRD-PARTY-NOTICES.txt')
+          )
+          foreach ($target in $targets) {
+            Copy-Item -LiteralPath $source -Destination $target -Force
+            $file = Get-Item -LiteralPath $target
+            if ($file.Length -eq 0) { throw "Staged notices file '$target' is empty." }
+            $hash = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash.ToLowerInvariant()
+            Write-Host "$target ($($file.Length) bytes), SHA-256 $hash"
+          }
+
       - name: Archive standalone package
         shell: pwsh
         run: Compress-Archive -Path publish\Asterly-win-x64\* -DestinationPath publish\Asterly-win-x64.zip -Force
@@ -125,6 +154,7 @@ jobs:
             publish\Asterly-Setup.exe
             publish\MAFBot-Setup.exe
             publish\Asterly-win-x64.zip
+            publish\THIRD-PARTY-NOTICES.txt
 
   generate-release-sbom:
     name: Generate CycloneDX release SBOM
@@ -149,7 +179,7 @@ jobs:
         run: |
           Write-Host "Downloaded artifact 'Asterly-win-x64-setup' from build-standalone."
           Write-Host 'SBOM tool: anchore/sbom-action v0.24.4; Syft v1.58.0.'
-          $names = @('Asterly-Setup.exe', 'MAFBot-Setup.exe', 'Asterly-win-x64.zip')
+          $names = @('Asterly-Setup.exe', 'MAFBot-Setup.exe', 'Asterly-win-x64.zip', 'THIRD-PARTY-NOTICES.txt')
           foreach ($name in $names) {
             $path = Join-Path 'publish' $name
             if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Downloaded build artifact is missing '$path'." }
@@ -174,7 +204,7 @@ jobs:
         shell: pwsh
         run: |
           # sha256sum format; the updater refuses an installer whose hash is not listed here.
-          $names = @('Asterly-Setup.exe', 'MAFBot-Setup.exe', 'Asterly-win-x64.zip', 'asterly-sbom.cdx.json')
+          $names = @('Asterly-Setup.exe', 'MAFBot-Setup.exe', 'Asterly-win-x64.zip', 'asterly-sbom.cdx.json', 'THIRD-PARTY-NOTICES.txt')
           $lines = foreach ($name in $names) {
             $path = Join-Path 'publish' $name
             if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Release file '$path' is missing before checksumming." }
@@ -195,6 +225,7 @@ jobs:
             publish\Asterly-win-x64.zip
             publish\asterly-sbom.cdx.json
             publish\SHA256SUMS
+            publish\THIRD-PARTY-NOTICES.txt
           if-no-files-found: error
 
   attest-release:
@@ -218,7 +249,7 @@ jobs:
         shell: pwsh
         run: |
           Write-Host "Downloaded artifact 'Asterly-win-x64-sbom' from generate-release-sbom."
-          foreach ($name in 'Asterly-Setup.exe', 'Asterly-win-x64.zip', 'asterly-sbom.cdx.json') {
+          foreach ($name in 'Asterly-Setup.exe', 'Asterly-win-x64.zip', 'asterly-sbom.cdx.json', 'THIRD-PARTY-NOTICES.txt') {
             $path = Join-Path 'publish' $name
             if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Attestation subject '$path' is missing." }
             $file = Get-Item -LiteralPath $path
@@ -234,6 +265,7 @@ jobs:
             publish/Asterly-Setup.exe
             publish/Asterly-win-x64.zip
             publish/asterly-sbom.cdx.json
+            publish/THIRD-PARTY-NOTICES.txt
 
       - name: Upload attested release files
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -245,6 +277,7 @@ jobs:
             publish\Asterly-win-x64.zip
             publish\asterly-sbom.cdx.json
             publish\SHA256SUMS
+            publish\THIRD-PARTY-NOTICES.txt
           if-no-files-found: error
 
   # Issue 591: the release is written by a job that never maps a WINDOWS_SIGNING_* secret, so one
@@ -277,7 +310,7 @@ jobs:
           Get-ChildItem artifact-stage -Recurse -File | ForEach-Object {
             Copy-Item $_.FullName -Destination (Join-Path 'publish' $_.Name) -Force
           }
-          foreach ($name in 'Asterly-Setup.exe', 'MAFBot-Setup.exe', 'Asterly-win-x64.zip', 'asterly-sbom.cdx.json', 'SHA256SUMS') {
+          foreach ($name in 'Asterly-Setup.exe', 'MAFBot-Setup.exe', 'Asterly-win-x64.zip', 'asterly-sbom.cdx.json', 'THIRD-PARTY-NOTICES.txt', 'SHA256SUMS') {
             $file = Get-Item (Join-Path 'publish' $name) -ErrorAction SilentlyContinue
             if (-not $file -or $file.Length -eq 0) { throw "Release file '$name' is missing or empty after the artifact download." }
             Write-Host "${name}: $($file.Length) bytes"
@@ -291,5 +324,6 @@ jobs:
             publish\MAFBot-Setup.exe
             publish\Asterly-win-x64.zip
             publish\asterly-sbom.cdx.json
+            publish\THIRD-PARTY-NOTICES.txt
             publish\SHA256SUMS
           generate_release_notes: true

@@ -85,6 +85,10 @@ New releases include `asterly-sbom.cdx.json`, a CycloneDX inventory generated fr
 dependency manifests, and `SHA256SUMS`, which includes the SBOM. GitHub Actions also publishes build provenance
 attestations for `Asterly-Setup.exe`, `Asterly-win-x64.zip` and the SBOM. Older releases do not have these attestations.
 
+New releases also publish and attest `THIRD-PARTY-NOTICES.txt` as a separate asset, include it inside
+`Asterly-win-x64.zip`, and list its SHA-256 in `SHA256SUMS`. The release build checks direct dependency coverage after
+the self-contained publish; `NEEDS REVIEW` entries remain visible for owner review and do not block a release.
+
 After downloading an asset, first compare its SHA-256 with the matching entry in `SHA256SUMS`. Then use the GitHub CLI
 to verify its attestation against this repository:
 
@@ -92,6 +96,7 @@ to verify its attestation against this repository:
 gh attestation verify .\Asterly-Setup.exe --repo alessiobianchini/Asterly
 gh attestation verify .\Asterly-win-x64.zip --repo alessiobianchini/Asterly
 gh attestation verify .\asterly-sbom.cdx.json --repo alessiobianchini/Asterly
+gh attestation verify .\THIRD-PARTY-NOTICES.txt --repo alessiobianchini/Asterly
 ```
 
 Verification requires a recent `gh` version with `attestation verify` support and an online connection to GitHub.
