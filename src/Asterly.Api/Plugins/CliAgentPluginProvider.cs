@@ -41,9 +41,7 @@ public sealed class CliAgentPluginProvider : IBotPluginProvider
             ? config.GetValueOrDefault("command", "claude")
             : entry.EndpointOrCommand.Trim();
         var allowedWorkspacesRaw = config.GetValueOrDefault("allowedWorkspaces", string.Empty);
-        var timeoutSeconds = int.TryParse(config.GetValueOrDefault("timeoutSeconds", "120"), out var parsedTimeout) && parsedTimeout > 0
-            ? Math.Min(parsedTimeout, 600)
-            : 120;
+        var timeoutSeconds = ReadTimeoutSeconds(entry.ConfigJson);
         // 458: the approval-bypass flag is opt-in per plugin, never implied by print mode.
         var skipPermissions = ReadSkipPermissions(entry.ConfigJson);
         if (skipPermissions && approvalPolicy != ApprovalPolicy.None)
@@ -161,6 +159,13 @@ public sealed class CliAgentPluginProvider : IBotPluginProvider
     /// </summary>
     internal static bool ReadSkipPermissions(string? configJson)
         => PluginConfigHelper.ReadBool(configJson, "skipPermissions");
+
+    /// <summary>
+    /// 872: 120 s default, 600 s ceiling. Read from the document rather than the string map so the unquoted
+    /// spelling an admin writes by hand (timeoutSeconds: 300) is not silently replaced by the default.
+    /// </summary>
+    internal static int ReadTimeoutSeconds(string? configJson)
+        => PluginConfigHelper.ReadInt(configJson, "timeoutSeconds", 120, 600);
 
     public static List<string> ParseAllowedWorkspaces(string raw)
         => raw.Split([';', ',', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)

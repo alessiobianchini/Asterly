@@ -30,14 +30,19 @@ public sealed class LocalTerminalPluginProvider : IBotPluginProvider, ITurboMode
     public IReadOnlyList<AITool> CreateTurboModeTools(PluginRegistryEntry entry, ApprovalPolicy approvalPolicy) =>
         CreateTools(entry, approvalPolicy, turboMode: true);
 
+    /// <summary>
+    /// 872: 60 s default, 300 s ceiling. Read from the document rather than the string map so the unquoted
+    /// spelling an admin writes by hand (timeoutSeconds: 300) is not silently replaced by the default.
+    /// </summary>
+    internal static int ReadTimeoutSeconds(string? configJson)
+        => PluginConfigHelper.ReadInt(configJson, "timeoutSeconds", 60, 300);
+
     private static IReadOnlyList<AITool> CreateTools(PluginRegistryEntry entry, ApprovalPolicy approvalPolicy, bool turboMode)
     {
         var config = PluginConfigHelper.ReadStringMap(entry.ConfigJson);
         var shell = ResolveConfiguredShell(entry, config);
         var allowedWorkspacesRaw = config.GetValueOrDefault("allowedWorkspaces", string.Empty);
-        var timeoutSeconds = int.TryParse(config.GetValueOrDefault("timeoutSeconds", "60"), out var parsedTimeout) && parsedTimeout > 0
-            ? Math.Min(parsedTimeout, 300)
-            : 60;
+        var timeoutSeconds = ReadTimeoutSeconds(entry.ConfigJson);
 
         async Task<object> ExecuteAsync(string command, string? workingDirectory, bool readOnlyOnly, CancellationToken ct)
         {
