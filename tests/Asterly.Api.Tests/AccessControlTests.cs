@@ -224,6 +224,49 @@ public sealed class AccessControlTests : IDisposable
         Assert.Equal(HttpStatusCode.Forbidden, (await client.SendAsync(request)).StatusCode);
     }
 
+    // Issue 892: the ViteDev policy used to trust any absolute loopback origin while in Development.
+    // Combined with AllowCredentials() that let a page served by any other local process read the
+    // unauthenticated endpoints, so the configured list is now the whole policy in every environment.
+    [Theory]
+    [InlineData("http://localhost:5173", true)]   // Cors:AllowedOrigins (appsettings.json:77)
+    [InlineData("http://127.0.0.1:5173", false)]  // loopback, but not on the allowlist
+    [InlineData("http://localhost:9999", false)]
+    [InlineData("http://[::1]:5173", false)]
+    public async Task Cors_AllowsOnlyConfiguredOrigins_EvenInDevelopment(string origin, bool allowed)
+    {
+        await using var factory = CreateHost(environment: "Development");
+        using var client = factory.CreateClient();
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/health");
+        request.Headers.Add("Origin", origin);
+        using var response = await client.SendAsync(request);
+
+        var hasAllowOrigin = response.Headers.TryGetValues("Access-Control-Allow-Origin", out var allowedOrigins);
+        Assert.Equal(allowed, hasAllowOrigin);
+        if (allowed)
+        {
+            Assert.Contains(origin, allowedOrigins!);
+            Assert.Contains("true", response.Headers.GetValues("Access-Control-Allow-Credentials"));
+        }
+    }
+
+    [Fact]
+    public async Task Cors_BlankAllowedOrigins_FallsBackToTheDocumentedDefaultInsteadOfCrashingStartup()
+    {
+        // Cors:AllowedOrigins set to an empty or blank array used to be able to throw from WithOrigins.
+        await using var factory = CreateHost(
+            new Dictionary<string, string?> { ["Cors:AllowedOrigins:0"] = "" },
+            environment: "Development");
+        using var client = factory.CreateClient();
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/health");
+        request.Headers.Add("Origin", "http://localhost:5173");
+        using var response = await client.SendAsync(request);
+
+        Assert.True(response.Headers.TryGetValues("Access-Control-Allow-Origin", out var allowedOrigins));
+        Assert.Contains("http://localhost:5173", allowedOrigins);
+    }
+
     [Fact]
     public async Task ForeignHostHeader_IsRejected_AgainstDnsRebinding()
     {
@@ -734,9 +777,15 @@ public sealed class AccessControlTests : IDisposable
     private WebApplicationFactory<Program> CreateHost(
         IDictionary<string, string?>? settings = null,
         IPAddress? remoteIp = null,
-        Action<IServiceCollection>? configureServices = null) =>
+        Action<IServiceCollection>? configureServices = null,
+        string? environment = null) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
+            if (environment is not null)
+            {
+                builder.UseEnvironment(environment);
+            }
+
             builder.UseSetting("ConnectionStrings:DefaultConnection", $"Data Source={DbPath}");
             builder.UseSetting("DataProtection:KeysPath", KeysPath);
             foreach (var (key, value) in settings ?? new Dictionary<string, string?>())
