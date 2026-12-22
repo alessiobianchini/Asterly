@@ -26,11 +26,20 @@ public static class AsterlyHost
         bool TurboModePinned,
         LockedSettings Locked);
 
-    public static async Task<WebApplication> BuildWebApplicationAsync(
+    public static Task<WebApplication> BuildWebApplicationAsync(
         string[] args,
         Action<WebApplicationBuilder>? configureBuilder = null,
         CancellationToken cancellationToken = default,
         string? machinePolicyFilePath = null)
+        => BuildWebApplicationAsync(
+            args, configureBuilder, cancellationToken, machinePolicyFilePath, machinePolicyRegistryValues: null);
+
+    internal static async Task<WebApplication> BuildWebApplicationAsync(
+        string[] args,
+        Action<WebApplicationBuilder>? configureBuilder,
+        CancellationToken cancellationToken,
+        string? machinePolicyFilePath,
+        IReadOnlyDictionary<string, MachinePolicy.RegistryValue>? machinePolicyRegistryValues)
     {
         var applicationStart = ApplicationStartInfo.CaptureFromCurrentProcess();
         var builder = WebApplication.CreateBuilder(args);
@@ -38,12 +47,13 @@ public static class AsterlyHost
 
         builder.AddServiceDefaults();
 
-        // #898: the admin-only per-machine policy file. Must stay before AddUserConfigurationFile below, which is
-        // where the pins are captured: added after it, its values would land above the pin that exists to protect
-        // them, and an administrator's policy would silently lose to itself. The path is a parameter rather than a
-        // configuration key for the same reason the settings it carries are pinned: an account that could point this
-        // somewhere it can write could author the highest-precedence source.
+        // #898/#584: the admin-only machine policy sources. Registry policy is layered after policy.json, so a GPO
+        // value wins when both administrator-owned sources set the same key. Both must stay before
+        // AddUserConfigurationFile below, where the effective values are pinned against the user-writable file.
+        // The policy-file path is a parameter rather than a configuration key so an account cannot point the
+        // highest-precedence source at a location it can write.
         var machinePolicy = MachinePolicy.Apply(builder.Configuration, machinePolicyFilePath ?? MachinePolicy.DefaultFilePath);
+        var registryPolicy = MachinePolicy.ApplyRegistry(builder.Configuration, machinePolicyRegistryValues);
 
         var approvalOptions = ApprovalClassificationOptions.Read(builder.Configuration);
         var configuredConnection = builder.Configuration.GetConnectionString("DefaultConnection");
@@ -54,7 +64,10 @@ public static class AsterlyHost
         EnsureSqliteDirectoryExists(connectionString);
         // Must stay the last configuration source added: the policy pin inside it is an override source, and one
         // added after it would win over the administrator policy it exists to protect (#698).
-        var configurationDiagnostics = AddUserConfigurationFile(builder.Configuration, connectionString);
+        var configurationDiagnostics = AddUserConfigurationFileWithMachinePolicy(
+            builder.Configuration,
+            connectionString,
+            registryPolicy.McpCommandsSnapshot ?? machinePolicy.McpCommandsSnapshot);
         var integrityFailure = await DatabaseStartupCheck.GetIntegrityFailureAsync(connectionString, cancellationToken);
         var recoveryMode = integrityFailure is not null;
 
@@ -252,6 +265,24 @@ public static class AsterlyHost
             app.Logger.LogError(
                 "The administrator policy file {MachinePolicyPath} could not be read as JSON; the settings it can restrict fail closed.",
                 machinePolicy.Path);
+        }
+
+        if (registryPolicy.Result is MachinePolicy.RegistryStatus.RejectedUnknownSettings)
+        {
+            app.Logger.LogError(
+                "The machine policy registry key names unsupported settings: {UnknownSettings}. Its supported settings fail closed.",
+                string.Join(", ", registryPolicy.UnknownSettings ?? []));
+        }
+        else if (registryPolicy.Result is MachinePolicy.RegistryStatus.Malformed)
+        {
+            app.Logger.LogError(
+                "The machine policy registry key has unsupported values for: {InvalidSettings}. Its supported settings fail closed.",
+                string.Join(", ", registryPolicy.InvalidSettings ?? []));
+        }
+        else if (registryPolicy.Result is MachinePolicy.RegistryStatus.Unreadable)
+        {
+            app.Logger.LogError(
+                "The machine policy registry key could not be read. Its supported settings fail closed.");
         }
 
         if (configurationDiagnostics.SkippedUserSettingsPath is not null)
@@ -666,7 +697,15 @@ public static class AsterlyHost
     /// replace the "appsettings.json" in the install folder. It is read last, so it overrides the other sources,
     /// except that <see cref="TurboModePolicy.AllowedKey"/> keeps whatever the sources added before it said (#680).
     /// </summary>
-    private static StartupConfigurationDiagnostics AddUserConfigurationFile(ConfigurationManager configuration, string connectionString)
+    private static StartupConfigurationDiagnostics AddUserConfigurationFile(
+        ConfigurationManager configuration,
+        string connectionString) =>
+        AddUserConfigurationFileWithMachinePolicy(configuration, connectionString, machineMcpCommandsSnapshot: null);
+
+    private static StartupConfigurationDiagnostics AddUserConfigurationFileWithMachinePolicy(
+        ConfigurationManager configuration,
+        string connectionString,
+        string? machineMcpCommandsSnapshot)
     {
         var skippedUserSettingsPath = (string?)null;
         try
@@ -694,7 +733,7 @@ public static class AsterlyHost
             // resolved through ApprovalPolicyFloor itself so a mentioned-but-unreadable key fails closed here
             // exactly as it does everywhere else.
             var adminApprovalFloor = ApprovalPolicyFloor.Resolve(configuration);
-            var adminMcpCommands = McpCommandPolicy.Capture(configuration);
+            var adminMcpCommands = machineMcpCommandsSnapshot ?? McpCommandPolicy.Capture(configuration);
             // #881: captured from these same sources at this same moment - before the user file is layered in - and
             // through the same policies that decide the pins below, so the contract the UI renders can never disagree
             // with what enforcement actually holds against the user.

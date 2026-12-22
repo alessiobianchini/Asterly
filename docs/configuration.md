@@ -115,18 +115,22 @@ token cannot get around them. The per-machine install option in
 [issue 603](https://github.com/alessiobianchini/Asterly/issues/603) only moves the install folder out of that account's
 writable path; it makes nothing here enforceable against a person who can edit the user-scope sources.
 
-**The one channel that does hold in both modes is `%ProgramData%\Asterly\policy.json`**
-([issue 898](https://github.com/alessiobianchini/Asterly/issues/898)), written by an elevated administrator. Sources are
-layered in one order, later winning over earlier except where a pin is re-applied: `appsettings.json`, the environment
-and the command line, then `policy.json`, then `appsettings.user.json`, then the pins. The policy file is read *before* the host
-captures what to pin, so a value it sets is pinned above the user file and that file cannot raise it — which is what
-makes the deny-only ratchet hold against the account Asterly runs as. A test fails if the file is ever loaded after the
-capture instead. It accepts only the three keys that already have both an enforcement pin and a managed-settings entry:
-`TurboMode:Allowed`, `Approval:MinimumPolicy` and `Plugins:Mcp:AllowedCommands`. Any other key rejects the whole file
-with a startup error naming it, because a key with no pin would be silently overridden by the user file while the
-settings screen honestly reported nothing managed. A missing file changes nothing; a file that cannot be parsed as JSON
-fails closed on those three keys and says so in the log. Every other
-setting in the table stays as described above.
+**Machine policy holds in both install modes**, through `%ProgramData%\Asterly\policy.json`
+([issue 898](https://github.com/alessiobianchini/Asterly/issues/898)) or the registry policy key
+`HKLM\SOFTWARE\Policies\Asterly` ([issue 584](https://github.com/alessiobianchini/Asterly/issues/584)); the registry
+is protected by HKLM permissions and the file is intended for administrator deployment. Sources are layered in one
+order, later winning over earlier except where a pin is re-applied: `appsettings.json`, the environment and the command
+line, then `policy.json`, then the registry key, then `appsettings.user.json`, then the pins. When both machine-policy
+sources set a key, the registry value wins. The host
+captures the effective values before reading the user file, so a user setting cannot raise a restriction — which is
+what makes the deny-only ratchet hold against the account Asterly runs as.
+
+The registry key accepts only these values, named after the configuration keys (case-insensitively): `TurboMode:Allowed` as
+`REG_DWORD` 0 or 1, `Approval:MinimumPolicy` as `REG_SZ`, and `Plugins:Mcp:AllowedCommands` as `REG_MULTI_SZ` (an
+empty list explicitly denies all MCP commands). The file accepts the same three keys as JSON. Unknown registry values
+or unsupported value types reject the registry source and fail closed on all three supported keys; unknown JSON keys
+reject the whole file, and malformed JSON fails closed. Startup logs identify unsupported names without logging
+policy values. A missing registry key or file changes nothing. Every other setting in the table stays as described above.
 See
 [decision 0013](decisions/0013-identity-model-single-local-user.md) for why there is no second identity to check against.
 

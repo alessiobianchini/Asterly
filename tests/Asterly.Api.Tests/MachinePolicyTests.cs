@@ -10,10 +10,8 @@ using Microsoft.Extensions.Logging;
 namespace Asterly.Api.Tests;
 
 /// <summary>
-/// Issue #898: the admin-only <c>%ProgramData%\Asterly\policy.json</c> source. The tests that check what the running
-/// host does pass the file path through <see cref="AsterlyHost.BuildWebApplicationAsync"/>'s parameter, because the
-/// real path is not writable by a standard user and must not be settable from configuration either - that would turn
-/// the highest-precedence source into a user-controlled one.
+/// Issues #584 and #898: the administrator-only HKLM and <c>%ProgramData%\Asterly\policy.json</c> policy sources.
+/// Tests inject registry values and the policy-file path rather than reading or writing machine state.
 /// </summary>
 public class MachinePolicyTests : IDisposable
 {
@@ -48,6 +46,13 @@ public class MachinePolicyTests : IDisposable
     private async Task<WebApplication> BuildHostAsync(
         ScopeCapturingLoggerProvider? logs = null,
         params (string Key, string? Value)[] baseSettings)
+        => await BuildHostAsync(
+            logs, new Dictionary<string, MachinePolicy.RegistryValue>(), baseSettings);
+
+    private async Task<WebApplication> BuildHostAsync(
+        ScopeCapturingLoggerProvider? logs,
+        IReadOnlyDictionary<string, MachinePolicy.RegistryValue> registryValues,
+        params (string Key, string? Value)[] baseSettings)
     {
         return await AsterlyHost.BuildWebApplicationAsync(
             [],
@@ -69,7 +74,111 @@ public class MachinePolicyTests : IDisposable
                     builder.Services.AddLogging(logging => logging.AddProvider(logs));
                 }
             },
-            machinePolicyFilePath: _policyPath);
+            cancellationToken: default,
+            machinePolicyFilePath: _policyPath,
+            machinePolicyRegistryValues: registryValues);
+    }
+
+    [Fact]
+    public async Task RegistryPolicyOverridesThePolicyFileAndIsPinnedAgainstUserSettings()
+    {
+        WritePolicy("""
+            {
+              "TurboMode": { "Allowed": true },
+              "Approval": { "MinimumPolicy": "CriticalOnly" },
+              "Plugins": { "Mcp": { "AllowedCommands": ["file-only"] } }
+            }
+            """);
+        WriteUserSettings("""
+            {
+              "TurboMode": { "Allowed": true },
+              "Approval": { "MinimumPolicy": "None" },
+              "Plugins": { "Mcp": { "AllowedCommands": ["whoami"] } }
+            }
+            """);
+        var registryValues = new Dictionary<string, MachinePolicy.RegistryValue>(StringComparer.OrdinalIgnoreCase)
+        {
+            [TurboModePolicy.AllowedKey] = new(MachinePolicy.RegistryValueType.DWord, 0),
+            [ApprovalPolicyFloor.MinimumPolicyKey] = new(MachinePolicy.RegistryValueType.String, "Always"),
+            [McpCommandPolicy.AllowedCommandsKey] = new(MachinePolicy.RegistryValueType.MultiString, new[] { "git" }),
+        };
+
+        var app = await BuildHostAsync(null, registryValues);
+        await using (app)
+        {
+            var configuration = app.Services.GetRequiredService<IConfiguration>();
+            var locked = app.Services.GetRequiredService<LockedSettings>();
+
+            Assert.False(TurboModePolicy.IsAllowed(configuration));
+            Assert.Equal(ApprovalPolicy.Always, ApprovalPolicyFloor.Resolve(configuration));
+            Assert.True(McpCommandPolicy.IsAllowed(configuration, "git"));
+            Assert.False(McpCommandPolicy.IsAllowed(configuration, "whoami"));
+            Assert.False(McpCommandPolicy.IsAllowed(configuration, "file-only"));
+            Assert.True(locked.IsLocked(ApprovalPolicyFloor.MinimumPolicyKey));
+            Assert.True(locked.IsLocked(McpCommandPolicy.AllowedCommandsKey));
+        }
+    }
+
+    [Fact]
+    public void UnknownRegistrySettingFailsClosedWithoutApplyingAnyRegistryValues()
+    {
+        var configuration = new ConfigurationManager();
+        configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            [TurboModePolicy.AllowedKey] = "true",
+            [ApprovalPolicyFloor.MinimumPolicyKey] = "None",
+            [McpCommandPolicy.AllowedCommandsKey] = "git",
+            [$"{McpCommandPolicy.AllowedCommandsKey}:0"] = "git",
+        });
+        var values = new Dictionary<string, MachinePolicy.RegistryValue>(StringComparer.OrdinalIgnoreCase)
+        {
+            [TurboModePolicy.AllowedKey] = new(MachinePolicy.RegistryValueType.DWord, 1),
+            ["Llm:ApiKey"] = new(MachinePolicy.RegistryValueType.String, "not-logged"),
+        };
+
+        var outcome = MachinePolicy.ApplyRegistry(configuration, values);
+
+        Assert.Equal(MachinePolicy.RegistryStatus.RejectedUnknownSettings, outcome.Result);
+        Assert.Equal(["Llm:ApiKey"], outcome.UnknownSettings);
+        Assert.False(TurboModePolicy.IsAllowed(configuration));
+        Assert.Equal(ApprovalPolicy.CriticalOnly, ApprovalPolicyFloor.Resolve(configuration));
+        Assert.False(McpCommandPolicy.IsAllowed(configuration, "git"));
+    }
+
+    [Theory]
+    [InlineData((int)MachinePolicy.RegistryValueType.String, "true")]
+    [InlineData((int)MachinePolicy.RegistryValueType.DWord, 2)]
+    public void InvalidRegistryTurboValueFailsClosed(int kind, object value)
+    {
+        var configuration = new ConfigurationManager();
+        var values = new Dictionary<string, MachinePolicy.RegistryValue>(StringComparer.OrdinalIgnoreCase)
+        {
+            [TurboModePolicy.AllowedKey] = new((MachinePolicy.RegistryValueType)kind, value),
+        };
+
+        var outcome = MachinePolicy.ApplyRegistry(configuration, values);
+
+        Assert.Equal(MachinePolicy.RegistryStatus.Malformed, outcome.Result);
+        Assert.Equal([TurboModePolicy.AllowedKey], outcome.InvalidSettings);
+        Assert.False(TurboModePolicy.IsAllowed(configuration));
+        Assert.Equal(ApprovalPolicy.CriticalOnly, ApprovalPolicyFloor.Resolve(configuration));
+        Assert.False(McpCommandPolicy.IsAllowed(configuration, "git"));
+    }
+
+    [Fact]
+    public void EmptyRegistryMcpAllowlistIsAnExplicitDenyAllPolicy()
+    {
+        var configuration = new ConfigurationManager();
+        var values = new Dictionary<string, MachinePolicy.RegistryValue>(StringComparer.OrdinalIgnoreCase)
+        {
+            [McpCommandPolicy.AllowedCommandsKey] = new(MachinePolicy.RegistryValueType.MultiString, Array.Empty<string>()),
+        };
+
+        var outcome = MachinePolicy.ApplyRegistry(configuration, values);
+
+        Assert.Equal(MachinePolicy.RegistryStatus.Applied, outcome.Result);
+        Assert.True(McpCommandPolicy.IsConfigured(configuration));
+        Assert.False(McpCommandPolicy.IsAllowed(configuration, "git"));
     }
 
     // ---- AC1: the deny-only ratchet now holds against the user file ----
