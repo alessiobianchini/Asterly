@@ -400,7 +400,7 @@ public sealed class AccessControlTests : IDisposable
             "--urls", "http://0.0.0.0:5999",
             "--ConnectionStrings:DefaultConnection", $"Data Source={DbPath}",
             "--DataProtection:KeysPath", KeysPath
-        ]));
+        ], configureBuilder: null, cancellationToken: default, machinePolicyRegistryValues: TestMachinePolicy.Absent));
         Assert.Contains("Access:AllowRemote", ex.Message);
     }
 

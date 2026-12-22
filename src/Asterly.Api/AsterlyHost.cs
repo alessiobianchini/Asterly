@@ -26,6 +26,12 @@ public static class AsterlyHost
         bool TurboModePinned,
         LockedSettings Locked);
 
+    /// <summary>
+    /// Convenience entry point for production callers. It forwards <c>machinePolicyRegistryValues: null</c>, which
+    /// makes <see cref="MachinePolicy.ApplyRegistry"/> read the real HKLM\SOFTWARE\Policies\Asterly - correct for the
+    /// product, never for a test. Tests use the overload below, which requires the values to be named; #906 and
+    /// MachinePolicyTestIsolationTests enforce that, including a bare <c>null</c>.
+    /// </summary>
     public static Task<WebApplication> BuildWebApplicationAsync(
         string[] args,
         Action<WebApplicationBuilder>? configureBuilder = null,
