@@ -35,10 +35,14 @@ public class CliAgentArgumentTests
     [Fact]
     public async Task ExecuteProcess_NonZeroExit_ThrowsWithExitCodeAndStderr()
     {
-        var (shell, args) = FakeCli("echo partial output& echo something broke 1>&2& exit /b 3", "echo partial output; echo something broke 1>&2; exit 3");
+        // 905: written as a two-line script instead of `a& b 1>&2& exit /b 3`, because the old form
+        // let cmd.exe's metacharacter sequencing decide which stream each line landed on.
+        var (shell, args) = FakeCli.Command(
+            ["echo partial output", "echo something broke 1>&2", "exit /b 3"],
+            ["echo partial output", "echo something broke 1>&2", "exit 3"]);
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            CliAgentPluginProvider.ExecuteProcessAsync(shell, args, Path.GetTempPath(), 30, CancellationToken.None));
+            CliAgentPluginProvider.ExecuteProcessAsync(shell, args, FakeCli.WorkingDirectory, 30, CancellationToken.None));
 
         Assert.StartsWith($"CLI '{shell}' exited with code 3", ex.Message);
         Assert.Contains("[stderr] something broke", ex.Message);
@@ -48,10 +52,12 @@ public class CliAgentArgumentTests
     [Fact]
     public async Task ExecuteProcess_Timeout_Throws()
     {
-        var (shell, args) = FakeCli("ping -n 30 127.0.0.1 >nul", "sleep 30");
+        var (shell, args) = FakeCli.Command(
+            ["ping -n 30 127.0.0.1 >nul"],
+            ["sleep 30"]);
 
         var ex = await Assert.ThrowsAsync<TimeoutException>(() =>
-            CliAgentPluginProvider.ExecuteProcessAsync(shell, args, Path.GetTempPath(), 1, CancellationToken.None));
+            CliAgentPluginProvider.ExecuteProcessAsync(shell, args, FakeCli.WorkingDirectory, 1, CancellationToken.None));
 
         Assert.Equal($"CLI '{shell}' timed out after 1s.", ex.Message);
     }
@@ -59,15 +65,28 @@ public class CliAgentArgumentTests
     [Fact]
     public async Task ExecuteProcess_Success_ReturnsOutput()
     {
-        var (shell, args) = FakeCli("echo all good", "echo all good");
+        var (shell, args) = FakeCli.Command(["echo all good"], ["echo all good"]);
 
-        var output = await CliAgentPluginProvider.ExecuteProcessAsync(shell, args, Path.GetTempPath(), 30, CancellationToken.None);
+        var output = await CliAgentPluginProvider.ExecuteProcessAsync(shell, args, FakeCli.WorkingDirectory, 30, CancellationToken.None);
 
         Assert.Equal("all good", output);
     }
 
-    private static (string Shell, IReadOnlyList<string> Args) FakeCli(string windowsScript, string posixScript) =>
-        OperatingSystem.IsWindows() ? ("cmd.exe", ["/c", windowsScript]) : ("/bin/sh", ["-c", posixScript]);
+    [Fact]
+    public async Task ExecuteProcess_RunFromDirectoryWithSpace_FindsScript()
+    {
+        // 909 review: cmd.exe /c has its own quote-stripping rules, so an absolute script path under a
+        // directory containing a space (an account like "C:\Users\John Smith\AppData\Local\Temp") could
+        // fail on a developer machine while CI, whose TEMP has no space, stays green.
+        var dir = Path.Combine(FakeCli.WorkingDirectory, "temp with space");
+        Directory.CreateDirectory(dir);
+
+        var (shell, args) = FakeCli.Command(["echo all good"], ["echo all good"], workingDirectory: dir);
+
+        var output = await CliAgentPluginProvider.ExecuteProcessAsync(shell, args, dir, 30, CancellationToken.None);
+
+        Assert.Equal("all good", output);
+    }
 
     [Fact]
     public void CliTool_WorkingDirectory_IsOptional()
