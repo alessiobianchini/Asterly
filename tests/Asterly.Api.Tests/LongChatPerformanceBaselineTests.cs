@@ -15,7 +15,10 @@ namespace Asterly.Api.Tests;
 /// numbers. The assertions are deliberately generous upper bounds: they exist so a regression that makes the API
 /// pathological (N+1 queries, a lost index) fails CI, not to track milliseconds on machines with different CPUs.
 /// The measured values are recorded in docs/performance.md together with the hardware line printed here.
+/// Issue 911: the bounds below are wall-clock, and the CI runner has 2 logical CPUs, so the suite's
+/// database-heavy fixtures must not overlap this class - see <see cref="PerfBaselineCollection"/>.
 /// </summary>
+[Collection(PerfBaselineCollection.Name)]
 public sealed class LongChatPerformanceBaselineTests : IDisposable
 {
     /// <summary>Rooms in the fleet; the room list endpoint has to carry all of them in one response.</summary>
