@@ -38,6 +38,14 @@ import useFieldError, { fieldErrorProps, type FieldErrorRule } from './settingsF
 import { FieldErrorText } from './FieldErrorText'
 import tokens from '../../tokens.json'
 import { BotSkillsEditor } from './BotSkillsEditor'
+import { ManagedSettingBadge } from './ManagedSettingBadge'
+import {
+  APPROVAL_FLOOR_KEY,
+  APPROVAL_POLICY_ORDER,
+  describeLockedSetting,
+  isBelowApprovalFloor,
+} from './settingsLocks'
+import { useLockedSettings } from '../../hooks/useLockedSettings'
 import {
   SearchableList,
   type SearchableListBulkAction,
@@ -265,6 +273,13 @@ const BOT_FIELD_ERROR_RULES: FieldErrorRule[] = [
   { fieldId: 'bot-baseurl-override', pattern: /BaseUrlOverride/i },
 ]
 
+/** Option text for the approval select. Kept next to the floor logic so a locked install cannot show a stale label. */
+const approvalOptionLabels: Record<ApprovalPolicy, string> = {
+  None: 'None (auto-execute)',
+  CriticalOnly: 'CriticalOnly (ask for critical actions)',
+  Always: 'Always (require human approval)',
+}
+
 export function BotsSettingsTab({
   bots,
   endpoints,
@@ -272,6 +287,11 @@ export function BotsSettingsTab({
   onBotsChange,
 }: BotsSettingsTabProps) {
   const confirm = useConfirm()
+  // #830: which approval choices the organization ruled out, and whether it pinned the floor at all. Both come
+  // from the same read, and a read that has not answered or that failed must leave the select fully usable -
+  // claiming a lock the backend never reported would hide a choice the save endpoint would have accepted.
+  const { approvalFloor, isLocked, pending: locksPending, failed: locksFailed, retry: retryLocks } = useLockedSettings()
+  const approvalIsLocked = isLocked(APPROVAL_FLOOR_KEY)
   // Issue 717: the confirm `action` runs whenever the user answers, possibly after a
   // refresh replaced `bots`; the write-back must resolve against the latest list.
   const botsRef = useLatestValue(bots)
@@ -977,9 +997,12 @@ export function BotsSettingsTab({
             <div>
               <label htmlFor="bot-approval" className="block text-sm font-medium text-slate-700">
                 Approval Policy
+                {approvalIsLocked && <ManagedSettingBadge className="ml-2 align-middle" />}
               </label>
-              <p className="mt-0.5 text-xs text-slate-500">
-                Controls when this bot must ask a human before replying or calling a tool.
+              <p id="bot-approval-description" className="mt-0.5 text-xs text-slate-500">
+                {approvalIsLocked
+                  ? describeLockedSetting(APPROVAL_FLOOR_KEY).reason
+                  : 'Controls when this bot must ask a human before replying or calling a tool.'}
               </p>
               <select
                 id="bot-approval"
@@ -987,12 +1010,33 @@ export function BotsSettingsTab({
                 onChange={(e) =>
                   setForm((f) => ({ ...f, approvalPolicy: e.target.value as ApprovalPolicy }))
                 }
+                aria-describedby="bot-approval-description"
                 className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
               >
-                <option value="None">None (auto-execute)</option>
-                <option value="CriticalOnly">CriticalOnly (ask for critical actions)</option>
-                <option value="Always">Always (require human approval)</option>
+                {APPROVAL_POLICY_ORDER.map((policy) => (
+                  <option
+                    key={policy}
+                    value={policy}
+                    disabled={isBelowApprovalFloor(policy, approvalFloor)}
+                  >
+                    {approvalOptionLabels[policy]}
+                    {isBelowApprovalFloor(policy, approvalFloor)
+                      ? ` - not allowed by your organization (minimum ${approvalFloor})`
+                      : ''}
+                  </option>
+                ))}
               </select>
+              {locksPending && (
+                <p role="status" className="mt-1 text-xs text-slate-500">
+                  Checking whether your organization manages this setting…
+                </p>
+              )}
+              {locksFailed && (
+                <p className="mt-1 text-xs text-amber-700">
+                  Couldn't read whether this setting is managed.{' '}
+                  <button type="button" onClick={retryLocks} className="font-medium underline">Retry</button>
+                </p>
+              )}
             </div>
 
           </section>

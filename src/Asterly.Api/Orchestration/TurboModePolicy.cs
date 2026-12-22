@@ -5,11 +5,14 @@ namespace Asterly.Api.Orchestration;
 /// 680). What that forbidding holds against is another account or a mistake: a leaked access token and a browser
 /// session cannot lift it, and <see cref="AsterlyHost.AddUserConfigurationFile"/> pins <see cref="AllowedKey"/>
 /// against the user-writable "appsettings.user.json" beside the database, so that file cannot raise it either. It is
-/// not a guarantee against the Windows account Asterly runs as: the shipped installer is per-user
-/// (<c>PrivilegesRequired=lowest</c>, install folder under <c>%LocalAppData%</c>, see <c>installer/Asterly.iss</c>),
-/// so that same account owns the "appsettings.json" in the install folder and the environment variables ASP.NET Core
-/// layers in. A channel that holds against the running account needs the per-machine configuration source tracked in
-/// issue 603; see "What configuration can enforce" in <c>docs/configuration.md</c>. The key is
+/// not a guarantee against the Windows account Asterly runs as. The installer defaults to a per-user install
+/// (<c>PrivilegesRequired=lowest</c> in <c>installer/Asterly.iss</c>), so that same account owns the
+/// "appsettings.json" in the install folder and the environment variables ASP.NET Core layers in; an elevated
+/// <c>/ALLUSERS</c> install (<c>PrivilegesRequiredOverridesAllowed=commandline</c>, which lets an administrator override
+/// the default from the command line) moves the install folder under <c>%ProgramFiles%</c> out of a standard user's
+/// writable path, while the user-scope environment variables and "appsettings.user.json" stay writable either way. A
+/// channel that holds against the running account in both modes needs the per-machine policy source tracked in
+/// issue 898, which does not exist yet; see "What configuration can enforce" in <c>docs/configuration.md</c>. The key is
 /// read-only at runtime as well: it is not stored in the database and not writable through the settings API,
 /// otherwise the policy could revoke itself.
 /// A room's own <see cref="Data.ChatRoom.TurboModeEnabled"/> flag stays untouched, so removing the policy restores

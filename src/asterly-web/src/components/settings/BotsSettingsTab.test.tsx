@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { BotsSettingsTab } from './BotsSettingsTab'
-import { createBot, deleteBot, fetchBotSkills } from '../../api/client'
+import { createBot, deleteBot, fetchAppSettings, fetchBotSkills } from '../../api/client'
 import type { BotResponse } from '../../types/api'
 import { ConfirmProvider } from '../ui/ConfirmDialog/ConfirmDialog'
 
@@ -9,6 +9,7 @@ vi.mock('../../api/client', () => ({
   createBot: vi.fn(),
   updateBot: vi.fn(),
   deleteBot: vi.fn(),
+  fetchAppSettings: vi.fn(async () => ({ keepAwakeEnabled: false, automationEnabled: false, lockedKeys: [], approvalEffectiveMinimumPolicy: null })),
   fetchBotSkills: vi.fn(async () => ({
     skills: [
       {
@@ -276,6 +277,82 @@ describe('bot delete against a list refreshed while the dialog is open (issue 71
 
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
     expect(onBotsChange).toHaveBeenCalledWith([expect.objectContaining({ id: 'b-3' })])
+  })
+})
+
+// Issue 830: an organization-pinned approval floor has to be visible where the user picks the
+// policy, and it must agree with what a run is actually clamped to.
+describe('managed approval policy (issue 830)', () => {
+  const approvalFloorResponse = (
+    lockedKeys: string[],
+    approvalEffectiveMinimumPolicy: 'None' | 'CriticalOnly' | 'Always' | null,
+  ) => ({ keepAwakeEnabled: false, automationEnabled: false, lockedKeys, approvalEffectiveMinimumPolicy })
+
+  const openFormWithLock = async (lockedKeys: string[], floor: 'None' | 'CriticalOnly' | 'Always' | null) => {
+    vi.mocked(fetchAppSettings).mockResolvedValueOnce(approvalFloorResponse(lockedKeys, floor))
+    openForm()
+    const select = await screen.findByRole('combobox', { name: /approval policy/i })
+    return select as HTMLSelectElement
+  }
+
+  it('marks the policy managed and refuses only the choices below the floor', async () => {
+    const select = await openFormWithLock(['Approval:MinimumPolicy'], 'CriticalOnly')
+
+    expect(screen.getByText('Managed')).toBeInTheDocument()
+    // The control itself stays in the tab order and usable: hiding a constraint from a keyboard user is worse
+    // than showing it, so only the individual refused choices are taken away.
+    expect(select).toBeEnabled()
+    expect(select.options[0]).toBeDisabled()
+    expect(select.options[1]).not.toBeDisabled()
+    expect(select.options[2]).not.toBeDisabled()
+    expect(select.options[0]).toHaveTextContent(/not allowed by your organization \(minimum CriticalOnly\)/)
+    // The reason is announced with the control, not only on hover.
+    expect(select).toHaveAccessibleDescription(/organization sets the minimum approval policy/i)
+  })
+
+  it('leaves the dropdown untouched for an install that locks nothing', async () => {
+    const select = await openFormWithLock([], null)
+
+    expect(screen.queryByText('Managed')).not.toBeInTheDocument()
+    for (const option of Array.from(select.options)) expect(option).not.toBeDisabled()
+    expect(select).toHaveAccessibleDescription(/controls when this bot must ask/i)
+  })
+
+  it('keeps every choice available when the floor itself restricts nothing', async () => {
+    // A deliberately-set floor of None is not the same fact as no floor, but it refuses nothing either.
+    const select = await openFormWithLock(['Approval:MinimumPolicy'], 'None')
+
+    for (const option of Array.from(select.options)) expect(option).not.toBeDisabled()
+  })
+
+  it('says the managed state is unavailable instead of reading as unlocked, and recovers on retry', async () => {
+    vi.mocked(fetchAppSettings).mockRejectedValueOnce(new Error('Settings unavailable'))
+    openForm()
+
+    expect(await screen.findByText(/couldn.t read whether this setting is managed/i)).toBeInTheDocument()
+    expect(screen.queryByText('Managed')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /retry/i }))
+    await waitFor(() => expect(screen.queryByText(/couldn.t read whether this setting is managed/i)).not.toBeInTheDocument())
+  })
+
+  it('says the managed state is still being checked instead of reading as unlocked', async () => {
+    // A read that has not answered is not the answer "nothing is locked". Seeding an empty list would
+    // render the dropdown fully unlocked for the length of the fetch, which is the claim this checks.
+    let resolveSettings: (value: ReturnType<typeof approvalFloorResponse>) => void = () => {}
+    vi.mocked(fetchAppSettings).mockImplementationOnce(
+      () => new Promise((resolve) => { resolveSettings = resolve }),
+    )
+    openForm()
+
+    expect(await screen.findByText(/checking whether your organization manages this setting/i)).toBeInTheDocument()
+    expect(screen.queryByText('Managed')).not.toBeInTheDocument()
+
+    await act(async () => {
+      resolveSettings(approvalFloorResponse(['Approval:MinimumPolicy'], 'CriticalOnly'))
+    })
+    expect(await screen.findByText('Managed')).toBeInTheDocument()
+    expect(screen.queryByText(/checking whether your organization manages this setting/i)).not.toBeInTheDocument()
   })
 })
 
