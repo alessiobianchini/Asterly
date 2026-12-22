@@ -100,8 +100,8 @@ stored in SQLite; secret-valued fields are encrypted at rest.
 ### What configuration can enforce
 
 The installer defaults to a per-user install: `PrivilegesRequired=lowest`, `DefaultDirName={autopf}\Asterly` and
-`PrivilegesRequiredOverridesAllowed=commandline` (`installer/Asterly.iss`, `[Setup]` keys `PrivilegesRequired`,
-`DefaultDirName`, `PrivilegesRequiredOverridesAllowed`). Under that default the same Windows
+`PrivilegesRequiredOverridesAllowed=commandline` (the `[Setup]` section of `installer/Asterly.iss`, cited by key because
+its line numbers move). Under that default the same Windows
 account owns the install folder's `appsettings.json`, the user-scope environment variables ASP.NET Core layers in, and
 `appsettings.user.json`; an elevated `/ALLUSERS` install moves the program files under `%ProgramFiles%`, where a
 standard user cannot edit them, while the user-scope sources stay writable either way. Configuration marked
