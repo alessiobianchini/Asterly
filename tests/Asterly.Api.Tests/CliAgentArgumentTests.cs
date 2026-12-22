@@ -73,6 +73,22 @@ public class CliAgentArgumentTests
     }
 
     [Fact]
+    public async Task ExecuteProcess_RunFromDirectoryWithSpace_FindsScript()
+    {
+        // 909 review: cmd.exe /c has its own quote-stripping rules, so an absolute script path under a
+        // directory containing a space (an account like "C:\Users\John Smith\AppData\Local\Temp") could
+        // fail on a developer machine while CI, whose TEMP has no space, stays green.
+        var dir = Path.Combine(FakeCli.WorkingDirectory, "temp with space");
+        Directory.CreateDirectory(dir);
+
+        var (shell, args) = FakeCli.Command(["echo all good"], ["echo all good"], workingDirectory: dir);
+
+        var output = await CliAgentPluginProvider.ExecuteProcessAsync(shell, args, dir, 30, CancellationToken.None);
+
+        Assert.Equal("all good", output);
+    }
+
+    [Fact]
     public void CliTool_WorkingDirectory_IsOptional()
     {
         // Models usually omit it; a required parameter made every such call fail before the CLI ran.

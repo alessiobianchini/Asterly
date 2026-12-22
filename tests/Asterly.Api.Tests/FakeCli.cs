@@ -11,10 +11,10 @@ internal static class FakeCli
 {
     public static string WorkingDirectory { get; } = CreateWorkingDirectory();
 
-    public static (string Shell, IReadOnlyList<string> Args) Command(string[] windowsLines, string[] posixLines)
+    public static (string Shell, IReadOnlyList<string> Args) Command(string[] windowsLines, string[] posixLines, string? workingDirectory = null)
     {
         var lines = OperatingSystem.IsWindows() ? windowsLines : posixLines;
-        var script = Write(lines);
+        var script = Write(lines, workingDirectory ?? WorkingDirectory);
         return OperatingSystem.IsWindows()
             ? ("cmd.exe", ["/d", "/c", script])
             : ("/bin/sh", [script]);
@@ -27,13 +27,13 @@ internal static class FakeCli
         return path;
     }
 
-    private static string Write(string[] lines)
+    private static string Write(string[] lines, string directory)
     {
         var (fileName, prefix, eol) = OperatingSystem.IsWindows()
             ? ($"fake-{Guid.NewGuid():N}.bat", "@echo off", "\r\n")
             : ($"fake-{Guid.NewGuid():N}.sh", "#!/bin/sh", "\n");
-        File.WriteAllText(Path.Combine(WorkingDirectory, fileName),
+        File.WriteAllText(Path.Combine(directory, fileName),
             string.Join(eol, [prefix, .. lines]) + eol);
-        return Path.Combine(WorkingDirectory, fileName);
+        return Path.Combine(directory, fileName);
     }
 }
