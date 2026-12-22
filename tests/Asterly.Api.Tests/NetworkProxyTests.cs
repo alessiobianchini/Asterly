@@ -207,7 +207,9 @@ public sealed class NetworkProxyTests
                 {
                     builder.Configuration.AddInMemoryCollection(values);
                     builder.Services.AddSingleton<IHttpMessageHandlerBuilderFilter>(handlers);
-                });
+                },
+                cancellationToken: default,
+                machinePolicyRegistryValues: TestMachinePolicy.Absent);
             return (app, handlers, root);
         }
         catch

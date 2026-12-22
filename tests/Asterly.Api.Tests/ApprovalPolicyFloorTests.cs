@@ -359,7 +359,9 @@ public class ApprovalPolicyFloorTests
                         ["ConnectionStrings:DefaultConnection"] = $"Data Source={Path.Combine(dir, "asterly-829-pin.db")}",
                         ["DataProtection:KeysPath"] = Path.Combine(dir, "keys"),
                     });
-                });
+                },
+                cancellationToken: default,
+                machinePolicyRegistryValues: TestMachinePolicy.Absent);
 
             // The lift is refused (asserted on the value, not on a pin format: "Always" or an ordinal both pass),
             // and the rest of the file still applies: the fix strips a key, it does not ignore the file. Without

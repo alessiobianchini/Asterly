@@ -40,7 +40,9 @@ public class TurboModePolicyHardeningTests
                         ["DataProtection:KeysPath"] = Path.Combine(dir, "keys"),
                     });
                     builder.Services.AddLogging(logging => logging.AddProvider(logs));
-                });
+                },
+                cancellationToken: default,
+                machinePolicyRegistryValues: TestMachinePolicy.Absent);
 
             var warning = Assert.Single(logs.Entries, entry =>
                 entry.Level == LogLevel.Warning &&
@@ -79,7 +81,9 @@ public class TurboModePolicyHardeningTests
                         [TurboModePolicy.AllowedKey] = "false",
                     });
                     builder.Services.AddLogging(logging => logging.AddProvider(logs));
-                });
+                },
+                cancellationToken: default,
+                machinePolicyRegistryValues: TestMachinePolicy.Absent);
 
             var policyLog = Assert.Single(logs.Entries, entry =>
                 entry.Level == LogLevel.Information &&
@@ -118,7 +122,9 @@ public class TurboModePolicyHardeningTests
                         [TurboModePolicy.AllowedKey] = "true",
                     });
                     builder.Services.AddLogging(logging => logging.AddProvider(logs));
-                });
+                },
+                cancellationToken: default,
+                machinePolicyRegistryValues: TestMachinePolicy.Absent);
 
             var policyLog = Assert.Single(logs.Entries, entry =>
                 entry.Level == LogLevel.Information &&

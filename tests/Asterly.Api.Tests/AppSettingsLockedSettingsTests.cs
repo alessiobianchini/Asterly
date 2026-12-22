@@ -140,7 +140,9 @@ public class AppSettingsLockedSettingsTests
                     }
 
                     builder.Configuration.AddInMemoryCollection(settings);
-                });
+                },
+                cancellationToken: default,
+                machinePolicyRegistryValues: TestMachinePolicy.Absent);
             try
             {
                 return await AppSettingsApi.ReadAsync(app.Services, CancellationToken.None);
