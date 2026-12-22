@@ -44,7 +44,7 @@ public class MachinePolicyTestIsolationTests
             foreach (Match call in Regex.Matches(source, "BuildWebApplicationAsync\\s*\\("))
             {
                 var arguments = ExtractArguments(source, call.Index + call.Length);
-                if (arguments is null || !arguments.Contains("machinePolicyRegistryValues", StringComparison.Ordinal))
+                if (arguments is null || !Pinned(arguments))
                 {
                     unpinned.Add($"{Path.GetFileName(file)}:{1 + source.Substring(0, call.Index).Count(c => c == '\n')}");
                 }
@@ -54,6 +54,26 @@ public class MachinePolicyTestIsolationTests
         Assert.True(unpinned.Count == 0,
             "These test host builds read the real HKLM policy key. Pass " +
             $"machinePolicyRegistryValues: TestMachinePolicy.Absent (or explicit values): {string.Join(", ", unpinned)}.");
+    }
+
+    /// <summary>
+    /// A call is pinned only when it names <c>machinePolicyRegistryValues</c> and the value it names is not the literal
+    /// <c>null</c>. Naming the argument is not enough: <c>null</c> is precisely the signal that makes
+    /// <see cref="MachinePolicy.ApplyRegistry"/> open <c>HKLM\SOFTWARE\Policies\Asterly</c>, so accepting
+    /// <c>machinePolicyRegistryValues: null</c> would let the loophole this guard exists to close pass green.
+    /// </summary>
+    private static bool Pinned(string arguments)
+    {
+        var match = Regex.Match(
+            arguments,
+            @"machinePolicyRegistryValues\s*:\s*(?<value>[^,()]*(\([^()]*\))?[^,()]*)",
+            RegexOptions.Multiline);
+        if (!match.Success)
+        {
+            return false;
+        }
+
+        return match.Groups["value"].Value.Trim() != "null";
     }
 
     /// <summary>
