@@ -8,18 +8,24 @@ namespace Asterly.Api.Tests;
 /// transcript and the compaction prompt. Mirrors what LocalTerminalPluginProvider already does.
 /// Issue 905: the fake CLI is now a generated script file (see FakeCli) instead of a cmd.exe
 /// one-liner, so stream routing no longer depends on shell metacharacter sequencing.
+/// Issue 910: the script directory belongs to this class and is disposed with it.
 /// </summary>
-public class CliAgentOutputRedactionTests
+[Collection(FakeCliCollection.Name)]
+public sealed class CliAgentOutputRedactionTests : IDisposable
 {
     // A shaped-but-fake GitHub token: the redactor turns it into "ghp_***" (see SecretRedactorTests).
     private const string FakeToken = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
 
+    private readonly FakeCli _cli = FakeCli.Create();
+
+    public void Dispose() => _cli.Dispose();
+
     [Fact]
     public async Task ExecuteProcess_Success_RedactsGitHubTokenFromStdout()
     {
-        var (shell, args) = FakeCli.Command([$"echo {FakeToken}"], [$"echo {FakeToken}"]);
+        var (shell, args) = _cli.Command([$"echo {FakeToken}"], [$"echo {FakeToken}"]);
 
-        var output = await CliAgentPluginProvider.ExecuteProcessAsync(shell, args, FakeCli.WorkingDirectory, 30, CancellationToken.None);
+        var output = await CliAgentPluginProvider.ExecuteProcessAsync(shell, args, _cli.WorkingDirectory, 30, CancellationToken.None);
 
         Assert.DoesNotContain(FakeToken, output, StringComparison.Ordinal);
         Assert.Contains("ghp_***", output, StringComparison.Ordinal);
@@ -28,9 +34,9 @@ public class CliAgentOutputRedactionTests
     [Fact]
     public async Task ExecuteProcess_Success_RedactsGitHubTokenFromStderr()
     {
-        var (shell, args) = FakeCli.Command([$"echo {FakeToken} 1>&2"], [$"echo {FakeToken} 1>&2"]);
+        var (shell, args) = _cli.Command([$"echo {FakeToken} 1>&2"], [$"echo {FakeToken} 1>&2"]);
 
-        var output = await CliAgentPluginProvider.ExecuteProcessAsync(shell, args, FakeCli.WorkingDirectory, 30, CancellationToken.None);
+        var output = await CliAgentPluginProvider.ExecuteProcessAsync(shell, args, _cli.WorkingDirectory, 30, CancellationToken.None);
 
         Assert.DoesNotContain(FakeToken, output, StringComparison.Ordinal);
         Assert.Contains("[stderr] ghp_***", output, StringComparison.Ordinal);
@@ -40,12 +46,12 @@ public class CliAgentOutputRedactionTests
     public async Task ExecuteProcess_NonZeroExit_RedactsTokenInThrownDetail()
     {
         // The failed-exit path throws instead of returning, so redaction has to happen before the throw.
-        var (shell, args) = FakeCli.Command(
+        var (shell, args) = _cli.Command(
             [$"echo {FakeToken}", "exit /b 7"],
             [$"echo {FakeToken}", "exit 7"]);
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            CliAgentPluginProvider.ExecuteProcessAsync(shell, args, FakeCli.WorkingDirectory, 30, CancellationToken.None));
+            CliAgentPluginProvider.ExecuteProcessAsync(shell, args, _cli.WorkingDirectory, 30, CancellationToken.None));
 
         Assert.DoesNotContain(FakeToken, ex.Message, StringComparison.Ordinal);
         Assert.Contains("ghp_***", ex.Message, StringComparison.Ordinal);
@@ -58,11 +64,11 @@ public class CliAgentOutputRedactionTests
         // A secret cut in half by MaxOutputChars would otherwise match no rule: padding after the token
         // must not resurrect the raw value in the returned text.
         // 905: %%i, not %i - a FOR variable has to be doubled inside a batch script.
-        var (shell, args) = FakeCli.Command(
+        var (shell, args) = _cli.Command(
             [$"echo {FakeToken}", "for /L %%i in (1,1,600) do @echo padding"],
             [$"echo {FakeToken}", "for i in $(seq 1 600); do echo padding; done"]);
 
-        var output = await CliAgentPluginProvider.ExecuteProcessAsync(shell, args, FakeCli.WorkingDirectory, 30, CancellationToken.None);
+        var output = await CliAgentPluginProvider.ExecuteProcessAsync(shell, args, _cli.WorkingDirectory, 30, CancellationToken.None);
 
         Assert.DoesNotContain(FakeToken, output, StringComparison.Ordinal);
         Assert.Contains("ghp_***", output, StringComparison.Ordinal);

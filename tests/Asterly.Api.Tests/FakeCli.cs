@@ -6,12 +6,29 @@ namespace Asterly.Api.Tests;
 /// AutoRun hook in the registry. A generated script file run with <c>/d /c</c> drops both dependencies:
 /// commands execute strictly in file order, and <c>/d</c> disables AutoRun. Each call gets its own
 /// script in a directory this fixture owns, so no other test can create or delete files under it.
+/// Issue 910: the fixture is disposable, so the directory and every script in it are removed when the class
+/// that created them finishes. The scripts contain only shaped-but-fake values, and disposing them bounds how
+/// long a cleartext copy sits in TEMP (see the PR #909 security review). Classes using this fixture belong to
+/// <see cref="FakeCliCollection"/> so their teardowns cannot overlap another class's writes.
 /// </summary>
-internal static class FakeCli
+internal sealed class FakeCli : IDisposable
 {
-    public static string WorkingDirectory { get; } = CreateWorkingDirectory();
+    /// <summary>Prefix of every directory this fixture owns. Nothing else may match it.</summary>
+    internal const string DirectoryPrefix = "asterly-fake-cli-";
 
-    public static (string Shell, IReadOnlyList<string> Args) Command(string[] windowsLines, string[] posixLines, string? workingDirectory = null)
+    public string WorkingDirectory { get; } = NewWorkingDirectory();
+
+    /// <summary>Creates a directory owned by this instance. Each test class gets exactly one, and disposes it.</summary>
+    public static FakeCli Create() => new();
+
+    private static string NewWorkingDirectory()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"{DirectoryPrefix}{Guid.NewGuid():N}");
+        Directory.CreateDirectory(path);
+        return path;
+    }
+
+    public (string Shell, IReadOnlyList<string> Args) Command(string[] windowsLines, string[] posixLines, string? workingDirectory = null)
     {
         var lines = OperatingSystem.IsWindows() ? windowsLines : posixLines;
         var script = Write(lines, workingDirectory ?? WorkingDirectory);
@@ -20,11 +37,42 @@ internal static class FakeCli
             : ("/bin/sh", [script]);
     }
 
-    private static string CreateWorkingDirectory()
+    public void Dispose() => Delete(WorkingDirectory);
+
+    /// <summary>
+    /// Best effort, and silent on purpose: a script whose process has not been reaped yet can hold the
+    /// directory open on Windows, and a fixture must never fail a test run by throwing in teardown.
+    /// </summary>
+    internal static void Delete(string path)
     {
-        var path = Path.Combine(Path.GetTempPath(), $"asterly-fake-cli-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(path);
-        return path;
+        for (var attempt = 1; attempt <= 5; attempt++)
+        {
+            try
+            {
+                Directory.Delete(path, recursive: true);
+                return;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                if (attempt < 5)
+                {
+                    Thread.Sleep(50);
+                }
+            }
+        }
+    }
+
+    /// <summary>Every directory this fixture family has left under TEMP; used by the teardown guard.</summary>
+    internal static string[] Leftovers()
+    {
+        try
+        {
+            return Directory.GetDirectories(Path.GetTempPath(), DirectoryPrefix + "*");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
     }
 
     private static string Write(string[] lines, string directory)
