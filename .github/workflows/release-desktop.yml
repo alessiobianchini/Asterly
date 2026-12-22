@@ -15,10 +15,15 @@ permissions:
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
+concurrency:
+  group: release-desktop
+  cancel-in-progress: false
+
 jobs:
   build-standalone:
     name: Build Standalone Asterly.exe
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -161,6 +166,7 @@ jobs:
     needs: build-standalone
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: windows-latest
+    timeout-minutes: 30
     permissions:
       actions: read
       contents: read
@@ -245,6 +251,7 @@ jobs:
     needs: generate-release-sbom
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: windows-latest
+    timeout-minutes: 30
     permissions:
       actions: read
       attestations: write
@@ -312,6 +319,7 @@ jobs:
     needs: attest-release
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: windows-latest
+    timeout-minutes: 30
     permissions:
       contents: write
       actions: read
