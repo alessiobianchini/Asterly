@@ -100,7 +100,8 @@ stored in SQLite; secret-valued fields are encrypted at rest.
 ### What configuration can enforce
 
 The installer defaults to a per-user install: `PrivilegesRequired=lowest`, `DefaultDirName={autopf}\Asterly` and
-`PrivilegesRequiredOverridesAllowed=commandline` (`installer/Asterly.iss:11,13,14`). Under that default the same Windows
+`PrivilegesRequiredOverridesAllowed=commandline` (the `[Setup]` section of `installer/Asterly.iss`, cited by key because
+its line numbers move). Under that default the same Windows
 account owns the install folder's `appsettings.json`, the user-scope environment variables ASP.NET Core layers in, and
 `appsettings.user.json`; an elevated `/ALLUSERS` install moves the program files under `%ProgramFiles%`, where a
 standard user cannot edit them, while the user-scope sources stay writable either way. Configuration marked
@@ -112,7 +113,9 @@ person who can edit the files and environment of the account Asterly runs as. Th
 enforced by the server on the write and run paths rather than merely stored, so a browser session or a leaked access
 token cannot get around them. The per-machine install option in
 [issue 603](https://github.com/alessiobianchini/Asterly/issues/603) only moves the install folder out of that account's
-writable path; it makes nothing here enforceable against a person who can edit the user-scope sources. Every other
+writable path; it makes nothing here enforceable against a person who can edit the user-scope sources. A policy source
+that does hold against the running account — an admin-only file the service reads at startup — is tracked in
+[issue 898](https://github.com/alessiobianchini/Asterly/issues/898) and does not exist yet. Every other
 setting in the table stays as described above.
 See
 [decision 0013](decisions/0013-identity-model-single-local-user.md) for why there is no second identity to check against.
