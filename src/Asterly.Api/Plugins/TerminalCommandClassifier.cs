@@ -667,14 +667,14 @@ public static class TerminalCommandClassifier
         while (index < expression.Length && expression[index] != '\'')
         {
             var current = expression[index];
-            if (current is '$' or '`' or '"' or '{' or '}' or '(' or ')' or ';')
-            {
-                return Refuse(DescribeForbiddenToken(current.ToString()), out refusalReason);
-            }
-
             if (current is '\r' or '\n')
             {
                 return Refuse("contains a line break", out refusalReason);
+            }
+
+            if (!IsAllowedWhereObjectLiteralCharacter(current))
+            {
+                return Refuse(DescribeWhereObjectLiteralCharacter(current), out refusalReason);
             }
 
             index++;
@@ -735,12 +735,32 @@ public static class TerminalCommandClassifier
     private static bool IsIdentifierPart(char value) =>
         IsIdentifierStart(value) || value is >= '0' and <= '9';
 
+    private static bool IsAllowedWhereObjectLiteralCharacter(char value) =>
+        char.IsAsciiLetterOrDigit(value) ||
+        value is ' ' or '_' or '.' or '*' or '?' or '-' or '\\' or '/' or ':' or '^' or '[' or ']' or '+' or ',' or '@' or '#' or '%' or '=' or '~';
+
+    private static string DescribeWhereObjectLiteralCharacter(char value)
+    {
+        if (value > 0x7F)
+        {
+            return $"contains non-ASCII character U+{(int)value:X4}";
+        }
+
+        var reason = DescribeForbiddenToken(value.ToString());
+        return reason == "contains forbidden syntax"
+            ? $"contains unsupported literal U+{(int)value:X4}"
+            : reason;
+    }
+
     private static string DescribeForbiddenToken(string token) => token switch
     {
         "{" => "contains '{'",
         "}" => "contains '}'",
         "(" => "contains '('",
         ")" => "contains ')'",
+        "|" => "contains '|'",
+        "&" => "contains '&'",
+        "<" => "contains '<'",
         ">" => "contains '>'",
         "`" => "contains '`'",
         "$" => "contains '$'",
