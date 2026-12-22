@@ -115,23 +115,21 @@ token cannot get around them. The per-machine install option in
 [issue 603](https://github.com/alessiobianchini/Asterly/issues/603) only moves the install folder out of that account's
 writable path; it makes nothing here enforceable against a person who can edit the user-scope sources.
 
-**Machine policy holds in both install modes**, through `%ProgramData%\Asterly\policy.json`
-([issue 898](https://github.com/alessiobianchini/Asterly/issues/898)) or the registry policy key
-`HKLM\SOFTWARE\Policies\Asterly` ([issue 584](https://github.com/alessiobianchini/Asterly/issues/584)); the registry
-is protected by HKLM permissions and the file is intended for administrator deployment. Sources are layered in one
-order, later winning over earlier except where a pin is re-applied: `appsettings.json`, the environment and the command
-line, then `policy.json`, then the registry key, then `appsettings.user.json`, then the pins. When both machine-policy
-sources set a key, the registry value wins. The host
-captures the effective values before reading the user file, so a user setting cannot raise a restriction — which is
-what makes the deny-only ratchet hold against the account Asterly runs as.
+**Machine policy holds in both install modes** through the registry policy key
+`HKLM\SOFTWARE\Policies\Asterly` ([issue 584](https://github.com/alessiobianchini/Asterly/issues/584)), which is
+protected by HKLM permissions. Sources are layered in one order, later winning over earlier except where a pin is
+re-applied: `appsettings.json`, the environment and the command line, then the registry key, then
+`appsettings.user.json`, then the pins. The host captures the effective values before reading the user file, so a user
+setting cannot raise a restriction — which is what makes the deny-only ratchet hold against the account Asterly runs
+as. The proposed `%ProgramData%\Asterly\policy.json` source in
+[issue 898](https://github.com/alessiobianchini/Asterly/issues/898) is not loaded because its owner and DACL are not
+validated.
 
 The registry key accepts only these values, named after the configuration keys (case-insensitively): `TurboMode:Allowed` as
 `REG_DWORD` 0 or 1, `Approval:MinimumPolicy` as `REG_SZ`, and `Plugins:Mcp:AllowedCommands` as `REG_MULTI_SZ` (an
-empty list explicitly denies all MCP commands). The file accepts the same three keys as JSON. Unknown registry values
-or unsupported value types reject the registry source and fail closed on all three supported keys; unknown JSON keys
-reject the whole file, and malformed JSON fails closed. Startup logs identify unsupported names without logging
-policy values. A missing registry key or file changes nothing. Every other setting in the table stays as described above.
-See
+empty list explicitly denies all MCP commands). Unknown registry values or unsupported value types reject the registry
+source and fail closed on all three supported keys. Startup logs identify unsupported names without logging policy
+values. A missing registry key changes nothing. Every other setting in the table stays as described above. See
 [decision 0013](decisions/0013-identity-model-single-local-user.md) for why there is no second identity to check against.
 
 Two properties do hold regardless of who edits the files:

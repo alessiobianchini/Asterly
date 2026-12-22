@@ -29,16 +29,14 @@ public static class AsterlyHost
     public static Task<WebApplication> BuildWebApplicationAsync(
         string[] args,
         Action<WebApplicationBuilder>? configureBuilder = null,
-        CancellationToken cancellationToken = default,
-        string? machinePolicyFilePath = null)
+        CancellationToken cancellationToken = default)
         => BuildWebApplicationAsync(
-            args, configureBuilder, cancellationToken, machinePolicyFilePath, machinePolicyRegistryValues: null);
+            args, configureBuilder, cancellationToken, machinePolicyRegistryValues: null);
 
     internal static async Task<WebApplication> BuildWebApplicationAsync(
         string[] args,
         Action<WebApplicationBuilder>? configureBuilder,
         CancellationToken cancellationToken,
-        string? machinePolicyFilePath,
         IReadOnlyDictionary<string, MachinePolicy.RegistryValue>? machinePolicyRegistryValues)
     {
         var applicationStart = ApplicationStartInfo.CaptureFromCurrentProcess();
@@ -47,12 +45,8 @@ public static class AsterlyHost
 
         builder.AddServiceDefaults();
 
-        // #898/#584: the admin-only machine policy sources. Registry policy is layered after policy.json, so a GPO
-        // value wins when both administrator-owned sources set the same key. Both must stay before
+        // #584: machine policy comes from the administrator-controlled HKLM key. It must stay before
         // AddUserConfigurationFile below, where the effective values are pinned against the user-writable file.
-        // The policy-file path is a parameter rather than a configuration key so an account cannot point the
-        // highest-precedence source at a location it can write.
-        var machinePolicy = MachinePolicy.Apply(builder.Configuration, machinePolicyFilePath ?? MachinePolicy.DefaultFilePath);
         var registryPolicy = MachinePolicy.ApplyRegistry(builder.Configuration, machinePolicyRegistryValues);
 
         var approvalOptions = ApprovalClassificationOptions.Read(builder.Configuration);
@@ -67,7 +61,7 @@ public static class AsterlyHost
         var configurationDiagnostics = AddUserConfigurationFileWithMachinePolicy(
             builder.Configuration,
             connectionString,
-            registryPolicy.McpCommandsSnapshot ?? machinePolicy.McpCommandsSnapshot);
+            registryPolicy.McpCommandsSnapshot);
         var integrityFailure = await DatabaseStartupCheck.GetIntegrityFailureAsync(connectionString, cancellationToken);
         var recoveryMode = integrityFailure is not null;
 
@@ -252,20 +246,6 @@ public static class AsterlyHost
         });
 
         var app = builder.Build();
-
-        if (machinePolicy.Result is MachinePolicy.Status.RejectedUnknownSettings)
-        {
-            app.Logger.LogError(
-                "The administrator policy file {MachinePolicyPath} names settings that are not policy: {UnknownSettings}. None of it was applied.",
-                machinePolicy.Path,
-                string.Join(", ", machinePolicy.UnknownSettings ?? []));
-        }
-        else if (machinePolicy.Result is MachinePolicy.Status.Malformed)
-        {
-            app.Logger.LogError(
-                "The administrator policy file {MachinePolicyPath} could not be read as JSON; the settings it can restrict fail closed.",
-                machinePolicy.Path);
-        }
 
         if (registryPolicy.Result is MachinePolicy.RegistryStatus.RejectedUnknownSettings)
         {

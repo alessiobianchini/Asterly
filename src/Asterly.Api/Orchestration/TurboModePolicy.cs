@@ -11,9 +11,9 @@ namespace Asterly.Api.Orchestration;
 /// <c>/ALLUSERS</c> install (<c>PrivilegesRequiredOverridesAllowed=commandline</c>, which lets an administrator override
 /// the default from the command line) moves the install folder under <c>%ProgramFiles%</c> out of a standard user's
 /// writable path, while the user-scope environment variables and "appsettings.user.json" stay writable either way. The
-/// machine-policy sources that hold against the running account in both modes are
-/// <c>%ProgramData%\Asterly\policy.json</c> (#898) and <c>HKLM\SOFTWARE\Policies\Asterly</c> (#584), read before the pin
-/// below is captured; see "What configuration can enforce" in <c>docs/configuration.md</c>. The key is
+/// machine-policy source that holds against the running account in both modes is
+/// <c>HKLM\SOFTWARE\Policies\Asterly</c> (#584), read before the pin below is captured; see "What configuration can
+/// enforce" in <c>docs/configuration.md</c>. The key is
 /// read-only at runtime as well: it is not stored in the database and not writable through the settings API,
 /// otherwise the policy could revoke itself.
 /// A room's own <see cref="Data.ChatRoom.TurboModeEnabled"/> flag stays untouched, so removing the policy restores
