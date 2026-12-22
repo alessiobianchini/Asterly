@@ -191,7 +191,10 @@ Facts that cost the team time before. Check the source of truth if one looks out
   with `-C <path>` honoured (the path must stay inside an allowed workspace). It rejects every write form (`worktree add|remove|prune`,
   `branch -d|-D|-m`, `commit`, `push`, `gh api`, `gh pr merge`), plus `git grep`, `pwsh` scripts, `&` and combined
   commands, and text containing `>` (a redirection) or a `<placeholder>` token, which cannot be resolved to a path and
-  fails closed. Use
+  fails closed. The only additional PowerShell script block accepted is Where-Object { $_.<Property> -<operator> '<literal>' }
+  with an identifier property, one of -eq, -ne, -like, -notlike, -match, -notmatch, -contains or -notcontains. The literal
+  cannot contain interpolation, backticks, double or nested single quotes, braces, parentheses or semicolons; all other
+  script blocks stay gated. Use
   `room_read_file`, `room_list_directory` and `room_search_code` for reading, and one simple command per call.
   `AgentsMdCommandDocTests` pins the two lists above to `TerminalCommandClassifier`, so widen an allowlist and this doc in the same PR.
 - **GitHub reads without `gh api`.** Use `github_list_issues`, `github_get_checks` or `gh issue view` / `gh pr view`;

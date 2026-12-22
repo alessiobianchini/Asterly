@@ -65,13 +65,19 @@ public static class TerminalCommandClassifier
         ["gh"] = ["-t", "--show-token"]
     };
 
-    // Characters/constructs that can write, chain unknown commands or evaluate code.
-    // Parentheses and braces are PowerShell sub-expressions / script blocks (e.g. Where-Object { ... }).
+    // Characters/constructs that can write, chain unknown commands or evaluate code. Only a separately parsed
+    // Where-Object comparison block is masked before this check; all other braces and parentheses remain forbidden.
     private static readonly Regex Forbidden = new(
         @">|`|\$\(|\$\{|<\(|[(){}]|\binvoke-expression\b|\biex\b|\bstart-process\b|\bout-file\b|\bset-content\b|\badd-content\b|\bremove-item\b",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly Regex Separators = new(@"\|\||&&|;|\||&|\r?\n", RegexOptions.Compiled);
+    private static readonly HashSet<string> WhereObjectOperators = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "-eq", "-ne", "-like", "-notlike", "-match", "-notmatch", "-contains", "-notcontains"
+    };
+
+    private const string SafeWhereObjectPlaceholder = "asterly_where_filter";
 
     // Variables expand to paths/secrets the workspace check cannot see: $X / $env:X (PowerShell, POSIX), %X% (cmd).
     private static readonly Regex ShellVariable = new(@"\$(env:)?[A-Za-z_]", RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -330,20 +336,35 @@ public static class TerminalCommandClassifier
     }
 
     public static bool IsReadOnly(string command)
+        => TryClassifyReadOnly(command, out _, out _, allowPowerShellFilter: true);
+
+    internal static bool TryClassifyReadOnly(
+        string command,
+        out string commandForWorkspaceCheck,
+        out string? refusalReason,
+        bool allowPowerShellFilter)
     {
+        commandForWorkspaceCheck = command;
         if (string.IsNullOrWhiteSpace(command))
         {
-            return false;
+            return Refuse("command is empty", out refusalReason);
         }
 
         // Harmless stderr-to-stdout merge ("2>&1") does not write files or redirect to disk.
         var normalized = Regex.Replace(command, @"(?:^|\s)2>&1(?=\s|$)", " ");
-        if (Forbidden.IsMatch(normalized))
+        if (!TryNormalizeWhereObjectFilter(normalized, allowPowerShellFilter, out var filterNormalized, out refusalReason))
         {
             return false;
         }
 
-        foreach (var rawSegment in Separators.Split(normalized))
+        commandForWorkspaceCheck = filterNormalized;
+        var forbiddenMatch = Forbidden.Match(filterNormalized);
+        if (forbiddenMatch.Success)
+        {
+            return Refuse(DescribeForbiddenToken(forbiddenMatch.Value), out refusalReason);
+        }
+
+        foreach (var rawSegment in Separators.Split(filterNormalized))
         {
             var segment = rawSegment.Trim();
             if (segment.Length == 0)
@@ -357,10 +378,14 @@ public static class TerminalCommandClassifier
 
             // Quotes inside a word, or escape characters ahead of/inside an option, let the shell assemble a
             // denied option or subcommand ("--p're'", "$'-t'", "-e\xec", "-ex^ec") that the checks below cannot see.
-            if (tokens.Any(t => t.IndexOfAny(['"', '\'']) >= 0 ||
-                                (t.Length > 0 && (t[0] is '\\' or '^' || (t[0] == '-' && t.IndexOfAny(['\\', '^']) >= 0)))))
+            if (tokens.Any(t => t.IndexOfAny(['"', '\'']) >= 0))
             {
-                return false;
+                return Refuse("contains a quote inside a token", out refusalReason);
+            }
+
+            if (tokens.Any(t => t.Length > 0 && (t[0] is '\\' or '^' || (t[0] == '-' && t.IndexOfAny(['\\', '^']) >= 0))))
+            {
+                return Refuse("contains an option escape", out refusalReason);
             }
 
             var commandToken = tokens[0];
@@ -368,25 +393,25 @@ public static class TerminalCommandClassifier
             // A path-qualified program (".\cat.ps1", "C:\tools\git.exe") is not the trusted command it is named after.
             if (commandToken.Contains('/') || commandToken.Contains('\\'))
             {
-                return false;
+                return Refuse("uses a path-qualified command", out refusalReason);
             }
 
             var name = Path.GetFileNameWithoutExtension(commandToken);
             if (!ReadOnlyCommands.Contains(name))
             {
-                return false;
+                return Refuse("uses an unapproved command", out refusalReason);
             }
 
             if (DeniedOptions.TryGetValue(name, out var deniedOptions) &&
                 tokens.Skip(1).Any(t => deniedOptions.Any(o => IsDeniedOption(t, o))))
             {
-                return false;
+                return Refuse("uses a denied command option", out refusalReason);
             }
 
             // "uniq input output" writes the output file; a lone "-" (stdin) is an operand too.
             if (name.Equals("uniq", StringComparison.OrdinalIgnoreCase) && tokens.Skip(1).Count(t => t == "-" || !t.StartsWith('-')) > 1)
             {
-                return false;
+                return Refuse("uses multiple uniq operands", out refusalReason);
             }
 
             if (name.Equals("git", StringComparison.OrdinalIgnoreCase))
@@ -425,32 +450,32 @@ public static class TerminalCommandClassifier
                 var sub = subIndex < tokens.Length ? tokens[subIndex] : null;
                 if (sub is null || !ReadOnlyGitSubcommands.Contains(sub))
                 {
-                    return false;
+                    return Refuse("uses an unapproved git subcommand", out refusalReason);
                 }
 
                 // "git remote add/remove/set-url" and "git config key value" change state.
                 if (sub.Equals("remote", StringComparison.OrdinalIgnoreCase) &&
                     tokens.Skip(subIndex + 1).Any(t => !t.StartsWith('-') && !t.Equals("show", StringComparison.OrdinalIgnoreCase) && !t.Equals("get-url", StringComparison.OrdinalIgnoreCase)))
                 {
-                    return false;
+                    return Refuse("uses a write-enabled git remote form", out refusalReason);
                 }
 
                 if (sub.Equals("config", StringComparison.OrdinalIgnoreCase) &&
                     !tokens.Any(t => t is "--get" or "--list" or "-l" or "--get-all"))
                 {
-                    return false;
+                    return Refuse("uses a write-enabled git config form", out refusalReason);
                 }
 
                 // "git worktree" inspects state only as "list"; "add", "remove", "prune", "lock" and "unlock" write.
                 if (sub.Equals("worktree", StringComparison.OrdinalIgnoreCase) &&
                     tokens.Skip(subIndex + 1).Any(t => !t.StartsWith('-') && !t.Equals("list", StringComparison.OrdinalIgnoreCase)))
                 {
-                    return false;
+                    return Refuse("uses a write-enabled git worktree form", out refusalReason);
                 }
 
                 if (sub.Equals("branch", StringComparison.OrdinalIgnoreCase) && !IsListingBranch(tokens.Skip(subIndex + 1)))
                 {
-                    return false;
+                    return Refuse("uses a write-enabled git branch form", out refusalReason);
                 }
             }
 
@@ -465,12 +490,299 @@ public static class TerminalCommandClassifier
                     !ReadOnlyGhResources.Contains(tokens[1]) ||
                     !ReadOnlyGhActions.Contains(tokens[2]))
                 {
-                    return false;
+                    return Refuse("uses an unapproved gh form", out refusalReason);
                 }
             }
         }
 
+        refusalReason = null;
         return true;
+    }
+
+    private static bool TryNormalizeWhereObjectFilter(
+        string command,
+        bool allowPowerShellFilter,
+        out string normalizedCommand,
+        out string? refusalReason)
+    {
+        normalizedCommand = command;
+        refusalReason = null;
+
+        var openBrace = command.IndexOf('{');
+        var closeBrace = command.IndexOf('}');
+        if (openBrace < 0 && closeBrace < 0)
+        {
+            return true;
+        }
+
+        if (openBrace < 0)
+        {
+            return Refuse("contains '}'", out refusalReason);
+        }
+
+        if (closeBrace < 0)
+        {
+            return Refuse("contains '{'", out refusalReason);
+        }
+
+        if (command.IndexOf('{', openBrace + 1) >= 0 ||
+            command.IndexOf('}', closeBrace + 1) >= 0 ||
+            command.IndexOf('}', openBrace + 1) != closeBrace)
+        {
+            return Refuse("contains '{' in an unsupported form", out refusalReason);
+        }
+
+        if (!allowPowerShellFilter)
+        {
+            return Refuse("contains '{' in an unsupported form", out refusalReason);
+        }
+
+        var segmentStart = FindCommandSegmentStart(command, openBrace);
+        if (!command[segmentStart..openBrace].Trim().Equals("Where-Object", StringComparison.OrdinalIgnoreCase))
+        {
+            return Refuse("contains '{' in an unsupported form", out refusalReason);
+        }
+
+        var closeSuffix = command[(closeBrace + 1)..].TrimStart();
+        if (closeSuffix.Length > 0 && closeSuffix[0] is not ('|' or '&' or ';' or '\r' or '\n'))
+        {
+            return Refuse("contains '{' in an unsupported form", out refusalReason);
+        }
+
+        if (!IsSupportedWhereObjectExpression(command[(openBrace + 1)..closeBrace], out refusalReason))
+        {
+            return false;
+        }
+
+        normalizedCommand = string.Concat(
+            command.AsSpan(0, openBrace),
+            SafeWhereObjectPlaceholder,
+            command.AsSpan(closeBrace + 1));
+        return true;
+    }
+
+    private static int FindCommandSegmentStart(string command, int end)
+    {
+        var segmentStart = 0;
+        var quote = '\0';
+        for (var index = 0; index < end; index++)
+        {
+            var current = command[index];
+            if (quote != '\0')
+            {
+                if (current == quote)
+                {
+                    if (quote == '\'' && index + 1 < end && command[index + 1] == '\'')
+                    {
+                        index++;
+                        continue;
+                    }
+
+                    quote = '\0';
+                }
+                else if (quote == '"' && current == '`')
+                {
+                    index++;
+                }
+
+                continue;
+            }
+
+            if (current is '\'' or '"')
+            {
+                quote = current;
+            }
+            else if (current is '|' or '&' or ';' or '\r' or '\n')
+            {
+                segmentStart = index + 1;
+            }
+        }
+
+        return segmentStart;
+    }
+
+    private static bool IsSupportedWhereObjectExpression(string expression, out string? refusalReason)
+    {
+        refusalReason = null;
+        var index = 0;
+        SkipHorizontalWhitespace(expression, ref index);
+
+        if (!Consume(expression, ref index, '$') ||
+            !Consume(expression, ref index, '_') ||
+            !Consume(expression, ref index, '.'))
+        {
+            return Refuse("contains unsupported script-block syntax", out refusalReason);
+        }
+
+        if (!ConsumeIdentifier(expression, ref index))
+        {
+            return Refuse("contains an invalid property token", out refusalReason);
+        }
+
+        while (Consume(expression, ref index, '.'))
+        {
+            if (!ConsumeIdentifier(expression, ref index))
+            {
+                return Refuse("contains an invalid property token", out refusalReason);
+            }
+        }
+
+        var propertyEnd = index;
+        SkipHorizontalWhitespace(expression, ref index);
+        if (index == propertyEnd)
+        {
+            return Refuse("contains unsupported script-block syntax", out refusalReason);
+        }
+
+        if (!Consume(expression, ref index, '-'))
+        {
+            return Refuse("contains an unsupported comparison", out refusalReason);
+        }
+
+        var operatorStart = index;
+        while (index < expression.Length && char.IsAsciiLetter(expression[index]))
+        {
+            index++;
+        }
+
+        var comparisonOperator = "-" + expression[operatorStart..index];
+        if (index == operatorStart ||
+            !WhereObjectOperators.Contains(comparisonOperator))
+        {
+            return Refuse("contains an unsupported comparison", out refusalReason);
+        }
+
+        var operatorEnd = index;
+        SkipHorizontalWhitespace(expression, ref index);
+        if (index == operatorEnd)
+        {
+            return Refuse("contains unsupported script-block syntax", out refusalReason);
+        }
+
+        if (!Consume(expression, ref index, '\''))
+        {
+            return Refuse("contains an unsupported literal", out refusalReason);
+        }
+
+        while (index < expression.Length && expression[index] != '\'')
+        {
+            var current = expression[index];
+            if (current is '\r' or '\n')
+            {
+                return Refuse("contains a line break", out refusalReason);
+            }
+
+            if (!IsAllowedWhereObjectLiteralCharacter(current))
+            {
+                return Refuse(DescribeWhereObjectLiteralCharacter(current), out refusalReason);
+            }
+
+            index++;
+        }
+
+        if (!Consume(expression, ref index, '\''))
+        {
+            return Refuse("contains an unmatched quote", out refusalReason);
+        }
+
+        SkipHorizontalWhitespace(expression, ref index);
+        if (index != expression.Length)
+        {
+            return Refuse("contains unsupported script-block syntax", out refusalReason);
+        }
+
+        return true;
+    }
+
+    private static void SkipHorizontalWhitespace(string text, ref int index)
+    {
+        while (index < text.Length && text[index] is ' ' or '\t')
+        {
+            index++;
+        }
+    }
+
+    private static bool Consume(string text, ref int index, char expected)
+    {
+        if (index >= text.Length || text[index] != expected)
+        {
+            return false;
+        }
+
+        index++;
+        return true;
+    }
+
+    private static bool ConsumeIdentifier(string text, ref int index)
+    {
+        if (index >= text.Length || !IsIdentifierStart(text[index]))
+        {
+            return false;
+        }
+
+        index++;
+        while (index < text.Length && IsIdentifierPart(text[index]))
+        {
+            index++;
+        }
+
+        return true;
+    }
+
+    private static bool IsIdentifierStart(char value) =>
+        value is >= 'A' and <= 'Z' or >= 'a' and <= 'z' or '_';
+
+    private static bool IsIdentifierPart(char value) =>
+        IsIdentifierStart(value) || value is >= '0' and <= '9';
+
+    private static bool IsAllowedWhereObjectLiteralCharacter(char value) =>
+        char.IsAsciiLetterOrDigit(value) ||
+        value is ' ' or '_' or '.' or '*' or '?' or '-' or '\\' or '/' or ':' or '^' or '[' or ']' or '+' or ',' or '@' or '#' or '%' or '=' or '~';
+
+    private static string DescribeWhereObjectLiteralCharacter(char value)
+    {
+        if (value > 0x7F)
+        {
+            return $"contains non-ASCII character U+{(int)value:X4}";
+        }
+
+        var reason = DescribeForbiddenToken(value.ToString());
+        return reason == "contains forbidden syntax"
+            ? $"contains unsupported literal U+{(int)value:X4}"
+            : reason;
+    }
+
+    private static string DescribeForbiddenToken(string token) => token switch
+    {
+        "{" => "contains '{'",
+        "}" => "contains '}'",
+        "(" => "contains '('",
+        ")" => "contains ')'",
+        "|" => "contains '|'",
+        "&" => "contains '&'",
+        "<" => "contains '<'",
+        ">" => "contains '>'",
+        "`" => "contains '`'",
+        "$" => "contains '$'",
+        "\"" => "contains '\"'",
+        ";" => "contains ';'",
+        "$(" => "contains '$('",
+        "${" => "contains '${'",
+        "<(" => "contains '<('",
+        "invoke-expression" => "contains 'invoke-expression'",
+        "iex" => "contains 'iex'",
+        "start-process" => "contains 'start-process'",
+        "out-file" => "contains 'out-file'",
+        "set-content" => "contains 'set-content'",
+        "add-content" => "contains 'add-content'",
+        "remove-item" => "contains 'remove-item'",
+        _ => "contains forbidden syntax"
+    };
+
+    private static bool Refuse(string reason, out string? refusalReason)
+    {
+        refusalReason = reason.Length <= 40 ? reason : reason[..40];
+        return false;
     }
 }
 
