@@ -317,10 +317,14 @@ async function findTurboToggle(name: string) {
 describe('ChatPage', () => {
   beforeEach(() => {
     vi.restoreAllMocks()
+    // TurboBanner's Hide writes a per-room flag to localStorage (#704). Without clearing it, one test that clicks Hide
+    // leaks into every later test of the same room and silently suppresses the banner they then fail to find.
+    localStorage.clear()
   })
 
   afterEach(() => {
     vi.restoreAllMocks()
+    localStorage.clear()
   })
 
   it('shows the active room rules in a collapsible panel', async () => {
@@ -701,8 +705,60 @@ describe('ChatPage', () => {
       )
     })
 
-    it('does not let the toggle act while the managed-settings read has not answered', async () => {
-      setupDefaultFetchMock({ approvals: [], appSettings: () => new Promise<Response>(() => undefined) })
+    // Issue 923: the warning strip used to render from the room flag alone, so a stored `turboModeEnabled: true` on a
+    // locked install advertised unsupervised tool runs that TurboModePolicy never allows, with a Turn off the #918
+    // gate refuses. The strip is still shown (the stale flag deserves to be visible) but says what is in effect.
+    // #924 F1/F2: the toggle reports the *effective* state too, and Turn off now performs the write that clears it.
+    it('shows the banner as organization-disabled, without a dead Turn off, when Turbo Mode is managed', async () => {
+      const fetchMock = setupDefaultFetchMock({
+        approvals: [],
+        rooms: [{ ...seededRooms[0], turboModeEnabled: true }],
+        lockedKeys: ['TurboMode:Allowed'],
+      })
+      renderChatPage()
+
+      const banner = await screen.findByRole('region', { name: 'Turbo Mode is disabled' })
+      expect(banner).toHaveTextContent(/disabled by your organization/i)
+      expect(banner).not.toHaveTextContent(/without approval/i)
+      // F1: nothing on the page may claim Turbo is running while the policy clamps it off (TurboModePolicy.Effective).
+      expect(await screen.findByRole('button', { name: 'Turbo OFF' })).toHaveAttribute('aria-pressed', 'false')
+      // UX finding 2: this control is inert in both directions under a confirmed lock, so its description has to name
+      // the control that still clears the flag, otherwise the page explains the lock without a way out of it.
+      expect(screen.getByRole('button', { name: 'Turbo OFF' })).toHaveAccessibleDescription(/use "turn off" in the turbo mode warning below/i)
+
+      // F2: Turn off is the exit from a stale flag, so it is present and wired to the PUT, not just announceable.
+      fireEvent.click(within(banner).getByRole('button', { name: 'Turn off' }))
+      await waitFor(() =>
+        expect(fetchMock).toHaveBeenCalledWith(
+          `/api/rooms/${ROOM_ID}/turbo-mode`,
+          expect.objectContaining({ method: 'PUT', body: JSON.stringify({ enabled: false }) }),
+        ),
+      )
+      // With the stored flag cleared, the contradiction is gone rather than merely re-worded.
+      await waitFor(() => expect(screen.queryByRole('region', { name: 'Turbo Mode is disabled' })).not.toBeInTheDocument())
+    })
+
+    it('keeps the warning copy and a working Turn off in the banner when nothing is managed', async () => {
+      const fetchMock = setupDefaultFetchMock({
+        approvals: [],
+        rooms: [{ ...seededRooms[0], turboModeEnabled: true }],
+        lockedKeys: [],
+      })
+      renderChatPage()
+
+      const banner = await screen.findByRole('region', { name: 'Turbo Mode is on' })
+      expect(banner).toHaveTextContent('Turbo Mode: tools run without approval')
+
+      fireEvent.click(within(banner).getByRole('button', { name: 'Turn off' }))
+      await waitFor(() =>
+        expect(fetchMock).toHaveBeenCalledWith(
+          `/api/rooms/${ROOM_ID}/turbo-mode`,
+          expect.objectContaining({ method: 'PUT', body: JSON.stringify({ enabled: false }) }),
+        ),
+      )
+    })
+
+    it('does not let the toggle act while the managed-settings read has not answered', async () => {      setupDefaultFetchMock({ approvals: [], appSettings: () => new Promise<Response>(() => undefined) })
       renderChatPage()
 
       const toggle = await screen.findByRole('button', { name: 'Turbo OFF' })

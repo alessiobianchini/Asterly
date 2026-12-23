@@ -285,11 +285,19 @@ export function ChatPage() {
   const turboIsLocked = turboModeIsLocked(locks)
   // Unknown answer (still reading, or a failed read) keeps the control inert rather than optimistically editable.
   const turboLockUnknown = locks.pending || locks.failed
-  // Only turning Turbo *on* is the privileged action. Turning it off always reduces what can run without approval,
-  // so it stays reachable even when the lock answer is withheld - a transient error must not strand a room that is
-  // already executing with no supervisor and leave the user no control to stop it.
+  // Only turning Turbo *on* is the privileged action. Turning it off always reduces what runs unsupervised, so a
+  // withheld answer must not strand a room that is already running (#922 review); a *confirmed* lock keeps the toggle
+  // inert in both directions per #918, and its way out is the banner's Turn off, which the backend always permits.
   const turboInert = turboIsLocked || (turboLockUnknown && !activeRoom?.turboModeEnabled)
+  // Review finding on #924 (F1): TurboModePolicy.Effective = roomTurboModeEnabled && IsAllowed, so a room whose stored
+  // flag survived an organization pin runs nothing unsupervised. The control must report what is in effect, otherwise
+  // an aria-pressed="true" toggle sits next to copy saying the organization disabled it.
+  const turboEffective = Boolean(activeRoom?.turboModeEnabled) && !turboIsLocked
   const turboManagedReason = describeLockedSetting(TURBO_LOCK_KEY).reason
+  // #924 review (UX finding 2): under a confirmed lock this toggle is inert in both directions, so the note has to name
+  // the control that still clears the flag - the banner's Turn off. Only point at it when that banner is rendered.
+  const turboExitHint =
+    activeRoom?.turboModeEnabled && !turboBannerHidden ? ' Use "Turn off" in the Turbo Mode warning below.' : ''
 
   const handleToggleTurboMode = useCallback(async () => {
     if (!activeRoom) return
@@ -299,7 +307,9 @@ export function ChatPage() {
     // while the answer is pending or failed: unlike a text field, this control removes every approval gate, so an
     // unknown answer must not default to "allowed". Turning it *off* stays allowed in that state, because it can only
     // reduce what runs unsupervised and the control above is rendered enabled - refusing silently would be worse.
-    if (turboIsLocked) {
+    // #924 F2: the off direction stays available even under a confirmed lock - RoomsEndpoints refuses only
+    // `enabled && !IsAllowed`, because forbidding the way out would itself lock a room into the state it forbids.
+    if (turboIsLocked && enabling) {
       setTurboAnnouncement(`Turbo Mode is managed by your organization. ${turboManagedReason}`)
       return
     }
@@ -709,7 +719,7 @@ export function ChatPage() {
                 </div>
                 <button
                   type="button"
-                  aria-pressed={activeRoom.turboModeEnabled}
+                  aria-pressed={turboEffective}
                   aria-keyshortcuts="Control+Shift+T"
                   aria-disabled={turboInert ? true : undefined}
                   disabled={turboInert}
@@ -719,7 +729,7 @@ export function ChatPage() {
                     ? undefined
                     : 'Turbo Mode: every tool call runs without approval, no supervisor (Ctrl+Shift+T)'}
                   className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium focus-visible:outline-2 focus-visible:outline-indigo-600 disabled:cursor-not-allowed disabled:opacity-50 ${
-                    activeRoom.turboModeEnabled
+                    turboEffective
                       ? 'border-amber-300 bg-amber-50 text-amber-800'
                       : 'border-slate-200 text-slate-700 hover:bg-slate-50'
                   }`}
@@ -728,12 +738,12 @@ export function ChatPage() {
                   Turbo{' '}
                   <span
                     className={`rounded px-1.5 py-0.5 text-micro font-bold tracking-wide ${
-                      activeRoom.turboModeEnabled
+                      turboEffective
                         ? 'bg-amber-200 text-amber-900'
                         : 'bg-slate-100 text-slate-600'
                     }`}
                   >
-                    {activeRoom.turboModeEnabled ? 'ON' : 'OFF'}
+                    {turboEffective ? 'ON' : 'OFF'}
                   </span>
                 </button>
                 {/* #918: the reason sits next to the control as text, never only in a tooltip - a disabled button
@@ -743,6 +753,7 @@ export function ChatPage() {
                   <p id="turbo-managed-note" className="text-xs text-slate-500">
                     <ManagedSettingBadge label="Managed by your organization" keyName={TURBO_LOCK_KEY} className="mr-1.5" />
                     {turboManagedReason}
+                    {turboExitHint}
                   </p>
                 )}
                 {locks.pending && !turboIsLocked && (
@@ -1075,7 +1086,11 @@ export function ChatPage() {
           )}
 
           {activeRoom?.turboModeEnabled && !turboBannerHidden && (
-            <TurboBanner onTurnOff={() => void handleToggleTurboMode()} onHide={hideTurboBanner} />
+            // #923: the room flag is the *requested* state; TurboModePolicy clamps it with the managed allowlist, so a
+            // stored yes under `TurboMode:Allowed=false` runs nothing unsupervised. The strip stays visible so the stale
+            // flag is not hidden, and its wording follows the confirmed lock - an unknown (pending/failed) answer is
+            // not reported as managed, per the no-claims-from-an-absent-answer rule in #830.
+            <TurboBanner managed={turboIsLocked} onTurnOff={() => void handleToggleTurboMode()} onHide={hideTurboBanner} />
           )}
 
           <form onSubmit={handleSubmit} className="flex flex-wrap items-end gap-2 sm:flex-nowrap short:flex-nowrap">
