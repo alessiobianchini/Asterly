@@ -61,7 +61,9 @@ describe('LatencyTrendPanel', () => {
     vi.mocked(fetchObservabilitySeries).mockResolvedValueOnce(series())
     const { rerender } = render(<LatencyTrendPanel rangeMinutes={15} refreshToken={0} />)
     const region = await screen.findByRole('region', { name: /request latency/i })
-    expect(region).toHaveAttribute('aria-busy', 'false')
+    // The panel defers its load by a macrotask (LatencyTrendPanel.tsx:121) and derives aria-busy from the
+    // settled request key, so a bare read here was true whenever the mocked resolve lost the timer race.
+    await waitFor(() => expect(region).toHaveAttribute('aria-busy', 'false'))
 
     vi.mocked(fetchObservabilitySeries).mockReturnValueOnce(new Promise<LatencySeriesResponse>(() => undefined))
     rerender(<LatencyTrendPanel rangeMinutes={15} refreshToken={1} />)
