@@ -154,6 +154,10 @@ function setupDefaultFetchMock(overrides?: {
   onStatus?: (callIndex: number) => Response
   /** Value of the app-wide automation master switch read by the header pill (#615). */
   automationEnabled?: boolean
+  /** Configuration keys the install reports as administrator-managed (#918); empty means nothing is locked. */
+  lockedKeys?: string[]
+  /** Replaces the whole app-settings answer, e.g. to hold the managed-settings read pending or fail it (#918). */
+  appSettings?: () => Response | Promise<Response>
 }) {
   let statusCalls = 0
   const resolveRunStatus = () =>
@@ -181,7 +185,12 @@ function setupDefaultFetchMock(overrides?: {
     // The header automation pill reads the app-wide master switch (#615); it renders nothing while
     // enabled, so the default mock answers it instead of falling through to the 404 below.
     if (url.endsWith('/api/app-settings') && method === 'GET') {
-      return jsonResponse({ keepAwakeEnabled: false, automationEnabled: overrides?.automationEnabled ?? true })
+      if (overrides?.appSettings) return overrides.appSettings()
+      return jsonResponse({
+        keepAwakeEnabled: false,
+        automationEnabled: overrides?.automationEnabled ?? true,
+        lockedKeys: overrides?.lockedKeys ?? [],
+      })
     }
     // The header indicator also reads this room's own automation (#576); it renders nothing while both
     // jobs are off, so the default mock answers it instead of falling through to the 404 below.
@@ -294,6 +303,17 @@ async function answerConfirm(button: string) {
   await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
 }
 
+/**
+ * Finds the Turbo toggle and waits until it is actionable. While the managed-settings read is still in flight the
+ * control is deliberately inert (#918), so a test that exercises the unlocked path must not click before the
+ * install's answer has landed - otherwise it would assert the pending state by accident.
+ */
+async function findTurboToggle(name: string) {
+  const toggle = await screen.findByRole('button', { name })
+  await waitFor(() => expect(toggle).toBeEnabled())
+  return toggle
+}
+
 describe('ChatPage', () => {
   beforeEach(() => {
     vi.restoreAllMocks()
@@ -353,7 +373,7 @@ describe('ChatPage', () => {
     const fetchMock = setupDefaultFetchMock({ approvals: [] })
     renderChatPage()
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Turbo OFF' }))
+    fireEvent.click(await findTurboToggle('Turbo OFF'))
     await answerConfirm('Turn on Turbo Mode')
 
     expect(await screen.findByRole('button', { name: 'Turbo ON' })).toHaveAttribute('aria-pressed', 'true')
@@ -371,7 +391,7 @@ describe('ChatPage', () => {
     renderChatPage()
     expect(screen.queryByRole('region', { name: 'Turbo Mode is on' })).not.toBeInTheDocument()
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Turbo OFF' }))
+    fireEvent.click(await findTurboToggle('Turbo OFF'))
     await answerConfirm('Turn on Turbo Mode')
 
     const banner = await screen.findByRole('region', { name: 'Turbo Mode is on' })
@@ -521,7 +541,7 @@ describe('ChatPage', () => {
     setupDefaultFetchMock({ approvals: [] })
     renderChatPage()
 
-    const toggleOff = await screen.findByRole('button', { name: 'Turbo OFF' })
+    const toggleOff = await findTurboToggle('Turbo OFF')
     expect(toggleOff).toHaveAttribute('aria-pressed', 'false')
     expect(toggleOff.textContent).toMatch(/\b(OFF|Off)\b/)
     expect(toggleOff.textContent).not.toMatch(/Turbo.*Turbo/i)
@@ -582,7 +602,7 @@ describe('ChatPage', () => {
     const fetchMock = setupDefaultFetchMock({ approvals: [] })
     renderChatPage()
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Turbo OFF' }))
+    fireEvent.click(await findTurboToggle('Turbo OFF'))
 
     const dialog = await screen.findByRole('alertdialog')
     expect(within(dialog).getByText(/without approval/i)).toBeInTheDocument()
@@ -597,7 +617,7 @@ describe('ChatPage', () => {
     setupDefaultFetchMock({ approvals: [] })
     renderChatPage()
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Turbo OFF' }))
+    fireEvent.click(await findTurboToggle('Turbo OFF'))
     await answerConfirm('Turn on Turbo Mode')
     expect(await screen.findByRole('button', { name: 'Turbo ON' })).toBeInTheDocument()
     expect(await screen.findByText('Turbo Mode is on: tools run without approval.')).toHaveAttribute('role', 'status')
@@ -630,10 +650,12 @@ describe('ChatPage', () => {
     setupDefaultFetchMock({ approvals: [] })
     renderChatPage()
 
-    // Press the shortcut the instant the toggle renders (as a slow CI runner can): it must already work.
+    // Press the shortcut as soon as the toggle renders (as a slow CI runner can), but only once it is actionable:
+    // while the managed-settings read is still in flight the control is deliberately inert (#918).
     await new Promise<void>((resolve) => {
       const observer = new MutationObserver(() => {
-        if (!screen.queryByRole('button', { name: 'Turbo OFF' })) return
+        const toggle = screen.queryByRole('button', { name: 'Turbo OFF' })
+        if (!toggle || (toggle as HTMLButtonElement).disabled) return
         observer.disconnect()
         fireEvent.keyDown(window, { key: 't', ctrlKey: true, shiftKey: true })
         resolve()
@@ -643,6 +665,98 @@ describe('ChatPage', () => {
 
     await answerConfirm('Turn on Turbo Mode')
     expect(await screen.findByRole('button', { name: 'Turbo ON' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  // Issue 918: an administrator-managed Turbo Mode must not be offered as an ordinary switch.
+  describe('Turbo Mode under a managed-settings lock', () => {
+    it('disables the toggle and shows a visible explanation when TurboMode:Allowed is managed', async () => {
+      setupDefaultFetchMock({ approvals: [], lockedKeys: ['TurboMode:Allowed'] })
+      renderChatPage()
+
+      const toggle = await screen.findByRole('button', { name: 'Turbo OFF' })
+      expect(toggle).toBeDisabled()
+      // WCAG 2.5.3: disabling the control must not rename it.
+      expect(toggle).toHaveAccessibleName('Turbo OFF')
+      // The reason is text, not a tooltip: a keyboard user cannot hover the disabled control.
+      const note = screen.getByText('Managed by your organization')
+      expect(note).not.toHaveClass('sr-only')
+      expect(note.closest('p')).not.toHaveClass('sr-only')
+      expect(toggle).toHaveAccessibleDescription(/does not allow Turbo Mode/i)
+    })
+
+    it('leaves the toggle usable when the install locks nothing', async () => {
+      const fetchMock = setupDefaultFetchMock({ approvals: [], lockedKeys: [] })
+      renderChatPage()
+
+      const toggle = await screen.findByRole('button', { name: 'Turbo OFF' })
+      expect(toggle).toBeEnabled()
+      expect(screen.queryByText('Managed by your organization')).not.toBeInTheDocument()
+
+      fireEvent.click(toggle)
+      await answerConfirm('Turn on Turbo Mode')
+      expect(await screen.findByRole('button', { name: 'Turbo ON' })).toHaveAttribute('aria-pressed', 'true')
+      expect(fetchMock).toHaveBeenCalledWith(
+        `/api/rooms/${ROOM_ID}/turbo-mode`,
+        expect.objectContaining({ method: 'PUT', body: JSON.stringify({ enabled: true }) }),
+      )
+    })
+
+    it('does not let the toggle act while the managed-settings read has not answered', async () => {
+      setupDefaultFetchMock({ approvals: [], appSettings: () => new Promise<Response>(() => undefined) })
+      renderChatPage()
+
+      const toggle = await screen.findByRole('button', { name: 'Turbo OFF' })
+      // No flash of an enabled control: the answer is unknown, so enabling is not offered.
+      expect(toggle).toBeDisabled()
+      // Claiming a lock the backend never reported would be the opposite defect (#830).
+      expect(screen.queryByText('Managed by your organization')).not.toBeInTheDocument()
+      expect(await screen.findByRole('status', { name: 'Turbo Mode managed state' })).toHaveTextContent(/checking/i)
+    })
+
+    it('keeps the toggle inert and offers a retry when the managed-settings read fails', async () => {
+      // A read that errored knows nothing: presenting the switch as plainly editable would let a keystroke remove
+      // every approval gate on an install that forbids it, so the control stays inert with a visible retry.
+      // Two surfaces read GET /api/app-settings (this page and the header pill), so the failure is driven by a flag
+      // rather than a call counter: counting would make it luck which component gets the errored answer.
+      let settingsUnavailable = true
+      setupDefaultFetchMock({
+        approvals: [],
+        appSettings: () =>
+          settingsUnavailable
+            ? new Response('boom', { status: 500 })
+            : jsonResponse({ keepAwakeEnabled: false, automationEnabled: true, lockedKeys: [] }),
+      })
+      renderChatPage()
+
+      const toggle = await screen.findByRole('button', { name: 'Turbo OFF' })
+      expect(toggle).toBeDisabled()
+      // It reports that the state is unknown, without claiming a lock the backend never confirmed (#830).
+      expect(screen.queryByText('Managed by your organization')).not.toBeInTheDocument()
+      // Named exactly: the page also carries an sr-only role="status" for Turbo announcements, so a loose /Turbo
+      // Mode/i name would match two elements as soon as one has been announced.
+      const warning = await screen.findByRole('status', { name: 'Turbo Mode managed state' })
+      expect(warning).toHaveTextContent(/couldn.t read/i)
+
+      settingsUnavailable = false
+      fireEvent.click(within(warning).getByRole('button', { name: 'Retry' }))
+      await waitFor(() => expect(toggle).toBeEnabled())
+      expect(screen.queryByRole('status', { name: 'Turbo Mode managed state' })).not.toBeInTheDocument()
+    })
+
+    it('ignores Ctrl+Shift+T when the organization forbids Turbo Mode', async () => {
+      const fetchMock = setupDefaultFetchMock({ approvals: [], lockedKeys: ['TurboMode:Allowed'] })
+      renderChatPage()
+      await screen.findByRole('button', { name: 'Turbo OFF' })
+
+      fireEvent.keyDown(window, { key: 't', ctrlKey: true, shiftKey: true })
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50))
+      })
+
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+      expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining('/turbo-mode'), expect.anything())
+      expect(screen.getByRole('button', { name: 'Turbo OFF' })).toHaveAttribute('aria-pressed', 'false')
+    })
   })
 
   it('exposes the Turbo Log toggle state with aria-expanded', async () => {
