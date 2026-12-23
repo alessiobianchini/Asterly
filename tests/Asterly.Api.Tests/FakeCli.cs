@@ -18,10 +18,17 @@ internal sealed class FakeCli : IDisposable
     /// <summary>Prefix of every directory this fixture owns. Nothing else may match it.</summary>
     internal const string DirectoryPrefix = "asterly-fake-cli-";
 
+    // Issue 915: the ledger is part of the instance, so there is no FakeCli that can be disposed without a
+    // reporting target. A fixture created without one is not constructible, which is what keeps a later
+    // revert to the silent path from compiling.
+    private readonly FakeCliLedger _ledger;
+
     public string WorkingDirectory { get; } = NewWorkingDirectory();
 
     /// <summary>Creates a directory owned by this instance. Each test gets exactly one, and disposes it.</summary>
-    public static FakeCli Create() => new();
+    public static FakeCli Create(FakeCliLedger ledger) => new(ledger);
+
+    private FakeCli(FakeCliLedger ledger) => _ledger = ledger;
 
     private static string NewWorkingDirectory()
     {
@@ -39,11 +46,12 @@ internal sealed class FakeCli : IDisposable
             : ("/bin/sh", [script]);
     }
 
-    public void Dispose() => Delete(WorkingDirectory);
+    public void Dispose() => Delete(WorkingDirectory, _ledger);
 
     /// <summary>
     /// Issue 915: same best-effort deletion, reporting to <paramref name="ledger"/> if it gives up, so a leak is
-    /// counted instead of vanishing. Consumers in <see cref="FakeCliCollection"/> dispose through this.
+    /// counted instead of vanishing. This is the only deletion path a fixture can take: the parameterless
+    /// overload is private and unreachable, so nothing can quietly go back to deleting in silence.
     /// </summary>
     internal static void Delete(string path, FakeCliLedger ledger)
     {
@@ -53,12 +61,8 @@ internal sealed class FakeCli : IDisposable
         }
     }
 
-    /// <summary>
-    /// Best effort, and silent on purpose: a script whose process has not been reaped yet can hold the
-    /// directory open on Windows, and a fixture must never fail a test run by throwing in teardown.
-    /// Returns false when every retry gave up - the caller decides whether that is worth reporting (#915).
-    /// </summary>
-    internal static bool Delete(string path)
+    /// <returns>False when every retry gave up - the caller above turns that into a ledger entry (#915).</returns>
+    private static bool Delete(string path)
     {
         for (var attempt = 1; attempt <= 5; attempt++)
         {

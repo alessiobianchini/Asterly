@@ -19,7 +19,7 @@ public sealed class FakeCliTeardownTests
     [Fact]
     public void Dispose_RemovesTheScriptDirectoryItCreated()
     {
-        var cli = FakeCli.Create();
+        var cli = FakeCli.Create(_ledger);
         cli.Command(["echo one"], ["echo one"]);
 
         Assert.True(Directory.Exists(cli.WorkingDirectory));
@@ -34,14 +34,14 @@ public sealed class FakeCliTeardownTests
     {
         // AC2: counted before and after, not asserted empty, because a sibling class in this collection may
         // legitimately hold its own directory while this test runs.
-        var probe = FakeCli.Create();
+        var probe = FakeCli.Create(_ledger);
         Assert.Contains(probe.WorkingDirectory, FakeCli.Leftovers());
 
         var before = FakeCli.Leftovers().Length;
 
         for (var run = 0; run < 3; run++)
         {
-            var cli = FakeCli.Create();
+            var cli = FakeCli.Create(_ledger);
             cli.Command(["echo loop"], ["echo loop"]);
             cli.Dispose();
         }
@@ -70,12 +70,48 @@ public sealed class FakeCliTeardownTests
     public void TrackedDelete_RecordsNothingWhenTheDeleteSucceeds()
     {
         var ledger = new FakeCliLedger();
-        var cli = FakeCli.Create();
+        var cli = FakeCli.Create(ledger);
 
         FakeCli.Delete(cli.WorkingDirectory, ledger);
 
         Assert.Empty(ledger.FailedDeletes);
         Assert.False(Directory.Exists(cli.WorkingDirectory));
+    }
+
+    // Closes QA finding F2 (#919): the consumers own their fixture, so the link that matters is
+    // FakeCli.Dispose -> the ledger it was built from. Without this test a leak could still be recorded only
+    // by hand and never by a real consumer teardown.
+    [Fact]
+    public void FixtureDispose_ReportsToTheLedgerItWasBuiltFrom()
+    {
+        var ledger = new FakeCliLedger();
+        var cli = FakeCli.Create(ledger);
+        cli.Command(["echo leak"], ["echo leak"]);
+
+        // Force the give-up branch deterministically: an already-removed directory raises IOException on every
+        // attempt, exactly like a handle an unreaped process still holds (the #910 constraint that forbids
+        // throwing from teardown).
+        Directory.Delete(cli.WorkingDirectory, recursive: true);
+
+        cli.Dispose();
+
+        Assert.Equal(new[] { cli.WorkingDirectory }, ledger.FailedDeletes);
+    }
+
+    // Closes QA finding F3 (#919): pins the shape that makes a silent path impossible rather than unused.
+    [Fact]
+    public void FakeCli_CannotBeBuiltOrTornDownWithoutALedger()
+    {
+        var type = typeof(FakeCli);
+
+        // The only constructor takes the ledger, so there is no FakeCli whose Dispose has nowhere to report.
+        Assert.All(type.GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic),
+            ctor => Assert.Contains(ctor.GetParameters(), p => p.ParameterType == typeof(FakeCliLedger)));
+
+        // The silent overload is private: callers outside this file can only reach the tracked one.
+        var silent = type.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
+            .Single(m => m.Name == "Delete" && m.ReturnType == typeof(bool));
+        Assert.True(silent.IsPrivate);
     }
 
     [Fact]

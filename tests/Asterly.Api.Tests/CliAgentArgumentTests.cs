@@ -7,13 +7,13 @@ public sealed class CliAgentArgumentTests : IDisposable
 {
     // Issue 910: the script directory belongs to this class, so it is removed when the class finishes
     // instead of staying in TEMP for the lifetime of the machine.
-    // Issue 915: deletion is reported to the collection ledger, so a directory that survives is counted.
-    private readonly FakeCli _cli = FakeCli.Create();
-    private readonly FakeCliLedger _ledger;
+    // Issue 915: the fixture is built from the collection ledger, so its own teardown reports a deletion that
+    // gave up instead of returning in silence.
+    private readonly FakeCli _cli;
 
-    public CliAgentArgumentTests(FakeCliLedger ledger) => _ledger = ledger;
+    public CliAgentArgumentTests(FakeCliLedger ledger) => _cli = FakeCli.Create(ledger);
 
-    public void Dispose() => FakeCli.Delete(_cli.WorkingDirectory, _ledger);
+    public void Dispose() => _cli.Dispose();
 
     [Theory]
     [InlineData("-p \"fix the bug in D:\\Git\\x\"", new[] { "-p", "fix the bug in D:\\Git\\x" })]
