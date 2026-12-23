@@ -285,20 +285,25 @@ export function ChatPage() {
   const turboIsLocked = turboModeIsLocked(locks)
   // Unknown answer (still reading, or a failed read) keeps the control inert rather than optimistically editable.
   const turboLockUnknown = locks.pending || locks.failed
-  const turboInert = turboIsLocked || turboLockUnknown
+  // Only turning Turbo *on* is the privileged action. Turning it off always reduces what can run without approval,
+  // so it stays reachable even when the lock answer is withheld - a transient error must not strand a room that is
+  // already executing with no supervisor and leave the user no control to stop it.
+  const turboInert = turboIsLocked || (turboLockUnknown && !activeRoom?.turboModeEnabled)
   const turboManagedReason = describeLockedSetting(TURBO_LOCK_KEY).reason
 
   const handleToggleTurboMode = useCallback(async () => {
     if (!activeRoom) return
+    const enabling = !activeRoom.turboModeEnabled
     // #918: the shortcut shares this entry point with the button, so the managed check lives here - guarding only
-    // the markup would leave Ctrl+Shift+T flipping a permission the organization withdrew. Fail-closed while the
-    // read is pending or failed: unlike a text field, this control removes every approval gate, so an unknown
-    // answer must not default to "allowed".
+    // the markup would leave Ctrl+Shift+T flipping a permission the organization withdrew. Fail-closed for *enabling*
+    // while the answer is pending or failed: unlike a text field, this control removes every approval gate, so an
+    // unknown answer must not default to "allowed". Turning it *off* stays allowed in that state, because it can only
+    // reduce what runs unsupervised and the control above is rendered enabled - refusing silently would be worse.
     if (turboIsLocked) {
       setTurboAnnouncement(`Turbo Mode is managed by your organization. ${turboManagedReason}`)
       return
     }
-    if (turboLockUnknown) {
+    if (turboLockUnknown && enabling) {
       setTurboAnnouncement('The managed state of Turbo Mode is not available yet.')
       return
     }

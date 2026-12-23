@@ -743,6 +743,33 @@ describe('ChatPage', () => {
       expect(screen.queryByRole('status', { name: 'Turbo Mode managed state' })).not.toBeInTheDocument()
     })
 
+    it('lets the user turn Turbo off when the managed-state read fails, even though it cannot turn it on', async () => {
+      // Review finding on #922: withholding the lock answer must not strand a room that is already running
+      // unsupervised. Turning Turbo off only reduces what can run without approval, so it stays reachable.
+      const fetchMock = setupDefaultFetchMock({
+        approvals: [],
+        rooms: [{ ...seededRooms[0], turboModeEnabled: true }],
+        appSettings: () => new Response('boom', { status: 500 }),
+      })
+      renderChatPage()
+
+      const toggle = await screen.findByRole('button', { name: 'Turbo ON' })
+      expect(toggle).toBeEnabled()
+      // The banner repeats the same control, so prove it is wired to the handler too.
+      const banner = await screen.findByRole('region', { name: 'Turbo Mode is on' })
+
+      fireEvent.click(within(banner).getByRole('button', { name: 'Turn off' }))
+
+      await waitFor(() =>
+        expect(fetchMock).toHaveBeenCalledWith(
+          `/api/rooms/${ROOM_ID}/turbo-mode`,
+          expect.objectContaining({ method: 'PUT', body: JSON.stringify({ enabled: false }) }),
+        ),
+      )
+      expect(await screen.findByText('Turbo Mode is off.')).toHaveAttribute('role', 'status')
+      expect(await screen.findByRole('button', { name: 'Turbo OFF' })).toBeEnabled()
+    })
+
     it('ignores Ctrl+Shift+T when the organization forbids Turbo Mode', async () => {
       const fetchMock = setupDefaultFetchMock({ approvals: [], lockedKeys: ['TurboMode:Allowed'] })
       renderChatPage()
