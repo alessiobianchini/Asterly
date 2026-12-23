@@ -716,7 +716,7 @@ export function ChatPage() {
                   aria-describedby={turboIsLocked ? 'turbo-mode-description turbo-managed-note' : 'turbo-mode-description'}
                   onClick={() => void handleToggleTurboMode()}
                   title={turboIsLocked
-                    ? 'Turbo Mode is managed by your organization'
+                    ? undefined
                     : 'Turbo Mode: every tool call runs without approval, no supervisor (Ctrl+Shift+T)'}
                   className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium focus-visible:outline-2 focus-visible:outline-indigo-600 disabled:cursor-not-allowed disabled:opacity-50 ${
                     activeRoom.turboModeEnabled
