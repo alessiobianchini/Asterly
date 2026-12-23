@@ -6,10 +6,12 @@ namespace Asterly.Api.Tests;
 /// AutoRun hook in the registry. A generated script file run with <c>/d /c</c> drops both dependencies:
 /// commands execute strictly in file order, and <c>/d</c> disables AutoRun. Each call gets its own
 /// script in a directory this fixture owns, so no other test can create or delete files under it.
-/// Issue 910: the fixture is disposable, so the directory and every script in it are removed when the class
-/// that created them finishes. The scripts contain only shaped-but-fake values, and disposing them bounds how
-/// long a cleartext copy sits in TEMP (see the PR #909 security review). Classes using this fixture belong to
-/// <see cref="FakeCliCollection"/> so their teardowns cannot overlap another class's writes.
+/// Issue 910: the fixture is disposable, so the directory and every script in it are removed when the test
+/// that created them finishes. xUnit v2 builds and disposes a test class once per test, so a run creates one
+/// directory per test rather than one per class; disposing each is what keeps TEMP bounded. The scripts
+/// contain only shaped-but-fake values, and disposing them bounds how long a cleartext copy sits there (see
+/// the PR #909 security review). Classes using this fixture belong to <see cref="FakeCliCollection"/> so a
+/// teardown cannot overlap another test's writes.
 /// </summary>
 internal sealed class FakeCli : IDisposable
 {
@@ -18,7 +20,7 @@ internal sealed class FakeCli : IDisposable
 
     public string WorkingDirectory { get; } = NewWorkingDirectory();
 
-    /// <summary>Creates a directory owned by this instance. Each test class gets exactly one, and disposes it.</summary>
+    /// <summary>Creates a directory owned by this instance. Each test gets exactly one, and disposes it.</summary>
     public static FakeCli Create() => new();
 
     private static string NewWorkingDirectory()

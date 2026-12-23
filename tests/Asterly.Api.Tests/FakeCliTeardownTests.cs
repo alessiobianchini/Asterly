@@ -30,6 +30,9 @@ public sealed class FakeCliTeardownTests
     {
         // AC2: counted before and after, not asserted empty, because a sibling class in this collection may
         // legitimately hold its own directory while this test runs.
+        var probe = FakeCli.Create();
+        Assert.Contains(probe.WorkingDirectory, FakeCli.Leftovers());
+
         var before = FakeCli.Leftovers().Length;
 
         for (var run = 0; run < 3; run++)
@@ -40,6 +43,8 @@ public sealed class FakeCliTeardownTests
         }
 
         Assert.Equal(before, FakeCli.Leftovers().Length);
+
+        probe.Dispose();
     }
 
     [Fact]
@@ -47,7 +52,7 @@ public sealed class FakeCliTeardownTests
     {
         // A class that used FakeCli outside this collection would parallelize against the ones that do, so
         // its teardown could delete a directory another class is writing into - and Dispose would run on an
-        // instance it never owned. Membership is the contract that keeps per-class disposal safe.
+        // instance it never owned. Membership is the contract that keeps per-test disposal safe.
         foreach (var type in new[] { typeof(CliAgentArgumentTests), typeof(CliAgentOutputRedactionTests) })
         {
             var membership = CustomAttributeData
