@@ -26,6 +26,9 @@ import { useConfirm } from '../components/ui/ConfirmDialog/useConfirm'
 import { usePendingApprovals } from '../hooks/usePendingApprovals'
 import { useRoomChat } from '../hooks/useRoomChat'
 import { useBackupErasureOption } from '../hooks/useBackupErasureOption'
+import { useLockedSettings, turboModeIsLocked } from '../hooks/useLockedSettings'
+import { TURBO_LOCK_KEY, describeLockedSetting } from '../components/settings/settingsLocks'
+import { ManagedSettingBadge } from '../components/settings/ManagedSettingBadge'
 import { useChatAutoScroll } from '../hooks/useChatAutoScroll'
 import { useDocumentTitle } from '../hooks/useDocumentTitle'
 import type { AuditEntryResponse, BotResponse, RoomResponse } from '../types/api'
@@ -274,10 +277,36 @@ export function ChatPage() {
 
   const [turboAnnouncement, setTurboAnnouncement] = useState('')
   const { hidden: turboBannerHidden, hide: hideTurboBanner, show: showTurboBanner } = useTurboBannerHidden(activeRoom?.id ?? '')
+  // #918: Turbo removes every approval gate, so an organization that pinned TurboMode:Allowed=false must own that
+  // switch. The lock comes from the backend's own answer (GET /api/app-settings), never guessed here (#830): while
+  // the read has not answered the control is inert rather than optimistically on, and when it failed the surface
+  // says so with a retry instead of presenting a plainly editable permission.
+  const locks = useLockedSettings()
+  const turboIsLocked = turboModeIsLocked(locks)
+  // Unknown answer (still reading, or a failed read) keeps the control inert rather than optimistically editable.
+  const turboLockUnknown = locks.pending || locks.failed
+  // Only turning Turbo *on* is the privileged action. Turning it off always reduces what can run without approval,
+  // so it stays reachable even when the lock answer is withheld - a transient error must not strand a room that is
+  // already executing with no supervisor and leave the user no control to stop it.
+  const turboInert = turboIsLocked || (turboLockUnknown && !activeRoom?.turboModeEnabled)
+  const turboManagedReason = describeLockedSetting(TURBO_LOCK_KEY).reason
 
   const handleToggleTurboMode = useCallback(async () => {
     if (!activeRoom) return
     const enabling = !activeRoom.turboModeEnabled
+    // #918: the shortcut shares this entry point with the button, so the managed check lives here - guarding only
+    // the markup would leave Ctrl+Shift+T flipping a permission the organization withdrew. Fail-closed for *enabling*
+    // while the answer is pending or failed: unlike a text field, this control removes every approval gate, so an
+    // unknown answer must not default to "allowed". Turning it *off* stays allowed in that state, because it can only
+    // reduce what runs unsupervised and the control above is rendered enabled - refusing silently would be worse.
+    if (turboIsLocked) {
+      setTurboAnnouncement(`Turbo Mode is managed by your organization. ${turboManagedReason}`)
+      return
+    }
+    if (turboLockUnknown && enabling) {
+      setTurboAnnouncement('The managed state of Turbo Mode is not available yet.')
+      return
+    }
     // Turbo removes every approval gate (decision 0008): turning it on takes a deliberate yes, turning it off does not.
     if (enabling) {
       const enabled = await confirm({
@@ -297,7 +326,9 @@ export function ChatPage() {
     } catch (err: unknown) {
       setPageError(err instanceof Error ? err.message : 'Failed to update Turbo Mode.')
     }
-  }, [activeRoom, confirm, showTurboBanner])
+    // The lock flags are read inside the handler (the shortcut shares it), so they belong in the dependencies: a
+    // stale closure would keep answering with the pre-read "pending" verdict after the read has resolved.
+  }, [activeRoom, confirm, showTurboBanner, turboIsLocked, turboLockUnknown, turboManagedReason])
 
   useEffect(() => {
     function handleHelpShortcut(event: globalThis.KeyboardEvent) {
@@ -680,10 +711,14 @@ export function ChatPage() {
                   type="button"
                   aria-pressed={activeRoom.turboModeEnabled}
                   aria-keyshortcuts="Control+Shift+T"
-                  aria-describedby="turbo-mode-description"
+                  aria-disabled={turboInert ? true : undefined}
+                  disabled={turboInert}
+                  aria-describedby={turboIsLocked ? 'turbo-mode-description turbo-managed-note' : 'turbo-mode-description'}
                   onClick={() => void handleToggleTurboMode()}
-                  title="Turbo Mode: every tool call runs without approval, no supervisor (Ctrl+Shift+T)"
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium focus-visible:outline-2 focus-visible:outline-indigo-600 ${
+                  title={turboIsLocked
+                    ? undefined
+                    : 'Turbo Mode: every tool call runs without approval, no supervisor (Ctrl+Shift+T)'}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium focus-visible:outline-2 focus-visible:outline-indigo-600 disabled:cursor-not-allowed disabled:opacity-50 ${
                     activeRoom.turboModeEnabled
                       ? 'border-amber-300 bg-amber-50 text-amber-800'
                       : 'border-slate-200 text-slate-700 hover:bg-slate-50'
@@ -701,6 +736,30 @@ export function ChatPage() {
                     {activeRoom.turboModeEnabled ? 'ON' : 'OFF'}
                   </span>
                 </button>
+                {/* #918: the reason sits next to the control as text, never only in a tooltip - a disabled button
+                    takes neither pointer nor keyboard focus, so a tooltip would be unreachable. One visible <p>
+                    carries the marker and the sentence, and is named in aria-describedby above. */}
+                {turboIsLocked && (
+                  <p id="turbo-managed-note" className="text-xs text-slate-500">
+                    <ManagedSettingBadge label="Managed by your organization" keyName={TURBO_LOCK_KEY} className="mr-1.5" />
+                    {turboManagedReason}
+                  </p>
+                )}
+                {locks.pending && !turboIsLocked && (
+                  <p
+                    role="status"
+                    aria-label="Turbo Mode managed state"
+                    className="text-xs text-slate-500"
+                  >
+                    Checking whether your organization manages Turbo Mode…
+                  </p>
+                )}
+                {locks.failed && !turboIsLocked && (
+                  <p role="status" aria-label="Turbo Mode managed state" className="text-xs text-amber-700">
+                    Couldn't read whether Turbo Mode is managed.{' '}
+                    <button type="button" onClick={locks.retry} className="font-medium underline">Retry</button>
+                  </p>
+                )}
                 <span role="status" className="sr-only">
                   {turboAnnouncement}
                 </span>
