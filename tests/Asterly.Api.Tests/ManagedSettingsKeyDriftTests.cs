@@ -98,6 +98,27 @@ public class ManagedSettingsKeyDriftTests
     }
 
     /// <summary>
+    /// The reporting sites themselves: <see cref="CaptureReportsExactlyTheKeysTheListClaims"/> can only exercise the
+    /// config shape written above, so a fourth policy that reports only under a shape this dictionary does not supply
+    /// would be missing from both sides and pass green. Counting the <c>keys.Add(...)</c> calls in
+    /// <see cref="LockedSettings.Capture"/> is shape-independent - adding a site fails here even before its value is
+    /// compared, which is the hole a mirror list alone cannot cover.
+    /// </summary>
+    [Fact]
+    public void CaptureAddsExactlyAsManyKeysAsTheListClaims()
+    {
+        var path = RepoFile("src", "Asterly.Api", "Orchestration", "LockedSettings.cs");
+        Assert.True(File.Exists(path), $"{path} no longer exists; update this drift guard with it.");
+
+        var added = Regex.Matches(File.ReadAllText(path), @"keys\.Add\((?<key>[^)]*)\)")
+            .Select(match => match.Groups["key"].Value.Trim())
+            .ToArray();
+
+        Assert.True(added.Length > 0, "LockedSettings.cs no longer adds any key in the parsed form.");
+        Assert.Equal(BackendLockedKeys.Length, added.Length);
+    }
+
+    /// <summary>
     /// The guards above find constants by name suffix and single-quoted value, so a <c>*_KEY</c> constant that drifts
     /// out of that shape - a type annotation, double quotes, a template literal - would silently drop out of the
     /// assertions and report "no drift". Every exported constant named like a key must therefore be one the parser
