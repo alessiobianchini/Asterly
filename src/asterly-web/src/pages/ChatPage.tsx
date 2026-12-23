@@ -307,7 +307,6 @@ export function ChatPage() {
       setTurboAnnouncement('The managed state of Turbo Mode is not available yet.')
       return
     }
-    const enabling = !activeRoom.turboModeEnabled
     // Turbo removes every approval gate (decision 0008): turning it on takes a deliberate yes, turning it off does not.
     if (enabling) {
       const enabled = await confirm({

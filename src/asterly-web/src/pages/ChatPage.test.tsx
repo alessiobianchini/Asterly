@@ -767,7 +767,8 @@ describe('ChatPage', () => {
         ),
       )
       expect(await screen.findByText('Turbo Mode is off.')).toHaveAttribute('role', 'status')
-      expect(await screen.findByRole('button', { name: 'Turbo OFF' })).toBeEnabled()
+      // Back to the inert fail-closed state: with the answer still unknown, turning Turbo *on* stays unavailable.
+      expect(await screen.findByRole('button', { name: 'Turbo OFF' })).toBeDisabled()
     })
 
     it('ignores Ctrl+Shift+T when the organization forbids Turbo Mode', async () => {
