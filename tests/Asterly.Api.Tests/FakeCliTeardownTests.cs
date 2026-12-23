@@ -12,6 +12,10 @@ namespace Asterly.Api.Tests;
 [Collection(FakeCliCollection.Name)]
 public sealed class FakeCliTeardownTests
 {
+    private readonly FakeCliLedger _ledger;
+
+    public FakeCliTeardownTests(FakeCliLedger ledger) => _ledger = ledger;
+
     [Fact]
     public void Dispose_RemovesTheScriptDirectoryItCreated()
     {
@@ -45,6 +49,62 @@ public sealed class FakeCliTeardownTests
         Assert.Equal(before, FakeCli.Leftovers().Length);
 
         probe.Dispose();
+    }
+
+    // Issue 915: the detection itself must be proven to fire, otherwise the guard asserts 0 == 0 and a silent
+    // delete failure (FakeCli.Delete returning after its retries) leaks the directory with nothing reporting it.
+    [Fact]
+    public void TrackedDelete_RecordsAPathItCouldNotRemove()
+    {
+        var ledger = new FakeCliLedger();
+        // A path under the fixture prefix that does not exist hits the same give-up branch as a directory held
+        // open by an unreaped process: Directory.Delete throws IOException every attempt.
+        var missing = Path.Combine(Path.GetTempPath(), $"{FakeCli.DirectoryPrefix}{Guid.NewGuid():N}");
+
+        FakeCli.Delete(missing, ledger);
+
+        Assert.Equal(new[] { missing }, ledger.FailedDeletes);
+    }
+
+    [Fact]
+    public void TrackedDelete_RecordsNothingWhenTheDeleteSucceeds()
+    {
+        var ledger = new FakeCliLedger();
+        var cli = FakeCli.Create();
+
+        FakeCli.Delete(cli.WorkingDirectory, ledger);
+
+        Assert.Empty(ledger.FailedDeletes);
+        Assert.False(Directory.Exists(cli.WorkingDirectory));
+    }
+
+    [Fact]
+    public void Nothing_LeakedIntoTheCollectionLedgerDuringThisRun()
+    {
+        // The consumers dispose through the tracked overload, so anything still open at their teardown lands
+        // here. Asserting against the live fixture catches a consumer that stopped reporting.
+        Assert.Empty(_ledger.FailedDeletes);
+    }
+
+    [Fact]
+    public void Ledger_Disposal_ReportsADirectoryThatSurvivedTeardown()
+    {
+        // The loud half of #915: a counted leak has to end the run, otherwise detection exists but nobody sees it.
+        var ledger = new FakeCliLedger();
+        var leaked = Path.Combine(Path.GetTempPath(), $"{FakeCli.DirectoryPrefix}leaked-{Guid.NewGuid():N}");
+        ledger.RecordFailedDelete(leaked);
+
+        var error = Assert.Throws<InvalidOperationException>(ledger.Dispose);
+
+        Assert.Contains(leaked, error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void FakeCliCollection_CarriesTheLedgerAsACollectionFixture()
+    {
+        // Without a fixture instance there is no object that lives across the collection to accumulate leaks
+        // in, and a static field would reintroduce the shared mutable state #910 removed.
+        Assert.Contains(typeof(ICollectionFixture<FakeCliLedger>), typeof(FakeCliCollection).GetInterfaces());
     }
 
     [Fact]

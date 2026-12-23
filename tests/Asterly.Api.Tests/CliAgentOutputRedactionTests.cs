@@ -17,8 +17,13 @@ public sealed class CliAgentOutputRedactionTests : IDisposable
     private const string FakeToken = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
 
     private readonly FakeCli _cli = FakeCli.Create();
+    private readonly FakeCliLedger _ledger;
 
-    public void Dispose() => _cli.Dispose();
+    // Issue 915: teardown reports to the collection ledger, so a directory the delete could not remove is
+    // counted instead of leaking in silence.
+    public CliAgentOutputRedactionTests(FakeCliLedger ledger) => _ledger = ledger;
+
+    public void Dispose() => FakeCli.Delete(_cli.WorkingDirectory, _ledger);
 
     [Fact]
     public async Task ExecuteProcess_Success_RedactsGitHubTokenFromStdout()

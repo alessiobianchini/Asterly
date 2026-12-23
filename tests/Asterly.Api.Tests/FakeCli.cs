@@ -42,17 +42,30 @@ internal sealed class FakeCli : IDisposable
     public void Dispose() => Delete(WorkingDirectory);
 
     /// <summary>
+    /// Issue 915: same best-effort deletion, reporting to <paramref name="ledger"/> if it gives up, so a leak is
+    /// counted instead of vanishing. Consumers in <see cref="FakeCliCollection"/> dispose through this.
+    /// </summary>
+    internal static void Delete(string path, FakeCliLedger ledger)
+    {
+        if (!Delete(path))
+        {
+            ledger.RecordFailedDelete(path);
+        }
+    }
+
+    /// <summary>
     /// Best effort, and silent on purpose: a script whose process has not been reaped yet can hold the
     /// directory open on Windows, and a fixture must never fail a test run by throwing in teardown.
+    /// Returns false when every retry gave up - the caller decides whether that is worth reporting (#915).
     /// </summary>
-    internal static void Delete(string path)
+    internal static bool Delete(string path)
     {
         for (var attempt = 1; attempt <= 5; attempt++)
         {
             try
             {
                 Directory.Delete(path, recursive: true);
-                return;
+                return true;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
@@ -62,6 +75,8 @@ internal sealed class FakeCli : IDisposable
                 }
             }
         }
+
+        return false;
     }
 
     /// <summary>Every directory this fixture family has left under TEMP; used by the teardown guard.</summary>

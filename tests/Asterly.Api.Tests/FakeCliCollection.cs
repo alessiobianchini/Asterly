@@ -7,9 +7,13 @@ namespace Asterly.Api.Tests;
 /// cannot be writing scripts while another one's teardown is counting what is left in TEMP. Without this
 /// grouping, the same classes would parallelize against each other and <c>FakeCliTeardownTests</c> would be
 /// racy. Membership is pinned by FakeCliTeardownTests, same contract-first style as PerfBaselineCollection (#911).
+/// Issue 915: the collection also carries <see cref="FakeCliLedger"/> as a fixture, which is the object the
+/// consumers report a gave-up deletion to. It is constructed once for the collection and disposed after the
+/// last test in it, and it throws there if anything leaked - so a silent delete failure ends the run loudly
+/// instead of leaving directories in TEMP.
 /// </summary>
 [CollectionDefinition(Name)]
-public sealed class FakeCliCollection
+public sealed class FakeCliCollection : ICollectionFixture<FakeCliLedger>
 {
     public const string Name = "Fake CLI script directory";
 }
