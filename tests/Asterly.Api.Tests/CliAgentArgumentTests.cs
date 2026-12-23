@@ -7,7 +7,11 @@ public sealed class CliAgentArgumentTests : IDisposable
 {
     // Issue 910: the script directory belongs to this class, so it is removed when the class finishes
     // instead of staying in TEMP for the lifetime of the machine.
-    private readonly FakeCli _cli = FakeCli.Create();
+    // Issue 915: the fixture is built from the collection ledger, so its own teardown reports a deletion that
+    // gave up instead of returning in silence.
+    private readonly FakeCli _cli;
+
+    public CliAgentArgumentTests(FakeCliLedger ledger) => _cli = FakeCli.Create(ledger);
 
     public void Dispose() => _cli.Dispose();
 

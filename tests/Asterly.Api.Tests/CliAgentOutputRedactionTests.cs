@@ -16,7 +16,11 @@ public sealed class CliAgentOutputRedactionTests : IDisposable
     // A shaped-but-fake GitHub token: the redactor turns it into "ghp_***" (see SecretRedactorTests).
     private const string FakeToken = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
 
-    private readonly FakeCli _cli = FakeCli.Create();
+    private readonly FakeCli _cli;
+
+    // Issue 915: the fixture is built from the collection ledger, so the deletion in Dispose below is
+    // reported there instead of returning in silence.
+    public CliAgentOutputRedactionTests(FakeCliLedger ledger) => _cli = FakeCli.Create(ledger);
 
     public void Dispose() => _cli.Dispose();
 
