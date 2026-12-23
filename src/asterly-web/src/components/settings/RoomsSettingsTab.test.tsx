@@ -247,6 +247,20 @@ describe('RoomsSettingsTab automation in the create form', () => {
     expect(screen.getByRole('checkbox', { name: /stall watchdog/i })).not.toBeChecked()
   })
 
+  // WCAG 2.5.3 (Label in Name): an aria-label that does not contain the visible label breaks
+  // voice control, so the computed name has to equal what the user reads on screen.
+  it('names both automation checkboxes with their visible label', () => {
+    render(<RoomsSettingsTab rooms={[]} bots={[]} plugins={[]} onRoomsChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: /new room/i }))
+
+    const heartbeat = screen.getByRole('checkbox', { name: /heartbeat: prompt/i })
+    const watchdog = screen.getByRole('checkbox', { name: /stall watchdog/i })
+    expect(screen.getByText('Heartbeat: prompt the bots on a schedule')).toBeInTheDocument()
+    expect(screen.getByText('Stall watchdog: nudge when a reply stalls')).toBeInTheDocument()
+    expect(heartbeat).toHaveAccessibleName('Heartbeat: prompt the bots on a schedule')
+    expect(watchdog).toHaveAccessibleName('Stall watchdog: nudge when a reply stalls')
+  })
+
   it('seeds the intervals the server falls back to when a switch is turned on', () => {
     render(<RoomsSettingsTab rooms={[]} bots={[]} plugins={[]} onRoomsChange={vi.fn()} />)
     fireEvent.click(screen.getByRole('button', { name: /new room/i }))

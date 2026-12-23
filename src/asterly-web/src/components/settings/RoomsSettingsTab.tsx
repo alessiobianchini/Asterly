@@ -873,7 +873,6 @@ export function RoomsSettingsTab({
                   <label className="flex items-center gap-2 text-sm text-slate-700">
                     <input
                       type="checkbox"
-                      aria-label="Stall watchdog: nudge when the last bot reply stalls"
                       checked={automation.watchdogEnabled}
                       onChange={(e) => setAutomation((a) => (a ? { ...a, watchdogEnabled: e.target.checked, stallMinutes: intervalFor(e.target.checked, a.stallMinutes, 10) } : a))}
                     />
