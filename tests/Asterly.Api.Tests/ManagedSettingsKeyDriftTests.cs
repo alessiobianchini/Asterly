@@ -1,6 +1,8 @@
 using System.Text.RegularExpressions;
+using Asterly.Api.Data;
 using Asterly.Api.Orchestration;
 using Asterly.Api.Plugins;
+using Microsoft.Extensions.Configuration;
 
 namespace Asterly.Api.Tests;
 
@@ -12,11 +14,17 @@ namespace Asterly.Api.Tests;
 /// direction #830 exists to prevent, and it fails silently because the save endpoint still refuses (#829 AC1).
 /// <see cref="ApprovalPolicyOrderDriftTests"/> already proves that guarding a cross-language copy is cheap and
 /// accepted here; it pins only the policy array, not the three keys. This pins those keys and the copy table that
-/// explains them, in both directions.
+/// explains them, in both directions, and pins the mirror list <see cref="BackendLockedKeys"/> against
+/// <see cref="LockedSettings.Capture"/> itself so a fourth policy on the backend cannot slip past a list that would
+/// otherwise only ever be edited together with the client.
 /// </summary>
 public class ManagedSettingsKeyDriftTests
 {
-    /// <summary>The single source of truth on the backend: every key <see cref="LockedSettings.Capture"/> can report.</summary>
+    /// <summary>
+    /// What the client hand-copies and what the copy table explains, so both guards below compare against the same
+    /// list. Not the source of truth: <see cref="CaptureReportsExactlyTheKeysTheListClaims"/> pins this against
+    /// <see cref="LockedSettings.Capture"/> itself, because a list repeated by hand drifts exactly like the one it guards.
+    /// </summary>
     private static readonly string[] BackendLockedKeys =
     [
         ApprovalPolicyFloor.MinimumPolicyKey,
@@ -63,6 +71,51 @@ public class ManagedSettingsKeyDriftTests
 
         Assert.True(clientKeys.Length > 0, "settingsLocks.ts no longer declares any *KEY constant in the parsed form.");
         Assert.Equal(BackendLockedKeys.OrderBy(key => key, StringComparer.Ordinal), clientKeys.OrderBy(key => key, StringComparer.Ordinal));
+    }
+
+    /// <summary>
+    /// <see cref="BackendLockedKeys"/> is a hand-copy of the three <c>keys.Add(...)</c> calls in
+    /// <see cref="LockedSettings.Capture"/>, so on its own it can only prove the client agrees with a list someone
+    /// maintains by hand - which drifts exactly like the list it guards. This asks <see cref="LockedSettings.Capture"/>
+    /// what it actually reports on an install where every policy is restrictive, and requires the answer to be the
+    /// same set. A fourth policy added on the backend alone therefore fails here instead of reading as "not locked".
+    /// </summary>
+    [Fact]
+    public void CaptureReportsExactlyTheKeysTheListClaims()
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            [ApprovalPolicyFloor.MinimumPolicyKey] = nameof(ApprovalPolicy.Always),
+            [TurboModePolicy.AllowedKey] = "false",
+            [McpCommandPolicy.AllowedCommandsKey + ":0"] = "npx",
+        }).Build();
+
+        var reported = LockedSettings.Capture(configuration).Keys;
+
+        Assert.Equal(
+            BackendLockedKeys.OrderBy(key => key, StringComparer.Ordinal),
+            reported.OrderBy(key => key, StringComparer.Ordinal));
+    }
+
+    /// <summary>
+    /// The guards above find constants by name suffix and single-quoted value, so a <c>*_KEY</c> constant that drifts
+    /// out of that shape - a type annotation, double quotes, a template literal - would silently drop out of the
+    /// assertions and report "no drift". Every exported constant named like a key must therefore be one the parser
+    /// can actually see.
+    /// </summary>
+    [Fact]
+    public void ParserSeesEveryExportedKeyConstant()
+    {
+        var source = LocksSource();
+
+        var namedLikeKeys = Regex.Matches(source, @"^export const (?<name>[A-Z0-9_]*KEY)\b", RegexOptions.Multiline)
+            .Select(match => match.Groups["name"].Value)
+            .ToArray();
+
+        var parsed = ClientKeyConstants(source).Keys.ToArray();
+
+        Assert.True(namedLikeKeys.Length > 0, "settingsLocks.ts no longer exports any *KEY constant in the parsed form.");
+        Assert.Equal(namedLikeKeys.OrderBy(name => name, StringComparer.Ordinal), parsed.OrderBy(name => name, StringComparer.Ordinal));
     }
 
     /// <summary>
