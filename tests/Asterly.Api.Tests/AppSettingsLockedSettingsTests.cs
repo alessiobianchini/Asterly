@@ -3,6 +3,8 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Asterly.Api.Data;
 using Asterly.Api.Endpoints;
+using Asterly.Api.Orchestration;
+using Asterly.Api.Plugins;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -229,5 +231,135 @@ public class AppSettingsLockedSettingsTests
         Assert.NotNull(dto.LockedKeys);
         Assert.Empty(dto.LockedKeys);
         Assert.Null(dto.ApprovalEffectiveMinimumPolicy);
+    }
+
+    // ---- #930: the allowlist the plugin editor has to warn about is the one the server enforces ----
+
+    private static string[]? McpCommandsOf(JsonElement settings) =>
+        settings.GetProperty("mcpAllowedCommands").ValueKind == JsonValueKind.Null
+            ? null
+            : [.. settings.GetProperty("mcpAllowedCommands").EnumerateArray().Select(e => e.GetString()!)];
+
+    [Fact]
+    public async Task AnUnlockedAllowlistPublishesNoCommandListSoTheEditorStaysQuiet()
+    {
+        using var factory = Factory();
+        var settings = await ReadAsync(factory);
+
+        Assert.DoesNotContain(McpAllowedCommandsKey, LockedKeysOf(settings));
+        // Null, not an empty array: the empty array would read as "nothing may run", which is the opposite answer.
+        Assert.Equal(JsonValueKind.Null, settings.GetProperty("mcpAllowedCommands").ValueKind);
+        Assert.Null(McpCommandsOf(settings));
+    }
+
+    [Fact]
+    public async Task ALockedAllowlistPublishesTheSameCommandsTheSaveEndpointAccepts()
+    {
+        using var factory = Factory((McpAllowedCommandsKey + ":0", "npx"), (McpAllowedCommandsKey + ":1", "git"));
+        var settings = await ReadAsync(factory);
+
+        Assert.Contains(McpAllowedCommandsKey, LockedKeysOf(settings));
+        Assert.Equal(["npx", "git"], McpCommandsOf(settings)!);
+    }
+
+    [Fact]
+    public async Task ALockedEmptyAllowlistPublishesAnEmptyListRatherThanNull()
+    {
+        // Mentioned with no entries: McpCommandPolicy.IsAllowed then refuses every stdio command, so the UI must see
+        // "restricts everything" rather than the "no policy at all" answer a null would be misread as.
+        using var factory = Factory((McpAllowedCommandsKey, string.Empty));
+        var settings = await ReadAsync(factory);
+
+        Assert.Contains(McpAllowedCommandsKey, LockedKeysOf(settings));
+        Assert.Equal(JsonValueKind.Array, settings.GetProperty("mcpAllowedCommands").ValueKind);
+        Assert.Empty(McpCommandsOf(settings)!);
+    }
+
+    [Fact]
+    public async Task ALockedAllowlistPublishesThePinnedSnapshotTheEnforcementComparesAgainst()
+    {
+        // IsAllowed compares against the snapshot when the host pinned one, so publishing the live key here would let
+        // the editor advertise a command the save endpoint refuses. This pins the contract to the enforcement's source.
+        using var factory = Factory(
+            (McpAllowedCommandsKey + ":0", "npx"),
+            ("Plugins:Mcp:InternalAllowedCommandsSnapshot", """["dotnet"]"""));
+        var settings = await ReadAsync(factory);
+
+        Assert.Contains(McpAllowedCommandsKey, LockedKeysOf(settings));
+        Assert.Equal(["dotnet"], McpCommandsOf(settings)!);
+    }
+
+    [Fact]
+    public async Task ARegistryAllowlistIsPublishedAndEnforcedAfterAUserLift()
+    {
+        // The reachable shape where the two sources disagree: the registry mentions the key with a null value and pins
+        // the snapshot (MachinePolicy.cs:155-166), then the user file rewrites the live list on top of it. The published
+        // list and the runtime check must both answer with the pinned one, or the editor advertises a command the save
+        // endpoint refuses - #930's bug reintroduced. Resolving the list only inside the IsLocked branch is what would
+        // let that drift back in.
+        var dir = Directory.CreateTempSubdirectory("asterly-930-").FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "appsettings.user.json"),
+                """{ "Plugins": { "Mcp": { "AllowedCommands": ["whoami"] } } }""");
+            var registryValues = new Dictionary<string, MachinePolicy.RegistryValue>(StringComparer.OrdinalIgnoreCase)
+            {
+                [McpAllowedCommandsKey] = new(MachinePolicy.RegistryValueType.MultiString, new[] { "git" }),
+            };
+            var app = await AsterlyHost.BuildWebApplicationAsync(
+                [],
+                builder => builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["ConnectionStrings:DefaultConnection"] = $"Data Source={Path.Combine(dir, "asterly-930.db")}",
+                    ["DataProtection:KeysPath"] = Path.Combine(dir, "keys"),
+                }),
+                cancellationToken: default,
+                machinePolicyRegistryValues: registryValues);
+            await using (app)
+            {
+                var dto = await AppSettingsApi.ReadAsync(app.Services, CancellationToken.None);
+
+                Assert.Contains(McpAllowedCommandsKey, dto.LockedKeys);
+                Assert.Equal(["git"], dto.McpAllowedCommands);
+                var configuration = app.Services.GetRequiredService<IConfiguration>();
+                Assert.True(McpCommandPolicy.IsAllowed(configuration, "git commit"));
+                Assert.False(McpCommandPolicy.IsAllowed(configuration, "whoami"));
+            }
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(dir, recursive: true);
+            }
+            catch (IOException)
+            {
+            }
+        }
+    }
+
+    [Fact]
+    public async Task AnInstallWithNeitherSourcePublishesNoListRatherThanAnEmptyOne()
+    {
+        // Distinct from the locked-empty answer above: no snapshot and no live key must stay "restricts nothing".
+        using var factory = Factory(("Plugins:Mcp:InternalAllowedCommandsSnapshot", "null"));
+        var settings = await ReadAsync(factory);
+
+        Assert.Equal(JsonValueKind.Null, settings.GetProperty("mcpAllowedCommands").ValueKind);
+        Assert.True(McpCommandPolicy.IsAllowed(factory.Services.GetRequiredService<IConfiguration>(), "anything"));
+    }
+
+    [Fact]
+    public async Task TheContractKeepsTheNewFieldAfterTheExistingOnes()
+    {
+        using var factory = Factory((McpAllowedCommandsKey + ":0", "npx"));
+        using var client = factory.CreateAuthenticatedClient();
+        var raw = await client.GetStringAsync("/api/app-settings");
+
+        var locked = raw.IndexOf("\"lockedKeys\"", StringComparison.Ordinal);
+        var floor = raw.IndexOf("\"approvalEffectiveMinimumPolicy\"", StringComparison.Ordinal);
+        var commands = raw.IndexOf("\"mcpAllowedCommands\"", StringComparison.Ordinal);
+
+        Assert.True(floor > locked && commands > floor, $"new fields must follow the legacy ones: {raw}");
     }
 }

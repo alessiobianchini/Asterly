@@ -23,6 +23,13 @@ public sealed record AppSettingsDto(bool KeepAwakeEnabled, bool AutomationEnable
     /// this instead of the stored row, so the screen agrees with what the run does (#679, #829).
     /// </summary>
     public ApprovalPolicy? ApprovalEffectiveMinimumPolicy { get; init; }
+
+    /// <summary>
+    /// The MCP commands the organization allows, or null when the allowlist is not locked (#930). The plugin editor
+    /// uses it to warn before a save the server would refuse; an empty list is a real answer ("no stdio command"),
+    /// which is why it is null-vs-list and not an optional-with-default.
+    /// </summary>
+    public IReadOnlyList<string>? McpAllowedCommands { get; init; }
 }
 
 /// <summary>Request body of PUT: the field is nullable so a missing or misspelled one is a 400, not "false" (#293).</summary>
@@ -95,7 +102,12 @@ public static class AppSettingsApi
     /// Both fields sit after the legacy ones, so an old consumer keeps deserializing the same positional record.
     /// </summary>
     private static AppSettingsDto WithLocked(AppSettingsDto dto, LockedSettings locked) =>
-        dto with { LockedKeys = locked.Keys, ApprovalEffectiveMinimumPolicy = locked.MinimumPolicy };
+        dto with
+        {
+            LockedKeys = locked.Keys,
+            ApprovalEffectiveMinimumPolicy = locked.MinimumPolicy,
+            McpAllowedCommands = locked.McpAllowedCommands,
+        };
 
     /// <summary>The master switch lives in configuration, not in the settings table: it has no runtime writer (#576).</summary>
     private static bool AutomationEnabledOf(IConfiguration? configuration) =>

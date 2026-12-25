@@ -26,9 +26,7 @@ internal static class McpCommandPolicy
             return true;
         }
 
-        var commands = configuration[SnapshotKey] is { } snapshot
-            ? JsonSerializer.Deserialize<string[]>(snapshot)
-            : ReadConfiguredList(configuration);
+        var commands = ResolveAllowed(configuration);
         if (commands is null)
         {
             return true;
@@ -41,6 +39,16 @@ internal static class McpCommandPolicy
 
     /// <summary>Whether an administrator restricted the command list at all, which is what makes it locked (#881).</summary>
     internal static bool IsConfigured(IConfiguration configuration) => ReadConfiguredList(configuration) is not null;
+
+    /// <summary>
+    /// The list <see cref="IsAllowed"/> compares against, resolved once so the enforcement and the contract the
+    /// settings UI reads cannot drift: the pinned snapshot when there is one, the live configured list otherwise
+    /// (#930). Null means the policy restricts no command at all, which is a different answer from an empty list.
+    /// </summary>
+    internal static string[]? ResolveAllowed(IConfiguration configuration) =>
+        configuration[SnapshotKey] is { } snapshot
+            ? JsonSerializer.Deserialize<string[]>(snapshot)
+            : ReadConfiguredList(configuration);
 
     private static string[]? ReadConfiguredList(IConfiguration configuration)
     {
