@@ -1,16 +1,34 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { PluginsSettingsTab } from './PluginsSettingsTab'
-import { deletePlugin, testPlugin, updatePlugin } from '../../api/client'
-import type { BotResponse, PluginResponse } from '../../types/api'
+import { createPlugin, deletePlugin, fetchAppSettings, testPlugin, updatePlugin } from '../../api/client'
+import type { AppSettings, BotResponse, PluginResponse } from '../../types/api'
 import { ConfirmProvider } from '../ui/ConfirmDialog/ConfirmDialog'
 
 vi.mock('../../api/client', () => ({
   createPlugin: vi.fn(),
   deletePlugin: vi.fn(),
+  fetchAppSettings: vi.fn(async () => appSettings()),
   testPlugin: vi.fn(),
   updatePlugin: vi.fn(),
 }))
+
+/**
+ * The managed-state answer for these cases (#930). An unlocked install is the default: `mcpAllowedCommands` stays
+ * null, which must keep the endpoint field completely quiet.
+ */
+function appSettings(over: Partial<AppSettings> = {}): AppSettings {
+  return {
+    keepAwakeEnabled: false,
+    automationEnabled: false,
+    lockedKeys: [],
+    approvalEffectiveMinimumPolicy: null,
+    mcpAllowedCommands: null,
+    ...over,
+  } as AppSettings
+}
+
+const MCP_LOCK = ['Plugins:Mcp:AllowedCommands']
 
 afterEach(() => vi.clearAllMocks())
 
@@ -238,5 +256,185 @@ describe('plugin delete versus bound bots changed while the dialog is open (issu
     await vi.waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
 
     expect(screen.getByText(/1 more bot was bound to it after this dialog opened/)).toBeInTheDocument()
+  })
+})
+
+// Issue 930: the plugin editor must say that a command the organization's MCP allowlist excludes will be refused,
+// before the user fills in the whole form - and must stay silent about a save the server would have accepted.
+describe('PluginsSettingsTab against the managed MCP allowlist (issue 930)', () => {
+  const REFUSAL = /not in your organization.s allowed list/
+
+  const mcpPlugin = (over: Partial<PluginResponse> = {}) =>
+    plugin({ id: 'pl-mcp', name: 'fetch-mcp', kind: 'MCP', endpointOrCommand: 'npx @acme/server', ...over })
+
+  /** Opens the editor for one MCP plugin and returns the field the policy checks. */
+  async function openMcpEditor(settings: Partial<AppSettings>, over: Partial<PluginResponse> = {}) {
+    vi.mocked(fetchAppSettings).mockResolvedValueOnce(appSettings(settings))
+    render(<PluginsSettingsTab plugins={[mcpPlugin(over)]} onPluginsChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit fetch-mcp' }))
+    const endpoint = await screen.findByLabelText(/Endpoint or Command/i)
+    await vi.waitFor(() => expect(endpoint).toBeInTheDocument())
+    return endpoint as HTMLInputElement
+  }
+
+  const typeCommand = (input: HTMLInputElement, value: string) =>
+    fireEvent.change(input, { target: { value } })
+
+  it('states the allowed commands as a hint while typing, without a refusal', async () => {
+    const endpoint = await openMcpEditor({ lockedKeys: MCP_LOCK, mcpAllowedCommands: ['npx', 'node'] })
+
+    typeCommand(endpoint, 'np')
+
+    expect(screen.getByText(/Your organization allows: npx, node/)).toBeInTheDocument()
+    expect(screen.queryByText(REFUSAL)).not.toBeInTheDocument()
+    expect(endpoint).not.toBeInvalid()
+  })
+
+  it('warns once the value settles on blur, and names the field as invalid', async () => {
+    const endpoint = await openMcpEditor({ lockedKeys: MCP_LOCK, mcpAllowedCommands: ['node'] })
+
+    typeCommand(endpoint, 'npx @acme/server')
+    expect(screen.queryByText(REFUSAL)).not.toBeInTheDocument()
+
+    fireEvent.blur(endpoint)
+
+    expect(screen.getByText(REFUSAL)).toBeInTheDocument()
+    expect(endpoint).toBeInvalid()
+    expect(endpoint).toHaveAccessibleDescription(/not in your organization.s allowed list/)
+  })
+
+  it('stays silent for a command the allowlist covers', async () => {
+    const endpoint = await openMcpEditor({ lockedKeys: MCP_LOCK, mcpAllowedCommands: ['npx'] })
+
+    typeCommand(endpoint, 'npx @acme/server')
+    fireEvent.blur(endpoint)
+
+    expect(screen.queryByText(REFUSAL)).not.toBeInTheDocument()
+    expect(endpoint).not.toBeInvalid()
+  })
+
+  it('accepts an absolute http URL even when no command is allowed', async () => {
+    const endpoint = await openMcpEditor({ lockedKeys: MCP_LOCK, mcpAllowedCommands: [] }, { endpointOrCommand: '' })
+
+    typeCommand(endpoint, 'https://mcp.example.com/sse')
+    fireEvent.blur(endpoint)
+
+    expect(screen.queryByText(REFUSAL)).not.toBeInTheDocument()
+    expect(screen.getByText(/No MCP commands are allowed/)).toBeInTheDocument()
+  })
+
+  it('stops the save locally and focuses the field instead of posting a refused command', async () => {
+    const endpoint = await openMcpEditor({ lockedKeys: MCP_LOCK, mcpAllowedCommands: ['node'] })
+
+    typeCommand(endpoint, 'npx @acme/server')
+    fireEvent.click(screen.getByRole('button', { name: 'Save Plugin' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/was not saved/)
+    expect(updatePlugin).not.toHaveBeenCalled()
+    expect(document.getElementById('plugin-endpoint')).toHaveFocus()
+  })
+
+  it('saves a command the allowlist covers without warning', async () => {
+    vi.mocked(updatePlugin).mockResolvedValue(mcpPlugin())
+    const endpoint = await openMcpEditor({ lockedKeys: MCP_LOCK, mcpAllowedCommands: ['npx'] })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save Plugin' }))
+
+    await vi.waitFor(() => expect(updatePlugin).toHaveBeenCalledTimes(1))
+    expect(endpoint.value).toBe('npx @acme/server')
+    expect(screen.queryByText(REFUSAL)).not.toBeInTheDocument()
+  })
+
+  it('does not apply the command policy to a non-MCP kind', async () => {
+    vi.mocked(updatePlugin).mockImplementation(async (_id, payload) =>
+      plugin({
+        name: payload.name,
+        kind: payload.kind ?? undefined,
+        endpointOrCommand: payload.endpointOrCommand ?? undefined,
+        isEnabled: payload.isEnabled ?? undefined,
+        configJson: payload.configJson ?? undefined,
+      }),
+    )
+    vi.mocked(fetchAppSettings).mockResolvedValueOnce(
+      appSettings({ lockedKeys: MCP_LOCK, mcpAllowedCommands: [] }),
+    )
+    render(<PluginsSettingsTab plugins={[plugin({ kind: 'builtin:cli-agent', endpointOrCommand: 'claude' })]} onPluginsChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit github' }))
+
+    await vi.waitFor(async () => expect(await screen.findByRole('button', { name: 'Save Plugin' })).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: 'Save Plugin' }))
+
+    await vi.waitFor(() => expect(updatePlugin).toHaveBeenCalledTimes(1))
+    expect(screen.queryByText(REFUSAL)).not.toBeInTheDocument()
+  })
+
+  it('says the managed state is still being checked instead of reading as unrestricted', async () => {
+    let resolveSettings: (value: AppSettings) => void = () => {}
+    vi.mocked(fetchAppSettings).mockImplementationOnce(
+      () => new Promise<AppSettings>((resolve) => { resolveSettings = resolve }),
+    )
+    render(<PluginsSettingsTab plugins={[mcpPlugin()]} onPluginsChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit fetch-mcp' }))
+
+    expect(await screen.findByText(/Checking which commands your organization allows/)).toBeInTheDocument()
+    expect(screen.queryByText('Managed')).not.toBeInTheDocument()
+
+    await act(async () => {
+      resolveSettings(appSettings({ lockedKeys: MCP_LOCK, mcpAllowedCommands: ['node'] }))
+    })
+
+    expect(await screen.findByText('Managed')).toBeInTheDocument()
+    expect(screen.queryByText(/Checking which commands your organization allows/)).not.toBeInTheDocument()
+  })
+
+  it('says the managed state is unavailable rather than implying the field is free, and recovers on retry', async () => {
+    vi.mocked(fetchAppSettings).mockRejectedValueOnce(new Error('Settings unavailable'))
+    render(<PluginsSettingsTab plugins={[mcpPlugin()]} onPluginsChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit fetch-mcp' }))
+
+    expect(await screen.findByText(/Managed state unavailable/)).toBeInTheDocument()
+    expect(screen.queryByText('Managed')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /retry/i }))
+
+    await vi.waitFor(() => expect(screen.queryByText(/Managed state unavailable/)).not.toBeInTheDocument())
+  })
+
+  it('keeps the endpoint field quiet when the install locks nothing', async () => {
+    const endpoint = await openMcpEditor({ lockedKeys: [], mcpAllowedCommands: null })
+
+    typeCommand(endpoint, 'anything-at-all')
+    fireEvent.blur(endpoint)
+
+    expect(screen.queryByText('Managed')).not.toBeInTheDocument()
+    expect(screen.queryByText(REFUSAL)).not.toBeInTheDocument()
+    expect(endpoint).not.toBeInvalid()
+    // An unlocked install still sends the value, so the field must not be described by an empty container.
+    expect(endpoint).not.toHaveAttribute('aria-describedby')
+  })
+
+  it('marks a stored command the allowlist no longer covers, in the list row', async () => {
+    vi.mocked(fetchAppSettings).mockResolvedValueOnce(appSettings({ lockedKeys: MCP_LOCK, mcpAllowedCommands: ['node'] }))
+    render(<PluginsSettingsTab plugins={[mcpPlugin()]} onPluginsChange={vi.fn()} />)
+
+    expect(await screen.findByText(/saving this plugin would be refused/)).toBeInTheDocument()
+  })
+
+  it('creates a plugin through the type chooser without a spurious refusal', async () => {
+    vi.mocked(createPlugin).mockResolvedValue(mcpPlugin())
+    vi.mocked(fetchAppSettings).mockResolvedValueOnce(
+      appSettings({ lockedKeys: MCP_LOCK, mcpAllowedCommands: ['npx'] }),
+    )
+    render(<PluginsSettingsTab plugins={[]} onPluginsChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: /add plugin/i }))
+    fireEvent.click(screen.getByRole('radio', { name: 'MCP' }))
+
+    const endpoint = (await screen.findByLabelText(/Endpoint or Command/i)) as HTMLInputElement
+    fireEvent.change(screen.getByLabelText(/Plugin Name/i), { target: { value: 'fetch-mcp' } })
+    typeCommand(endpoint, 'npx @acme/server')
+    fireEvent.click(screen.getByRole('button', { name: 'Create Plugin' }))
+
+    await vi.waitFor(() => expect(createPlugin).toHaveBeenCalledTimes(1))
+    expect(screen.queryByText(REFUSAL)).not.toBeInTheDocument()
   })
 })

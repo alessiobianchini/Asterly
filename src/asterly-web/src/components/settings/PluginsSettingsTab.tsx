@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { Pencil, PlugZap, Plus, Trash2 } from 'lucide-react'
 import { createPlugin, deletePlugin, testPlugin, updatePlugin } from '../../api/client'
 import type { BotResponse, PluginResponse, PluginUpsertRequest } from '../../types/api'
@@ -9,6 +9,9 @@ import { serializeForm } from './settingsFormDirty'
 import { findDuplicateName, getDuplicateNameIds } from './settingsValidation'
 import { useConfirm } from '../ui/ConfirmDialog/useConfirm'
 import { useLatestValue } from '../../hooks/useLatestValue'
+import { useLockedSettings } from '../../hooks/useLockedSettings'
+import { MCP_ALLOWLIST_KEY, describeLockedSetting, describeMcpAllowlist, isRefusedByMcpAllowlist } from './settingsLocks'
+import { ManagedSettingBadge, ManagedSettingNote } from './ManagedSettingBadge'
 
 function parseConfigObject(configJson: string): Record<string, unknown> | null {
   try {
@@ -44,6 +47,19 @@ function updateConfigKey(configJson: string, key: string, value: string): string
 }
 
 const SECRET_PLACEHOLDER = '***'
+
+/** The stop message for a command the organization's allowlist excludes (#930). */
+const MCP_REFUSAL_ERROR =
+  'This MCP command is not in your organization’s allowed list, so it was not saved. Enter one from the list, or an http or https endpoint URL.'
+
+/**
+ * Whether the MCP command policy applies to this kind. The save endpoint checks it case-insensitively and treats an
+ * empty kind as MCP (`PluginsEndpoints.cs:41-43`), so the editor mirrors both - gating a `builtin:*` kind would warn
+ * about a save the endpoint never policy-checks (#930).
+ */
+function mcpPolicyAppliesTo(kind: string): boolean {
+  return (kind.trim() || 'MCP').toLowerCase() === 'mcp'
+}
 
 // Mirrors PluginConfigHelper.IsSecretKey on the server, so the JSON view hides exactly what the API redacts.
 function isSecretConfigKey(key: string): boolean {
@@ -154,6 +170,28 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
   // refresh replaced `plugins`; the write-back must resolve against the latest list.
   const pluginsRef = useLatestValue(plugins)
   const botsRef = useLatestValue(bots)
+  // #930: the organization's MCP command allowlist. The plugin form writes `endpointOrCommand`, and the save endpoint
+  // refuses a command outside that list with a bare 400, so the editor reads the same list the enforcement compares
+  // against and says so before the user fills in the whole form. `mcpAllowedCommands` is null when nothing is locked,
+  // which keeps every field quiet - a lock the backend never set must not be advertised.
+  const {
+    mcpAllowedCommands,
+    isLocked,
+    pending: locksPending,
+    failed: locksFailed,
+    retry: retryLocks,
+  } = useLockedSettings()
+  const allowlistLocked = isLocked(MCP_ALLOWLIST_KEY) || mcpAllowedCommands !== null
+  // Which refusal copy to render for one value. The allowlist is the fact and `allowlistLocked` only the label: an
+  // install that locks the key publishes a list, and `isRefusedByMcpAllowlist` stays as permissive as the server, so
+  // a null list refuses nothing and never warns (#930, review finding 2).
+  const mcpRefusal = (kind: string, value: string) =>
+    mcpPolicyAppliesTo(kind) && isRefusedByMcpAllowlist(value, mcpAllowedCommands)
+  const mcpEndpointHintId = useId()
+  // #930 (UX spec 2): the refusal is said when the value is *settled* - on blur or on submit - never on every
+  // keystroke, because `np` becomes `npx` and a half-typed command has no way to satisfy the message. Typing resets
+  // it, so the warning cannot go stale about a value the user has already changed.
+  const [mcpEndpointValidated, setMcpEndpointValidated] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [isFormOpen, setIsFormOpen] = useState(false)
   const [form, setForm] = useState<PluginFormState>(() => emptyPluginForm())
@@ -175,6 +213,19 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
 
   const editingPlugin = editingId ? plugins.find((p) => p.id === editingId) ?? null : null
   const isCreating = !editingId
+  // The kind the save endpoint policy-checks. POST turns a blank kind into mcp (`PluginsEndpoints.cs:41,53`); PUT
+  // keeps the stored one (`:85,99-102`), which is what an edit with a cleared field sends. A `builtin:*` plugin
+  // therefore never enters the check, in either route (#930, review finding 2).
+  const policyKind = form.kind.trim() || editingPlugin?.kind || 'MCP'
+  // The refusal for the value in the field, said only once the value is settled (blur or submit), and the hint that
+  // replaces it while the user is still typing (#930, UX spec 1-2).
+  const endpointRefused = mcpRefusal(policyKind, form.endpointOrCommand)
+  const endpointRefusalShown = endpointRefused && mcpEndpointValidated
+  const endpointHint = describeMcpAllowlist(mcpAllowedCommands)
+  // `aria-describedby` may only point at a container that actually says something: an empty description adds a
+  // meaningless reference to the field's accessible description (#930, review finding 2).
+  const mcpHintHasContent =
+    allowlistLocked || locksPending || locksFailed || endpointRefusalShown || endpointHint !== ''
   const selectedType: PluginTypeOption | undefined = pluginTypeByKind(form.kind)
   const duplicateNameIds = getDuplicateNameIds(plugins)
   const dependentBotsIn = (botList: BotResponse[], plugin: PluginResponse) =>
@@ -185,6 +236,7 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
     setEditingId(null)
     setForm(emptyPluginForm())
     setError(null)
+    setMcpEndpointValidated(false)
     setIsFormOpen(true)
   }
 
@@ -192,6 +244,7 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
     setEditingId(plugin.id)
     setForm(pluginToForm(plugin))
     setError(null)
+    setMcpEndpointValidated(false)
     setIsFormOpen(true)
   }
 
@@ -199,6 +252,7 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
     setIsFormOpen(false)
     setEditingId(null)
     setError(null)
+    setMcpEndpointValidated(false)
   }
 
   function handleKindChange(nextKind: string) {
@@ -256,6 +310,17 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
       JSON.parse(rawConfig)
     } catch {
       setError('Config JSON must be valid JSON.')
+      return
+    }
+
+    // #930 (UX spec 3): a command the organization's allowlist excludes is stopped here rather than at the server, so
+    // the message lands next to the field the user must fix instead of as an opaque 400 after a round trip. For an
+    // MCP kind the endpoint is stored exactly as sent (`PluginConfigHelper.MergeEndpoint` only rewrites secret kinds),
+    // so this value is the one the policy will compare.
+    setMcpEndpointValidated(true)
+    if (mcpRefusal(policyKind, form.endpointOrCommand)) {
+      setError(MCP_REFUSAL_ERROR)
+      document.getElementById('plugin-endpoint')?.focus()
       return
     }
 
@@ -807,15 +872,57 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
           <div>
             <label htmlFor="plugin-endpoint" className="block text-sm font-medium text-slate-700">
               Endpoint or Command
+              {allowlistLocked && (
+                <ManagedSettingBadge label="Managed" keyName={MCP_ALLOWLIST_KEY} className="ml-2 align-middle" />
+              )}
             </label>
             <input
               id="plugin-endpoint"
               type="text"
               value={form.endpointOrCommand}
-              onChange={(e) => setForm((f) => ({ ...f, endpointOrCommand: e.target.value }))}
+              onChange={(e) => {
+                setMcpEndpointValidated(false)
+                setForm((f) => ({ ...f, endpointOrCommand: e.target.value }))
+              }}
+              onBlur={() => setMcpEndpointValidated(true)}
+              aria-invalid={endpointRefusalShown || undefined}
+              aria-describedby={mcpHintHasContent ? mcpEndpointHintId : undefined}
               placeholder="https://mcp.example.com or npx @modelcontextprotocol/server-..."
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+              className={`mt-1 w-full rounded-lg border px-3 py-2 text-sm text-slate-900 focus:outline-none ${
+                endpointRefusalShown
+                  ? 'border-red-300 focus:border-red-500'
+                  : 'border-slate-300 focus:border-indigo-500'
+              }`}
             />
+            {/* The reason sits below the field as text, never only in a tooltip (#922 pattern, #930 AC). While the
+                user is still typing the allowlist is stated as a neutral hint, and the refusal only once the value is
+                settled on blur or submit (#930, UX spec 1-3) - a polite live region would re-announce per keystroke. */}
+            <div id={mcpEndpointHintId} className="space-y-0.5">
+              {allowlistLocked && (
+                <ManagedSettingNote reason={describeLockedSetting(MCP_ALLOWLIST_KEY).reason} />
+              )}
+              {locksPending && (
+                <p className="mt-1 text-xs text-slate-600">Checking which commands your organization allows…</p>
+              )}
+              {locksFailed && (
+                <p className="mt-1 text-xs font-medium text-amber-800">
+                  Managed state unavailable.{' '}
+                  <button type="button" onClick={retryLocks} className="font-medium text-indigo-600 hover:text-indigo-700">
+                    Retry
+                  </button>
+                </p>
+              )}
+              {endpointHint && !endpointRefusalShown && (
+                <p className="mt-1 text-xs text-slate-600">{endpointHint}</p>
+              )}
+              {/* Always mounted with its text toggled, because a live region added to the DOM together with its
+                  content is not reliably announced; the neutral hint above stays out of it (#930, UX spec 2). */}
+              <p aria-live="polite" className={`text-xs font-medium text-red-600 ${endpointRefusalShown ? 'mt-1' : ''}`}>
+                {endpointRefusalShown
+                  ? 'This command is not in your organization’s allowed list, so saving would be refused.'
+                  : ''}
+              </p>
+            </div>
           </div>
 
           {form.kind === 'builtin:notifier' && (
@@ -922,6 +1029,13 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
                 {plugin.endpointOrCommand && (
                   <p className="mt-1 truncate font-mono text-xs text-slate-500">
                     {plugin.endpointOrCommand}
+                  </p>
+                )}
+                {/* #930: a stored command the organization's allowlist no longer covers. The row stays editable -
+                    refusing to save is the server's job - but the mismatch is said here, not only at save time. */}
+                {mcpRefusal(plugin.kind, plugin.endpointOrCommand) && (
+                  <p className="mt-1 text-xs font-medium text-red-600">
+                    Not in your organization&rsquo;s allowed MCP commands, so saving this plugin would be refused.
                   </p>
                 )}
                 {(() => {
