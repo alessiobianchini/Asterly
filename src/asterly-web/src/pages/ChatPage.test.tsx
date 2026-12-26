@@ -317,14 +317,10 @@ async function findTurboToggle(name: string) {
 describe('ChatPage', () => {
   beforeEach(() => {
     vi.restoreAllMocks()
-    // TurboBanner's Hide writes a per-room flag to localStorage (#704). Without clearing it, one test that clicks Hide
-    // leaks into every later test of the same room and silently suppresses the banner they then fail to find.
-    localStorage.clear()
   })
 
   afterEach(() => {
     vi.restoreAllMocks()
-    localStorage.clear()
   })
 
   it('shows the active room rules in a collapsible panel', async () => {
