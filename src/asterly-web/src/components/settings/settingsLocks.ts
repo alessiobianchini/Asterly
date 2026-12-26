@@ -72,7 +72,10 @@ export function isPrivateAddressHost(host: string): boolean {
   if (trimmed.toLowerCase().endsWith('.localhost')) return true
   // WHATWG and .NET both serialize ::ffff:a.b.c.d with a dotted tail; treat it as the IPv4 it reaches.
   const mapped = /^::ffff:(.+)$/.exec(trimmed.toLowerCase())
-  const value = mapped ? mapped[1] : trimmed
+  // Lower-cased because the IPv6 word test below is hex-only: IPAddress.TryParse on the server is case-insensitive, so
+  // an uppercase literal such as FE80::1 is private there and has to be private here too (#947's CI run is what
+  // surfaced the difference - the drift class #930 removed, still live in the address text).
+  const value = (mapped ? mapped[1] : trimmed).toLowerCase()
   const octets = matchIpv4(value)
   if (octets) return isPrivateIpv4Octets(octets[0], octets[1])
   if (value.includes(':')) return isPrivateIpv6(value)
