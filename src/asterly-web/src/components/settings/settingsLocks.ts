@@ -75,7 +75,9 @@ export function isPrivateAddressHost(host: string): boolean {
   // Lower-cased because the IPv6 word test below is hex-only: IPAddress.TryParse on the server is case-insensitive, so
   // an uppercase literal such as FE80::1 is private there and has to be private here too (#947's CI run is what
   // surfaced the difference - the drift class #930 removed, still live in the address text).
-  const value = (mapped ? mapped[1] : trimmed).toLowerCase()
+  // The %zone suffix is a scope id, not part of the address: the server's parser accepts and ignores it, so the
+  // spelling fe80::1%eth0 names the same link-local host and must get the same answer here.
+  const value = (mapped ? mapped[1] : trimmed).toLowerCase().replace(/%.*$/, '')
   const octets = matchIpv4(value)
   if (octets) return isPrivateIpv4Octets(octets[0], octets[1])
   if (value.includes(':')) return isPrivateIpv6(value)
