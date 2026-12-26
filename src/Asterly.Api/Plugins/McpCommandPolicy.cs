@@ -97,8 +97,23 @@ internal static class McpCommandPolicy
     /// </summary>
     internal static bool IsPrivateAddressHost(string host)
     {
+        // A trailing dot is the root label, not a different host: "localhost." and "127.0.0.1." are the same
+        // endpoints typed a second way (#947), and a text-only rule that missed the spelling would be bypassed by it.
         var trimmed = host.Trim('[', ']');
+        if (trimmed.EndsWith('.', StringComparison.Ordinal))
+        {
+            trimmed = trimmed[..^1];
+        }
+
         if (string.Equals(trimmed, "localhost", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        // RFC 6761 reserves the whole .localhost suffix for loopback, so a resolver is not consulted for it: names
+        // under it are this machine by definition. The check is on the label boundary, so neither "mylocalhost"
+        // nor "localhost.example.com" is caught.
+        if (trimmed.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase))
         {
             return true;
         }
@@ -121,14 +136,20 @@ internal static class McpCommandPolicy
         // Written as explicit ranges, not IPAddress.IsLoopback, so this list and the one in settingsLocks.ts can be
         // compared line by line (#930's lesson: two resolvers that each know "private" drift). 0.0.0.0/8 is here
         // because connecting to it reaches this machine, which is the whole class of endpoint this rule bounds.
+        // 100.64.0.0/10 is carrier-grade NAT (#947): it has 10/8's problem, an address that names something inside
+        // the network rather than the public internet a command allowlist was written to allow instead.
         static bool IsPrivateIPv4(byte[] b) =>
             b[0] is 0 or 10 or 127 || (b[0] == 169 && b[1] == 254) ||
-            (b[0] == 172 && b[1] >= 16 && b[1] <= 31) || (b[0] == 192 && b[1] == 168);
+            (b[0] == 172 && b[1] >= 16 && b[1] <= 31) || (b[0] == 192 && b[1] == 168) ||
+            (b[0] == 100 && b[1] >= 64 && b[1] <= 127);
 
         static bool IsPrivateIPv6(byte[] b) =>
             // fc00::/7 unique-local. "::" (all zeroes) is deliberately absent: it is the unspecified address, and an
             // endpoint that names it is not naming an internal host. "::1" is.
             (b[0] & 0xFE) == 0xFC ||
+            // fe80::/10 link-local (#947), the IPv6 counterpart of the 169.254/16 refused above: it is only ever
+            // reachable from this segment, so it names this network, not the internet.
+            (b[0] == 0xFE && (b[1] & 0xC0) == 0x80) ||
             (b[14] == 0 && b[15] == 1 && b.AsSpan(0, 14).IndexOfAnyExcept((byte)0) < 0);
     }
 

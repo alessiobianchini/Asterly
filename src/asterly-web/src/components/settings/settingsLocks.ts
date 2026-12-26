@@ -64,8 +64,12 @@ function httpUrlHost(value: string): string | null {
  * the copy must never claim it is.
  */
 export function isPrivateAddressHost(host: string): boolean {
-  const trimmed = host.replace(/^\[|\]$/g, '')
+  // A trailing dot is the root label, not another host (server: McpCommandPolicy.IsPrivateAddressHost, #947).
+  const trimmed = host.replace(/^\[|\]$/g, '').replace(/\.$/, '')
   if (trimmed.toLowerCase() === 'localhost') return true
+  // RFC 6761 reserves the whole .localhost suffix for loopback, and no resolver is consulted for it. The label
+  // boundary matters: "mylocalhost" and "localhost.example.com" are not under it.
+  if (trimmed.toLowerCase().endsWith('.localhost')) return true
   // WHATWG and .NET both serialize ::ffff:a.b.c.d with a dotted tail; treat it as the IPv4 it reaches.
   const mapped = /^::ffff:(.+)$/.exec(trimmed.toLowerCase())
   const value = mapped ? mapped[1] : trimmed
@@ -92,11 +96,19 @@ function isPrivateIpv6(text: string): boolean {
     return isPrivateIpv4Octets(bytes[12], bytes[13])
   }
   // fc00::/7 unique-local, or ::1. "::" (the unspecified address) is deliberately not private, matching the server.
-  return (bytes[0] & 0xfe) === 0xfc || (bytes[14] === 0 && bytes[15] === 1 && bytes.slice(0, 14).every((b) => b === 0))
+  if ((bytes[0] & 0xfe) === 0xfc) return true
+  // fe80::/10 link-local (#947): only reachable from this segment, the IPv6 counterpart of 169.254/16 below.
+  if (bytes[0] === 0xfe && (bytes[1] & 0xc0) === 0x80) return true
+  return bytes[14] === 0 && bytes[15] === 1 && bytes.slice(0, 14).every((b) => b === 0)
 }
 
 function isPrivateIpv4Octets(a: number, b: number): boolean {
-  return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
+  return (
+    a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    // carrier-grade NAT 100.64/10 (#947): an internal address, not the public internet. 100.63 and 100.128 stay public.
+    (a === 100 && b >= 64 && b <= 127)
+  )
 }
 
 function hexToBytes(hex: string): number[] {

@@ -257,6 +257,24 @@ public sealed class McpCommandPolicyTests
     [InlineData("http://[::ffff:127.0.0.1]/mcp", false)]
     [InlineData("https://[fc00::1]/mcp", false)]
     [InlineData("https://[fd12:3456::7]/mcp", false)]
+    // #947: the same addresses spelled another way. A trailing dot is the root label, not another host, and RFC 6761
+    // makes every name under .localhost loopback, so both reach this machine just like the forms above.
+    [InlineData("http://localhost./mcp", false)]
+    [InlineData("http://LOCALHOST./mcp", false)]
+    [InlineData("http://127.0.0.1./mcp", false)]
+    [InlineData("http://print-server.localhost:9000/sse", false)]
+    [InlineData("http://Printer.LOCALHOST/sse", false)]
+    // IPv6 link-local is the same class as the already-refused IPv4 169.254/16.
+    [InlineData("http://[fe80::1]/mcp", false)]
+    [InlineData("http://[FE80:1234::5]/mcp", false)]
+    // Carrier-grade NAT 100.64/10 has 10/8's problem: it names an internal address, not the public internet.
+    [InlineData("http://100.64.0.1/mcp", false)]
+    [InlineData("http://100.127.255.255/mcp", false)]
+    [InlineData("http://100.63.255.255/mcp", true)]
+    [InlineData("http://100.128.0.1/mcp", true)]
+    // Boundary of the .localhost suffix rule: a name that merely ends in the letters "localhost" is not under it.
+    [InlineData("http://mylocalhost/sse", true)]
+    [InlineData("http://localhost.example.com/sse", true)]
     // Out of scope for the MVP and refused by design: no DNS is performed, so a name is not classified by address.
     [InlineData("http://internal.corp:8080/mcp", true)]
     // 172.16/12 is private, 172.15/16 is not; the mask boundary is the part a hand-rolled check gets wrong.
