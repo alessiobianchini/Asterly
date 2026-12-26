@@ -133,6 +133,7 @@ describe('MCP endpoint address mirror (#942)', () => {
     'print-server.localhost',
     'Printer.LOCALHOST',
     'fe80::1',
+    'fe80::1%eth0',
     'FE80:1234::5',
     '100.64.0.1',
     '100.127.255.255',

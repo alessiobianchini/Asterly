@@ -266,6 +266,7 @@ public sealed class McpCommandPolicyTests
     [InlineData("http://Printer.LOCALHOST/sse", false)]
     // IPv6 link-local is the same class as the already-refused IPv4 169.254/16.
     [InlineData("http://[fe80::1]/mcp", false)]
+    [InlineData("http://[fe80::1%25eth0]/mcp", false)]
     [InlineData("http://[FE80:1234::5]/mcp", false)]
     // Carrier-grade NAT 100.64/10 has 10/8's problem: it names an internal address, not the public internet.
     [InlineData("http://100.64.0.1/mcp", false)]
