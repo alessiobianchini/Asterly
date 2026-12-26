@@ -117,6 +117,58 @@ describe('endpoint key status', () => {
     await waitFor(() => expect(updateEndpoint).toHaveBeenCalled())
     await waitFor(() => expect(screen.queryByText('API key rejected')).not.toBeInTheDocument())
   })
+
+  // #954 shipped the same class of bug for plugins: the verdict lived only in React state, so a reload made a row the
+  // browser had already seen fail read as the greenest possible signal.
+  it('keeps a rejected key flagged across a reload', () => {
+    localStorage.setItem('endpoint-key-rejected-e-1', String(Date.now()))
+
+    renderRow(endpoint())
+
+    expect(screen.getByText('API key rejected')).toBeInTheDocument()
+    expect(screen.queryByText('API Key Set')).not.toBeInTheDocument()
+  })
+
+  it('stores only the time of the rejection, never key material', async () => {
+    vi.mocked(discoverEndpointModels).mockRejectedValue(
+      Object.assign(new Error('Upstream endpoint returned HTTP 401.'), { status: 502 }),
+    )
+    renderRow(endpoint())
+
+    fireEvent.click(screen.getByRole('button', { name: 'Discover Models' }))
+    expect(await screen.findByText('API key rejected')).toBeInTheDocument()
+
+    // A timestamp, so the badge can say how stale the evidence is; nothing else may end up in plain-text storage.
+    expect(localStorage.getItem('endpoint-key-rejected-e-1')).toMatch(/^\d+$/)
+  })
+
+  it('reports an unreadable key rather than a rejected one when both are stored', () => {
+    localStorage.setItem('endpoint-key-rejected-e-1', String(Date.now()))
+
+    renderRow(endpoint({ secretUnreadable: true }))
+
+    expect(screen.getByText(/re-enter api key/i)).toBeInTheDocument()
+    expect(screen.queryByText('API key rejected')).not.toBeInTheDocument()
+  })
+
+  it('forgets the stored rejection when the endpoint is deleted', async () => {
+    vi.mocked(deleteEndpoint).mockResolvedValue(undefined)
+    localStorage.setItem('endpoint-key-rejected-e-1', String(Date.now()))
+
+    const view = render(
+      <ConfirmProvider>
+        <EndpointsSettingsTab endpoints={[endpoint()]} onEndpointsChange={vi.fn()} />
+      </ConfirmProvider>,
+    )
+    expect(view.getByText('API key rejected')).toBeInTheDocument()
+
+    fireEvent.click(view.getByRole('button', { name: 'Delete gw' }))
+    const dialog = await view.findByRole('alertdialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete endpoint' }))
+    await vi.waitFor(() => expect(deleteEndpoint).toHaveBeenCalledWith('e-1'))
+
+    expect(localStorage.getItem('endpoint-key-rejected-e-1')).toBeNull()
+  })
 })
 
 describe('endpoint delete confirmation', () => {
