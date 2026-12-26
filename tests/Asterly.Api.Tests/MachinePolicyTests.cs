@@ -152,6 +152,26 @@ public class MachinePolicyTests : IDisposable
     }
 
     [Fact]
+    public void APaddedRegistryCommandIsEnforcedAndPublishedTrimmed()
+    {
+        // IsAllowed compares the command's first token against the snapshot without trimming it, and the file reader
+        // trims every entry; an untrimmed registry value therefore advertised "npx" in the settings UI while refusing
+        // it at save time (#930). Snapshot and configuration array must be the same answer.
+        var configuration = new ConfigurationManager();
+        var values = new Dictionary<string, MachinePolicy.RegistryValue>(StringComparer.OrdinalIgnoreCase)
+        {
+            [McpCommandPolicy.AllowedCommandsKey] = new(MachinePolicy.RegistryValueType.MultiString, new[] { " npx " }),
+        };
+
+        var outcome = MachinePolicy.ApplyRegistry(configuration, values);
+
+        Assert.Equal(MachinePolicy.RegistryStatus.Applied, outcome.Result);
+        Assert.True(McpCommandPolicy.IsAllowed(configuration, "npx @acme/server"));
+        Assert.Equal(["npx"], McpCommandPolicy.ResolveAllowed(configuration)!);
+        Assert.Equal(["npx"], configuration.GetSection(McpCommandPolicy.AllowedCommandsKey).Get<string[]>()!);
+    }
+
+    [Fact]
     public async Task AnAbsentRegistryPolicyChangesNothing()
     {
         var app = await BuildHostAsync();

@@ -156,13 +156,18 @@ internal static class MachinePolicy
                     if (value.Kind is RegistryValueType.MultiString && value.Value is string[] commands &&
                         !commands.Any(string.IsNullOrWhiteSpace))
                     {
-                        for (var index = 0; index < commands.Length; index++)
+                        // Trimmed once here, so the pinned snapshot and the configuration array say the same thing the
+                        // file reader would (McpCommandPolicy.ReadConfiguredList trims each entry). IsAllowed compares
+                        // a command's first token against this list without trimming it, so a padded registry entry
+                        // would refuse a command the settings UI honestly advertises as allowed (#930).
+                        var trimmedCommands = commands.Select(command => command.Trim()).ToArray();
+                        for (var index = 0; index < trimmedCommands.Length; index++)
                         {
-                            settings[$"{name}:{index}"] = commands[index];
+                            settings[$"{name}:{index}"] = trimmedCommands[index];
                         }
 
                         settings[name] = null;
-                        mcpCommandsSnapshot = JsonSerializer.Serialize(commands);
+                        mcpCommandsSnapshot = JsonSerializer.Serialize(trimmedCommands);
                     }
                     else
                     {

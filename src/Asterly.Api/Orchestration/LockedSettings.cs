@@ -15,6 +15,13 @@ namespace Asterly.Api.Orchestration;
 /// </summary>
 public sealed record LockedSettings(IReadOnlyList<string> Keys, ApprovalPolicy? MinimumPolicy)
 {
+    /// <summary>
+    /// The commands an MCP server may be pointed at when <see cref="McpCommandPolicy.AllowedCommandsKey"/> is locked,
+    /// otherwise null (#930). Published rather than guessed at the UI: the plugin editor needs it to warn before a save
+    /// the server would refuse, and only the enforcement's own resolver knows which source answered.
+    /// </summary>
+    public IReadOnlyList<string>? McpAllowedCommands { get; init; }
+
     /// <summary>What an install nobody restricted reports: empty, never null, so no consumer needs a null branch.</summary>
     public static LockedSettings None { get; } = new([], null);
 
@@ -49,6 +56,12 @@ public sealed record LockedSettings(IReadOnlyList<string> Keys, ApprovalPolicy? 
             keys.Add(TurboModePolicy.AllowedKey);
         }
 
+        // Resolved unconditionally, through the same resolver IsAllowed compares against, so the published list can
+        // never disagree with what the save endpoint refuses - including the shape where a snapshot was pinned while
+        // the live key is absent, where a conditional read here would publish "no policy" and the refusal would arrive
+        // as an unexplained 400 (#930). Null means no command is restricted; an empty list means "no stdio command at
+        // all", and those two answers stay distinguishable on the wire.
+        var mcpCommands = McpCommandPolicy.ResolveAllowed(configuration);
         if (McpCommandPolicy.IsConfigured(configuration))
         {
             keys.Add(McpCommandPolicy.AllowedCommandsKey);
@@ -57,7 +70,7 @@ public sealed record LockedSettings(IReadOnlyList<string> Keys, ApprovalPolicy? 
         // No floor is reported as null, not as None, so the UI can tell "this install restricts nothing" from
         // "the floor is None", which are different answers to give an operator. An unreadable value resolves to
         // CriticalOnly, which restricts, so it is reported the way the enforcement applies it (#852).
-        return new(keys, floor == ApprovalPolicyFloor.NoFloor ? null : floor);
+        return new(keys, floor == ApprovalPolicyFloor.NoFloor ? null : floor) { McpAllowedCommands = mcpCommands };
     }
 
     public bool IsLocked(string key) =>

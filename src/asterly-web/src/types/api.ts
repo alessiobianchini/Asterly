@@ -543,6 +543,12 @@ export interface AppSettings {
    * (#881), so the dropdown must not render any choice as unavailable for either.
    */
   approvalEffectiveMinimumPolicy?: ApprovalPolicy | null
+  /**
+   * The MCP commands the organization allows, or null when this install does not lock the allowlist (#930). The
+   * distinction matters and is the backend's, not a guess: null restricts nothing, while `[]` refuses every stdio
+   * command. Kept optional so a response predating the field still type-checks, like `lockedKeys` above.
+   */
+  mcpAllowedCommands?: string[] | null
 }
 
 export interface ChatBridgeSettings {
