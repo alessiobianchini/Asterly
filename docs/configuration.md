@@ -159,6 +159,8 @@ The policy is read-only at runtime: the database, settings API, imports and `app
 Before enabling it, inventory the MCP plugins in Settings or `GET /api/plugins`; existing unlisted commands remain
 stored but cannot start. Creating,
 updating or importing an unlisted command returns 400, and refusals write `plugin.mcp_policy_denied` audit entries.
+Each entry names what was attempted, reduced the same way a successful save reduces it: the executable for a command
+line, host and path for a URL, so credentials in arguments or query strings stay out of the audit table.
 
 Entries match the executable token exactly, ignoring case only on Windows. A bare name does not authorize a full path,
 or vice versa. A bare name is resolved using the process environment; prefer an administrator-controlled full path.

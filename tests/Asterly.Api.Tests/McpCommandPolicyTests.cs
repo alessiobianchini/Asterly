@@ -232,6 +232,107 @@ public sealed class McpCommandPolicyTests
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
     }
 
+    [Fact]
+    public async Task ARefusedCreateAuditsTheCommandItRefused()
+    {
+        await using var fixture = new Fixture("npx");
+        using var client = fixture.Factory.CreateAuthenticatedClient();
+
+        var denied = await client.PostAsJsonAsync("/api/plugins",
+            Plugin("denied", "node server.js --token=***" + SecretSuffix));
+
+        Assert.Equal(HttpStatusCode.BadRequest, denied.StatusCode);
+        var entry = await SingleDenialAsync(fixture);
+        Assert.Equal("node ***", entry.Target);
+        Assert.DoesNotContain("server.js", entry.Target);
+        Assert.DoesNotContain(SecretSuffix, entry.Detail);
+        // Nothing names a create that was never stored, so only the refused value answers the question.
+        Assert.Null(entry.BotName);
+    }
+
+    [Fact]
+    public async Task ARefusedUpdateAuditsTheCommandAndNamesThePlugin()
+    {
+        await using var fixture = new Fixture("npx");
+        using var client = fixture.Factory.CreateAuthenticatedClient();
+        var created = await client.PostAsJsonAsync("/api/plugins", Plugin("kept", "npx server"));
+        var id = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+
+        var updated = await client.PutAsJsonAsync($"/api/plugins/{id}",
+            Plugin("kept", "powershell -NoProfile -Command https://hooks.slack.com/services/" + SecretSuffix));
+
+        Assert.Equal(HttpStatusCode.BadRequest, updated.StatusCode);
+        var entry = await SingleDenialAsync(fixture);
+        Assert.Equal("powershell ***", entry.Target);
+        Assert.DoesNotContain(SecretSuffix, entry.Target);
+        Assert.DoesNotContain(SecretSuffix, entry.Detail);
+        Assert.Contains("kept", entry.Detail);
+    }
+
+    [Fact]
+    public async Task ARefusedImportAuditsTheCommandItRefused()
+    {
+        await using var fixture = new Fixture("npx");
+        using var client = fixture.Factory.CreateAuthenticatedClient();
+        var bundle = new
+        {
+            schemaVersion = 1,
+            exportedAt = DateTimeOffset.UtcNow,
+            includesSecrets = false,
+            endpoints = Array.Empty<object>(),
+            plugins = new[] { Plugin("bad-import", "cmd /c https://x.webhook.office.com/a?token=***" + SecretSuffix) },
+            bots = Array.Empty<object>(),
+            rooms = Array.Empty<object>(),
+        };
+
+        var response = await client.PostAsJsonAsync("/api/settings/import", new { mode = "merge", bundle });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var entry = await SingleDenialAsync(fixture);
+        Assert.Equal("cmd ***", entry.Target);
+        Assert.DoesNotContain(SecretSuffix, entry.Target);
+        Assert.DoesNotContain(SecretSuffix, entry.Detail);
+    }
+
+    [Fact]
+    public async Task ARefusedConnectionAuditsTheStoredCommand()
+    {
+        await using var fixture = new Fixture("npx");
+        var entry = new PluginRegistryEntry
+        {
+            Id = Guid.NewGuid(), Name = "old", Kind = "mcp",
+            EndpointOrCommand = "asterly-test-nonexistent-executable --key=***" + SecretSuffix,
+        };
+        var pool = fixture.Factory.Services.GetRequiredService<McpClientPool>();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => pool.GetClientAsync(entry, CancellationToken.None));
+
+        var audit = await SingleDenialAsync(fixture);
+        Assert.Equal("asterly-test-nonexistent-executable ***", audit.Target);
+        Assert.DoesNotContain(SecretSuffix, audit.Target);
+        Assert.DoesNotContain(SecretSuffix, audit.Detail);
+    }
+
+    [Fact]
+    public async Task ARefusedPrivateUrlAuditsHostAndPathWithoutTheCredential()
+    {
+        // The #942 rule and the #943 reduction meet here: the target is the address someone aimed at an internal
+        // host, and the sentence has to name the address rule rather than the command key.
+        await using var fixture = new Fixture("npx");
+        using var client = fixture.Factory.CreateAuthenticatedClient();
+
+        var denied = await client.PostAsJsonAsync("/api/plugins",
+            Plugin("internal", "http://mcp-bot:" + SecretSuffix + "@10.0.0.5:8080/mcp?token=***" + SecretSuffix));
+
+        Assert.Equal(HttpStatusCode.BadRequest, denied.StatusCode);
+        var entry = await SingleDenialAsync(fixture);
+        // Host and path, query dropped and marked: the shape a successful save audits an address in (#584).
+        Assert.Equal("http://10.0.0.5/mcp ?***", entry.Target);
+        Assert.DoesNotContain(SecretSuffix, entry.Target);
+        Assert.DoesNotContain(SecretSuffix, entry.Detail);
+        Assert.Contains("loopback or private", entry.Detail);
+    }
+
     [Theory]
     // A public address stays a valid answer to an allowlist that lists commands (#942 MVP).
     [InlineData("https://mcp.example.com/sse", true)]
@@ -354,6 +455,16 @@ public sealed class McpCommandPolicyTests
 
         return new ConfigurationBuilder().AddInMemoryCollection(values).Build();
     }
+
+    private static async Task<Asterly.Api.Data.AuditEntry> SingleDenialAsync(Fixture fixture)
+    {
+        await using var scope = fixture.Factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AsterlyDbContext>();
+        return Assert.Single(db.AuditEntries.Where(a => a.Action == "plugin.mcp_policy_denied"));
+    }
+
+    // Long enough to be a believable credential, so a reduction that kept arguments or the query would leak it.
+    private const string SecretSuffix = "abcdefghijklmnopqrst";
 
     private static object Plugin(string name, string command) => new
     {
