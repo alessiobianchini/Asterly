@@ -80,7 +80,56 @@ const PROVIDER_CATALOG: Record<LlmProviderKind, LlmProviderDescriptor> = {
   },
 }
 
-/** Local servers (LM Studio, vLLM, a gateway on this machine) commonly run without an API key. */
+/**
+ * #955: a key that was rejected upstream stays flagged for this install, so the row cannot fall back to the greenest
+ * possible signal ("API Key Set") after a reload. Like #954's plugin outcome, only the fact is stored - here a
+ * timestamp, never the key. A rejected key is almost always an expired key, so the when is worth keeping: the badge
+ * can say how stale the evidence is instead of asserting a present-tense failure.
+ */
+const REJECTED_KEY_PREFIX = 'endpoint-key-rejected-'
+
+/** Epoch ms of the last rejection, or undefined when nothing has been observed in this browser. */
+function readStoredRejection(endpointId: string): number | undefined {
+  try {
+    const stored = Number(localStorage.getItem(`${REJECTED_KEY_PREFIX}${endpointId}`))
+    // A corrupt or out-of-range value would render as "Invalid Date" in the tooltip, so it counts as unknown.
+    return Number.isFinite(stored) && stored > 0 && !Number.isNaN(new Date(stored).getTime()) ? stored : undefined
+  } catch {
+    // Storage unavailable: the rejection is known for this visit only.
+    return undefined
+  }
+}
+
+function writeStoredRejection(endpointId: string, at: number) {
+  try {
+    localStorage.setItem(`${REJECTED_KEY_PREFIX}${endpointId}`, String(at))
+  } catch {
+    /* storage unavailable: nothing to remember past this visit */
+  }
+}
+
+function clearStoredRejection(endpointId: string) {
+  try {
+    localStorage.removeItem(`${REJECTED_KEY_PREFIX}${endpointId}`)
+  } catch {
+    /* storage unavailable: nothing to forget */
+  }
+}
+
+/** When the rejection was observed, worded for the badge's tooltip. */
+function formatRejectedAt(at: number): string {
+  return new Date(at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+}
+
+/**
+ * Local servers (LM Studio, vLLM, a gateway on this machine) commonly run without an API key.
+ *
+ * This is a display rule for the "API key missing" badge, not the egress policy: the authoritative private-address
+ * classifier is `settingsLocks.ts` / `McpCommandPolicy.cs` (#942/#947/#950), which also knows `fe80::/10`,
+ * `100.64.0.0/10` and the full `*.localhost` suffix. Deliberately not reused here: an endpoint reachable only over
+ * CGNAT or link-local is still a remote provider whose key the user has to supply, so suppressing the badge for it
+ * would hide a real omission. Keeping the two lists separate is the decision; changing either one is a product call.
+ */
 function isLocalUrl(url: string): boolean {
   try {
     const host = new URL(url).hostname
@@ -179,7 +228,7 @@ export function EndpointsSettingsTab({
   const [error, setError] = useState<string | null>(null)
   const [discoveringId, setDiscoveringId] = useState<string | null>(null)
   const [discoveredByEndpoint, setDiscoveredByEndpoint] = useState<Record<string, string[]>>({})
-  const [rejectedKeyByEndpoint, setRejectedKeyByEndpoint] = useState<Record<string, boolean>>({})
+  const [rejectedKeyAtByEndpoint, setRejectedKeyAtByEndpoint] = useState<Record<string, number>>({})
   const [notice, setNotice] = useState<string | null>(null)
 
   const fieldError = useFieldError(error, ENDPOINT_FIELD_ERROR_RULES)
@@ -187,9 +236,18 @@ export function EndpointsSettingsTab({
   const editingEndpoint = editingId ? endpoints.find((e) => e.id === editingId) ?? null : null
   const duplicateNameIds = getDuplicateNameIds(endpoints)
 
+  /**
+   * When this endpoint's stored key was last rejected. Read during render, like `useTurboBannerHidden`: an effect
+   * would flash "API Key Set" for one frame on a row this browser already knows is bad.
+   */
+  function rejectedAtFor(endpointId: string): number | undefined {
+    return rejectedKeyAtByEndpoint[endpointId] ?? readStoredRejection(endpointId)
+  }
+
   function clearRejectedKey(endpointId: string) {
-    setRejectedKeyByEndpoint((previous) => {
-      if (!previous[endpointId]) return previous
+    clearStoredRejection(endpointId)
+    setRejectedKeyAtByEndpoint((previous) => {
+      if (previous[endpointId] === undefined) return previous
       const next = { ...previous }
       delete next[endpointId]
       return next
@@ -294,6 +352,8 @@ export function EndpointsSettingsTab({
         setNotice(null)
         try {
           await deleteEndpoint(endpoint.id)
+          // #955: a deleted endpoint must not leave its rejection in storage for an id that no longer exists.
+          clearRejectedKey(endpoint.id)
           const currentEndpoints = endpointsRef.current
           const currentBots = botsRef.current
           onEndpointsChange(currentEndpoints.filter((ep) => ep.id !== endpoint.id))
@@ -344,7 +404,9 @@ export function EndpointsSettingsTab({
         provider?.requiresApiKey &&
         isUpstreamCredentialRejection(err)
       ) {
-        setRejectedKeyByEndpoint((previous) => ({ ...previous, [endpoint.id]: true }))
+        const rejectedAt = Date.now()
+        writeStoredRejection(endpoint.id, rejectedAt)
+        setRejectedKeyAtByEndpoint((previous) => ({ ...previous, [endpoint.id]: rejectedAt }))
       }
       setError(err instanceof Error ? err.message : 'Failed to discover models.')
     } finally {
@@ -614,6 +676,9 @@ export function EndpointsSettingsTab({
         ) : (
           endpoints.map((ep) => {
             const discovered = discoveredByEndpoint[ep.id]
+            // #955: red badge, green badge and the tooltip's date come from one lookup, so a reload cannot show
+            // "API Key Set" for a key this browser has seen rejected.
+            const rejectedAt = rejectedAtFor(ep.id)
             return (
               <div
                 key={ep.id}
@@ -641,17 +706,17 @@ export function EndpointsSettingsTab({
                         </span>
                       )}
                       {ep.secretUnreadable && <SecretUnreadableBadge label="Unreadable key: re-enter API key" />}
-                      {ep.hasApiKey && !ep.secretUnreadable && rejectedKeyByEndpoint[ep.id] && (
+                      {ep.hasApiKey && !ep.secretUnreadable && rejectedAt !== undefined && (
                         <span
                           role="status"
-                          title="The last model discovery request was rejected by the endpoint."
+                          title={`The last model discovery request was rejected by the endpoint on ${formatRejectedAt(rejectedAt)}; re-test it with Discover Models.`}
                           className="inline-flex items-center gap-1 rounded-full bg-red-100 px-2 py-0.5 text-xs font-medium text-red-800"
                         >
                           <KeyRound className="h-3 w-3" />
                           API key rejected
                         </span>
                       )}
-                      {ep.hasApiKey && !ep.secretUnreadable && !rejectedKeyByEndpoint[ep.id] && (
+                      {ep.hasApiKey && !ep.secretUnreadable && rejectedAt === undefined && (
                         <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">
                           <KeyRound className="h-3 w-3" />
                           API Key Set
