@@ -718,6 +718,8 @@ describe('ChatPage', () => {
       expect(banner).not.toHaveTextContent(/without approval/i)
       // F1: nothing on the page may claim Turbo is running while the policy clamps it off (TurboModePolicy.Effective).
       expect(await screen.findByRole('button', { name: 'Turbo OFF' })).toHaveAttribute('aria-pressed', 'false')
+      // Issue 926: the sidebar row says the same thing - no 'Turbo Mode is on' marker for a clamped room.
+      expect(screen.queryByText('Turbo Mode is on')).not.toBeInTheDocument()
       // UX finding 2: this control is inert in both directions under a confirmed lock, so its description has to name
       // the control that still clears the flag, otherwise the page explains the lock without a way out of it.
       expect(screen.getByRole('button', { name: 'Turbo OFF' })).toHaveAccessibleDescription(/use "turn off" in the turbo mode warning below/i)
