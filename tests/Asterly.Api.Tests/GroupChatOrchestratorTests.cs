@@ -15,7 +15,9 @@ public partial class GroupChatOrchestratorTests
 {
     private static async Task<(AsterlyDbContext Db, SqliteConnection Connection)> CreateSqliteDbAsync()
     {
-        var connection = new SqliteConnection("Data Source=:memory:");
+        // #938: a named shared-cache in-memory database, not ":memory:". Every scope the orchestrator opens gets its own
+        // connection to this same database (see CreateOrchestrator); the connection returned here only keeps it alive.
+        var connection = new SqliteConnection($"Data Source=file:orch{Guid.NewGuid():N}?mode=memory&cache=shared");
         await connection.OpenAsync();
 
         var options = new DbContextOptionsBuilder<AsterlyDbContext>()
@@ -104,12 +106,14 @@ public partial class GroupChatOrchestratorTests
             configuration: configuration ?? TestConfiguration.NoFloor());
         var selector = new SpeakerSelector(clientFactory);
 
-        var connection = db.Database.GetDbConnection();
+        // #938: one SqliteConnection is not thread-safe, and a resumed run and the approval save use the database at the
+        // same time, so each scope gets its own connection to the same shared-cache database instead of the test's.
+        var connectionString = db.Database.GetDbConnection().ConnectionString;
         var services = new ServiceCollection();
         services.AddScoped(_ =>
         {
             var options = new DbContextOptionsBuilder<AsterlyDbContext>()
-                .UseSqlite(connection)
+                .UseSqlite(connectionString)
                 .Options;
             return new AsterlyDbContext(options);
         });
