@@ -162,6 +162,46 @@ function boundKeysOf(bot: BotResponse): Set<string> {
   return keys
 }
 
+// #954: the outcome of the last connection test is kept per plugin for this install, so a plugin that failed its
+// last test still reads as failed after a reload instead of falling back to "Not tested". Only the pass/fail bit is
+// stored - never the server's message. That message goes through SecretRedactor (`PluginsEndpoints.cs:155,160`) but
+// is still provider/exception text, and plain-text browser storage is not where an endpoint or credential fragment
+// belongs. The cost is that after a reload the row says *that* it failed, not what it said.
+const TEST_OUTCOME_PREFIX = 'plugin-test-outcome-'
+
+function readStoredOutcome(pluginId: string): { ok: boolean } | undefined {
+  try {
+    const stored = localStorage.getItem(`${TEST_OUTCOME_PREFIX}${pluginId}`)
+    return stored === '1' ? { ok: true } : stored === '0' ? { ok: false } : undefined
+  } catch {
+    // Storage unavailable: the outcome is known for this visit only.
+    return undefined
+  }
+}
+
+function writeStoredOutcome(pluginId: string, ok: boolean) {
+  try {
+    localStorage.setItem(`${TEST_OUTCOME_PREFIX}${pluginId}`, ok ? '1' : '0')
+  } catch {
+    /* storage unavailable: nothing to remember past this visit */
+  }
+}
+
+function outcomeFor(
+  plugin: PluginResponse,
+  sessionResults: Record<string, { ok: boolean; message: string }>,
+): { ok: boolean; message?: string } | undefined {
+  return sessionResults[plugin.id] ?? readStoredOutcome(plugin.id)
+}
+
+function clearStoredOutcome(pluginId: string) {
+  try {
+    localStorage.removeItem(`${TEST_OUTCOME_PREFIX}${pluginId}`)
+  } catch {
+    /* storage unavailable: nothing to forget */
+  }
+}
+
 function PluginStatusDot({ plugin, result }: { plugin: PluginResponse; result?: { ok: boolean } }) {
   const state = !plugin.isEnabled ? { label: 'Disabled', color: 'bg-slate-400' }
     : result?.ok === false ? { label: 'Last test failed', color: 'bg-red-500' }
@@ -406,6 +446,8 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
         setNotice(null)
         try {
           await deletePlugin(plugin.id)
+          // #954: a deleted plugin must not leave its outcome in storage for an id that no longer exists.
+          clearStoredOutcome(plugin.id)
           onPluginsChange(pluginsRef.current.filter((p) => p.id !== plugin.id))
           // Issue 731: the dialog named the bots bound when it opened; this is who is
           // actually bound now, so report a gap instead of letting the list the user
@@ -435,8 +477,10 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
     setTestingId(plugin.id)
     try {
       const result = await testPlugin(plugin.id)
+      writeStoredOutcome(plugin.id, result.ok)
       setTestResults((prev) => ({ ...prev, [plugin.id]: result }))
     } catch (err) {
+      writeStoredOutcome(plugin.id, false)
       setTestResults((prev) => ({
         ...prev,
         [plugin.id]: {
@@ -1019,7 +1063,7 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
             >
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <PluginStatusDot plugin={plugin} result={testResults[plugin.id]} />
+                  <PluginStatusDot plugin={plugin} result={outcomeFor(plugin, testResults)} />
                   <span className="font-semibold text-slate-900">{plugin.name}</span>
                   {duplicateNameIds.has(plugin.id) && (
                     <span
@@ -1061,24 +1105,27 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
                       : 'Not in your organization’s allowed MCP commands, so saving this plugin would be refused.'}
                   </p>
                 )}
+                {/* #954: dot, sentence and message are one fact read from one lookup, so a reload cannot leave the
+                    dot red while the sentence says "Not tested". Only the session knows the message text. */}
                 {(() => {
                   const users = dependentBots(plugin)
-                  const broken = !plugin.isEnabled ? 'is disabled' : testResults[plugin.id]?.ok === false ? 'failed its last test' : null
-                  return users.length > 0 && broken ? (
-                    <p role="status" className="mt-1 text-xs font-medium text-amber-800">
-                      This plugin {broken}, but {users.length} enabled bot{users.length === 1 ? ' uses' : 's use'} it: {users.map((b) => b.name).join(', ')}.
-                    </p>
-                  ) : null
+                  const outcome = outcomeFor(plugin, testResults)
+                  const broken = !plugin.isEnabled ? 'is disabled' : outcome?.ok === false ? 'failed its last test' : null
+                  return (
+                    <>
+                      {users.length > 0 && broken ? (
+                        <p role="status" className="mt-1 text-xs font-medium text-amber-800">
+                          This plugin {broken}, but {users.length} enabled bot{users.length === 1 ? ' uses' : 's use'} it: {users.map((b) => b.name).join(', ')}.
+                        </p>
+                      ) : null}
+                      {outcome?.message ? (
+                        <p className={`mt-1 text-xs font-medium ${outcome.ok ? 'text-emerald-700' : 'text-red-600'}`}>
+                          {outcome.message}
+                        </p>
+                      ) : null}
+                    </>
+                  )
                 })()}
-                {testResults[plugin.id] && (
-                  <p
-                    className={`mt-1 text-xs font-medium ${
-                      testResults[plugin.id].ok ? 'text-emerald-700' : 'text-red-600'
-                    }`}
-                  >
-                    {testResults[plugin.id].message}
-                  </p>
-                )}
               </div>
 
               <div className="flex flex-wrap items-center gap-2">

@@ -74,6 +74,75 @@ describe('PluginsSettingsTab status', () => {
     expect(screen.getByText('Connection refused')).toBeInTheDocument()
   })
 
+  // #954: the failing-plugin warning is derived only from this session's `testResults`, so a plugin that failed its
+  // last test reads as "Not tested" the moment the page is reloaded, while the bot that depends on it is still
+  // enabled. Remounting - which is what a reload does to this component - must keep saying what it last learned.
+  it('remembers a failed test across a reload, dot and warning together', async () => {
+    vi.mocked(testPlugin).mockResolvedValue({ ok: false, message: 'Connection refused' })
+    const plugins = [plugin()]
+    const bots = [bot()]
+
+    const first = render(<PluginsSettingsTab plugins={plugins} onPluginsChange={vi.fn()} bots={bots} />)
+    fireEvent.click(first.getByRole('button', { name: 'Test github' }))
+    expect(await first.findByRole('img', { name: 'Last test failed' })).toBeInTheDocument()
+    first.unmount()
+
+    // The reload: the same props, and no test run in this session.
+    render(<PluginsSettingsTab plugins={plugins} onPluginsChange={vi.fn()} bots={bots} />)
+
+    expect(screen.getByRole('img', { name: 'Last test failed' })).toBeInTheDocument()
+    expect(screen.queryByRole('img', { name: 'Not tested' })).not.toBeInTheDocument()
+    // AC2: the dot and the sentence are one fact, so both must survive, not just the dot.
+    expect(
+      screen.getByText(/This plugin failed its last test, but 1 enabled bot uses it: Coder\./),
+    ).toBeInTheDocument()
+  })
+
+  // #954 AC3: a persisted failure must not out-rank the plugin's own state. `PluginStatusDot` puts `!isEnabled`
+  // first (`PluginsSettingsTab.tsx:166-167`); once the result is stored rather than session-only, a disabled
+  // plugin has to keep reading "Disabled" instead of inheriting an old red dot.
+  it('keeps a disabled plugin reading as disabled after a reloaded failure', async () => {
+    localStorage.clear()
+    vi.mocked(testPlugin).mockResolvedValue({ ok: false, message: 'Connection refused' })
+    const plugins = [plugin()]
+    const bots = [bot()]
+
+    const first = render(<PluginsSettingsTab plugins={plugins} onPluginsChange={vi.fn()} bots={bots} />)
+    fireEvent.click(first.getByRole('button', { name: 'Test github' }))
+    expect(await first.findByRole('img', { name: 'Last test failed' })).toBeInTheDocument()
+    first.unmount()
+
+    render(
+      <PluginsSettingsTab plugins={[plugin({ isEnabled: false })]} onPluginsChange={vi.fn()} bots={bots} />,
+    )
+
+    expect(screen.getByRole('img', { name: 'Disabled' })).toBeInTheDocument()
+    expect(screen.queryByRole('img', { name: 'Last test failed' })).not.toBeInTheDocument()
+  })
+
+  // #954: the stored outcome is keyed by plugin id, so deleting the plugin has to forget it - otherwise the record of
+  // a plugin that no longer exists outlives it in this browser and resurfaces on any later id collision.
+  it('forgets the stored outcome when the plugin is deleted', async () => {
+    vi.mocked(testPlugin).mockResolvedValue({ ok: false, message: 'Connection refused' })
+    vi.mocked(deletePlugin).mockResolvedValue(undefined)
+
+    const view = render(
+      <ConfirmProvider>
+        <PluginsSettingsTab plugins={[plugin()]} onPluginsChange={vi.fn()} />
+      </ConfirmProvider>,
+    )
+    fireEvent.click(view.getByRole('button', { name: 'Test github' }))
+    expect(await view.findByRole('img', { name: 'Last test failed' })).toBeInTheDocument()
+    expect(localStorage.getItem('plugin-test-outcome-pl-1')).toBe('0')
+
+    fireEvent.click(view.getByRole('button', { name: 'Delete github' }))
+    const dialog = await view.findByRole('alertdialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete plugin' }))
+    await vi.waitFor(() => expect(deletePlugin).toHaveBeenCalledWith('pl-1'))
+
+    expect(localStorage.getItem('plugin-test-outcome-pl-1')).toBeNull()
+  })
+
   it('shows a disabled plugin as disabled', () => {
     render(<PluginsSettingsTab plugins={[plugin({ isEnabled: false })]} onPluginsChange={vi.fn()} />)
 
