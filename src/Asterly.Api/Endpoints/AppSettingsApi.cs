@@ -30,6 +30,13 @@ public sealed record AppSettingsDto(bool KeepAwakeEnabled, bool AutomationEnable
     /// which is why it is null-vs-list and not an optional-with-default.
     /// </summary>
     public IReadOnlyList<string>? McpAllowedCommands { get; init; }
+
+    /// <summary>
+    /// Whether this install also refuses MCP endpoints on loopback or private addresses (#942). Derived server-side
+    /// from the same resolver enforcement uses, so the editor's sentence and the save's 400 cannot disagree. False
+    /// wherever no command list is locked, which is what makes the new rule invisible on an unrestricted install.
+    /// </summary>
+    public bool McpEgressRestricted { get; init; }
 }
 
 /// <summary>Request body of PUT: the field is nullable so a missing or misspelled one is a 400, not "false" (#293).</summary>
@@ -107,6 +114,7 @@ public static class AppSettingsApi
             LockedKeys = locked.Keys,
             ApprovalEffectiveMinimumPolicy = locked.MinimumPolicy,
             McpAllowedCommands = locked.McpAllowedCommands,
+            McpEgressRestricted = locked.McpEgressRestricted,
         };
 
     /// <summary>The master switch lives in configuration, not in the settings table: it has no runtime writer (#576).</summary>

@@ -13,7 +13,10 @@ namespace Asterly.Api.Orchestration;
 /// Only the keys that already have both a pin and a <see cref="LockedSettings.Capture"/> branch may appear here.
 /// A fourth key would be a silent fail-open: the user file overrides it, <c>Capture</c> would report nothing locked,
 /// and the settings screen would honestly say "nothing is managed" while an administrator believed they had set a
-/// policy. An unknown key therefore rejects that source with a visible diagnostic instead.
+/// policy. An unknown key therefore rejects that source with a visible diagnostic instead. The one exception is
+/// <see cref="McpCommandPolicy.PrivateUrlOptOutKey"/> (#942): it is a relaxation rather than a lock, so it needs no
+/// Capture branch, but it is pinned against the user file exactly like the allowlist it relaxes. A key with neither
+/// a pin nor a Capture branch still lands in the rejection below, because that is the shape that fails open.
 /// </summary>
 internal static class MachinePolicy
 {
@@ -50,6 +53,10 @@ internal static class MachinePolicy
         TurboModePolicy.AllowedKey,
         ApprovalPolicyFloor.MinimumPolicyKey,
         McpCommandPolicy.AllowedCommandsKey,
+        // #942: a relaxation, not a lock. It is a policy an administrator can set by GPO, so rejecting it would
+        // fail-closed the whole source and silently drop their allowlist; the pin in AsterlyHost is what makes the
+        // value they set survive the user file.
+        McpCommandPolicy.PrivateUrlOptOutKey,
     ];
 
     internal static RegistryOutcome ApplyRegistry(
@@ -122,6 +129,7 @@ internal static class MachinePolicy
         var settings = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         var invalid = new List<string>();
         string? mcpCommandsSnapshot = null;
+        string? privateUrlOptOutSnapshot = null;
         foreach (var (name, value) in values)
         {
             var canonicalName = AllowedKeys.First(
@@ -144,6 +152,22 @@ internal static class MachinePolicy
                     if (value.Kind is RegistryValueType.String && value.Value is string minimumPolicy)
                     {
                         settings[name] = minimumPolicy;
+                    }
+                    else
+                    {
+                        invalid.Add(name);
+                    }
+
+                    break;
+
+                case McpCommandPolicy.PrivateUrlOptOutKey:
+                    // REG_DWORD like TurboMode:Allowed, and a value that is not 0 or 1 is malformed rather than
+                    // ignored: an administrator who meant to open the gate must not get a silent "still refused",
+                    // and one who meant to close it must not get it open (#942).
+                    if (value.Kind is RegistryValueType.DWord && value.Value is int optOut && optOut is 0 or 1)
+                    {
+                        settings[name] = optOut == 1 ? "true" : "false";
+                        privateUrlOptOutSnapshot = optOut == 1 ? "true" : "false";
                     }
                     else
                     {
@@ -190,6 +214,18 @@ internal static class MachinePolicy
             configuration.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 [McpCommandPolicy.SnapshotKey] = mcpCommandsSnapshot,
+            });
+        }
+
+        // Pinned here as well as in the host: when a GPO sets the opt-out, the host's own capture reads it through the
+        // pinned answer, and that answer only exists if this source wrote it. Left to the live key it would be shadowed
+        // by the command snapshot above (ReadPrivateUrlOptOut ignores the key once a snapshot exists) and the
+        // administrator's stated value would do nothing (#942).
+        if (privateUrlOptOutSnapshot is not null)
+        {
+            configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [McpCommandPolicy.PrivateUrlOptOutSnapshotKey] = privateUrlOptOutSnapshot,
             });
         }
 

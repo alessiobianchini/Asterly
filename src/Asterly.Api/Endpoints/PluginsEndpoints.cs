@@ -42,8 +42,12 @@ public static class PluginsEndpoints
             if (string.Equals(kind, McpPluginProvider.PluginKind, StringComparison.OrdinalIgnoreCase) &&
                 !McpCommandPolicy.IsAllowed(configuration, request.EndpointOrCommand))
             {
-                await McpCommandPolicy.RecordDenialAsync(db, "mcp", httpContext.Connection.RemoteIpAddress?.ToString(), ct);
-                return Results.BadRequest(new { error = McpCommandPolicy.RefusalMessage });
+                // Which rule refused is published with the refusal (#942): a 400 quoting the command key for an
+                // address the egress rule rejected sends the user, and any operator reading the audit, to the wrong setting.
+                var refusal = McpCommandPolicy.RefusalReason(configuration, request.EndpointOrCommand);
+                await McpCommandPolicy.RecordDenialAsync(
+                    db, "mcp", httpContext.Connection.RemoteIpAddress?.ToString(), ct, refusal);
+                return Results.BadRequest(new { error = refusal ?? McpCommandPolicy.RefusalMessage });
             }
 
             var plugin = new PluginRegistryEntry
@@ -89,8 +93,10 @@ public static class PluginsEndpoints
             if (string.Equals(kind, McpPluginProvider.PluginKind, StringComparison.OrdinalIgnoreCase) &&
                 !McpCommandPolicy.IsAllowed(configuration, endpoint))
             {
-                await McpCommandPolicy.RecordDenialAsync(db, id.ToString(), httpContext.Connection.RemoteIpAddress?.ToString(), ct);
-                return Results.BadRequest(new { error = McpCommandPolicy.RefusalMessage });
+                var refusal = McpCommandPolicy.RefusalReason(configuration, endpoint);
+                await McpCommandPolicy.RecordDenialAsync(
+                    db, id.ToString(), httpContext.Connection.RemoteIpAddress?.ToString(), ct, refusal);
+                return Results.BadRequest(new { error = refusal ?? McpCommandPolicy.RefusalMessage });
             }
 
             var beforePlugin = ConfigAudit.Snapshot(plugin);

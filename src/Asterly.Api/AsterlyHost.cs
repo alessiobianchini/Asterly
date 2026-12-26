@@ -720,6 +720,11 @@ public static class AsterlyHost
             // exactly as it does everywhere else.
             var adminApprovalFloor = ApprovalPolicyFloor.Resolve(configuration);
             var adminMcpCommands = machineMcpCommandsSnapshot ?? McpCommandPolicy.Capture(configuration);
+            // #942: the escape hatch for the new URL rule is pinned exactly like the allowlist it relaxes. A live read
+            // of the opt-out key would let whoever can write appsettings.user.json undo an administrator's egress
+            // restriction, so what holds is the answer these sources gave at this moment - "false" included, because
+            // an administrator who never mentioned it still decided that private endpoints stay refused.
+            var adminAllowsPrivateUrlEndpoints = McpCommandPolicy.CapturePrivateUrlOptOut(configuration);
             // #881: captured from these same sources at this same moment - before the user file is layered in - and
             // through the same policies that decide the pins below, so the contract the UI renders can never disagree
             // with what enforcement actually holds against the user.
@@ -762,6 +767,7 @@ public static class AsterlyHost
             configuration.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 [McpCommandPolicy.SnapshotKey] = adminMcpCommands,
+                [McpCommandPolicy.PrivateUrlOptOutSnapshotKey] = adminAllowsPrivateUrlEndpoints,
             });
             return new StartupConfigurationDiagnostics(skippedUserSettingsPath, adminForbidsTurboMode, locked);
         }

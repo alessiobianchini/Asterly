@@ -240,6 +240,75 @@ public class AppSettingsLockedSettingsTests
             ? null
             : [.. settings.GetProperty("mcpAllowedCommands").EnumerateArray().Select(e => e.GetString()!)];
 
+    private static bool EgressRestrictedOf(JsonElement settings) =>
+        settings.GetProperty("mcpEgressRestricted").GetBoolean();
+
+    // ---- #942: the sentence in the plugin editor is only honest if the flag beside it is the enforcement answer ----
+
+    [Fact]
+    public async Task AnUnlockedInstallPublishesTheEgressRuleAsOff()
+    {
+        // The whole non-breaking claim of #942: an install nobody restricted must not start advertising an address
+        // rule, because #941's copy tells users a URL is always a valid answer and on this install that is true.
+        using var factory = Factory();
+        var settings = await ReadAsync(factory);
+
+        Assert.False(EgressRestrictedOf(settings));
+    }
+
+    [Fact]
+    public async Task ALockedAllowlistPublishesTheEgressRuleAsOn()
+    {
+        using var factory = Factory((McpAllowedCommandsKey + ":0", "npx"));
+        var settings = await ReadAsync(factory);
+        var configuration = factory.Services.GetRequiredService<IConfiguration>();
+
+        Assert.True(EgressRestrictedOf(settings));
+        // The flag and the decision are the same answer: an editor that says "private addresses are refused" has to
+        // be standing where the save endpoint really refuses them.
+        Assert.False(McpCommandPolicy.IsAllowed(configuration, "http://localhost:9000/mcp"));
+    }
+
+    [Fact]
+    public async Task TheAdministratorOptOutTurnsThePublishedEgressFlagOff()
+    {
+        // Relaxing only the address rule must relax the copy too, or the editor refuses a save the server accepts -
+        // the drift #930 removed, moved from the command list into the egress flag.
+        using var factory = Factory(
+            (McpAllowedCommandsKey + ":0", "npx"),
+            ("Plugins:Mcp:AllowPrivateUrlEndpoints", "true"));
+        var settings = await ReadAsync(factory);
+        var configuration = factory.Services.GetRequiredService<IConfiguration>();
+
+        Assert.False(EgressRestrictedOf(settings));
+        Assert.True(McpCommandPolicy.IsAllowed(configuration, "http://localhost:9000/mcp"));
+        // The command rule is untouched by the opt-out.
+        Assert.False(McpCommandPolicy.IsAllowed(configuration, "powershell"));
+    }
+
+    [Fact]
+    public async Task AnUnreadableOptOutPublishesTheRuleAsOnBecauseItFailsClosed()
+    {
+        using var factory = Factory(
+            (McpAllowedCommandsKey + ":0", "npx"),
+            ("Plugins:Mcp:AllowPrivateUrlEndpoints", "yes-please"));
+        var settings = await ReadAsync(factory);
+
+        Assert.True(EgressRestrictedOf(settings));
+    }
+
+    [Fact]
+    public async Task ALockedEmptyAllowlistStillPublishesTheEgressRuleAsOn()
+    {
+        // `[]` means "no command may run", which is exactly the install whose only way to add a server is a URL -
+        // so its copy must name the address bound rather than promise any URL works.
+        using var factory = Factory((McpAllowedCommandsKey, string.Empty));
+        var settings = await ReadAsync(factory);
+
+        Assert.True(EgressRestrictedOf(settings));
+        Assert.Empty(McpCommandsOf(settings)!);
+    }
+
     [Fact]
     public async Task AnUnlockedAllowlistPublishesNoCommandListSoTheEditorStaysQuiet()
     {
@@ -347,6 +416,130 @@ public class AppSettingsLockedSettingsTests
 
         Assert.Equal(JsonValueKind.Null, settings.GetProperty("mcpAllowedCommands").ValueKind);
         Assert.True(McpCommandPolicy.IsAllowed(factory.Services.GetRequiredService<IConfiguration>(), "anything"));
+    }
+
+    [Fact]
+    public async Task AGPOOptOutIsHonouredAfterTheUserFileAndSurvivesALiftAttempt()
+    {
+        // The reason the opt-out is in MachinePolicy.AllowedKeys at all: an enterprise admin who sets it by GPO would
+        // otherwise have the whole registry source rejected (RejectedUnknownSettings -> FailClosed) and silently lose
+        // their allowlist too. This is the shape that would be a footgun, so it is pinned rather than reasoned about.
+        var dir = Directory.CreateTempSubdirectory("asterly-942-optout-").FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "appsettings.user.json"),
+                """{ "Plugins": { "Mcp": { "AllowedCommands": ["whoami"] } } }""");
+            var registryValues = new Dictionary<string, MachinePolicy.RegistryValue>(StringComparer.OrdinalIgnoreCase)
+            {
+                [McpAllowedCommandsKey] = new(MachinePolicy.RegistryValueType.MultiString, new[] { "git" }),
+                ["Plugins:Mcp:AllowPrivateUrlEndpoints"] = new(MachinePolicy.RegistryValueType.DWord, 1),
+            };
+            var app = await AsterlyHost.BuildWebApplicationAsync(
+                [],
+                builder => builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["ConnectionStrings:DefaultConnection"] = $"Data Source={Path.Combine(dir, "asterly-942.db")}",
+                    ["DataProtection:KeysPath"] = Path.Combine(dir, "keys"),
+                }),
+                cancellationToken: default,
+                machinePolicyRegistryValues: registryValues);
+            await using (app)
+            {
+                var dto = await AppSettingsApi.ReadAsync(app.Services, CancellationToken.None);
+
+                Assert.Equal(["git"], dto.McpAllowedCommands);
+                Assert.False(dto.McpEgressRestricted);
+                var configuration = app.Services.GetRequiredService<IConfiguration>();
+                Assert.True(McpCommandPolicy.IsAllowed(configuration, "http://localhost:9000/mcp"));
+                Assert.False(McpCommandPolicy.IsAllowed(configuration, "whoami"));
+            }
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [Fact]
+    public async Task AGPOCloseOfTheGateStaysClosedAgainstTheUserFile()
+    {
+        // The mirror case: an administrator who sets 0 by GPO must not be lifted by the file beside the database that
+        // the local user owns (#691). Without the snapshot this is the exact shape that reads as a silent fail-open.
+        var dir = Directory.CreateTempSubdirectory("asterly-942-lift-").FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "appsettings.user.json"),
+                """{ "Plugins": { "Mcp": { "AllowPrivateUrlEndpoints": true } } }""");
+            var registryValues = new Dictionary<string, MachinePolicy.RegistryValue>(StringComparer.OrdinalIgnoreCase)
+            {
+                [McpAllowedCommandsKey] = new(MachinePolicy.RegistryValueType.MultiString, new[] { "git" }),
+                ["Plugins:Mcp:AllowPrivateUrlEndpoints"] = new(MachinePolicy.RegistryValueType.DWord, 0),
+            };
+            var app = await AsterlyHost.BuildWebApplicationAsync(
+                [],
+                builder => builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["ConnectionStrings:DefaultConnection"] = $"Data Source={Path.Combine(dir, "asterly-942.db")}",
+                    ["DataProtection:KeysPath"] = Path.Combine(dir, "keys"),
+                }),
+                cancellationToken: default,
+                machinePolicyRegistryValues: registryValues);
+            await using (app)
+            {
+                var dto = await AppSettingsApi.ReadAsync(app.Services, CancellationToken.None);
+
+                Assert.True(dto.McpEgressRestricted);
+                Assert.False(McpCommandPolicy.IsAllowed(
+                    app.Services.GetRequiredService<IConfiguration>(), "http://localhost:9000/mcp"));
+            }
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [Fact]
+    public async Task AMalformedRegistryOptOutFailsTheWholeRegistrySourceClosed()
+    {
+        // RegistryValueType.String is the wrong kind for this key. Silently skipping it would leave the admin
+        // believing they opened a gate that is still shut, so it keeps #584's rule: one malformed value voids every
+        // registry value, which lands on deny-all rather than on the allowlist the admin also wrote.
+        var dir = Directory.CreateTempSubdirectory("asterly-942-bad-").FullName;
+        try
+        {
+            var registryValues = new Dictionary<string, MachinePolicy.RegistryValue>(StringComparer.OrdinalIgnoreCase)
+            {
+                [McpAllowedCommandsKey] = new(MachinePolicy.RegistryValueType.MultiString, new[] { "git" }),
+                ["Plugins:Mcp:AllowPrivateUrlEndpoints"] = new(MachinePolicy.RegistryValueType.String, "true"),
+            };
+            var app = await AsterlyHost.BuildWebApplicationAsync(
+                [],
+                builder => builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["ConnectionStrings:DefaultConnection"] = $"Data Source={Path.Combine(dir, "asterly-942.db")}",
+                    ["DataProtection:KeysPath"] = Path.Combine(dir, "keys"),
+                    [McpAllowedCommandsKey + ":0"] = "npx",
+                }),
+                cancellationToken: default,
+                machinePolicyRegistryValues: registryValues);
+            await using (app)
+            {
+                var dto = await AppSettingsApi.ReadAsync(app.Services, CancellationToken.None);
+
+                Assert.Empty(dto.McpAllowedCommands!);
+                Assert.True(dto.McpEgressRestricted);
+                // Deny-all is the locked shape: no command and no URL, and the editor has to say so.
+                Assert.False(McpCommandPolicy.IsAllowed(
+                    app.Services.GetRequiredService<IConfiguration>(), "git"));
+                Assert.False(McpCommandPolicy.IsAllowed(
+                    app.Services.GetRequiredService<IConfiguration>(), "http://localhost:9000/mcp"));
+            }
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch (IOException) { }
+        }
     }
 
     [Fact]
