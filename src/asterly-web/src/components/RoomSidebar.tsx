@@ -30,6 +30,8 @@ export interface RoomSidebarProps {
   runningRoomId?: string | null
   workspaceStatus?: 'loading' | 'ready' | 'error'
   onRetryWorkspace?: () => void
+  /** The organization pins Turbo Mode off, so a stored room flag is not in effect and must not be shown as on. */
+  turboManaged?: boolean
 }
 
 /** Lists longer than this get a filter field (issue 192). */
@@ -143,6 +145,7 @@ interface RoomNavigationItemProps {
   active: boolean
   canDelete: boolean
   isRunning?: boolean
+  turboManaged?: boolean
   onSelect: (roomId: string) => void
   onEdit: (roomId: string) => void
   onArchive: (roomId: string, isArchived: boolean) => void
@@ -154,6 +157,7 @@ function RoomNavigationItem({
   active,
   canDelete,
   isRunning = false,
+  turboManaged = false,
   onSelect,
   onEdit,
   onArchive,
@@ -217,7 +221,7 @@ function RoomNavigationItem({
           <span data-room-name className="flex min-w-0 items-center gap-2">
             <Hash className="h-3.5 w-3.5 shrink-0 text-slate-400" />
             <span className="truncate">{room.name}</span>
-            {room.turboModeEnabled && (
+            {room.turboModeEnabled && !turboManaged && (
               <>
                 <Zap aria-hidden="true" className="h-3 w-3 shrink-0 text-amber-600" />
                 <span className="sr-only">Turbo Mode is on</span>
@@ -313,6 +317,7 @@ export function RoomSidebar({
   workspaceStatus = 'ready',
   runningRoomId = null,
   onRetryWorkspace,
+  turboManaged = false,
 }: RoomSidebarProps) {
   const [isOpen, setIsOpen] = useState(false)
   const toggleRef = useRef<HTMLButtonElement | null>(null)
@@ -393,6 +398,7 @@ export function RoomSidebar({
                   key={room.id}
                   room={room}
                   isRunning={room.id === runningRoomId}
+                  turboManaged={turboManaged}
                   active={room.id === activeRoomId}
                   canDelete={groupRooms.length > 1}
                   onSelect={(roomId) => { onSelectRoom(roomId); closeNavigation() }}
@@ -413,6 +419,7 @@ export function RoomSidebar({
                   key={room.id}
                   room={room}
                   isRunning={room.id === runningRoomId}
+                  turboManaged={turboManaged}
                   active={room.id === activeRoomId}
                   canDelete={groupRooms.length > 1}
                   onSelect={(roomId) => { onSelectRoom(roomId); closeNavigation() }}

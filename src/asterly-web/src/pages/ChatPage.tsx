@@ -663,6 +663,7 @@ export function ChatPage() {
         pendingApprovals={pendingApprovals}
         workspaceStatus={workspaceStatus}
         runningRoomId={isStreaming ? activeRoomId : null}
+        turboManaged={turboIsLocked}
         onRetryWorkspace={() => { setPageError(null); setWorkspaceStatus('loading'); setWorkspaceReload((n) => n + 1) }}
       />
 

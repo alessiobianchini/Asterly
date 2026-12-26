@@ -37,6 +37,7 @@ function renderSidebar({
   workspaceStatus,
   onRetryWorkspace,
   runningRoomId,
+  turboManaged,
 }: {
   onSelectRoom?: (roomId: string) => void
   pendingApprovals?: PendingApprovalResponse[]
@@ -48,6 +49,7 @@ function renderSidebar({
   workspaceStatus?: 'loading' | 'ready' | 'error'
   onRetryWorkspace?: () => void
   runningRoomId?: string | null
+  turboManaged?: boolean
 } = {}) {
   render(
     <ConfirmProvider>
@@ -65,6 +67,7 @@ function renderSidebar({
           workspaceStatus={workspaceStatus}
           onRetryWorkspace={onRetryWorkspace}
           runningRoomId={runningRoomId}
+          turboManaged={turboManaged}
         />
       </MemoryRouter>
     </ConfirmProvider>,
@@ -102,6 +105,14 @@ describe('RoomSidebar Turbo Mode marker (issue 415)', () => {
     expect(screen.getAllByText('Turbo Mode is on')).toHaveLength(1)
     expect(screen.getByRole('button', { name: /^release/ })).toHaveTextContent('Turbo Mode is on')
     expect(screen.getByRole('button', { name: /^ops/ })).not.toHaveTextContent('Turbo Mode is on')
+  })
+
+  it('does not claim Turbo Mode is on when the organization has disabled it', () => {
+    renderSidebar({ roomList: [{ ...rooms[0], turboModeEnabled: true }, rooms[1]], turboManaged: true })
+
+    expect(screen.queryByText('Turbo Mode is on')).not.toBeInTheDocument()
+    // The row keeps its accessible name (WCAG 2.5.3): only the claim goes away.
+    expect(screen.getByRole('button', { name: /^release/ })).toBeInTheDocument()
   })
 })
 
