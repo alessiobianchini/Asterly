@@ -10,7 +10,7 @@ import { findDuplicateName, getDuplicateNameIds } from './settingsValidation'
 import { useConfirm } from '../ui/ConfirmDialog/useConfirm'
 import { useLatestValue } from '../../hooks/useLatestValue'
 import { useLockedSettings } from '../../hooks/useLockedSettings'
-import { MCP_ALLOWLIST_KEY, describeLockedSetting, describeMcpAllowlist, isRefusedByMcpAllowlist } from './settingsLocks'
+import { MCP_ALLOWLIST_KEY, describeLockedSetting, describeMcpAllowlist, mcpRefusalKind } from './settingsLocks'
 import { ManagedSettingBadge, ManagedSettingNote } from './ManagedSettingBadge'
 
 function parseConfigObject(configJson: string): Record<string, unknown> | null {
@@ -51,6 +51,14 @@ const SECRET_PLACEHOLDER = '***'
 /** The stop message for a command the organization's allowlist excludes (#930). */
 const MCP_REFUSAL_ERROR =
   'This MCP command is not in your organization’s allowed list, so it was not saved. Enter one from the list, or an http or https endpoint URL.'
+
+/**
+ * The stop message when the address, not the command, is what the policy excludes (#942). Distinct because the
+ * advice in `MCP_REFUSAL_ERROR` is un-actionable on an install that bounds egress: pointing the user at "an http or
+ * https endpoint URL" when loopback and private URLs are exactly what is refused sends them in a circle.
+ */
+const MCP_EGRESS_REFUSAL_ERROR =
+  'This MCP endpoint addresses this machine or a private network, which your organization does not allow, so it was not saved. Enter a public URL, or one of the allowed commands.'
 
 /**
  * Whether the MCP command policy applies to this kind. The save endpoint checks it case-insensitively and treats an
@@ -176,6 +184,7 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
   // which keeps every field quiet - a lock the backend never set must not be advertised.
   const {
     mcpAllowedCommands,
+    mcpEgressRestricted,
     isLocked,
     pending: locksPending,
     failed: locksFailed,
@@ -183,10 +192,16 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
   } = useLockedSettings()
   const allowlistLocked = isLocked(MCP_ALLOWLIST_KEY) || mcpAllowedCommands !== null
   // Which refusal copy to render for one value. The allowlist is the fact and `allowlistLocked` only the label: an
-  // install that locks the key publishes a list, and `isRefusedByMcpAllowlist` stays as permissive as the server, so
+  // install that locks the key publishes a list, and `mcpRefusalKind` stays as permissive as the server, so
   // a null list refuses nothing and never warns (#930, review finding 2).
   const mcpRefusal = (kind: string, value: string) =>
-    mcpPolicyAppliesTo(kind) && isRefusedByMcpAllowlist(value, mcpAllowedCommands)
+    mcpPolicyAppliesTo(kind) && mcpRefusalKind(value, mcpAllowedCommands, mcpEgressRestricted) !== null
+  // The stop message for the rule that actually fired (#942): a command refusal sends the user to the allowlist, an
+  // address refusal sends them to a public URL, and the one message that offered a URL to both was un-actionable.
+  const mcpRefusalError = (value: string) =>
+    mcpRefusalKind(value, mcpAllowedCommands, mcpEgressRestricted) === 'endpoint'
+      ? MCP_EGRESS_REFUSAL_ERROR
+      : MCP_REFUSAL_ERROR
   const mcpEndpointHintId = useId()
   // #930 (UX spec 2): the refusal is said when the value is *settled* - on blur or on submit - never on every
   // keystroke, because `np` becomes `npx` and a half-typed command has no way to satisfy the message. Typing resets
@@ -221,7 +236,13 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
   // replaces it while the user is still typing (#930, UX spec 1-2).
   const endpointRefused = mcpRefusal(policyKind, form.endpointOrCommand)
   const endpointRefusalShown = endpointRefused && mcpEndpointValidated
-  const endpointHint = describeMcpAllowlist(mcpAllowedCommands)
+  const endpointHint = describeMcpAllowlist(mcpAllowedCommands, mcpEgressRestricted)
+  // The settled refusal, in the words of the rule that gave it (#942). Kept shorter than the submit-time message
+  // because it sits inline under the field, next to the value the user is already looking at.
+  const endpointRefusalText =
+    mcpRefusalKind(form.endpointOrCommand, mcpAllowedCommands, mcpEgressRestricted) === 'endpoint'
+      ? 'This endpoint addresses this machine or a private network, which your organization does not allow.'
+      : 'This command is not in your organization’s allowed list, so saving would be refused.'
   // `aria-describedby` may only point at a container that actually says something: an empty description adds a
   // meaningless reference to the field's accessible description (#930, review finding 2).
   const mcpHintHasContent =
@@ -319,7 +340,7 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
     // so this value is the one the policy will compare.
     setMcpEndpointValidated(true)
     if (mcpRefusal(policyKind, form.endpointOrCommand)) {
-      setError(MCP_REFUSAL_ERROR)
+      setError(mcpRefusalError(form.endpointOrCommand))
       document.getElementById('plugin-endpoint')?.focus()
       return
     }
@@ -918,9 +939,7 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
               {/* Always mounted with its text toggled, because a live region added to the DOM together with its
                   content is not reliably announced; the neutral hint above stays out of it (#930, UX spec 2). */}
               <p aria-live="polite" className={`text-xs font-medium text-red-600 ${endpointRefusalShown ? 'mt-1' : ''}`}>
-                {endpointRefusalShown
-                  ? 'This command is not in your organization’s allowed list, so saving would be refused.'
-                  : ''}
+                {endpointRefusalShown ? endpointRefusalText : ''}
               </p>
             </div>
           </div>
@@ -1031,11 +1050,15 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
                     {plugin.endpointOrCommand}
                   </p>
                 )}
-                {/* #930: a stored command the organization's allowlist no longer covers. The row stays editable -
-                    refusing to save is the server's job - but the mismatch is said here, not only at save time. */}
-                {mcpRefusal(plugin.kind, plugin.endpointOrCommand) && (
+                {/* #930: a stored value the organization's MCP policy no longer covers. The row stays editable -
+                    refusing to save is the server's job - but the mismatch is said here, not only at save time.
+                    #942 names which of the two rules it is, because "not in the allowed commands" is the wrong
+                    explanation for a saved URL that the egress rule refuses. */}
+                {mcpPolicyAppliesTo(plugin.kind) && mcpRefusalKind(plugin.endpointOrCommand, mcpAllowedCommands, mcpEgressRestricted) && (
                   <p className="mt-1 text-xs font-medium text-red-600">
-                    Not in your organization&rsquo;s allowed MCP commands, so saving this plugin would be refused.
+                    {mcpRefusalKind(plugin.endpointOrCommand, mcpAllowedCommands, mcpEgressRestricted) === 'endpoint'
+                      ? 'Addresses this machine or a private network, so saving this plugin would be refused.'
+                      : 'Not in your organization’s allowed MCP commands, so saving this plugin would be refused.'}
                   </p>
                 )}
                 {(() => {

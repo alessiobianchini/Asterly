@@ -5,7 +5,9 @@ import {
   TURBO_LOCK_KEY,
   isBelowApprovalFloor,
   isLockedSetting,
+  isPrivateAddressHost,
   isRefusedByMcpAllowlist,
+  mcpRefusalKind,
   describeMcpAllowlist,
 } from './settingsLocks'
 
@@ -80,6 +82,15 @@ describe('MCP allowlist mirror (#930)', () => {
     expect(isRefusedByMcpAllowlist('"C:\\Other\\run.exe"', ['C:\\Program Files\\Tool\\run.exe'])).toBe(true)
   })
 
+  it('splits which MCP rule a value would trip (#942)', () => {
+    expect(mcpRefusalKind('npx anything', ['node'])).toBe('command')
+    expect(mcpRefusalKind('http://192.168.1.5:9000/mcp', ['npx'], true)).toBe('endpoint')
+    // Without the egress rule the same URL is exactly what #941 tells the user to type.
+    expect(mcpRefusalKind('http://192.168.1.5:9000/mcp', ['npx'], false)).toBe(null)
+    expect(mcpRefusalKind('npx server', ['npx'], true)).toBe(null)
+    expect(mcpRefusalKind('npx server', null, true)).toBe(null)
+  })
+
   it('states the allowlist as a positive hint, and nothing at all when there is none', () => {
     // The typing hint must never read as an error (#930, UX spec 1), and an unlocked install renders no copy.
     expect(describeMcpAllowlist(['npx', 'node'])).toBe(
@@ -90,5 +101,55 @@ describe('MCP allowlist mirror (#930)', () => {
     )
     expect(describeMcpAllowlist(null)).toBe('')
     expect(describeMcpAllowlist(undefined)).toBe('')
+  })
+})
+
+describe('MCP endpoint address mirror (#942)', () => {
+  // The same spellings McpCommandPolicyTests asserts against the server. Two lists that each know "private" is how
+  // #930 drifted, so any address added on one side has to appear here too.
+  const privateAddresses = [
+    'localhost',
+    'LOCALHOST',
+    '127.0.0.1',
+    '127.1.2.3',
+    '::1',
+    '0:0:0:0:0:0:0:1',
+    '10.1.2.3',
+    '172.16.5.4',
+    '172.31.255.255',
+    '192.168.0.9',
+    '169.254.169.254',
+    '0.0.0.0',
+    '::ffff:127.0.0.1',
+    'fc00::1',
+    'fd12:3456::7',
+    // 169.254/16 is link-local as a whole, not only the metadata address; 169.253 and 169.255 are public.
+    '169.254.0.1',
+  ]
+
+  const publicAddresses = ['example.com', 'internal.corp', '172.15.0.1', '172.32.0.1', '169.255.0.1', '8.8.8.8', '::']
+
+  it.each(privateAddresses)('classifies % as this machine or a private network', (host) => {
+    expect(isPrivateAddressHost(host)).toBe(true)
+  })
+
+  it.each(publicAddresses)('leaves % alone, including names it cannot resolve', (host) => {
+    expect(isPrivateAddressHost(host)).toBe(false)
+  })
+
+  it('refuses a private endpoint only when the install says it does', () => {
+    expect(isRefusedByMcpAllowlist('http://[::1]:9000/mcp', ['npx'], true)).toBe(true)
+    expect(isRefusedByMcpAllowlist('http://127.0.0.1/mcp', [], true)).toBe(true)
+    expect(isRefusedByMcpAllowlist('https://mcp.example.com/mcp', ['npx'], true)).toBe(false)
+    expect(isRefusedByMcpAllowlist('http://localhost:9000/mcp', ['npx'], false)).toBe(false)
+  })
+
+  it('describes the URL rule the way the install actually applies it', () => {
+    expect(describeMcpAllowlist(['npx'], true)).toBe(
+      'Your organization allows: npx. An http or https endpoint URL is allowed unless it addresses this machine or a private network.',
+    )
+    expect(describeMcpAllowlist([], true)).toBe(
+      'No MCP commands are allowed, so this server needs an http or https endpoint URL outside this machine and private networks.',
+    )
   })
 })
