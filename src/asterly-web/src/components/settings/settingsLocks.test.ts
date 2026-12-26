@@ -125,9 +125,33 @@ describe('MCP endpoint address mirror (#942)', () => {
     'fd12:3456::7',
     // 169.254/16 is link-local as a whole, not only the metadata address; 169.253 and 169.255 are public.
     '169.254.0.1',
+    // #947: the same addresses spelled another way - the root label, the .localhost subdomain rule (RFC 6761),
+    // IPv6 link-local fe80::/10, and carrier-grade NAT 100.64/10.
+    'localhost.',
+    'LOCALHOST.',
+    '127.0.0.1.',
+    'print-server.localhost',
+    'Printer.LOCALHOST',
+    'fe80::1',
+    'FE80:1234::5',
+    '100.64.0.1',
+    '100.127.255.255',
   ]
 
-  const publicAddresses = ['example.com', 'internal.corp', '172.15.0.1', '172.32.0.1', '169.255.0.1', '8.8.8.8', '::']
+  const publicAddresses = [
+    'example.com',
+    'internal.corp',
+    '172.15.0.1',
+    '172.32.0.1',
+    '169.255.0.1',
+    '8.8.8.8',
+    '::',
+    // #947 boundaries: outside 100.64/10, and a name that merely ends in the letters "localhost".
+    '100.63.255.255',
+    '100.128.0.1',
+    'mylocalhost',
+    'localhost.example.com',
+  ]
 
   it.each(privateAddresses)('classifies % as this machine or a private network', (host) => {
     expect(isPrivateAddressHost(host)).toBe(true)
