@@ -56,7 +56,7 @@ public sealed class McpClientPool(
             {
                 await using var scope = scopeFactory.CreateAsyncScope();
                 var db = scope.ServiceProvider.GetRequiredService<AsterlyDbContext>();
-                await McpCommandPolicy.RecordDenialAsync(db, entry.Id.ToString(), null, ct, refusal);
+                await McpCommandPolicy.RecordDenialAsync(db, entry.EndpointOrCommand, entry.Name, null, ct, refusal);
             }
             throw new InvalidOperationException(refusal ?? McpCommandPolicy.RefusalMessage);
         }

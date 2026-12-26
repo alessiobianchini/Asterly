@@ -172,7 +172,7 @@ public static partial class SettingsTransferEndpoints
                     !McpCommandPolicy.IsAllowed(configuration, endpoint))
                 {
                     var refusal = McpCommandPolicy.RefusalReason(configuration, endpoint);
-                    await McpCommandPolicy.RecordDenialAsync(db, existing?.Id.ToString() ?? "mcp",
+                    await McpCommandPolicy.RecordDenialAsync(db, endpoint, item.Name,
                         httpContext.Connection.RemoteIpAddress?.ToString(), ct, refusal);
                     return Results.BadRequest(new { error = refusal ?? McpCommandPolicy.RefusalMessage });
                 }

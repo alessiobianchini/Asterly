@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Asterly.Api.Data;
+using Asterly.Api.Endpoints;
 using Asterly.Api.Orchestration;
 
 namespace Asterly.Api.Plugins;
@@ -188,17 +189,38 @@ internal static class McpCommandPolicy
         return children.Select(child => child.Value!.Trim()).ToArray();
     }
 
+    /// <summary>
+    /// One entry per refused write or refused connect (#943). The refused value is what answers "which binary or
+    /// endpoint did someone try to register", but it is also exactly the shape a credential hides in, so it reaches
+    /// <c>Target</c> through the same reduction a successful save's detail uses: scheme/host/path for a URL, the
+    /// executable alone for a command line. Before this, the callers passed the literal "mcp" or a plugin id and the
+    /// row recorded nothing about the attempt. The plugin name goes in the detail, never in Target, so a row still
+    /// names the attempted target when the write created nothing.
+    /// </summary>
     internal static async Task RecordDenialAsync(
-        AsterlyDbContext db, string target, string? clientIp, CancellationToken ct, string? refusal = null)
+        AsterlyDbContext db, string? refusedTarget, string? pluginName, string? clientIp,
+        CancellationToken ct, string? refusal = null)
     {
         // The reason is the one Evaluate actually gave, so an audit row never credits the command key for a refusal
         // the URL rule produced (#942). Falls back to the command sentence, which is what the command path says.
+        var detail = refusal is null
+            ? $"MCP command refused by {AllowedCommandsKey}."
+            : $"MCP target refused: {refusal}";
+        if (!string.IsNullOrWhiteSpace(pluginName))
+        {
+            detail += $" Plugin: {pluginName}.";
+        }
+
         db.AuditEntries.Add(AuditLog.Create(
-            "plugin.mcp_policy_denied", null, null, target, "denied",
-            refusal is null
-                ? $"MCP command refused by {AllowedCommandsKey}."
-                : $"MCP target refused: {refusal}",
-            clientIp: clientIp));
+            "plugin.mcp_policy_denied", null, null,
+            DescribeTarget(refusedTarget), "denied", detail, clientIp: clientIp));
         await db.SaveChangesAsync(ct);
     }
+
+    /// <summary>
+    /// The refused value in the shape the audit <c>Target</c> column may hold. <see cref="ConfigAudit"/> owns the
+    /// reduction rule and returns it quoted, so the quotes are stripped here rather than copied into a second rule.
+    /// </summary>
+    private static string DescribeTarget(string? refusedTarget) =>
+        ConfigAudit.DescribeAddress(refusedTarget).Trim('"');
 }

@@ -312,8 +312,10 @@ internal static class ConfigAudit
     /// A URL or command line reduced to the part that identifies the target: scheme, host and path, with the query
     /// string and any userinfo dropped, because either can be the credential itself. A command line that is not a
     /// URL keeps only its executable, so <c>node server.js --token=abc</c> audits as <c>node ***</c>.
+    /// Also the reduction a refused MCP registration is audited with (#943): two reductions of the same value drift,
+    /// which is the exact shape of the #930 bug, so the refusal path calls this rather than copying the rule.
     /// </summary>
-    private static string DescribeAddress(string? value, bool hadValue = true)
+    internal static string DescribeAddress(string? value, bool hadValue = true)
     {
         if (!hadValue)
         {

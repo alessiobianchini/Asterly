@@ -46,7 +46,8 @@ public static class PluginsEndpoints
                 // address the egress rule rejected sends the user, and any operator reading the audit, to the wrong setting.
                 var refusal = McpCommandPolicy.RefusalReason(configuration, request.EndpointOrCommand);
                 await McpCommandPolicy.RecordDenialAsync(
-                    db, "mcp", httpContext.Connection.RemoteIpAddress?.ToString(), ct, refusal);
+                    db, request.EndpointOrCommand, request.Name.Trim(),
+                    httpContext.Connection.RemoteIpAddress?.ToString(), ct, refusal);
                 return Results.BadRequest(new { error = refusal ?? McpCommandPolicy.RefusalMessage });
             }
 
@@ -95,7 +96,7 @@ public static class PluginsEndpoints
             {
                 var refusal = McpCommandPolicy.RefusalReason(configuration, endpoint);
                 await McpCommandPolicy.RecordDenialAsync(
-                    db, id.ToString(), httpContext.Connection.RemoteIpAddress?.ToString(), ct, refusal);
+                    db, endpoint, plugin.Name, httpContext.Connection.RemoteIpAddress?.ToString(), ct, refusal);
                 return Results.BadRequest(new { error = refusal ?? McpCommandPolicy.RefusalMessage });
             }
 
