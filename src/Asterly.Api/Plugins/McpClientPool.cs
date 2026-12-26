@@ -48,13 +48,17 @@ public sealed class McpClientPool(
     {
         if (!McpCommandPolicy.IsAllowed(configuration, entry.EndpointOrCommand))
         {
+            // The sentence the decision actually gave: #942 added a second rule that refuses for a different reason,
+            // and a connect that quoted the command key for an address refusal would send an operator to edit the
+            // wrong setting. Same null-fallback as the save path, so an unlocked install reads exactly as before.
+            var refusal = McpCommandPolicy.RefusalReason(configuration, entry.EndpointOrCommand);
             if (scopeFactory is not null)
             {
                 await using var scope = scopeFactory.CreateAsyncScope();
                 var db = scope.ServiceProvider.GetRequiredService<AsterlyDbContext>();
-                await McpCommandPolicy.RecordDenialAsync(db, entry.Id.ToString(), null, ct);
+                await McpCommandPolicy.RecordDenialAsync(db, entry.Id.ToString(), null, ct, refusal);
             }
-            throw new InvalidOperationException(McpCommandPolicy.RefusalMessage);
+            throw new InvalidOperationException(refusal ?? McpCommandPolicy.RefusalMessage);
         }
 
         return unpooled
@@ -221,7 +225,9 @@ public sealed class McpClientPool(
         var target = entry.EndpointOrCommand.Trim();
         if (!McpCommandPolicy.IsAllowed(configuration, target))
         {
-            throw new InvalidOperationException(McpCommandPolicy.RefusalMessage);
+            // The reason the decision gave, not a guess at which rule fired (#942).
+            throw new InvalidOperationException(
+                McpCommandPolicy.RefusalReason(configuration, target) ?? McpCommandPolicy.RefusalMessage);
         }
         if (Uri.TryCreate(target, UriKind.Absolute, out var uri) &&
             (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))

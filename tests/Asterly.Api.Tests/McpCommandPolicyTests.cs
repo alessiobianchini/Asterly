@@ -14,6 +14,10 @@ namespace Asterly.Api.Tests;
 public sealed class McpCommandPolicyTests
 {
     private const string PolicyKey = "Plugins:Mcp:AllowedCommands";
+    // Written as a literal, not McpCommandPolicy.PrivateUrlOptOutKey, so these cases compile and fail on behaviour.
+    // ManagedSettingsKeyDriftTests is what pins this string against the code and the web mirror.
+    private const string OptOutKey = "Plugins:Mcp:AllowPrivateUrlEndpoints";
+    private const string SnapshotKey = "Plugins:Mcp:InternalAllowedCommandsSnapshot";
 
     [Fact]
     public async Task CreateAndUpdateRejectUnlistedCommandsAndAuditRefusals()
@@ -226,6 +230,129 @@ public sealed class McpCommandPolicyTests
         var response = await client.PostAsJsonAsync("/api/plugins", Plugin("unrestricted", "powershell"));
 
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+    }
+
+    [Theory]
+    // A public address stays a valid answer to an allowlist that lists commands (#942 MVP).
+    [InlineData("https://mcp.example.com/sse", true)]
+    [InlineData("http://203.0.113.7:8080/mcp", true)]
+    [InlineData("https://[2001:db8::1111]/mcp", true)]
+    // Loopback and private ranges are the hosts an allowlist was meant to bound (#942).
+    [InlineData("http://localhost:9000/mcp", false)]
+    [InlineData("http://LOCALHOST:9000/mcp", false)]
+    [InlineData("http://127.0.0.1/mcp", false)]
+    [InlineData("http://127.1.2.3/mcp", false)]
+    [InlineData("http://[::1]/mcp", false)]
+    [InlineData("http://[0:0:0:0:0:0:0:1]/mcp", false)]
+    [InlineData("http://10.1.2.3/mcp", false)]
+    [InlineData("http://172.16.5.4/mcp", false)]
+    [InlineData("http://172.31.255.255/mcp", false)]
+    [InlineData("http://192.168.0.9/mcp", false)]
+    [InlineData("http://169.254.169.254/latest/meta-data", false)]
+    // 169.254/16 is link-local as a whole, not only the metadata address; 169.255/16 is public space.
+    [InlineData("http://169.254.0.1/mcp", false)]
+    [InlineData("http://169.255.0.1/mcp", true)]
+    // 0.0.0.0 connects to this machine, so a rule that missed the whole 0/8 class would be a bypass.
+    [InlineData("http://0.0.0.0:9000/mcp", false)]
+    [InlineData("http://[::ffff:127.0.0.1]/mcp", false)]
+    [InlineData("https://[fc00::1]/mcp", false)]
+    [InlineData("https://[fd12:3456::7]/mcp", false)]
+    // Out of scope for the MVP and refused by design: no DNS is performed, so a name is not classified by address.
+    [InlineData("http://internal.corp:8080/mcp", true)]
+    // 172.16/12 is private, 172.15/16 is not; the mask boundary is the part a hand-rolled check gets wrong.
+    [InlineData("http://172.15.0.1/mcp", true)]
+    [InlineData("http://172.32.0.1/mcp", true)]
+    public void UrlTargetsAreCheckedByAddressShapeWhenTheListIsLocked(string target, bool allowed)
+        => Assert.Equal(allowed, McpCommandPolicy.IsAllowed(
+            Config(allowedCommands: "npx", allowPrivateUrlEndpoints: null), target));
+
+    [Fact]
+    public void AnUnlockedInstallKeepsEveryUrlTargetItKeepsToday()
+    {
+        // The whole non-breaking claim of #942: with no configured list the URL rule never engages.
+        foreach (var target in new[] { "http://localhost:9000/mcp", "http://192.168.1.1/mcp", "https://mcp.example.com" })
+        {
+            Assert.True(McpCommandPolicy.IsAllowed(Config(allowedCommands: null), target), target);
+        }
+
+        // An explicit empty list is the "locked, allows nothing" shape (#930): neither a command nor a private URL passes.
+        Assert.False(McpCommandPolicy.IsAllowed(Config(allowedCommands: ""), "http://localhost:9000/mcp"));
+        Assert.False(McpCommandPolicy.IsAllowed(Config(allowedCommands: ""), "powershell"));
+        // A public URL is not bounded by a list that names no command, so it stays allowed even when locked.
+        Assert.True(McpCommandPolicy.IsAllowed(Config(allowedCommands: ""), "https://mcp.example.com/mcp"));
+    }
+
+    [Fact]
+    public void TheOptOutKeyLetsAPrivateUrlThroughAndIsCaseInsensitive()
+    {
+        Assert.True(McpCommandPolicy.IsAllowed(
+            Config("npx", "true", "plugins:mcp:allowprivateurlendpoints"), "http://192.168.1.1/mcp"));
+        Assert.True(McpCommandPolicy.IsAllowed(
+            Config("npx", "TRUE"), "http://localhost:9000/mcp"));
+
+        // Opting out of the URL rule cannot opt out of the command rule.
+        Assert.False(McpCommandPolicy.IsAllowed(Config("npx", "true"), "powershell"));
+        Assert.False(McpCommandPolicy.IsAllowed(Config("npx", "notABool"), "http://localhost:9000/mcp"));
+    }
+
+    [Fact]
+    public void AUserFileCannotLiftAPinnedPrivateUrlLock()
+    {
+        // Same ratchet as the allowlist (#691): the administrator set the lock, so the file next to the database
+        // that the local user can write must not be the source of truth for the opt-out.
+        var admin = Config("npx", null);
+        Assert.False(McpCommandPolicy.IsAllowed(admin, "http://localhost:9000/mcp"));
+
+        var lifted = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [PolicyKey + ":0"] = "npx",
+                [McpCommandPolicy.SnapshotKey] = "[\"npx\"]",
+                [McpCommandPolicy.PrivateUrlOptOutKey] = "true",
+            })
+            .Build();
+
+        Assert.False(McpCommandPolicy.IsAllowed(lifted, "http://localhost:9000/mcp"));
+    }
+
+    [Fact]
+    public void ThePinnedSnapshotIsWhatDecidesAUrlTarget()
+    {
+        // Enforcement and the published contract must read one source (#930's drift bug, same shape here).
+        var pinnedAllowsNothingButAList = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [McpCommandPolicy.SnapshotKey] = "[]",
+                [McpCommandPolicy.PrivateUrlOptOutKey] = "false",
+            })
+            .Build();
+
+        Assert.False(McpCommandPolicy.IsAllowed(pinnedAllowsNothingButAList, "http://10.0.0.5/mcp"));
+        Assert.True(McpCommandPolicy.IsAllowed(pinnedAllowsNothingButAList, "https://mcp.example.com/mcp"));
+    }
+
+    private static IConfigurationRoot Config(
+        string? allowedCommands, string? allowPrivateUrlEndpoints = null, string? optOutKey = null)
+    {
+        var values = new Dictionary<string, string?>();
+        if (allowedCommands is not null)
+        {
+            if (allowedCommands.Length > 0)
+            {
+                values[PolicyKey + ":0"] = allowedCommands;
+            }
+            else
+            {
+                values[PolicyKey] = null; // mentioned with no readable entry: the "denies every command" shape
+            }
+        }
+
+        if (allowPrivateUrlEndpoints is not null)
+        {
+            values[optOutKey ?? McpCommandPolicy.PrivateUrlOptOutKey] = allowPrivateUrlEndpoints;
+        }
+
+        return new ConfigurationBuilder().AddInMemoryCollection(values).Build();
     }
 
     private static object Plugin(string name, string command) => new

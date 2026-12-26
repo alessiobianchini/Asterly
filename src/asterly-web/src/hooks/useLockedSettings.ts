@@ -21,6 +21,13 @@ export interface LockedSettingsState {
    * commands a save would accept — and an unlocked install answers `null`, never `[]`.
    */
   mcpAllowedCommands: string[] | null
+  /**
+   * Whether this install also bounds where an MCP endpoint may point (#942). Read from the backend rather than
+   * implied by `mcpAllowedCommands`, because the two are different answers: a locked command list that the
+   * administrator explicitly relaxed for private endpoints still restricts commands and not addresses, and copy
+   * built from the list alone would refuse a URL the save endpoint accepts.
+   */
+  mcpEgressRestricted: boolean
   /** A read still in flight. Surfaces say so instead of rendering a control that looks plainly editable (#830). */
   pending: boolean
   /** The read resolved successfully. Stays false on a rejection, where `failed` is the honest answer. */
@@ -34,6 +41,7 @@ export function useLockedSettings(): LockedSettingsState {
   const [lockedKeys, setLockedKeys] = useState<string[] | null>(null)
   const [approvalFloor, setApprovalFloor] = useState<ApprovalPolicy | null>(null)
   const [mcpAllowedCommands, setMcpAllowedCommands] = useState<string[] | null>(null)
+  const [mcpEgressRestricted, setMcpEgressRestricted] = useState(false)
   const [loaded, setLoaded] = useState(false)
   const [failed, setFailed] = useState(false)
   const [reloadKey, setReloadKey] = useState(0)
@@ -49,6 +57,7 @@ export function useLockedSettings(): LockedSettingsState {
         setLockedKeys(settings.lockedKeys ?? [])
         setApprovalFloor(settings.approvalEffectiveMinimumPolicy ?? null)
         setMcpAllowedCommands(settings.mcpAllowedCommands ?? null)
+        setMcpEgressRestricted(settings.mcpEgressRestricted ?? false)
         setLoaded(true)
         setFailed(false)
       })
@@ -60,6 +69,7 @@ export function useLockedSettings(): LockedSettingsState {
         setLockedKeys([])
         setApprovalFloor(null)
         setMcpAllowedCommands(null)
+        setMcpEgressRestricted(false)
         setLoaded(false)
         setFailed(true)
       })
@@ -76,6 +86,7 @@ export function useLockedSettings(): LockedSettingsState {
     lockedKeys,
     approvalFloor,
     mcpAllowedCommands,
+    mcpEgressRestricted,
     loaded,
     failed,
     pending,

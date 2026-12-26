@@ -22,6 +22,15 @@ public sealed record LockedSettings(IReadOnlyList<string> Keys, ApprovalPolicy? 
     /// </summary>
     public IReadOnlyList<string>? McpAllowedCommands { get; init; }
 
+    /// <summary>
+    /// Whether this install refuses MCP endpoints on loopback or private addresses (#942). Derived here, at the same
+    /// capture and from the same resolver <see cref="McpCommandPolicy.IsAllowed"/> decides with, rather than at the
+    /// settings endpoint: a live read in the endpoint would advertise a rule that enforcement had already stopped
+    /// applying, which is the drift #930 removed. False everywhere the allowlist is not locked, so an install nobody
+    /// restricted reports exactly what it did before this rule existed.
+    /// </summary>
+    public bool McpEgressRestricted { get; init; }
+
     /// <summary>What an install nobody restricted reports: empty, never null, so no consumer needs a null branch.</summary>
     public static LockedSettings None { get; } = new([], null);
 
@@ -70,7 +79,13 @@ public sealed record LockedSettings(IReadOnlyList<string> Keys, ApprovalPolicy? 
         // No floor is reported as null, not as None, so the UI can tell "this install restricts nothing" from
         // "the floor is None", which are different answers to give an operator. An unreadable value resolves to
         // CriticalOnly, which restricts, so it is reported the way the enforcement applies it (#852).
-        return new(keys, floor == ApprovalPolicyFloor.NoFloor ? null : floor) { McpAllowedCommands = mcpCommands };
+        return new(keys, floor == ApprovalPolicyFloor.NoFloor ? null : floor)
+        {
+            McpAllowedCommands = mcpCommands,
+            // Same resolver, same moment: the sentence the editor shows and the 400 the save returns are derived from
+            // one answer, so neither can claim a rule the other does not enforce (#942).
+            McpEgressRestricted = McpCommandPolicy.IsEgressRestricted(configuration),
+        };
     }
 
     public bool IsLocked(string key) =>

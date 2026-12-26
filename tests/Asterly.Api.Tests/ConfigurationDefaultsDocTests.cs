@@ -248,6 +248,7 @@ public sealed class ConfigurationDefaultsDocTests
         ["Network:Proxy:Url"] = "Optional override; an unset value delegates to the platform's default proxy configuration.",
         ["Plugins:Mcp:AllowedCommands"] = "Unset means unrestricted; MCP command policy tests cover the absent and empty-list cases.",
         ["Approval:MinimumPolicy"] = "Unset means no floor, i.e. the pre-829 behaviour; ApprovalPolicyFloorTests cover the absent, valid and unreadable-value cases.",
+        ["Plugins:Mcp:AllowPrivateUrlEndpoints"] = "Unset means the rule is on wherever the allowlist is set; McpCommandPolicyTests cover the absent, true and unreadable-value cases.",
     };
 
     [Fact]

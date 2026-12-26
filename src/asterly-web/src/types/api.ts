@@ -549,6 +549,12 @@ export interface AppSettings {
    * command. Kept optional so a response predating the field still type-checks, like `lockedKeys` above.
    */
   mcpAllowedCommands?: string[] | null
+  /**
+   * Whether this install also refuses MCP endpoints on loopback or private addresses (#942). Derived server-side
+   * from the resolver that decides enforcement, never from a client guess: the sentence in the plugin editor and the
+   * 400 from the save endpoint must come from one answer. False wherever no command list is locked.
+   */
+  mcpEgressRestricted?: boolean
 }
 
 export interface ChatBridgeSettings {

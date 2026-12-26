@@ -47,13 +47,75 @@ export function isBelowApprovalFloor(candidate: ApprovalPolicy, floor: ApprovalF
  */
 export type McpAllowlist = string[] | null | undefined
 
-function absoluteHttpUrl(value: string): boolean {
+/** The host an absolute http/https endpoint names, or null when the value is not one. */
+function httpUrlHost(value: string): string | null {
   try {
     const url = new URL(value)
-    return url.protocol === 'http:' || url.protocol === 'https:'
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.hostname : null
   } catch {
-    return false
+    return null
   }
+}
+
+/**
+ * Whether an endpoint address names loopback or a private range (#942). The mirror of
+ * `McpCommandPolicy.IsPrivateAddressHost`, kept as the same explicit list of prefixes so neither side can drift into
+ * advertising a rule the other does not apply. Text only, no lookup: `http://internal.corp` is not caught here and
+ * the copy must never claim it is.
+ */
+export function isPrivateAddressHost(host: string): boolean {
+  const trimmed = host.replace(/^\[|\]$/g, '')
+  if (trimmed.toLowerCase() === 'localhost') return true
+  // WHATWG and .NET both serialize ::ffff:a.b.c.d with a dotted tail; treat it as the IPv4 it reaches.
+  const mapped = /^::ffff:(.+)$/.exec(trimmed.toLowerCase())
+  const value = mapped ? mapped[1] : trimmed
+  const octets = matchIpv4(value)
+  if (octets) return isPrivateIpv4Octets(octets[0], octets[1])
+  if (value.includes(':')) return isPrivateIpv6(value)
+  return false
+}
+
+function matchIpv4(value: string): number[] | null {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(value)
+  if (!m) return null
+  const octets = m.slice(1).map(Number)
+  return octets.some((o) => o > 255) ? null : octets
+}
+
+function isPrivateIpv6(text: string): boolean {
+  const hex = expandIpv6(text)
+  if (!hex) return false
+  const bytes = hexToBytes(hex)
+  // ::ffff:a.b.c.d spelled in hex is the same address typed in dots, and .NET maps it back to IPv4 before
+  // classifying; without this branch the two spellings get opposite answers on the two sides.
+  if (bytes.slice(0, 10).every((b) => b === 0) && bytes[10] === 0xff && bytes[11] === 0xff) {
+    return isPrivateIpv4Octets(bytes[12], bytes[13])
+  }
+  // fc00::/7 unique-local, or ::1. "::" (the unspecified address) is deliberately not private, matching the server.
+  return (bytes[0] & 0xfe) === 0xfc || (bytes[14] === 0 && bytes[15] === 1 && bytes.slice(0, 14).every((b) => b === 0))
+}
+
+function isPrivateIpv4Octets(a: number, b: number): boolean {
+  return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
+}
+
+function hexToBytes(hex: string): number[] {
+  const bytes: number[] = []
+  for (let i = 0; i < hex.length; i += 2) bytes.push(parseInt(hex.slice(i, i + 2), 16))
+  return bytes
+}
+
+function expandIpv6(text: string): string | null {
+  if (!text.includes(':')) return null
+  const halves = text.split('::')
+  if (halves.length > 2) return null
+  const words = (part: string) => (part === '' ? [] : part.split(':').map((g) => g.padStart(4, '0')))
+  const head = words(halves[0])
+  if (head.some((w) => !/^[0-9a-f]{1,4}$/.test(w))) return null
+  if (halves.length === 1) return head.length === 8 ? head.join('') : null
+  const tail = words(halves[1])
+  if (tail.some((w) => !/^[0-9a-f]{1,4}$/.test(w))) return null
+  return head.join('') + '0'.repeat(Math.max(0, (8 - head.length - tail.length) * 4)) + tail.join('')
 }
 
 /**
@@ -75,30 +137,57 @@ function commandToken(value: string): string {
  * What the editor says while the user is still typing (#930, UX spec point 1): the allowed commands as a positive
  * statement, never an error. A refusal is only ever the user's next step, not a verdict on a half-typed value -
  * `np` becomes `npx`, so an error on every keystroke is unanswerable. An absent list renders nothing at all.
+ *
+ * The URL sentence is conditioned on `egressRestricted` (#942), which the backend derives from its own resolver: an
+ * install that only bounds commands still says a URL is always allowed, and one that also bounds addresses must not
+ * promise a save the server would refuse. It names addresses rather than "internal hosts" because classification is
+ * textual on both sides - a hostname nobody resolved is not caught.
  */
-export function describeMcpAllowlist(allowlist: McpAllowlist): string {
+export function describeMcpAllowlist(allowlist: McpAllowlist, egressRestricted = false): string {
   if (!allowlist) return ''
+  const url = egressRestricted
+    ? 'An http or https endpoint URL is allowed unless it addresses this machine or a private network.'
+    : 'An http or https endpoint URL is always allowed.'
   return allowlist.length === 0
-    ? 'No MCP commands are allowed, so this server needs an http or https endpoint URL.'
-    : `Your organization allows: ${allowlist.join(', ')}. An http or https endpoint URL is always allowed.`
+    ? `No MCP commands are allowed, so this server needs an http or https endpoint URL${egressRestricted ? ' outside this machine and private networks' : ''}.`
+    : `Your organization allows: ${allowlist.join(', ')}. ${url}`
 }
 
 /**
- * Whether saving this endpoint/command would be refused by a locked MCP allowlist (#930). The client mirror of
- * `McpCommandPolicy.IsAllowed`, and it must stay as permissive as the server: an empty value and any absolute
- * http/https URL are accepted regardless of the list, and an absent list restricts nothing, so none of those may be
- * advertised as a lock. Matching is case-insensitive on purpose - the server compares ordinally off Windows, so the
- * risk here is staying silent about a refusal, never blocking a save the endpoint would have accepted.
+ * Whether saving this endpoint/command would be refused by the MCP policy (#930, extended by #942). The client mirror
+ * of `McpCommandPolicy.IsAllowed`, and it must stay as permissive as the server: an empty value is accepted (the
+ * server's own blank check), and an absent list restricts nothing, so neither may be advertised as a lock. A URL is
+ * accepted unless this install bounds egress and the address it names is loopback or private — matching the server's
+ * textual classification, no resolution. Matching is case-insensitive on purpose: the server compares ordinally off
+ * Windows, so the risk here is staying silent about a refusal, never blocking a save the endpoint would accept.
  */
-export function isRefusedByMcpAllowlist(candidate: string, allowlist: McpAllowlist): boolean {
-  if (!allowlist) return false
+export function isRefusedByMcpAllowlist(
+  candidate: string,
+  allowlist: McpAllowlist,
+  egressRestricted = false,
+): boolean {
+  return mcpRefusalKind(candidate, allowlist, egressRestricted) !== null
+}
+
+/**
+ * Which refusal a value would meet, or null when the policy accepts it (#942). Splits
+ * `isRefusedByMcpAllowlist`'s answer so the editor can name the rule that fired: the two refusals call for opposite
+ * advice, and one message covering both tells someone who typed `http://localhost:9000` to enter a URL.
+ */
+export function mcpRefusalKind(
+  candidate: string,
+  allowlist: McpAllowlist,
+  egressRestricted = false,
+): 'command' | 'endpoint' | null {
+  if (!allowlist) return null
   const value = candidate.trim()
-  if (!value) return false
-  if (absoluteHttpUrl(value)) return false
+  if (!value) return null
+  const host = httpUrlHost(value)
+  if (host !== null) return egressRestricted && isPrivateAddressHost(host) ? 'endpoint' : null
   const token = commandToken(value)
-  if (!token) return false
+  if (!token) return null
   const wanted = token.toLowerCase()
-  return !allowlist.some((allowed) => allowed.trim().toLowerCase() === wanted)
+  return allowlist.some((allowed) => allowed.trim().toLowerCase() === wanted) ? null : 'command'
 }
 
 /** How each locked setting is explained to the user: what is managed and why it is not theirs to change. */

@@ -438,3 +438,87 @@ describe('PluginsSettingsTab against the managed MCP allowlist (issue 930)', () 
     expect(screen.queryByText(REFUSAL)).not.toBeInTheDocument()
   })
 })
+
+// Issue 942: on an install that also bounds where an MCP endpoint may point, the editor has to say so - and say it
+// with the words of the rule that fired. The copy #941 shipped ("or an http or https endpoint URL") is good advice
+// only while addresses are unbounded, so it must not be the sentence a private-URL refusal shows.
+describe('PluginsSettingsTab against the managed MCP egress rule (issue 942)', () => {
+  const EGRESS = /This endpoint addresses this machine or a private network/
+  const EGRESS_LOCK = { lockedKeys: ['Plugins:Mcp:AllowedCommands'], mcpAllowedCommands: ['npx'], mcpEgressRestricted: true }
+
+  const mcpPlugin = (over: Partial<PluginResponse> = {}) =>
+    plugin({ id: 'pl-mcp', name: 'fetch-mcp', kind: 'MCP', endpointOrCommand: 'npx @acme/server', ...over })
+
+  async function openEditor(settings: Partial<AppSettings>, over: Partial<PluginResponse> = {}) {
+    vi.mocked(fetchAppSettings).mockResolvedValueOnce(appSettings(settings))
+    render(<PluginsSettingsTab plugins={[mcpPlugin(over)]} onPluginsChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit fetch-mcp' }))
+    const endpoint = await screen.findByLabelText(/Endpoint or Command/i)
+    await vi.waitFor(() => expect(endpoint).toBeInTheDocument())
+    return endpoint as HTMLInputElement
+  }
+
+  it('conditions the typing hint on the egress answer instead of always offering a URL', async () => {
+    const endpoint = await openEditor(EGRESS_LOCK)
+
+    fireEvent.change(endpoint, { target: { value: 'http://19' } })
+
+    expect(screen.getByText(/allowed unless it addresses this machine or a private network/)).toBeInTheDocument()
+    expect(screen.queryByText(EGRESS)).not.toBeInTheDocument()
+  })
+
+  it('warns on a settled private endpoint with the address rule, not the command rule', async () => {
+    const endpoint = await openEditor(EGRESS_LOCK)
+
+    fireEvent.change(endpoint, { target: { value: 'http://192.168.1.5:9000/mcp' } })
+    expect(screen.queryByText(EGRESS)).not.toBeInTheDocument()
+
+    fireEvent.blur(endpoint)
+
+    expect(screen.getByText(EGRESS)).toBeInTheDocument()
+    expect(screen.queryByText(/not in your organization.s allowed list/)).not.toBeInTheDocument()
+    expect(endpoint).toBeInvalid()
+    expect(endpoint).toHaveAccessibleDescription(/private network/)
+  })
+
+  it('stops the save locally with the egress message and focuses the field', async () => {
+    const endpoint = await openEditor(EGRESS_LOCK)
+
+    fireEvent.change(endpoint, { target: { value: 'http://[::1]:9000/mcp' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save Plugin' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Enter a public URL/)
+    expect(updatePlugin).not.toHaveBeenCalled()
+    expect(document.getElementById('plugin-endpoint')).toHaveFocus()
+  })
+
+  it('still accepts a public endpoint while the command list is locked, so #941 advice holds', async () => {
+    vi.mocked(updatePlugin).mockResolvedValue(mcpPlugin())
+    const endpoint = await openEditor(EGRESS_LOCK)
+
+    fireEvent.change(endpoint, { target: { value: 'https://mcp.example.com/mcp' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save Plugin' }))
+
+    await vi.waitFor(() => expect(updatePlugin).toHaveBeenCalledTimes(1))
+    expect(screen.queryByText(EGRESS)).not.toBeInTheDocument()
+  })
+
+  it('names the address rule on the stored row, which the command wording would misexplain', async () => {
+    vi.mocked(fetchAppSettings).mockResolvedValueOnce(appSettings(EGRESS_LOCK))
+    render(<PluginsSettingsTab plugins={[mcpPlugin({ endpointOrCommand: 'http://10.1.2.3/mcp' })]} onPluginsChange={vi.fn()} />)
+
+    expect(await screen.findByText(/Addresses this machine or a private network/)).toBeInTheDocument()
+    expect(screen.queryByText(/Not in your organization.s allowed MCP commands/)).not.toBeInTheDocument()
+  })
+
+  it('leaves a loopback endpoint free when the install bounds commands only', async () => {
+    vi.mocked(updatePlugin).mockResolvedValue(mcpPlugin())
+    const endpoint = await openEditor({ lockedKeys: EGRESS_LOCK.lockedKeys, mcpAllowedCommands: ['npx'] })
+
+    fireEvent.change(endpoint, { target: { value: 'http://localhost:9000/mcp' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save Plugin' }))
+
+    await vi.waitFor(() => expect(updatePlugin).toHaveBeenCalledTimes(1))
+    expect(screen.queryByText(EGRESS)).not.toBeInTheDocument()
+  })
+})
