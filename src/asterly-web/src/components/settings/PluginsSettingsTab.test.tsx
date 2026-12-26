@@ -120,6 +120,29 @@ describe('PluginsSettingsTab status', () => {
     expect(screen.queryByRole('img', { name: 'Last test failed' })).not.toBeInTheDocument()
   })
 
+  // #954: the stored outcome is keyed by plugin id, so deleting the plugin has to forget it - otherwise the record of
+  // a plugin that no longer exists outlives it in this browser and resurfaces on any later id collision.
+  it('forgets the stored outcome when the plugin is deleted', async () => {
+    vi.mocked(testPlugin).mockResolvedValue({ ok: false, message: 'Connection refused' })
+    vi.mocked(deletePlugin).mockResolvedValue(undefined)
+
+    const view = render(
+      <ConfirmProvider>
+        <PluginsSettingsTab plugins={[plugin()]} onPluginsChange={vi.fn()} />
+      </ConfirmProvider>,
+    )
+    fireEvent.click(view.getByRole('button', { name: 'Test github' }))
+    expect(await view.findByRole('img', { name: 'Last test failed' })).toBeInTheDocument()
+    expect(localStorage.getItem('plugin-test-outcome-pl-1')).toBe('0')
+
+    fireEvent.click(view.getByRole('button', { name: 'Delete github' }))
+    const dialog = await view.findByRole('alertdialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete plugin' }))
+    await vi.waitFor(() => expect(deletePlugin).toHaveBeenCalledWith('pl-1'))
+
+    expect(localStorage.getItem('plugin-test-outcome-pl-1')).toBeNull()
+  })
+
   it('shows a disabled plugin as disabled', () => {
     render(<PluginsSettingsTab plugins={[plugin({ isEnabled: false })]} onPluginsChange={vi.fn()} />)
 
