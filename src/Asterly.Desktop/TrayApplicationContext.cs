@@ -231,15 +231,24 @@ internal sealed class TrayApplicationContext : ApplicationContext
             }
 
             UpdateStatus($"Status: Running ({_url})");
+            // Computed once: it decides both the icon and how long the balloon stays up, and reading it twice would
+            // let the two halves of one message disagree if a fourth PortChoice is ever added.
+            var originMoved = WebOriginResolver.WarnsThatOriginMoved(_portChoice);
             if (_restartedAutomaticallyAt is { } restartedAt)
             {
                 // Issue #209: the evidence is already in desktop.log (written at construction); the balloon tells it once more, visibly.
+                // #963: the restart sentence is passed in as the body's preamble rather than shown on its own, because two
+                // messages cannot share one balloon and an origin that moved during a restart still has to say so - port
+                // contention concentrates on exactly this path (the instance that crashed may still hold the port).
                 _notifyIcon.ShowBalloonTip(
                     6000,
                     "Asterly Restarted Automatically",
-                    $"Asterly stopped unexpectedly and was restarted at " +
-                    $"{restartedAt.ToLocalTime():HH:mm}. See desktop.log for the reason.",
-                    ToolTipIcon.Info);
+                    WebOriginResolver.BalloonBody(
+                        _url,
+                        _portChoice,
+                        $"Asterly stopped unexpectedly and was restarted at " +
+                        $"{restartedAt.ToLocalTime():HH:mm}. See desktop.log for the reason."),
+                    originMoved ? ToolTipIcon.Warning : ToolTipIcon.Info);
             }
             else
             {
@@ -248,10 +257,10 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 // saw settings quietly reset with no explanation. Title, body and icon all come from the resolver, so
                 // the balloon can never contradict the line the same choice logs (#947/#949 drift precedent).
                 _notifyIcon.ShowBalloonTip(
-                    WebOriginResolver.WarnsThatOriginMoved(_portChoice) ? 6000 : 2500,
+                    originMoved ? 6000 : 2500,
                     WebOriginResolver.BalloonTitle(_portChoice),
                     WebOriginResolver.BalloonBody(_url, _portChoice),
-                    WebOriginResolver.WarnsThatOriginMoved(_portChoice) ? ToolTipIcon.Warning : ToolTipIcon.Info);
+                    originMoved ? ToolTipIcon.Warning : ToolTipIcon.Info);
             }
 
             // Issue #209: a repair install, a moved install folder or a build that predates the task leaves a machine

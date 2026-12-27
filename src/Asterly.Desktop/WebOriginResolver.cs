@@ -67,7 +67,16 @@ internal static class WebOriginResolver
     /// surfaces that state it (#963). Kept identical in wording to what <see cref="DescribeChoice"/> logs, so the
     /// balloon can never promise something the log contradicts - the #947/#949 class of drift.
     /// </summary>
-    internal const string OriginMovedNotice = "browser-stored settings will look reset";
+    internal const string OriginMovedNotice = "Browser-stored settings will look reset";
+
+    /// <summary>
+    /// The notice plus the way back, as the user reads it - one clause, no line break and no trailing period, so the
+    /// callers can end the sentence themselves. A NotifyIcon balloon surfaces as a toast, where embedded newlines and
+    /// long bodies are handled inconsistently. The recovery action is part of it because #961's lesson runs the other
+    /// way for a loss: being told settings look reset without being told how to undo it is only a scare.
+    /// </summary>
+    internal const string OriginMovedTail =
+        OriginMovedNotice + " - restart Asterly once the other program is closed";
 
     /// <summary>
     /// The one log line a non-preferred launch leaves, or null when nothing unusual happened. The ephemeral case has
@@ -78,7 +87,7 @@ internal static class WebOriginResolver
         PortChoice.Preferred => null,
         PortChoice.Remembered => $"Web UI origin reused remembered port {port} because the preferred port was busy.",
         PortChoice.Ephemeral =>
-            $"Web UI origin moved to port {port} because no remembered port was free; {OriginMovedNotice}.",
+            $"Web UI origin moved to port {port} because no remembered port was free. {OriginMovedNotice}.",
         _ => null,
     };
 
@@ -97,17 +106,24 @@ internal static class WebOriginResolver
     };
 
     /// <summary>
-    /// The balloon's body. The address is named in every case, because the tray menu and the sign-in link both
-    /// depend on it; only a moved origin adds the consequence and the way back (#209's precedent for telling the
-    /// user something they would otherwise have to find in a log).
+    /// The balloon's body. <paramref name="preamble"/> is copy the tray owns and shows instead of the ordinary greeting
+    /// - today only #209's auto-restart sentence. Composing here rather than in an <c>if</c> at the call site is what
+    /// makes Critic's F1 testable: port contention concentrates in a restart, so an origin that moved during one must
+    /// still say so, and that case is now a resolver input instead of an unreachable branch.
     /// </summary>
-    internal static string BalloonBody(string url, PortChoice choice) => choice switch
+    internal static string BalloonBody(string url, PortChoice choice, string? preamble = null)
     {
-        PortChoice.Ephemeral =>
-            $"Running at {url}. {OriginMovedNotice}\n" +
-            "Restart Asterly once the other program is closed to get them back.",
-        _ => $"Running at {url}. Double-click the tray icon to open.",
-    };
+        if (preamble is not null)
+        {
+            return WarnsThatOriginMoved(choice) ? preamble + " " + OriginMovedTail + "." : preamble;
+        }
+
+        return choice switch
+        {
+            PortChoice.Ephemeral => $"Running at {url}. {OriginMovedTail}.",
+            _ => $"Running at {url}. Double-click the tray icon to open.",
+        };
+    }
 
     /// <summary>
     /// A port number as written by <see cref="WriteRememberedPort"/>. Anything unreadable, out of range or absent is
