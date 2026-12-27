@@ -30,6 +30,9 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly SessionJournal _session;
     private readonly DateTimeOffset? _restartedAutomaticallyAt;
     private string _url = Program.DefaultUrl;
+    // #963: how the URL above was chosen decides whether the ready balloon has to warn that browser-stored settings
+    // look reset. Defaults to Preferred so a launch that never resolved the port stays silent.
+    private WebOriginResolver.PortChoice _portChoice = WebOriginResolver.PortChoice.Preferred;
     private readonly NotifyIcon _notifyIcon;
     private readonly Icon _trayIcon;
     private readonly ToolStripMenuItem _openItem;
@@ -161,7 +164,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     {
         try
         {
-            _url = ResolveAvailableUrl(WebOriginResolver.PreferredPort);
+            (_url, _portChoice) = ResolveAvailableUrl(WebOriginResolver.PreferredPort);
             var dbPath = Path.Combine(_dataDir, "mafbot.db");
             var webRoot = Path.Combine(AppContext.BaseDirectory, "wwwroot");
 
@@ -240,11 +243,15 @@ internal sealed class TrayApplicationContext : ApplicationContext
             }
             else
             {
+                // Issue #963: an ephemeral launch moved the origin, which resets every origin-partitioned localStorage
+                // entry (theme, drafts, the #954/#955 verdicts). Until now that was only in desktop.log, so the user
+                // saw settings quietly reset with no explanation. Title, body and icon all come from the resolver, so
+                // the balloon can never contradict the line the same choice logs (#947/#949 drift precedent).
                 _notifyIcon.ShowBalloonTip(
-                    2500,
-                    "Asterly Ready",
-                    $"Running at {_url}. Double-click the tray icon to open.",
-                    ToolTipIcon.Info);
+                    WebOriginResolver.WarnsThatOriginMoved(_portChoice) ? 6000 : 2500,
+                    WebOriginResolver.BalloonTitle(_portChoice),
+                    WebOriginResolver.BalloonBody(_url, _portChoice),
+                    WebOriginResolver.WarnsThatOriginMoved(_portChoice) ? ToolTipIcon.Warning : ToolTipIcon.Info);
             }
 
             // Issue #209: a repair install, a moved install folder or a build that predates the task leaves a machine
@@ -817,7 +824,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             : $"{_url}/auth/login?code={Uri.EscapeDataString(gate.IssueLoginCode())}&returnUrl={Uri.EscapeDataString(returnUrl)}";
     }
 
-    private static string ResolveAvailableUrl(int preferredPort)
+    private static (string Url, WebOriginResolver.PortChoice Choice) ResolveAvailableUrl(int preferredPort)
     {
         var (port, choice) = WebOriginResolver.Resolve(
             WebOriginResolver.ReadRememberedPort(Program.GetRememberedPortFilePath()),
@@ -830,7 +837,9 @@ internal sealed class TrayApplicationContext : ApplicationContext
             Program.AppendLog(notice);
         }
 
-        return WebOriginResolver.UrlFor(port);
+        // The choice travels with the URL (#963): the balloon below has to know whether this launch moved the origin,
+        // and deriving it here means the tray never keeps a copy of wording owned by the resolver.
+        return (WebOriginResolver.UrlFor(port), choice);
     }
 
     private static bool IsPortAvailable(int port)
