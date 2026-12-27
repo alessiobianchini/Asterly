@@ -564,18 +564,20 @@ describe('Telegram pairing survives a later save (issue 966)', () => {
   })
 
   it('does not send the stale typed list again when a failed save is retried after a pairing', async () => {
-    const { fetchMock, server } = setupBridgeServer([999])
+    const { fetchMock, server } = setupBridgeServer([111])
     render(<SettingsGeneralTab />)
 
+    // A value that differs from the loaded one, otherwise React fires no change and the field never counts as edited.
     const field = await screen.findByRole('textbox', { name: 'Allowed chat IDs' })
-    fireEvent.change(field, { target: { value: '999' } })
+    fireEvent.change(field, { target: { value: '111, 222' } })
 
     // The first save fails: nothing reaches the server, and the pairing lands on a later request instead.
     server.failNextPut = true
     fireEvent.click(screen.getByRole('button', { name: /save bridge/i }))
     await screen.findByRole('alert')
-    // After a failed save the field is refreshed from the server, so a retry cannot resend a stale list.
-    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Allowed chat IDs' })).toHaveValue('999'))
+
+    // A failed save means the typed list is stale, so the form reloads the server answer (#972).
+    await waitFor(() => expect(field).toHaveValue('111'))
 
     fireEvent.click(screen.getByRole('button', { name: /create pairing code/i }))
     await screen.findByText('PAIRME')
@@ -583,8 +585,8 @@ describe('Telegram pairing survives a later save (issue 966)', () => {
     fireEvent.click(screen.getByRole('button', { name: /save bridge/i }))
 
     // The retry must not resend the pre-pairing list: server truth wins unless the user types again (#966).
-    await waitFor(() => expect(server.allowedChatIds).toEqual([999, PAIRED_CHAT_ID]))
-    await waitFor(() => expect(field).toHaveValue('999, 424242'))
+    await waitFor(() => expect(server.allowedChatIds).toEqual([111, PAIRED_CHAT_ID]))
+    await waitFor(() => expect(field).toHaveValue('111, 424242'))
     fetchMock.mockRestore()
   })
 
