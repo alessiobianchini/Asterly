@@ -286,7 +286,7 @@ export function SettingsGeneralTab() {
                 />
               </label>
               <p id={chatIdsHintId} className="mt-1 text-xs text-slate-500">
-                Separate IDs with commas. Easier: click Create pairing code and send /pair from the chat &mdash; that adds its ID here.
+                Separate IDs with commas. Easier: click Create pairing code and send /pair from the chat &mdash; its ID appears here after you click Save bridge.
               </p>
             </div>
             <label className="text-sm md:col-span-2">

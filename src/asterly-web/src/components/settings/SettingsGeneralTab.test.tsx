@@ -553,7 +553,8 @@ describe('Telegram pairing survives a later save (issue 966)', () => {
 
     await screen.findByRole('button', { name: /save bridge/i })
     fireEvent.click(screen.getByRole('button', { name: /create pairing code/i }))
-    const notice = await screen.findByText(/pairing code/i)
+    // /pairing code/i is ambiguous (the hint above and the Create button both contain it), so anchor on the notice.
+    const notice = await screen.findByText(/expires at/i)
     expect(notice).toHaveTextContent(/save bridge/i)
     fetchMock.mockRestore()
   })
