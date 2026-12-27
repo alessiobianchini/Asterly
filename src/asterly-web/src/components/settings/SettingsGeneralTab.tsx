@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from 'react'
 import {
+  ApiError,
   createChatBridgePairingCode,
   fetchAppSettings,
   fetchChatBridgeSettings,
@@ -134,14 +135,30 @@ export function SettingsGeneralTab() {
         boundRoomId: bridge.boundRoomId ?? null,
         // Omitted when untouched, so the server keeps its own list including any chat paired after this form loaded (#966).
         allowedChatIds: allowedChatsEdited ? ids : undefined,
+        // Sent even with an untouched list: only a present list is checked against it, and a save without it stays
+        // unconditional (old clients, #977).
+        allowedChatIdsTag: bridge.allowedChatIdsTag,
         allowedRoomIds: bridge.allowedRoomIds,
       })
       setBridge(saved)
       setAllowedChats(saved.allowedChatIds.join(', '))
       setAllowedChatsEdited(false)
       setBotToken('')
-    } catch {
-      setError('Failed to save the Telegram bridge setting.')
+    } catch (err: unknown) {
+      if (err instanceof ApiError && err.status === 409) {
+        setError(err.message)
+        // A chat paired while this form was open: show the server's list so the next save carries a fresh tag (#577 pattern).
+        try {
+          const current = await fetchChatBridgeSettings()
+          setBridge(current)
+          setAllowedChats(current.allowedChatIds.join(', '))
+          setAllowedChatsEdited(false)
+        } catch {
+          // A failed reload knows nothing; the field keeps its stale list and says so through the conflict message.
+        }
+      } else {
+        setError('Failed to save the Telegram bridge setting.')
+      }
     } finally {
       setSavingBridge(false)
     }

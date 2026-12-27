@@ -559,3 +559,122 @@ describe('Telegram pairing survives a later save (issue 966)', () => {
     fetchMock.mockRestore()
   })
 })
+
+// Issue 977: an edited chat-ID list is sent with the tag of the list it was edited from, so a chat that paired after
+// the form loaded turns the save into a 409 instead of a silent deletion. The mock enforces the server's contract
+// (ChatBridgeEndpoints.cs): the tag is checked only when a list is present, and a mismatch writes nothing.
+describe('Telegram chat-ID save conflicts (issue 977)', () => {
+  const PAIRED_CHAT_ID = 424242
+  const CONFLICT_MESSAGE = 'A chat paired since this form was loaded, so the chat-ID list was not overwritten. Reload the list and apply your change again.'
+  const tagOf = (ids: number[]) => [...ids].sort((a, b) => a - b).join(',')
+
+  function setupTaggedBridgeServer(options: { withTag?: boolean } = {}) {
+    const withTag = options.withTag ?? true
+    const server = { allowedChatIds: [111], conflicts: 0, puts: 0 }
+    const body = () => ({
+      enabled: true,
+      writeEnabled: false,
+      tokenConfigured: true,
+      secretUnreadable: false,
+      boundRoomId: null,
+      allowedChatIds: server.allowedChatIds,
+      allowedRoomIds: [],
+      pairingCodeActive: false,
+      ...(withTag ? { allowedChatIdsTag: tagOf(server.allowedChatIds) } : {}),
+    })
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input)
+      if (url.endsWith('/api/rooms')) return jsonAnswer(200, [])
+      if (url.endsWith('/api/app-settings')) {
+        const appBody = init?.method === 'PUT' ? String(init.body) : '{"keepAwakeEnabled":false,"automationEnabled":false}'
+        return jsonAnswer(200, JSON.parse(appBody))
+      }
+      if (url.endsWith('/api/chat-bridge/telegram')) {
+        if (init?.method === 'PUT') {
+          server.puts += 1
+          const sent = JSON.parse(String(init.body)) as { allowedChatIds?: number[]; allowedChatIdsTag?: string }
+          if (withTag && sent.allowedChatIds !== undefined && sent.allowedChatIdsTag !== tagOf(server.allowedChatIds)) {
+            server.conflicts += 1
+            return jsonAnswer(409, { error: CONFLICT_MESSAGE })
+          }
+          if (sent.allowedChatIds !== undefined) server.allowedChatIds = sent.allowedChatIds
+        }
+        return jsonAnswer(200, body())
+      }
+      return jsonAnswer(200, {})
+    })
+    // The chat replies `/pair CODE`: the server appends it between this client's requests.
+    const pairNow = () => { server.allowedChatIds = [...server.allowedChatIds, PAIRED_CHAT_ID] }
+    return { fetchMock, server, pairNow }
+  }
+
+  it('refuses to overwrite a chat that paired after the form loaded and refreshes the list', async () => {
+    const { fetchMock, server, pairNow } = setupTaggedBridgeServer()
+    render(<SettingsGeneralTab />)
+
+    const field = await screen.findByRole('textbox', { name: 'Allowed chat IDs' })
+    fireEvent.change(field, { target: { value: '111, 222' } })
+    pairNow()
+    fireEvent.click(screen.getByRole('button', { name: /save bridge/i }))
+
+    // The server's own reason must reach the user, not the generic save-failure wording.
+    expect(await screen.findByRole('alert')).toHaveTextContent(/paired since this form was loaded/i)
+    await waitFor(() => expect(field).toHaveValue(`111, ${PAIRED_CHAT_ID}`))
+    expect(server.allowedChatIds).toEqual([111, PAIRED_CHAT_ID])
+    expect(server.conflicts).toBe(1)
+    fetchMock.mockRestore()
+  })
+
+  it('applies the change on the next save, because the reload carried a fresh tag', async () => {
+    const { fetchMock, server, pairNow } = setupTaggedBridgeServer()
+    render(<SettingsGeneralTab />)
+
+    const field = await screen.findByRole('textbox', { name: 'Allowed chat IDs' })
+    fireEvent.change(field, { target: { value: '111, 222' } })
+    pairNow()
+    fireEvent.click(screen.getByRole('button', { name: /save bridge/i }))
+    await waitFor(() => expect(field).toHaveValue(`111, ${PAIRED_CHAT_ID}`))
+
+    fireEvent.change(field, { target: { value: '111, 222, 424242' } })
+    fireEvent.click(screen.getByRole('button', { name: /save bridge/i }))
+
+    await waitFor(() => expect(server.allowedChatIds).toEqual([111, 222, PAIRED_CHAT_ID]))
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    expect(server.conflicts).toBe(1)
+    fetchMock.mockRestore()
+  })
+
+  it('keeps a bridge save that failed for another reason on the generic message', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input)
+      if (url.endsWith('/api/chat-bridge/telegram') && init?.method === 'PUT') {
+        return jsonAnswer(500, { error: 'The settings store is still starting up.' })
+      }
+      return answerOtherEndpoints(url, init)
+    })
+    render(<SettingsGeneralTab />)
+
+    const field = await screen.findByRole('textbox', { name: 'Allowed chat IDs' })
+    fireEvent.change(field, { target: { value: '123456789' } })
+    fireEvent.click(screen.getByRole('button', { name: /save bridge/i }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/failed to save the telegram bridge setting/i)
+    fetchMock.mockRestore()
+  })
+
+  // An older server sends no tag; the client then sends none, and the save must stay unconditional rather than
+  // failing - the same compatibility rule the backend tests pin.
+  it('saves unconditionally when the server sent no tag', async () => {
+    const { fetchMock, server } = setupTaggedBridgeServer({ withTag: false })
+    render(<SettingsGeneralTab />)
+
+    const field = await screen.findByRole('textbox', { name: 'Allowed chat IDs' })
+    fireEvent.change(field, { target: { value: '111, 222' } })
+    fireEvent.click(screen.getByRole('button', { name: /save bridge/i }))
+
+    await waitFor(() => expect(server.allowedChatIds).toEqual([111, 222]))
+    expect(server.conflicts).toBe(0)
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    fetchMock.mockRestore()
+  })
+})

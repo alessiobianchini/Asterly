@@ -566,6 +566,11 @@ export interface ChatBridgeSettings {
   allowedChatIds: number[]
   allowedRoomIds: string[]
   pairingCodeActive: boolean
+  /**
+   * Change signal for `allowedChatIds` only (#977). Send it back with an edited list so a chat paired after this
+   * read turns the save into a 409 instead of a silent deletion; it does not cover the rest of the resource.
+   */
+  allowedChatIdsTag: string
 }
 
 export interface ChatBridgePairingCode {
