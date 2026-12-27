@@ -142,6 +142,7 @@ All of it under `%LocalAppData%\MAFBot` — the folder keeps its pre-rename name
 | `%LocalAppData%\MAFBot\logs` | `desktop.log` (capped at 1 MiB plus one `desktop.log.1` generation) and the API's `api.log` | `src/Asterly.Desktop/Program.cs:32-39`, [configuration](configuration.md) `Support:LogsDirectory` |
 | `%LocalAppData%\MAFBot\wiki` | Workspace wiki Markdown pages | [README](../README.md#workspace-wiki), `Wiki:RootPath` |
 | `%LocalAppData%\MAFBot\active-url.txt` | The loopback URL the tray process is serving | `src/Asterly.Desktop/Program.cs:30` |
+| `%LocalAppData%\MAFBot\preferred-port.txt` | The port the last launch served on, so a machine with 5288 taken keeps the same browser storage origin instead of starting empty ([#960](https://github.com/alessiobianchini/Asterly/issues/960)) | `src/Asterly.Desktop/Program.cs:37`, `WebOriginResolver.cs` |
 
 **Secrets are encrypted at rest but the database is not.** LLM keys and secret-valued plugin settings are protected
 with ASP.NET Core Data Protection (DPAPI on Windows, `src/Asterly.Api/AsterlyHost.cs:41-51`); everything else — chat

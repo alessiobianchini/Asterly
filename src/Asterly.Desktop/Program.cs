@@ -29,6 +29,13 @@ internal static class Program
 
     internal static string GetActiveUrlFilePath() => Path.Combine(DataDir, "active-url.txt");
 
+    /// <summary>
+    /// Port the last launch actually served on, read before the web host exists and written after it starts (#960).
+    /// Beside <see cref="GetActiveUrlFilePath"/> rather than in the database: the value is needed to choose the URL,
+    /// which happens long before any connection string.
+    /// </summary>
+    internal static string GetRememberedPortFilePath() => Path.Combine(DataDir, "preferred-port.txt");
+
     internal static string LogFilePath => Path.Combine(DataDir, "logs", "desktop.log");
 
     /// <summary>

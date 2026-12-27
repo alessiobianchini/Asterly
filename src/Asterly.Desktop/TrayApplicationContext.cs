@@ -161,7 +161,12 @@ internal sealed class TrayApplicationContext : ApplicationContext
     {
         try
         {
-            _url = ResolveAvailableUrl(5288);
+            _url = ResolveAvailableUrl(WebOriginResolver.PreferredPort);
+            // Recorded before the host is built, so a launch that dies during startup still leaves its port behind:
+            // the next one prefers that origin, and the user's browser storage is not silently reset twice (#960).
+            WebOriginResolver.WriteRememberedPort(
+                Program.GetRememberedPortFilePath(),
+                new Uri(_url).Port);
             var dbPath = Path.Combine(_dataDir, "mafbot.db");
             var webRoot = Path.Combine(AppContext.BaseDirectory, "wwwroot");
 
@@ -811,20 +816,41 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
     private static string ResolveAvailableUrl(int preferredPort)
     {
+        var (port, choice) = WebOriginResolver.Resolve(
+            WebOriginResolver.ReadRememberedPort(Program.GetRememberedPortFilePath()),
+            preferredPort,
+            IsPortAvailable,
+            PickEphemeralPort);
+
+        if (WebOriginResolver.DescribeChoice(port, choice) is { } notice)
+        {
+            Program.AppendLog(notice);
+        }
+
+        return WebOriginResolver.UrlFor(port);
+    }
+
+    private static bool IsPortAvailable(int port)
+    {
         try
         {
-            using var probe = new TcpListener(IPAddress.Loopback, preferredPort);
+            using var probe = new TcpListener(IPAddress.Loopback, port);
             probe.Start();
             probe.Stop();
-            return $"http://127.0.0.1:{preferredPort}";
+            return true;
         }
         catch (SocketException)
         {
-            using var dynamicListener = new TcpListener(IPAddress.Loopback, 0);
-            dynamicListener.Start();
-            var port = ((IPEndPoint)dynamicListener.LocalEndpoint).Port;
-            dynamicListener.Stop();
-            return $"http://127.0.0.1:{port}";
+            return false;
         }
+    }
+
+    private static int PickEphemeralPort()
+    {
+        using var dynamicListener = new TcpListener(IPAddress.Loopback, 0);
+        dynamicListener.Start();
+        var port = ((IPEndPoint)dynamicListener.LocalEndpoint).Port;
+        dynamicListener.Stop();
+        return port;
     }
 }
