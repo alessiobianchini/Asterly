@@ -37,6 +37,11 @@ export function SettingsGeneralTab() {
    * on the server only, so an untouched field must not be sent back: it is stale and would delete that chat (#966).
    */
   const [allowedChatsEdited, setAllowedChatsEdited] = useState(false)
+  /**
+   * The list the admin had typed when a save conflicted (#977). The reload replaces the field with the server's list,
+   * so without this the intended change is lost with only an error to explain it; it is kept until a save succeeds.
+   */
+  const [conflictDraft, setConflictDraft] = useState<string | null>(null)
   const [pairingCode, setPairingCode] = useState('')
   const [pairingExpiresAt, setPairingExpiresAt] = useState('')
   /** Disables "Save bridge" while its own PUT is in flight, so a slow save cannot queue a second one (#965). */
@@ -44,6 +49,7 @@ export function SettingsGeneralTab() {
 
   const statusId = useId()
   const chatIdsHintId = useId()
+  const chatIdsDraftId = useId()
   const writeCautionId = useId()
   const [retryKeys, setRetryKeys] = useState<Record<LoadSection, number>>({ appSettings: 0, bridge: 0, rooms: 0 })
   const { appSettings: appSettingsKey, bridge: bridgeKey, rooms: roomsKey } = retryKeys
@@ -143,21 +149,26 @@ export function SettingsGeneralTab() {
       setBridge(saved)
       setAllowedChats(saved.allowedChatIds.join(', '))
       setAllowedChatsEdited(false)
+      setConflictDraft(null)
       setBotToken('')
     } catch (err: unknown) {
-      const conflict = err instanceof ApiError && err.status === 409
+      const conflictMessage = err instanceof ApiError && err.status === 409 ? err.message : null
       // A conflict means a chat paired while this form was open; any other failure means the PUT never landed. Either
       // way the typed list is stale, so reload the server answer: a retry must not resend a list that omits that chat
       // (#966 follow-up, #972) and the next save must carry a fresh tag (#577 pattern, #977).
-      setError(conflict ? err.message : 'Failed to save the Telegram bridge setting.')
+      setError(conflictMessage ?? 'Failed to save the Telegram bridge setting.')
+      // On a conflict the typed list is the only copy of the admin's intent, so keep it on screen instead of
+      // discarding it with the reload. A failure that is not a conflict sends nothing, so nothing was intended.
+      const discarded = conflictMessage !== null && allowedChatsEdited ? allowedChats : null
       try {
         const current = await fetchChatBridgeSettings()
         setBridge(current)
         setAllowedChats(current.allowedChatIds.join(', '))
         setAllowedChatsEdited(false)
+        setConflictDraft(discarded)
       } catch {
         // A failed refresh leaves the form as it was; the error above already says the save did not happen.
-      }
+        setConflictDraft(null)
       }
     } finally {
       setSavingBridge(false)
@@ -296,12 +307,17 @@ export function SettingsGeneralTab() {
                 <span className="block font-medium text-slate-800">Allowed chat IDs</span>
                 <input
                   value={allowedChats}
-                  onChange={(event) => { setAllowedChats(event.target.value); setAllowedChatsEdited(true) }}
+                  onChange={(event) => { setAllowedChats(event.target.value); setAllowedChatsEdited(true); setConflictDraft(null) }}
                   placeholder="123456789"
-                  aria-describedby={chatIdsHintId}
+                  aria-describedby={conflictDraft ? `${chatIdsHintId} ${chatIdsDraftId}` : chatIdsHintId}
                   className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"
                 />
               </label>
+              {conflictDraft && (
+                <p id={chatIdsDraftId} role="status" className="mt-1 rounded-md bg-slate-50 px-3 py-2 text-xs text-slate-800">
+                  Your list was not saved. It was: <strong>{conflictDraft}</strong> &mdash; add what you wanted on top of the reloaded IDs and save again.
+                </p>
+              )}
               <p id={chatIdsHintId} className="mt-1 text-xs text-slate-500">
                 Separate IDs with commas. Easier: click Create pairing code and send /pair from the chat &mdash; its ID appears here after you click Save bridge.
               </p>

@@ -724,6 +724,49 @@ describe('Telegram chat-ID save conflicts (issue 977)', () => {
     fetchMock.mockRestore()
   })
 
+  // Critic finding 3 on #978: the reload replaces the field with the server's list, so without surfacing the typed
+  // value the admin's intended addition was lost with only an error to explain it.
+  it('shows the discarded list after a conflict and clears it once the field is edited again', async () => {
+    const { fetchMock, pairNow } = setupTaggedBridgeServer()
+    render(<SettingsGeneralTab />)
+
+    const field = await screen.findByRole('textbox', { name: 'Allowed chat IDs' })
+    fireEvent.change(field, { target: { value: '111, 222' } })
+    pairNow()
+    fireEvent.click(screen.getByRole('button', { name: /save bridge/i }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/paired since this form was loaded/i)
+    const draft = await screen.findByRole('status')
+    expect(draft).toHaveTextContent('111, 222')
+    // The field itself must point at the notice, so a screen reader hears it with the input, not as a stray node.
+    const describedBy = field.getAttribute('aria-describedby')
+    expect(describedBy).toBeTruthy()
+    expect(document.getElementById((describedBy as string).split(' ')[1])).toHaveTextContent(/was not saved/i)
+
+    // Typing again replaces the discarded draft, so the notice must not linger above a different list.
+    fireEvent.change(field, { target: { value: '111, 222, 333' } })
+    await waitFor(() => expect(screen.queryByRole('status')).toBeNull())
+    fetchMock.mockRestore()
+  })
+
+  it('drops the discarded list once a save succeeds', async () => {
+    const { fetchMock, server, pairNow } = setupTaggedBridgeServer()
+    render(<SettingsGeneralTab />)
+
+    const field = await screen.findByRole('textbox', { name: 'Allowed chat IDs' })
+    fireEvent.change(field, { target: { value: '111, 222' } })
+    pairNow()
+    fireEvent.click(screen.getByRole('button', { name: /save bridge/i }))
+    await screen.findByRole('status')
+
+    fireEvent.change(field, { target: { value: '111, 222, 424242' } })
+    fireEvent.click(screen.getByRole('button', { name: /save bridge/i }))
+
+    await waitFor(() => expect(server.allowedChatIds).toEqual([111, 222, PAIRED_CHAT_ID]))
+    await waitFor(() => expect(screen.queryByRole('status')).toBeNull())
+    fetchMock.mockRestore()
+  })
+
   // An older server sends no tag; the client then sends none, and the save must stay unconditional rather than
   // failing - the same compatibility rule the backend tests pin.
   it('saves unconditionally when the server sent no tag', async () => {
