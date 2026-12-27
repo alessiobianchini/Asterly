@@ -36,7 +36,15 @@ public sealed class ChatBridgeConfigStore(
             var db = scope.ServiceProvider.GetRequiredService<AsterlyDbContext>();
             var row = await db.AppSettings.FirstOrDefaultAsync(
                 setting => setting.Key == ChatBridgeService.SettingsKey, ct);
-            var updated = patch(Deserialize(row?.Value));
+            var current = Deserialize(row?.Value);
+            var updated = patch(current);
+            // A patch that returns the config untouched (the #977 conflict path) must write nothing: serializing and
+            // re-encrypting the same value still bumps UpdatedAt, so a rejected save would look like a real change.
+            if (ReferenceEquals(current, updated))
+            {
+                return updated;
+            }
+
             if (row is null)
             {
                 row = new AppSetting { Key = ChatBridgeService.SettingsKey };
