@@ -161,7 +161,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     {
         try
         {
-            _url = ResolveAvailableUrl(5288);
+            _url = ResolveAvailableUrl(WebOriginResolver.PreferredPort);
             var dbPath = Path.Combine(_dataDir, "mafbot.db");
             var webRoot = Path.Combine(AppContext.BaseDirectory, "wwwroot");
 
@@ -204,6 +204,14 @@ internal sealed class TrayApplicationContext : ApplicationContext
             try
             {
                 File.WriteAllText(Program.GetActiveUrlFilePath(), _url);
+                // Recorded here rather than before the host was built (#960 review): a launch that never served kept
+                // no browser storage at its origin, so remembering its port would only have moved the next launch to
+                // an origin the user never used, and remembered-port.txt would disagree with active-url.txt - one
+                // describing a failed launch, the other the last healthy one. Both files now describe a launch that
+                // actually served, which is the only case where the origin is worth preserving.
+                WebOriginResolver.WriteRememberedPort(
+                    Program.GetRememberedPortFilePath(),
+                    new Uri(_url).Port);
             }
             catch
             {
@@ -811,20 +819,41 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
     private static string ResolveAvailableUrl(int preferredPort)
     {
+        var (port, choice) = WebOriginResolver.Resolve(
+            WebOriginResolver.ReadRememberedPort(Program.GetRememberedPortFilePath()),
+            preferredPort,
+            IsPortAvailable,
+            PickEphemeralPort);
+
+        if (WebOriginResolver.DescribeChoice(port, choice) is { } notice)
+        {
+            Program.AppendLog(notice);
+        }
+
+        return WebOriginResolver.UrlFor(port);
+    }
+
+    private static bool IsPortAvailable(int port)
+    {
         try
         {
-            using var probe = new TcpListener(IPAddress.Loopback, preferredPort);
+            using var probe = new TcpListener(IPAddress.Loopback, port);
             probe.Start();
             probe.Stop();
-            return $"http://127.0.0.1:{preferredPort}";
+            return true;
         }
         catch (SocketException)
         {
-            using var dynamicListener = new TcpListener(IPAddress.Loopback, 0);
-            dynamicListener.Start();
-            var port = ((IPEndPoint)dynamicListener.LocalEndpoint).Port;
-            dynamicListener.Stop();
-            return $"http://127.0.0.1:{port}";
+            return false;
         }
+    }
+
+    private static int PickEphemeralPort()
+    {
+        using var dynamicListener = new TcpListener(IPAddress.Loopback, 0);
+        dynamicListener.Start();
+        var port = ((IPEndPoint)dynamicListener.LocalEndpoint).Port;
+        dynamicListener.Stop();
+        return port;
     }
 }
