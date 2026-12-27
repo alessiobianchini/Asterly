@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Asterly.Api.Bridges;
 using Asterly.Api.Data;
 using Microsoft.EntityFrameworkCore;
@@ -14,7 +16,12 @@ public static class ChatBridgeEndpoints
         Guid? BoundRoomId,
         IReadOnlyList<long> AllowedChatIds,
         IReadOnlyList<Guid> AllowedRoomIds,
-        bool PairingCodeActive);
+        bool PairingCodeActive,
+        // Change signal for AllowedChatIds only (#977): a save that edited the list carries it back, so a chat paired
+        // since the read turns the save into a 409 instead of a silent deletion. Deliberately not an ETag over the
+        // whole resource: the poller rewrites LastConfirmedUpdateId on every received update, and a resource-wide tag
+        // would conflict on nearly every save.
+        string AllowedChatIdsTag);
 
     public sealed record ChatBridgeSettingsRequest(
         bool Enabled,
@@ -22,7 +29,8 @@ public static class ChatBridgeEndpoints
         string? BotToken,
         Guid? BoundRoomId,
         IReadOnlyList<long>? AllowedChatIds,
-        IReadOnlyList<Guid>? AllowedRoomIds);
+        IReadOnlyList<Guid>? AllowedRoomIds,
+        string? AllowedChatIdsTag = null);
 
     public sealed record PairingCodeResponse(string Code, DateTimeOffset ExpiresAt);
 
@@ -79,19 +87,38 @@ public static class ChatBridgeEndpoints
             }
         }
 
-        await configStore.PatchAsync(current => current with
+        var conflict = false;
+        await configStore.PatchAsync(current =>
         {
-            Enabled = request.Enabled,
-            WriteEnabled = request.WriteEnabled,
-            BotToken = string.IsNullOrWhiteSpace(request.BotToken) ? current.BotToken : request.BotToken.Trim(),
-            LastConfirmedUpdateId = !string.IsNullOrWhiteSpace(request.BotToken) &&
-                                    !string.Equals(request.BotToken.Trim(), SecretProtector.Readable(current.BotToken), StringComparison.Ordinal)
-                ? 0
-                : current.LastConfirmedUpdateId,
-            BoundRoomId = request.BoundRoomId,
-            AllowedChatIds = request.AllowedChatIds is null ? current.AllowedChatIds : allowed,
-            AllowedRoomIds = allowedRooms ?? current.AllowedRoomIds,
+            // An edited list carries the tag it was edited from; a mismatch means a chat paired (or another save
+            // landed) after the form read the list, so writing would silently delete it (#977). The check sits
+            // inside PatchAsync because that is where the store's write lock makes list and tag a single snapshot.
+            if (request.AllowedChatIds is not null && request.AllowedChatIdsTag is not null &&
+                !string.Equals(ChatIdsTag(current.AllowedChatIds), request.AllowedChatIdsTag, StringComparison.Ordinal))
+            {
+                conflict = true;
+                return current;
+            }
+
+            return current with
+            {
+                Enabled = request.Enabled,
+                WriteEnabled = request.WriteEnabled,
+                BotToken = string.IsNullOrWhiteSpace(request.BotToken) ? current.BotToken : request.BotToken.Trim(),
+                LastConfirmedUpdateId = !string.IsNullOrWhiteSpace(request.BotToken) &&
+                                        !string.Equals(request.BotToken.Trim(), SecretProtector.Readable(current.BotToken), StringComparison.Ordinal)
+                    ? 0
+                    : current.LastConfirmedUpdateId,
+                BoundRoomId = request.BoundRoomId,
+                AllowedChatIds = request.AllowedChatIds is null ? current.AllowedChatIds : allowed,
+                AllowedRoomIds = allowedRooms ?? current.AllowedRoomIds,
+            };
         }, ct);
+        if (conflict)
+        {
+            return Results.Conflict(new { error = "A chat paired since this form was loaded, so the chat-ID list was not overwritten. Reload the list and apply your change again." });
+        }
+
         return Results.Ok(await BuildResponseAsync(configStore, ct));
     }
 
@@ -135,6 +162,17 @@ public static class ChatBridgeEndpoints
             config.AllowedRoomIds ?? [],
             config.PairingCodeHash is not null &&
             config.PairingExpiresAt is { } expiry &&
-            expiry > DateTimeOffset.UtcNow);
+            expiry > DateTimeOffset.UtcNow,
+            ChatIdsTag(config.AllowedChatIds));
+    }
+
+    /// <summary>
+    /// Content-derived tag over the chat-ID list only, following the #577 precedent. Sorted so an order-only reshuffle
+    /// is not a conflict; the empty list is a real value (fail-closed: no chat is allowed), not an absent tag.
+    /// </summary>
+    private static string ChatIdsTag(IReadOnlyList<long> chatIds)
+    {
+        var canonical = string.Join(',', chatIds.OrderBy(chatId => chatId));
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)))[..16].ToLowerInvariant();
     }
 }

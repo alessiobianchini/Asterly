@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from 'react'
 import {
+  ApiError,
   createChatBridgePairingCode,
   fetchAppSettings,
   fetchChatBridgeSettings,
@@ -134,16 +135,21 @@ export function SettingsGeneralTab() {
         boundRoomId: bridge.boundRoomId ?? null,
         // Omitted when untouched, so the server keeps its own list including any chat paired after this form loaded (#966).
         allowedChatIds: allowedChatsEdited ? ids : undefined,
+        // Sent even with an untouched list: only a present list is checked against it, and a save without it stays
+        // unconditional (old clients, #977).
+        allowedChatIdsTag: bridge.allowedChatIdsTag,
         allowedRoomIds: bridge.allowedRoomIds,
       })
       setBridge(saved)
       setAllowedChats(saved.allowedChatIds.join(', '))
       setAllowedChatsEdited(false)
       setBotToken('')
-    } catch {
-      setError('Failed to save the Telegram bridge setting.')
-      // The PUT never landed, so the typed list is stale again: reload the server answer, otherwise the retry
-      // resends a list that omits a chat paired while the save was failing (#966 follow-up, #972).
+    } catch (err: unknown) {
+      const conflict = err instanceof ApiError && err.status === 409
+      // A conflict means a chat paired while this form was open; any other failure means the PUT never landed. Either
+      // way the typed list is stale, so reload the server answer: a retry must not resend a list that omits that chat
+      // (#966 follow-up, #972) and the next save must carry a fresh tag (#577 pattern, #977).
+      setError(conflict ? err.message : 'Failed to save the Telegram bridge setting.')
       try {
         const current = await fetchChatBridgeSettings()
         setBridge(current)
@@ -151,6 +157,7 @@ export function SettingsGeneralTab() {
         setAllowedChatsEdited(false)
       } catch {
         // A failed refresh leaves the form as it was; the error above already says the save did not happen.
+      }
       }
     } finally {
       setSavingBridge(false)
