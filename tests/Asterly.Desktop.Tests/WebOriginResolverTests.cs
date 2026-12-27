@@ -180,6 +180,124 @@ public sealed class WebOriginResolverTests : IDisposable
         Assert.Null(exception);
     }
 
+    // Issue #963: the ephemeral path moves the origin, which is exactly when the user must be told in the tray and not
+    // only in desktop.log. Remembered must stay quiet, because reusing the remembered port keeps the storage where it
+    // was - warning there would announce a move that did not happen. All three balloon parameters are derived from the
+    // choice here, so the tray keeps no wording of its own that could drift (#947/#949 precedent).
+    [Fact]
+    public void AnEphemeralLaunchSaysTheSameThingAsTheLogInFrontOfTheUser()
+    {
+        var body = WebOriginResolver.BalloonBody("http://127.0.0.1:49152", WebOriginResolver.PortChoice.Ephemeral);
+        var log = WebOriginResolver.DescribeChoice(49152, WebOriginResolver.PortChoice.Ephemeral);
+
+        // One shared sentence is the anti-drift pin: both surfaces have to quote it.
+        Assert.Contains(WebOriginResolver.OriginMovedNotice, body, StringComparison.Ordinal);
+        Assert.Contains(WebOriginResolver.OriginMovedNotice, log, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AnEphemeralBalloonStillNamesTheAddressItIsServing()
+    {
+        var body = WebOriginResolver.BalloonBody("http://127.0.0.1:49152", WebOriginResolver.PortChoice.Ephemeral);
+
+        Assert.Contains("http://127.0.0.1:49152", body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheEphemeralWarningSaysHowToGetTheStateBack()
+    {
+        // #961's lesson inverted: a user told their settings look reset needs the recovery action, not only the loss.
+        var body = WebOriginResolver.BalloonBody("http://127.0.0.1:49152", WebOriginResolver.PortChoice.Ephemeral);
+
+        Assert.Contains("restart", body, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void AnEphemeralBalloonIsATitledWarningRatherThanAQuietInfo()
+    {
+        Assert.Equal("Asterly started on a different address",
+            WebOriginResolver.BalloonTitle(WebOriginResolver.PortChoice.Ephemeral));
+        Assert.True(WebOriginResolver.WarnsThatOriginMoved(WebOriginResolver.PortChoice.Ephemeral));
+    }
+
+    [Fact]
+    public void APreferredLaunchChangesNothingTheUserSees()
+        => AssertQuietLaunch(WebOriginResolver.PortChoice.Preferred);
+
+    [Fact]
+    public void ARememberedLaunchChangesNothingTheUserSees()
+        => AssertQuietLaunch(WebOriginResolver.PortChoice.Remembered);
+
+    // PortChoice is internal, so a [Theory] cannot take it as a parameter (CS0051); one private helper keeps the
+    // two cases from duplicating their assertions.
+    private static void AssertQuietLaunch(WebOriginResolver.PortChoice choice)
+    {
+        var body = WebOriginResolver.BalloonBody("http://127.0.0.1:5288", choice);
+
+        Assert.Equal("Asterly Ready", WebOriginResolver.BalloonTitle(choice));
+        Assert.False(WebOriginResolver.WarnsThatOriginMoved(choice));
+        Assert.DoesNotContain(WebOriginResolver.OriginMovedNotice, body, StringComparison.Ordinal);
+        Assert.Contains("Double-click the tray icon to open.", body, StringComparison.Ordinal);
+    }
+
+    // The balloon parameters above are worthless if the tray stops using them - that is the gap #960 review left open
+    // (QA finding 2: reordering or reverting the wiring kept all resolver tests green). Critic's F2 on #964 rejected the
+    // first version of this pin, which asserted three full call expressions: it failed on behaviour-preserving edits
+    // (renaming _portChoice, wrapping an argument) while passing on real breaks (a flipped ToolTipIcon). Asserting the
+    // tray holds NO copy of its own catches any hand-rolled wording instead, and the method-name guard keeps the
+    // resolver as the single source - refactor-safe in both directions.
+    [Fact]
+    public void TheTrayKeepsNoBalloonWordingOfItsOwn()
+    {
+        var source = File.ReadAllText(RepoFile("src", "Asterly.Desktop", "TrayApplicationContext.cs"));
+
+        Assert.DoesNotContain("Asterly Ready", source, StringComparison.Ordinal);
+        Assert.DoesNotContain("Running at", source, StringComparison.Ordinal);
+        Assert.Contains("WebOriginResolver.BalloonBody(", source, StringComparison.Ordinal);
+        Assert.Contains("WebOriginResolver.BalloonTitle(", source, StringComparison.Ordinal);
+        // The icon and the toast duration both come from this one call; without the assertion a hand-set
+        // ToolTipIcon.Info would show a moved origin as ordinary good news.
+        Assert.Contains("WebOriginResolver.WarnsThatOriginMoved(", source, StringComparison.Ordinal);
+    }
+
+    // Critic's F1 on #964: #209's auto-restart balloon used to win outright, so the one launch most likely to hit port
+    // contention - the crashed instance still holding the port - was the one launch that never said the origin moved.
+    // Composing it here makes that case a resolver input rather than an unreachable branch.
+    [Fact]
+    public void AnOriginThatMovedDuringAnAutomaticRestartStillSaysSo()
+    {
+        const string restart = "Asterly stopped unexpectedly and was restarted at 14:03. See desktop.log for the reason.";
+
+        var moved = WebOriginResolver.BalloonBody(
+            "http://127.0.0.1:49152", WebOriginResolver.PortChoice.Ephemeral, restart);
+
+        Assert.Contains(restart, moved, StringComparison.Ordinal);
+        Assert.Contains(WebOriginResolver.OriginMovedTail, moved, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AnOrdinaryAutomaticRestartBalloonIsUnchangedByTheOriginCopy()
+    {
+        const string restart = "Asterly stopped unexpectedly and was restarted at 14:03. See desktop.log for the reason.";
+
+        Assert.Equal(restart, WebOriginResolver.BalloonBody(
+            "http://127.0.0.1:5288", WebOriginResolver.PortChoice.Preferred, restart));
+        Assert.Equal(restart, WebOriginResolver.BalloonBody(
+            "http://127.0.0.1:5300", WebOriginResolver.PortChoice.Remembered, restart));
+    }
+
+    [Fact]
+    public void AMovedOriginBalloonFitsOneLineOfToastText()
+    {
+        // Critic's F3: Windows surfaces NotifyIcon text as a toast, where embedded newlines and long bodies are handled
+        // inconsistently, and nobody here has rendered the ephemeral path on a live install. A newline is therefore a
+        // bug, and the length bound is what makes "short enough to survive the collapse" an assertion rather than a hope.
+        var body = WebOriginResolver.BalloonBody("http://127.0.0.1:49152", WebOriginResolver.PortChoice.Ephemeral);
+
+        Assert.DoesNotContain("\n", body, StringComparison.Ordinal);
+        Assert.True(body.Length <= 140, $"balloon body is {body.Length} characters: {body}");
+    }
+
     [Fact]
     public void TheRememberedPortFileIsTheOneDocumentedInTheAdminGuide()
     {
