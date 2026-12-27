@@ -112,6 +112,8 @@ export function SettingsGeneralTab() {
 
   async function saveBridge() {
     if (!bridge) return
+    // aria-disabled keeps focus on the button while saving, so a second activation is ignored here (issue 409).
+    if (savingBridge) return
     setError(null)
     setSavingBridge(true)
     const ids = allowedChats
@@ -346,8 +348,8 @@ export function SettingsGeneralTab() {
             <button
               type="button"
               onClick={() => void saveBridge()}
-              disabled={savingBridge}
-              className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-60"
+              aria-disabled={savingBridge || undefined}
+              className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-60 aria-disabled:opacity-60"
             >
               {savingBridge ? 'Saving…' : 'Save bridge'}
             </button>

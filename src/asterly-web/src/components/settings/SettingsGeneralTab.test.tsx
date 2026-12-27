@@ -395,7 +395,7 @@ describe('Telegram bridge card in dark mode (issue 965)', () => {
     fetchMock.mockRestore()
   })
 
-  it('disables Save bridge while its own save is in flight, so a slow save cannot queue a second one', async () => {
+  it('keeps Save bridge focusable (aria-disabled) while saving, so a slow save cannot queue a second one', async () => {
     let release: () => void = () => {}
     const gate = new Promise<void>((resolve) => { release = resolve })
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
@@ -405,12 +405,22 @@ describe('Telegram bridge card in dark mode (issue 965)', () => {
     render(<SettingsGeneralTab />)
 
     fireEvent.click(await screen.findByRole('checkbox', { name: /enable telegram bridge/i }))
-    fireEvent.click(screen.getByRole('button', { name: /save bridge/i }))
+    const save = screen.getByRole('button', { name: /save bridge/i })
+    save.focus()
+    fireEvent.click(save)
 
+    const puts = () => fetchMock.mock.calls.filter(
+      ([input, init]) => init?.method === 'PUT' && String(input).endsWith('/api/chat-bridge/telegram'),
+    ).length
     const saving = await screen.findByRole('button', { name: /saving/i })
-    expect(saving).toBeDisabled()
+    expect(saving).not.toBeDisabled()
+    expect(saving).toHaveAttribute('aria-disabled', 'true')
+    expect(saving).toHaveFocus()
+    fireEvent.click(saving)
+    expect(puts()).toBe(1)
     release()
-    await waitFor(() => expect(screen.getByRole('button', { name: /save bridge/i })).toBeEnabled())
+    await screen.findByRole('button', { name: /save bridge/i })
+    expect(puts()).toBe(1)
     fetchMock.mockRestore()
   })
 
