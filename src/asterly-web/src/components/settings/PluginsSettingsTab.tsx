@@ -11,6 +11,7 @@ import { useConfirm } from '../ui/ConfirmDialog/useConfirm'
 import { useLatestValue } from '../../hooks/useLatestValue'
 import { useLockedSettings } from '../../hooks/useLockedSettings'
 import { MCP_ALLOWLIST_KEY, describeLockedSetting, describeMcpAllowlist, mcpRefusalKind } from './settingsLocks'
+import { REMEMBERED_VERDICT_NOTE, withRememberedNote } from './rememberedVerdict'
 import { ManagedSettingBadge, ManagedSettingNote } from './ManagedSettingBadge'
 
 function parseConfigObject(configJson: string): Record<string, unknown> | null {
@@ -167,12 +168,14 @@ function boundKeysOf(bot: BotResponse): Set<string> {
 // stored - never the server's message. That message goes through SecretRedactor (`PluginsEndpoints.cs:155,160`) but
 // is still provider/exception text, and plain-text browser storage is not where an endpoint or credential fragment
 // belongs. The cost is that after a reload the row says *that* it failed, not what it said.
+// #959 adds the second half of that cost: browser storage is partitioned per origin, so "this install" means "the
+// address this app was opened on". A remembered outcome is therefore labelled as remembered wherever it is shown.
 const TEST_OUTCOME_PREFIX = 'plugin-test-outcome-'
 
-function readStoredOutcome(pluginId: string): { ok: boolean } | undefined {
+function readStoredOutcome(pluginId: string): { ok: boolean; remembered: true } | undefined {
   try {
     const stored = localStorage.getItem(`${TEST_OUTCOME_PREFIX}${pluginId}`)
-    return stored === '1' ? { ok: true } : stored === '0' ? { ok: false } : undefined
+    return stored === '1' ? { ok: true, remembered: true } : stored === '0' ? { ok: false, remembered: true } : undefined
   } catch {
     // Storage unavailable: the outcome is known for this visit only.
     return undefined
@@ -190,8 +193,11 @@ function writeStoredOutcome(pluginId: string, ok: boolean) {
 function outcomeFor(
   plugin: PluginResponse,
   sessionResults: Record<string, { ok: boolean; message: string }>,
-): { ok: boolean; message?: string } | undefined {
-  return sessionResults[plugin.id] ?? readStoredOutcome(plugin.id)
+): { ok: boolean; message?: string; remembered: boolean } | undefined {
+  const inThisVisit = sessionResults[plugin.id]
+  if (inThisVisit) return { ...inThisVisit, remembered: false }
+  const stored = readStoredOutcome(plugin.id)
+  return stored && { ...stored, remembered: true }
 }
 
 function clearStoredOutcome(pluginId: string) {
@@ -202,13 +208,16 @@ function clearStoredOutcome(pluginId: string) {
   }
 }
 
-function PluginStatusDot({ plugin, result }: { plugin: PluginResponse; result?: { ok: boolean } }) {
-  const state = !plugin.isEnabled ? { label: 'Disabled', color: 'bg-slate-400' }
-    : result?.ok === false ? { label: 'Last test failed', color: 'bg-red-500' }
-      : result?.ok ? { label: 'Last test passed', color: 'bg-emerald-500' }
-        : { label: 'Not tested', color: 'bg-amber-400' }
+function PluginStatusDot({ plugin, result }: { plugin: PluginResponse; result?: { ok: boolean; remembered?: boolean } }) {
+  const state = !plugin.isEnabled ? { label: 'Disabled', color: 'bg-slate-400', title: 'Disabled' }
+    : result?.ok === false ? { label: 'Last test failed', color: 'bg-red-500', title: 'This plugin failed its last connection test.' }
+      : result?.ok ? { label: 'Last test passed', color: 'bg-emerald-500', title: 'This plugin passed its last connection test.' }
+        : { label: 'Not tested', color: 'bg-amber-400', title: 'No connection test has run since Asterly opened.' }
+  // The accessible name stays the short state (#954 tests match it); the sentence behind it, and where it came from,
+  // is the tooltip (#959: a remembered failure must not read as one observed in this visit).
+  const title = result?.remembered ? withRememberedNote(state.title, true) : state.title
   return (
-    <span role="img" aria-label={state.label} title={state.label} className={`inline-block h-2.5 w-2.5 shrink-0 rounded-full ${state.color}`} />
+    <span role="img" aria-label={state.label} title={title} className={`inline-block h-2.5 w-2.5 shrink-0 rounded-full ${state.color}`} />
   )
 }
 
@@ -1116,6 +1125,15 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
                       {users.length > 0 && broken ? (
                         <p role="status" className="mt-1 text-xs font-medium text-amber-800">
                           This plugin {broken}, but {users.length} enabled bot{users.length === 1 ? ' uses' : 's use'} it: {users.map((b) => b.name).join(', ')}.
+                        </p>
+                      ) : null}
+                      {/* #961 review: the disclosure must not be suppressed exactly when a remembered failure matters
+                          most. With dependents the sentence above already says the plugin failed, so only the
+                          provenance is added; without them the failure needs stating as well. */}
+                      {outcome?.ok === false && outcome.remembered ? (
+                        <p role="status" className="mt-1 text-xs font-medium text-amber-800">
+                          {users.length > 0 ? '' : 'This plugin failed its last connection test. '}
+                          {REMEMBERED_VERDICT_NOTE}
                         </p>
                       ) : null}
                       {outcome?.message ? (

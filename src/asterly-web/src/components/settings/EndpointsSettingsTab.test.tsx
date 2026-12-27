@@ -129,6 +129,35 @@ describe('endpoint key status', () => {
     expect(screen.queryByText('API Key Set')).not.toBeInTheDocument()
   })
 
+  // #959 AC: the badge above reads the same whether this visit saw the rejection or the browser only remembers it,
+  // so the UI has to say which. #961 review: it must be readable without a pointer, so as text, not only a `title`.
+  it('says where the rejection came from when it was only remembered', () => {
+    localStorage.clear()
+    localStorage.setItem('endpoint-key-rejected-e-remembered', String(Date.now()))
+
+    renderRow(endpoint({ id: 'e-remembered' }))
+
+    expect(screen.getByText(/Remembered from an earlier visit to this address/)).toBeInTheDocument()
+    expect(screen.getByText('API key rejected').getAttribute('title')).toMatch(
+      /Remembered from an earlier visit to this address/,
+    )
+  })
+
+  // The other half of #959: a rejection observed now must not be hedged as if it were stale hearsay.
+  it('does not call a rejection remembered when this visit observed it', async () => {
+    localStorage.clear()
+    vi.mocked(discoverEndpointModels).mockRejectedValue(
+      Object.assign(new Error('Upstream endpoint returned HTTP 401.'), { status: 502 }),
+    )
+    renderRow(endpoint({ id: 'e-in-session' }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Discover Models' }))
+    expect(await screen.findByText('API key rejected')).toBeInTheDocument()
+
+    expect(screen.getByText('API key rejected').getAttribute('title')).not.toMatch(/Remembered from an earlier visit/)
+    expect(screen.queryByText(/Remembered from an earlier visit/)).not.toBeInTheDocument()
+  })
+
   it('stores only the time of the rejection, never key material', async () => {
     vi.mocked(discoverEndpointModels).mockRejectedValue(
       Object.assign(new Error('Upstream endpoint returned HTTP 401.'), { status: 502 }),
