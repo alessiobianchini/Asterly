@@ -23,6 +23,14 @@ const approval = {
   title: 'Deploy release', rationale: 'Deploy after reviewing the release checklist.',
   impact: 'Service restart', status: 'Pending', createdAt: '2026-01-01T10:01:00Z',
 }
+// #974: the General tab reads these two endpoints. Without a mapping they fall through to `[]`, and
+// `SettingsGeneralTab.tsx:76-77` stores the array before `.join` throws, so the tab dereferences
+// `allowedRoomIds` during render instead of showing its form. This fixture is what makes the audit read pixels.
+const chatBridge = {
+  enabled: true, writeEnabled: false, tokenConfigured: true, secretUnreadable: false,
+  boundRoomId: null, allowedChatIds: [123456789], allowedRoomIds: [], pairingCodeActive: false,
+}
+const appSettings = { keepAwakeEnabled: false, automationEnabled: true, lockedKeys: [], approvalEffectiveMinimumPolicy: null }
 
 async function seed(page: Page, approvalStatus = 'Pending') {
   await page.route('**/api/**', async (route) => {
@@ -40,6 +48,9 @@ async function seed(page: Page, approvalStatus = 'Pending') {
       id: 'plugin-1', name: 'Filesystem', kind: 'Native', endpointOrCommand: 'filesystem',
       isEnabled: true, configJson: '{}', createdAt: bot.createdAt,
     }]
+    // #974: without these two mappings the General tab never renders its form, so the audit below measures nothing.
+    if (path === '/api/chat-bridge/telegram') data = chatBridge
+    if (path === '/api/app-settings') data = appSettings
     if (path === '/api/observability/metrics') data = {
       startedAt: '2026-01-01T08:00:00Z',
       metrics: [{ name: 'asterly.tool.calls', kind: 'counter', total: 89, sum: null, parts: [{ label: 'status=ok', value: 87 }, { label: 'status=failed', value: 2 }] }],
@@ -111,6 +122,42 @@ async function assertSolidContrast(locator: Locator) {
   expect(ratio, 'Solid status badge text must meet WCAG AA').toBeGreaterThanOrEqual(4.5)
 }
 
+// #974: #965 shipped white-on-white because nothing in CI ever opened the General tab. Axe cannot help on its own
+// here: most of these elements carry no background of their own, the card paints a token that `index.css` re-maps
+// only inside `prefers-color-scheme: dark`, and a mocked jsdom test reads class strings, never pixels. This resolves
+// the effective background by walking up to the first ancestor that actually paints one, so a token that stops
+// being re-mapped in dark mode fails the run instead of shipping.
+async function assertReadableContrast(locator: Locator, label: string) {
+  const ratio = await locator.evaluate((element) => {
+    const context = document.createElement('canvas').getContext('2d')
+    if (!context) throw new Error('Canvas color conversion unavailable')
+    const paint = (color: string) => {
+      context.clearRect(0, 0, 1, 1)
+      context.fillStyle = color
+      context.fillRect(0, 0, 1, 1)
+      return [...context.getImageData(0, 0, 1, 1).data] as number[]
+    }
+    const luminance = (channels: number[]) =>
+      channels.slice(0, 3)
+        .map((channel) => {
+          const value = channel / 255
+          return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+        })
+        .reduce((sum, channel, index) => sum + channel * [0.2126, 0.7152, 0.0722][index], 0)
+    const foreground = getComputedStyle(element).color
+    let background: number[] | null = null
+    for (let node: HTMLElement | null = element; node && !background; node = node.parentElement) {
+      const painted = paint(getComputedStyle(node).backgroundColor)
+      if (painted[3] > 0) background = painted
+    }
+    if (!background) throw new Error('No painted background found for the contrast measurement')
+    const light = luminance(paint(foreground))
+    const dark = luminance(background)
+    return (Math.max(light, dark) + 0.05) / (Math.min(light, dark) + 0.05)
+  })
+  expect(ratio, `${label} must meet WCAG AA contrast`).toBeGreaterThanOrEqual(4.5)
+}
+
 for (const colorScheme of ['light', 'dark'] as const) {
   test(`${colorScheme} approval status badges have readable contrast`, async ({ page }) => {
     await page.emulateMedia({ colorScheme })
@@ -174,6 +221,69 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await assertAccessible(page)
     })
   }
+}
+
+// #974: the matrix above never opens General, which is why #965's white-on-white card shipped green. General has no
+// add button, so it cannot join that loop; it gets its own test, and the contrast is measured on the pixels the dark
+// palette actually paints rather than on class names.
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`${colorScheme} General Telegram bridge card keeps readable contrast in every state`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme })
+    await page.setViewportSize({ width: 1440, height: 900 })
+
+    // Loading state: hold the bridge read open so the pending line is the only thing the card can say.
+    await seed(page)
+    let releaseBridge: () => void = () => {}
+    const bridgeHeld = new Promise<void>((resolve) => { releaseBridge = resolve })
+    await page.route('**/api/chat-bridge/telegram', async (route) => {
+      await bridgeHeld
+      return route.fulfill({ json: chatBridge })
+    })
+    await page.goto('/settings')
+    await page.getByRole('tab', { name: 'General', exact: true }).click()
+    const loading = page.getByText('Loading Telegram bridge settings…', { exact: true })
+    await expect(loading).toBeVisible()
+    await assertAccessible(page)
+    await assertReadableContrast(loading, 'Telegram bridge loading line')
+    await releaseBridge()
+
+    // Loaded state: the form, its hints and both action buttons. No toHaveScreenshot here on purpose: a new PNG
+    // baseline needs a local `--update-snapshots` run, which issue 809 blocks, and a missing snapshot fails the job.
+    await expect(page.getByRole('heading', { name: 'Telegram bridge', exact: true })).toBeVisible()
+    await expect(page.getByRole('textbox', { name: 'Allowed chat IDs' })).toHaveValue('123456789')
+    await assertContained(page)
+    await assertAccessible(page)
+    const card = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Telegram bridge', exact: true }) })
+    await assertReadableContrast(card.getByRole('heading', { name: 'Telegram bridge', exact: true }), 'card heading')
+    await assertReadableContrast(card.getByText(/Outbound-only polling/), 'card subtitle')
+    await assertReadableContrast(card.locator('p.bg-amber-50'), 'Turbo Mode caution on its amber surface')
+    await assertReadableContrast(card.getByText(/Separate IDs with commas/), 'chat IDs hint')
+    await assertReadableContrast(card.getByRole('textbox', { name: 'Bot token' }), 'bot token input text')
+    await assertReadableContrast(card.getByRole('textbox', { name: 'Allowed chat IDs' }), 'allowed chat IDs input text')
+    await assertReadableContrast(card.getByRole('combobox', { name: 'Bound room' }), 'bound room select text')
+    await assertReadableContrast(card.getByRole('button', { name: 'Create pairing code', exact: true }), 'secondary button label')
+    await assertReadableContrast(page.getByRole('button', { name: 'Save bridge', exact: true }), 'Save bridge label on indigo')
+
+    // The pairing notice is the one line that only exists after an action, and it sits on the amber surface #965 fixed.
+    await page.route('**/api/chat-bridge/telegram/pairing-code', (route) =>
+      route.fulfill({ json: { code: 'ABCD1234', expiresAt: '2026-01-01T10:05:00Z' } }))
+    await page.getByRole('button', { name: 'Create pairing code', exact: true }).click()
+    await expect(card.getByText(/Pairing code/)).toBeVisible()
+    await assertAccessible(page)
+    await assertReadableContrast(card.locator('p.bg-amber-50').last(), 'pairing notice on its amber surface')
+
+    // Error state: the bridge read failing must still be readable, and its Retry control must not vanish.
+    await seed(page)
+    await page.route('**/api/chat-bridge/telegram', (route) => route.fulfill({ status: 500, json: { error: 'Telegram bridge settings unavailable' } }))
+    await page.goto('/settings')
+    await page.getByRole('tab', { name: 'General', exact: true }).click()
+    const alert = page.getByRole('alert')
+    await expect(alert).toHaveText('Telegram bridge settings unavailable')
+    await assertContained(page)
+    await assertAccessible(page)
+    await assertReadableContrast(alert, 'Telegram bridge load failure alert')
+    await assertReadableContrast(page.getByRole('button', { name: 'Retry', exact: true }).first(), 'load failure Retry button')
+  })
 }
 
 test('at 320x256 (400% zoom) the header takes two rows, the conversation is not squeezed to nothing and is keyboard scrollable', async ({ page }) => {
