@@ -146,7 +146,7 @@ async function assertReadableContrast(locator: Locator, label: string) {
         .reduce((sum, channel, index) => sum + channel * [0.2126, 0.7152, 0.0722][index], 0)
     const foreground = getComputedStyle(element).color
     let background: number[] | null = null
-    for (let node: HTMLElement | null = element; node && !background; node = node.parentElement) {
+    for (let node: Element | null = element; node && !background; node = node.parentElement) {
       const painted = paint(getComputedStyle(node).backgroundColor)
       if (painted[3] > 0) background = painted
     }
