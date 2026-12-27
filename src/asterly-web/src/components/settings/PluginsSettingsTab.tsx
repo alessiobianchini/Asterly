@@ -1127,9 +1127,13 @@ export function PluginsSettingsTab({ plugins, onPluginsChange, bots = [] }: Plug
                           This plugin {broken}, but {users.length} enabled bot{users.length === 1 ? ' uses' : 's use'} it: {users.map((b) => b.name).join(', ')}.
                         </p>
                       ) : null}
-                      {outcome?.ok === false && outcome.remembered && users.length === 0 ? (
+                      {/* #961 review: the disclosure must not be suppressed exactly when a remembered failure matters
+                          most. With dependents the sentence above already says the plugin failed, so only the
+                          provenance is added; without them the failure needs stating as well. */}
+                      {outcome?.ok === false && outcome.remembered ? (
                         <p role="status" className="mt-1 text-xs font-medium text-amber-800">
-                          This plugin failed its last connection test. {REMEMBERED_VERDICT_NOTE}
+                          {users.length > 0 ? '' : 'This plugin failed its last connection test. '}
+                          {REMEMBERED_VERDICT_NOTE}
                         </p>
                       ) : null}
                       {outcome?.message ? (

@@ -107,12 +107,23 @@ describe('PluginsSettingsTab status', () => {
     render(<PluginsSettingsTab plugins={[plugin({ id: 'pl-remembered' })]} onPluginsChange={vi.fn()} />)
 
     expect(screen.getByRole('img', { name: 'Last test failed' })).toBeInTheDocument()
-    expect(
-      screen.getByText(/Remembered in this browser for the address Asterly was opened on/),
-    ).toBeInTheDocument()
+    expect(screen.getByText(/Remembered from an earlier visit to this address/)).toBeInTheDocument()
     expect(screen.getByRole('img', { name: 'Last test failed' }).getAttribute('title')).toMatch(
-      /Remembered in this browser/,
+      /Remembered from an earlier visit to this address/,
     )
+  })
+
+  // #961 review: the disclosure used to be gated on the plugin having no dependent bots, i.e. suppressed exactly
+  // when a remembered failure matters most. A remembered failure on a bound plugin must still say so.
+  it('discloses a remembered failure even when an enabled bot depends on the plugin', () => {
+    localStorage.clear()
+    localStorage.setItem('plugin-test-outcome-pl-1', '0')
+
+    render(<PluginsSettingsTab plugins={[plugin()]} bots={[bot()]} onPluginsChange={vi.fn()} />)
+
+    expect(screen.getByRole('img', { name: 'Last test failed' })).toBeInTheDocument()
+    expect(screen.getByText(/failed its last test, but 1 enabled bot uses it/)).toBeInTheDocument()
+    expect(screen.getByText(/Remembered from an earlier visit to this address/)).toBeInTheDocument()
   })
 
   // The other half of #959: a test that ran here must not be hedged as stale hearsay.
@@ -124,9 +135,9 @@ describe('PluginsSettingsTab status', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Test github' }))
     expect(await screen.findByRole('img', { name: 'Last test failed' })).toBeInTheDocument()
 
-    expect(screen.queryByText(/Remembered in this browser/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Remembered from an earlier visit/)).not.toBeInTheDocument()
     expect(screen.getByRole('img', { name: 'Last test failed' }).getAttribute('title')).not.toMatch(
-      /Remembered in this browser/,
+      /Remembered from an earlier visit/,
     )
   })
 

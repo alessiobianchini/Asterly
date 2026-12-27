@@ -13,7 +13,7 @@ import { serializeForm } from './settingsFormDirty'
 import { findDuplicateName, getDuplicateNameIds } from './settingsValidation'
 import useFieldError, { fieldErrorProps, type FieldErrorRule } from './settingsFieldError'
 import { FieldErrorText } from './FieldErrorText'
-import { withRememberedNote } from './rememberedVerdict'
+import { REMEMBERED_VERDICT_NOTE, withRememberedNote } from './rememberedVerdict'
 import { useConfirm } from '../ui/ConfirmDialog/useConfirm'
 import type {
   BotResponse,
@@ -743,6 +743,14 @@ export function EndpointsSettingsTab({
                         </span>
                       )}
                     </div>
+                    {/* #961 review: the provenance was tooltip-only here, and a native `title` never renders on
+                        keyboard focus or touch - so a red badge could be a remembered one with nothing readable
+                        saying so. Same sentence the Plugins row uses, so one fact has one wording. */}
+                    {ep.hasApiKey && !ep.secretUnreadable && rejected !== undefined && rejected.remembered ? (
+                      <p role="status" className="mt-1 text-xs font-medium text-amber-800">
+                        {REMEMBERED_VERDICT_NOTE}
+                      </p>
+                    ) : null}
                     <p className="mt-1 truncate text-sm text-slate-600">{ep.baseUrl}</p>
                     <p className="mt-0.5 text-xs text-slate-400">
                       {PROVIDER_CATALOG[ep.provider ?? 'OpenAiCompatible']?.modelIdLabel ?? 'Model'}: {ep.modelId}

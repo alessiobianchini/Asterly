@@ -9,7 +9,7 @@
  * meantime, so a remembered fact is never mistaken for a fresh one.
  */
 export const REMEMBERED_VERDICT_NOTE =
-  'Remembered in this browser for the address Asterly was opened on; it is not carried over if the app starts on a different address.'
+  'Remembered from an earlier visit to this address; re-test to confirm it.'
 
 /** The badge's own wording, with the disclosure appended when the fact came from storage rather than this visit. */
 export function withRememberedNote(baseTitle: string, remembered: boolean): string {
