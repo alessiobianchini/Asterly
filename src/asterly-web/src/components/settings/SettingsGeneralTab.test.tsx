@@ -480,7 +480,7 @@ describe('Telegram pairing survives a later save (issue 966)', () => {
   const PAIRED_CHAT_ID = 424242
 
   function setupBridgeServer(initialChatIds: number[] = []) {
-    const server = { allowedChatIds: initialChatIds, pairingPending: false }
+    const server = { allowedChatIds: initialChatIds, pairingPending: false, failNextPut: false }
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       // The chat sends `/pair CODE` asynchronously: it lands before the next request this client makes.
@@ -499,6 +499,10 @@ describe('Telegram pairing survives a later save (issue 966)', () => {
       }
       if (url.endsWith('/api/chat-bridge/telegram')) {
         if (init?.method === 'PUT') {
+          if (server.failNextPut) {
+            server.failNextPut = false
+            return jsonAnswer(503, { detail: 'temporarily unavailable' })
+          }
           const sent = JSON.parse(String(init.body)) as { allowedChatIds?: number[] }
           if (sent.allowedChatIds !== undefined) server.allowedChatIds = sent.allowedChatIds
         }
@@ -556,6 +560,62 @@ describe('Telegram pairing survives a later save (issue 966)', () => {
     // /pairing code/i is ambiguous (the hint above and the Create button both contain it), so anchor on the notice.
     const notice = await screen.findByText(/expires at/i)
     expect(notice).toHaveTextContent(/save bridge/i)
+    fetchMock.mockRestore()
+  })
+
+  it('does not send the stale typed list again when a failed save is retried after a pairing', async () => {
+    const { fetchMock, server } = setupBridgeServer([999])
+    render(<SettingsGeneralTab />)
+
+    const field = await screen.findByRole('textbox', { name: 'Allowed chat IDs' })
+    fireEvent.change(field, { target: { value: '999' } })
+
+    // The first save fails: nothing reaches the server, and the pairing lands on a later request instead.
+    server.failNextPut = true
+    fireEvent.click(screen.getByRole('button', { name: /save bridge/i }))
+    await screen.findByRole('alert')
+    // After a failed save the field is refreshed from the server, so a retry cannot resend a stale list.
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Allowed chat IDs' })).toHaveValue('999'))
+
+    fireEvent.click(screen.getByRole('button', { name: /create pairing code/i }))
+    await screen.findByText('PAIRME')
+
+    fireEvent.click(screen.getByRole('button', { name: /save bridge/i }))
+
+    // The retry must not resend the pre-pairing list: server truth wins unless the user types again (#966).
+    await waitFor(() => expect(server.allowedChatIds).toEqual([999, PAIRED_CHAT_ID]))
+    await waitFor(() => expect(field).toHaveValue('999, 424242'))
+    fetchMock.mockRestore()
+  })
+
+  it('documents the last-write-wins limit: an edited field still overwrites a chat paired afterwards', async () => {
+    const { fetchMock, server } = setupBridgeServer([])
+    render(<SettingsGeneralTab />)
+
+    const field = await screen.findByRole('textbox', { name: 'Allowed chat IDs' })
+    fireEvent.change(field, { target: { value: '999' } })
+    fireEvent.click(screen.getByRole('button', { name: /create pairing code/i }))
+    await screen.findByText('PAIRME')
+
+    fireEvent.click(screen.getByRole('button', { name: /save bridge/i }))
+
+    // Known and accepted in #966: the edit happened before the pairing, so the typed list is sent and wins.
+    await waitFor(() => expect(server.allowedChatIds).toEqual([999]))
+    fetchMock.mockRestore()
+  })
+
+  it('sends an explicit empty list when the user clears the field, denying every chat', async () => {
+    const { fetchMock, server } = setupBridgeServer([111])
+    render(<SettingsGeneralTab />)
+
+    const field = await screen.findByRole('textbox', { name: 'Allowed chat IDs' })
+    await waitFor(() => expect(field).toHaveValue('111'))
+    fireEvent.change(field, { target: { value: '' } })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save bridge' }))
+
+    // Clearing is an edit, so [] goes on the wire: an explicit deny-all, never the "preserve" signal (#966, fail-closed).
+    await waitFor(() => expect(server.allowedChatIds).toEqual([]))
     fetchMock.mockRestore()
   })
 })
