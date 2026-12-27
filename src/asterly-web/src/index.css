@@ -175,9 +175,6 @@
     color: #6ee7b7;
   }
 
-  .text-amber-900 {
-    color: #fde68a;
-  }
 }
 
 :where(body) {
