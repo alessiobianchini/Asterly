@@ -63,6 +63,13 @@ internal static class WebOriginResolver
     }
 
     /// <summary>
+    /// The consequence a non-preferred launch has on the user's data, in one sentence owned here and quoted by both
+    /// surfaces that state it (#963). Kept identical in wording to what <see cref="DescribeChoice"/> logs, so the
+    /// balloon can never promise something the log contradicts - the #947/#949 class of drift.
+    /// </summary>
+    internal const string OriginMovedNotice = "browser-stored settings will look reset";
+
+    /// <summary>
     /// The one log line a non-preferred launch leaves, or null when nothing unusual happened. The ephemeral case has
     /// to say what the user would otherwise only notice as settings quietly resetting.
     /// </summary>
@@ -71,8 +78,35 @@ internal static class WebOriginResolver
         PortChoice.Preferred => null,
         PortChoice.Remembered => $"Web UI origin reused remembered port {port} because the preferred port was busy.",
         PortChoice.Ephemeral =>
-            $"Web UI origin moved to port {port} because no remembered port was free; browser-stored settings will look reset.",
+            $"Web UI origin moved to port {port} because no remembered port was free; {OriginMovedNotice}.",
         _ => null,
+    };
+
+    /// <summary>
+    /// Whether the user has to be told in the tray rather than only in the log (#963): true only for a launch that
+    /// actually moved the origin. A remembered-port launch deliberately stays quiet, because reusing the remembered
+    /// port is what keeps that user's storage exactly where they left it.
+    /// </summary>
+    internal static bool WarnsThatOriginMoved(PortChoice choice) => choice == PortChoice.Ephemeral;
+
+    /// <summary>The balloon's title: a moved origin states the move, everything else keeps the ordinary greeting.</summary>
+    internal static string BalloonTitle(PortChoice choice) => choice switch
+    {
+        PortChoice.Ephemeral => "Asterly started on a different address",
+        _ => "Asterly Ready",
+    };
+
+    /// <summary>
+    /// The balloon's body. The address is named in every case, because the tray menu and the sign-in link both
+    /// depend on it; only a moved origin adds the consequence and the way back (#209's precedent for telling the
+    /// user something they would otherwise have to find in a log).
+    /// </summary>
+    internal static string BalloonBody(string url, PortChoice choice) => choice switch
+    {
+        PortChoice.Ephemeral =>
+            $"Running at {url}. {OriginMovedNotice}\n" +
+            "Restart Asterly once the other program is closed to get them back.",
+        _ => $"Running at {url}. Double-click the tray icon to open.",
     };
 
     /// <summary>

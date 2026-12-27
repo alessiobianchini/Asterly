@@ -180,6 +180,79 @@ public sealed class WebOriginResolverTests : IDisposable
         Assert.Null(exception);
     }
 
+    // Issue #963: the ephemeral path moves the origin, which is exactly when the user must be told in the tray and not
+    // only in desktop.log. Remembered must stay quiet, because reusing the remembered port keeps the storage where it
+    // was - warning there would announce a move that did not happen. All three balloon parameters are derived from the
+    // choice here, so the tray keeps no wording of its own that could drift (#947/#949 precedent).
+    [Fact]
+    public void AnEphemeralLaunchSaysTheSameThingAsTheLogInFrontOfTheUser()
+    {
+        var body = WebOriginResolver.BalloonBody("http://127.0.0.1:49152", WebOriginResolver.PortChoice.Ephemeral);
+        var log = WebOriginResolver.DescribeChoice(49152, WebOriginResolver.PortChoice.Ephemeral);
+
+        // One shared sentence is the anti-drift pin: both surfaces have to quote it.
+        Assert.Contains(WebOriginResolver.OriginMovedNotice, body, StringComparison.Ordinal);
+        Assert.Contains(WebOriginResolver.OriginMovedNotice, log, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AnEphemeralBalloonStillNamesTheAddressItIsServing()
+    {
+        var body = WebOriginResolver.BalloonBody("http://127.0.0.1:49152", WebOriginResolver.PortChoice.Ephemeral);
+
+        Assert.Contains("http://127.0.0.1:49152", body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheEphemeralWarningSaysHowToGetTheStateBack()
+    {
+        // #961's lesson inverted: a user told their settings look reset needs the recovery action, not only the loss.
+        var body = WebOriginResolver.BalloonBody("http://127.0.0.1:49152", WebOriginResolver.PortChoice.Ephemeral);
+
+        Assert.Contains("restart", body, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void AnEphemeralBalloonIsATitledWarningRatherThanAQuietInfo()
+    {
+        Assert.Equal("Asterly started on a different address",
+            WebOriginResolver.BalloonTitle(WebOriginResolver.PortChoice.Ephemeral));
+        Assert.True(WebOriginResolver.WarnsThatOriginMoved(WebOriginResolver.PortChoice.Ephemeral));
+    }
+
+    [Fact]
+    public void APreferredLaunchChangesNothingTheUserSees()
+        => AssertQuietLaunch(WebOriginResolver.PortChoice.Preferred);
+
+    [Fact]
+    public void ARememberedLaunchChangesNothingTheUserSees()
+        => AssertQuietLaunch(WebOriginResolver.PortChoice.Remembered);
+
+    // PortChoice is internal, so a [Theory] cannot take it as a parameter (CS0051); one private helper keeps the
+    // two cases from duplicating their assertions.
+    private static void AssertQuietLaunch(WebOriginResolver.PortChoice choice)
+    {
+        var body = WebOriginResolver.BalloonBody("http://127.0.0.1:5288", choice);
+
+        Assert.Equal("Asterly Ready", WebOriginResolver.BalloonTitle(choice));
+        Assert.False(WebOriginResolver.WarnsThatOriginMoved(choice));
+        Assert.DoesNotContain(WebOriginResolver.OriginMovedNotice, body, StringComparison.Ordinal);
+        Assert.Contains("Double-click the tray icon to open.", body, StringComparison.Ordinal);
+    }
+
+    // The balloon parameters above are worthless if the tray stops using them - that is the gap #960 review left open
+    // (QA finding 2: reordering or reverting the wiring kept all resolver tests green). Same root-walk as the doc pin:
+    // this reads the shipped call site instead of a mock, so a hand-rolled literal in the tray fails here.
+    [Fact]
+    public void TheTrayAsksTheResolverForItsBalloonWording()
+    {
+        var source = File.ReadAllText(RepoFile("src", "Asterly.Desktop", "TrayApplicationContext.cs"));
+
+        Assert.Contains("WebOriginResolver.BalloonTitle(_portChoice)", source, StringComparison.Ordinal);
+        Assert.Contains("WebOriginResolver.BalloonBody(_url, _portChoice)", source, StringComparison.Ordinal);
+        Assert.Contains("WebOriginResolver.WarnsThatOriginMoved(_portChoice)", source, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void TheRememberedPortFileIsTheOneDocumentedInTheAdminGuide()
     {
