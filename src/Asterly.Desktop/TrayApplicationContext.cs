@@ -162,11 +162,6 @@ internal sealed class TrayApplicationContext : ApplicationContext
         try
         {
             _url = ResolveAvailableUrl(WebOriginResolver.PreferredPort);
-            // Recorded before the host is built, so a launch that dies during startup still leaves its port behind:
-            // the next one prefers that origin, and the user's browser storage is not silently reset twice (#960).
-            WebOriginResolver.WriteRememberedPort(
-                Program.GetRememberedPortFilePath(),
-                new Uri(_url).Port);
             var dbPath = Path.Combine(_dataDir, "mafbot.db");
             var webRoot = Path.Combine(AppContext.BaseDirectory, "wwwroot");
 
@@ -209,6 +204,14 @@ internal sealed class TrayApplicationContext : ApplicationContext
             try
             {
                 File.WriteAllText(Program.GetActiveUrlFilePath(), _url);
+                // Recorded here rather than before the host was built (#960 review): a launch that never served kept
+                // no browser storage at its origin, so remembering its port would only have moved the next launch to
+                // an origin the user never used, and remembered-port.txt would disagree with active-url.txt - one
+                // describing a failed launch, the other the last healthy one. Both files now describe a launch that
+                // actually served, which is the only case where the origin is worth preserving.
+                WebOriginResolver.WriteRememberedPort(
+                    Program.GetRememberedPortFilePath(),
+                    new Uri(_url).Port);
             }
             catch
             {
