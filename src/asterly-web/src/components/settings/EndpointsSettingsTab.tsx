@@ -13,6 +13,7 @@ import { serializeForm } from './settingsFormDirty'
 import { findDuplicateName, getDuplicateNameIds } from './settingsValidation'
 import useFieldError, { fieldErrorProps, type FieldErrorRule } from './settingsFieldError'
 import { FieldErrorText } from './FieldErrorText'
+import { withRememberedNote } from './rememberedVerdict'
 import { useConfirm } from '../ui/ConfirmDialog/useConfirm'
 import type {
   BotResponse,
@@ -116,9 +117,17 @@ function clearStoredRejection(endpointId: string) {
   }
 }
 
-/** When the rejection was observed, worded for the badge's tooltip. */
+/**
+ * When the rejection was observed, worded for the badge's tooltip. #959: the same badge text is shown whether the
+ * rejection was seen in this visit or only remembered from an earlier one, so the tooltip has to say which - and
+ * that a remembered one is keyed to the address the app was opened on.
+ */
 function formatRejectedAt(at: number): string {
   return new Date(at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+}
+
+function rejectedTitle(at: number): string {
+  return `The last model discovery request was rejected by the endpoint on ${formatRejectedAt(at)}; re-test it with Discover Models.`
 }
 
 /**
@@ -237,11 +246,15 @@ export function EndpointsSettingsTab({
   const duplicateNameIds = getDuplicateNameIds(endpoints)
 
   /**
-   * When this endpoint's stored key was last rejected. Read during render, like `useTurboBannerHidden`: an effect
-   * would flash "API Key Set" for one frame on a row this browser already knows is bad.
+   * When this endpoint's stored key was last rejected, and whether that came from this visit or only from memory.
+   * Read during render, like `useTurboBannerHidden`: an effect would flash "API Key Set" for one frame on a row this
+   * browser already knows is bad.
    */
-  function rejectedAtFor(endpointId: string): number | undefined {
-    return rejectedKeyAtByEndpoint[endpointId] ?? readStoredRejection(endpointId)
+  function rejectedFor(endpointId: string): { at: number; remembered: boolean } | undefined {
+    const inThisVisit = rejectedKeyAtByEndpoint[endpointId]
+    if (inThisVisit !== undefined) return { at: inThisVisit, remembered: false }
+    const stored = readStoredRejection(endpointId)
+    return stored === undefined ? undefined : { at: stored, remembered: true }
   }
 
   function clearRejectedKey(endpointId: string) {
@@ -677,8 +690,9 @@ export function EndpointsSettingsTab({
           endpoints.map((ep) => {
             const discovered = discoveredByEndpoint[ep.id]
             // #955: red badge, green badge and the tooltip's date come from one lookup, so a reload cannot show
-            // "API Key Set" for a key this browser has seen rejected.
-            const rejectedAt = rejectedAtFor(ep.id)
+            // "API Key Set" for a key this browser has seen rejected. #959 adds where that fact came from: a badge
+            // restored from storage is true of an earlier visit, not of this one.
+            const rejected = rejectedFor(ep.id)
             return (
               <div
                 key={ep.id}
@@ -706,17 +720,17 @@ export function EndpointsSettingsTab({
                         </span>
                       )}
                       {ep.secretUnreadable && <SecretUnreadableBadge label="Unreadable key: re-enter API key" />}
-                      {ep.hasApiKey && !ep.secretUnreadable && rejectedAt !== undefined && (
+                      {ep.hasApiKey && !ep.secretUnreadable && rejected !== undefined && (
                         <span
                           role="status"
-                          title={`The last model discovery request was rejected by the endpoint on ${formatRejectedAt(rejectedAt)}; re-test it with Discover Models.`}
+                          title={withRememberedNote(rejectedTitle(rejected.at), rejected.remembered)}
                           className="inline-flex items-center gap-1 rounded-full bg-red-100 px-2 py-0.5 text-xs font-medium text-red-800"
                         >
                           <KeyRound className="h-3 w-3" />
                           API key rejected
                         </span>
                       )}
-                      {ep.hasApiKey && !ep.secretUnreadable && rejectedAt === undefined && (
+                      {ep.hasApiKey && !ep.secretUnreadable && rejected === undefined && (
                         <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">
                           <KeyRound className="h-3 w-3" />
                           API Key Set

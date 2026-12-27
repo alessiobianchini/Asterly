@@ -129,6 +129,33 @@ describe('endpoint key status', () => {
     expect(screen.queryByText('API Key Set')).not.toBeInTheDocument()
   })
 
+  // #959 AC: the badge above reads the same whether this visit saw the rejection or the browser only remembers it,
+  // so the tooltip has to say which - and that a remembered one is tied to the address the app was opened on.
+  it('says where the rejection came from when it was only remembered', () => {
+    localStorage.clear()
+    localStorage.setItem('endpoint-key-rejected-e-remembered', String(Date.now()))
+
+    renderRow(endpoint({ id: 'e-remembered' }))
+
+    expect(screen.getByText('API key rejected').getAttribute('title')).toMatch(
+      /Remembered in this browser for the address Asterly was opened on/,
+    )
+  })
+
+  // The other half of #959: a rejection observed now must not be hedged as if it were stale hearsay.
+  it('does not call a rejection remembered when this visit observed it', async () => {
+    localStorage.clear()
+    vi.mocked(discoverEndpointModels).mockRejectedValue(
+      Object.assign(new Error('Upstream endpoint returned HTTP 401.'), { status: 502 }),
+    )
+    renderRow(endpoint({ id: 'e-in-session' }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Discover Models' }))
+    expect(await screen.findByText('API key rejected')).toBeInTheDocument()
+
+    expect(screen.getByText('API key rejected').getAttribute('title')).not.toMatch(/Remembered in this browser/)
+  })
+
   it('stores only the time of the rejection, never key material', async () => {
     vi.mocked(discoverEndpointModels).mockRejectedValue(
       Object.assign(new Error('Upstream endpoint returned HTTP 401.'), { status: 502 }),

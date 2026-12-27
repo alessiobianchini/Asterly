@@ -98,6 +98,38 @@ describe('PluginsSettingsTab status', () => {
     ).toBeInTheDocument()
   })
 
+  // #959: the dot's text is identical whether this visit ran the test or the browser only remembers it, so a
+  // remembered failure must be disclosed as remembered - visibly, not only in a tooltip nobody opens.
+  it('says a reloaded failure was remembered, not observed in this visit', () => {
+    localStorage.clear()
+    localStorage.setItem('plugin-test-outcome-pl-remembered', '0')
+
+    render(<PluginsSettingsTab plugins={[plugin({ id: 'pl-remembered' })]} onPluginsChange={vi.fn()} />)
+
+    expect(screen.getByRole('img', { name: 'Last test failed' })).toBeInTheDocument()
+    expect(
+      screen.getByText(/Remembered in this browser for the address Asterly was opened on/),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: 'Last test failed' }).getAttribute('title')).toMatch(
+      /Remembered in this browser/,
+    )
+  })
+
+  // The other half of #959: a test that ran here must not be hedged as stale hearsay.
+  it('does not call a failure remembered when this visit observed it', async () => {
+    localStorage.clear()
+    vi.mocked(testPlugin).mockResolvedValue({ ok: false, message: 'Connection refused' })
+
+    render(<PluginsSettingsTab plugins={[plugin({ id: 'pl-in-session' })]} onPluginsChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Test github' }))
+    expect(await screen.findByRole('img', { name: 'Last test failed' })).toBeInTheDocument()
+
+    expect(screen.queryByText(/Remembered in this browser/)).not.toBeInTheDocument()
+    expect(screen.getByRole('img', { name: 'Last test failed' }).getAttribute('title')).not.toMatch(
+      /Remembered in this browser/,
+    )
+  })
+
   // #954 AC3: a persisted failure must not out-rank the plugin's own state. `PluginStatusDot` puts `!isEnabled`
   // first (`PluginsSettingsTab.tsx:166-167`); once the result is stored rather than session-only, a disabled
   // plugin has to keep reading "Disabled" instead of inheriting an old red dot.
