@@ -379,3 +379,95 @@ describe('General settings partial load states (issue 833)', () => {
     fetchMock.mockRestore()
   })
 })
+
+// Issue 965: the card was unreadable in dark mode because `bg-slate-900` is re-mapped to a near-white value while
+// `text-white` is pinned to white. jsdom never resolves those CSS variables, so the tests below pin the CONTRACT of
+// the fix - which tokens and which composition are used - and cannot themselves measure the rendered contrast.
+describe('Telegram bridge card in dark mode (issue 965)', () => {
+  it('renders Save bridge with the primary-button style used by the other settings tabs', async () => {
+    const fetchMock = setupFetch()
+    render(<SettingsGeneralTab />)
+
+    const save = await screen.findByRole('button', { name: /save bridge/i })
+    expect(save).toHaveClass('bg-indigo-600', 'text-white', 'disabled:opacity-60')
+    // The regression itself: this surface flips to #f8fafc under the dark theme.
+    expect(save).not.toHaveClass('bg-slate-900')
+    fetchMock.mockRestore()
+  })
+
+  it('keeps Save bridge focusable (aria-disabled) while saving, so a slow save cannot queue a second one', async () => {
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (String(input).endsWith('/api/chat-bridge/telegram') && init?.method === 'PUT') await gate
+      return answerOtherEndpoints(String(input), init)
+    })
+    render(<SettingsGeneralTab />)
+
+    fireEvent.click(await screen.findByRole('checkbox', { name: /enable telegram bridge/i }))
+    const save = screen.getByRole('button', { name: /save bridge/i })
+    save.focus()
+    fireEvent.click(save)
+
+    const puts = () => fetchMock.mock.calls.filter(
+      ([input, init]) => init?.method === 'PUT' && String(input).endsWith('/api/chat-bridge/telegram'),
+    ).length
+    const saving = await screen.findByRole('button', { name: /saving/i })
+    expect(saving).not.toBeDisabled()
+    expect(saving).toHaveAttribute('aria-disabled', 'true')
+    expect(saving).toHaveFocus()
+    fireEvent.click(saving)
+    expect(puts()).toBe(1)
+    release()
+    await screen.findByRole('button', { name: /save bridge/i })
+    expect(puts()).toBe(1)
+    fetchMock.mockRestore()
+  })
+
+  it('gives the bound-room select explicit tokens so its options stay readable on dark', async () => {
+    const fetchMock = setupFetch([{ id: 'room-a', name: 'Alpha', isDirect: false }])
+    render(<SettingsGeneralTab />)
+
+    const select = await screen.findByRole('combobox', { name: /bound room/i })
+    expect(select).toHaveClass('bg-white', 'text-slate-900')
+    expect(within(select).getByRole('option', { name: 'Alpha' })).toBeTruthy()
+    fetchMock.mockRestore()
+  })
+
+  it('shows a caution for write access without folding it into the checkbox name', async () => {
+    const fetchMock = setupFetch()
+    render(<SettingsGeneralTab />)
+
+    // Exact-name query: the caution text must not be part of the accessible name.
+    const write = await screen.findByRole('checkbox', { name: 'Allow Telegram messages to start room runs' })
+    const describedBy = write.getAttribute('aria-describedby')
+    expect(describedBy).toBeTruthy()
+    expect(document.getElementById(describedBy as string)).toHaveTextContent(/caution/i)
+    fetchMock.mockRestore()
+  })
+
+  it('explains pairing under Allowed chat IDs without folding it into the field name', async () => {
+    const fetchMock = setupFetch()
+    render(<SettingsGeneralTab />)
+
+    const field = await screen.findByRole('textbox', { name: 'Allowed chat IDs' })
+    const describedBy = field.getAttribute('aria-describedby')
+    expect(describedBy).toBeTruthy()
+    expect(document.getElementById(describedBy as string)).toHaveTextContent(/pairing code/i)
+    fetchMock.mockRestore()
+  })
+
+  it('aligns every checkbox in the card on the same size and shrink rule', async () => {
+    const fetchMock = setupFetch([{ id: 'room-a', name: 'Alpha', isDirect: false }])
+    render(<SettingsGeneralTab />)
+
+    const bridgeEnabled = await screen.findByRole('checkbox', { name: /enable telegram bridge/i })
+    fireEvent.click(bridgeEnabled)
+    const alpha = await screen.findByRole('checkbox', { name: /alpha/i })
+    const write = screen.getByRole('checkbox', { name: /allow telegram messages/i })
+    for (const box of [bridgeEnabled, write, alpha]) {
+      expect(box).toHaveClass('h-4', 'w-4', 'shrink-0')
+    }
+    fetchMock.mockRestore()
+  })
+})

@@ -33,8 +33,12 @@ export function SettingsGeneralTab() {
   const [allowedChats, setAllowedChats] = useState('')
   const [pairingCode, setPairingCode] = useState('')
   const [pairingExpiresAt, setPairingExpiresAt] = useState('')
+  /** Disables "Save bridge" while its own PUT is in flight, so a slow save cannot queue a second one (#965). */
+  const [savingBridge, setSavingBridge] = useState(false)
 
   const statusId = useId()
+  const chatIdsHintId = useId()
+  const writeCautionId = useId()
   const [retryKeys, setRetryKeys] = useState<Record<LoadSection, number>>({ appSettings: 0, bridge: 0, rooms: 0 })
   const { appSettings: appSettingsKey, bridge: bridgeKey, rooms: roomsKey } = retryKeys
 
@@ -108,7 +112,10 @@ export function SettingsGeneralTab() {
 
   async function saveBridge() {
     if (!bridge) return
+    // aria-disabled keeps focus on the button while saving, so a second activation is ignored here (issue 409).
+    if (savingBridge) return
     setError(null)
+    setSavingBridge(true)
     const ids = allowedChats
       .split(',')
       .map((value) => Number(value.trim()))
@@ -127,6 +134,8 @@ export function SettingsGeneralTab() {
       setBotToken('')
     } catch {
       setError('Failed to save the Telegram bridge setting.')
+    } finally {
+      setSavingBridge(false)
     }
   }
 
@@ -218,30 +227,33 @@ export function SettingsGeneralTab() {
         )}
         {bridge && (
           <>
-          <label className="mt-4 flex items-start gap-3 text-sm">
+          <div className="mt-4 space-y-3">
+          <label className="flex items-start gap-3 text-sm">
             <input
               type="checkbox"
-              className="mt-0.5 h-4 w-4"
+              className="mt-1 h-4 w-4 shrink-0"
               checked={bridge.enabled}
               onChange={(event) => setBridge({ ...bridge, enabled: event.target.checked })}
             />
             <span className="font-medium text-slate-800">Enable Telegram bridge</span>
           </label>
-          <label className="mt-3 flex items-start gap-3 text-sm">
-            <input
-              type="checkbox"
-              className="mt-0.5 h-4 w-4"
-              checked={bridge.writeEnabled}
-              disabled={!bridge.enabled}
-              onChange={(event) => setBridge({ ...bridge, writeEnabled: event.target.checked })}
-            />
-            <span>
+          <div>
+            <label className="flex items-start gap-3 text-sm">
+              <input
+                type="checkbox"
+                className="mt-1 h-4 w-4 shrink-0"
+                aria-describedby={writeCautionId}
+                checked={bridge.writeEnabled}
+                disabled={!bridge.enabled}
+                onChange={(event) => setBridge({ ...bridge, writeEnabled: event.target.checked })}
+              />
               <span className="font-medium text-slate-800">Allow Telegram messages to start room runs</span>
-              <span className="block text-slate-500">
-                When enabled, an allowlisted chat can drive the bound room's bots with their configured tools, including under Turbo Mode. Leave this off for status, stop, and notifications only.
-              </span>
-            </span>
-          </label>
+            </label>
+            <p id={writeCautionId} className="mt-1 ml-7 rounded-md bg-amber-50 px-2 py-1 text-xs text-amber-900">
+              Caution: an allowlisted chat can then drive this room&rsquo;s bots with their configured tools, including under Turbo Mode. Leave this off for status, stop, and notifications only.
+            </p>
+          </div>
+          </div>
           <div className="mt-4 grid gap-4 md:grid-cols-2">
             <label className="text-sm">
               <span className="block font-medium text-slate-800">Bot token</span>
@@ -254,21 +266,27 @@ export function SettingsGeneralTab() {
               />
               {bridge.secretUnreadable && <span className="mt-1 block text-xs text-red-700">Saved token could not be decrypted.</span>}
             </label>
-            <label className="text-sm">
-              <span className="block font-medium text-slate-800">Allowed chat IDs</span>
-              <input
-                value={allowedChats}
-                onChange={(event) => setAllowedChats(event.target.value)}
-                placeholder="123456789"
-                className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"
-              />
-            </label>
+            <div className="text-sm">
+              <label className="block">
+                <span className="block font-medium text-slate-800">Allowed chat IDs</span>
+                <input
+                  value={allowedChats}
+                  onChange={(event) => setAllowedChats(event.target.value)}
+                  placeholder="123456789"
+                  aria-describedby={chatIdsHintId}
+                  className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"
+                />
+              </label>
+              <p id={chatIdsHintId} className="mt-1 text-xs text-slate-500">
+                Separate IDs with commas. Easier: click Create pairing code and send /pair from the chat &mdash; that adds its ID here.
+              </p>
+            </div>
             <label className="text-sm md:col-span-2">
               <span className="block font-medium text-slate-800">Bound room</span>
               <select
                 value={bridge.boundRoomId ?? ''}
                 onChange={(event) => setBridge({ ...bridge, boundRoomId: event.target.value || null })}
-                className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"
+                className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-slate-900"
               >
                 <option value="">No room selected</option>
                 {visibleRooms.map((room) => <option key={room.id} value={room.id}>{room.name}</option>)}
@@ -292,9 +310,10 @@ export function SettingsGeneralTab() {
               {rooms === null && !loadErrors.rooms && <p className="mt-1 text-xs text-slate-500">Loading rooms…</p>}
               {rooms !== null && visibleRooms.length === 0 && <p className="mt-1 text-slate-500">No rooms available.</p>}
               {visibleRooms.map((room) => (
-                <label key={room.id} className="mt-2 flex items-center gap-2">
+                <label key={room.id} className="mt-2 flex items-center gap-2 text-sm">
                   <input
                     type="checkbox"
+                    className="h-4 w-4 shrink-0"
                     checked={bridge.allowedRoomIds.includes(room.id)}
                     onChange={(event) => {
                       const checked = event.target.checked
@@ -310,9 +329,10 @@ export function SettingsGeneralTab() {
                 </label>
               ))}
               {bridge.allowedRoomIds.filter((id) => !visibleRooms.some((room) => room.id === id)).map((id) => (
-                <label key={id} className="mt-2 flex items-center gap-2">
+                <label key={id} className="mt-2 flex items-center gap-2 text-sm">
                   <input
                     type="checkbox"
+                    className="h-4 w-4 shrink-0"
                     checked
                     onChange={() => setBridge((current) => current ? {
                       ...current,
@@ -325,8 +345,13 @@ export function SettingsGeneralTab() {
             </fieldset>
           </div>
           <div className="mt-4 flex flex-wrap gap-2">
-            <button type="button" onClick={() => void saveBridge()} className="rounded-md bg-slate-900 px-3 py-2 text-sm text-white">
-              Save bridge
+            <button
+              type="button"
+              onClick={() => void saveBridge()}
+              aria-disabled={savingBridge || undefined}
+              className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-60 aria-disabled:opacity-60"
+            >
+              {savingBridge ? 'Saving…' : 'Save bridge'}
             </button>
             <button type="button" onClick={() => void createPairingCode()} className="rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-800">
               Create pairing code
