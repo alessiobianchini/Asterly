@@ -255,6 +255,9 @@ public sealed class WebOriginResolverTests : IDisposable
         Assert.DoesNotContain("Running at", source, StringComparison.Ordinal);
         Assert.Contains("WebOriginResolver.BalloonBody(", source, StringComparison.Ordinal);
         Assert.Contains("WebOriginResolver.BalloonTitle(", source, StringComparison.Ordinal);
+        // The icon and the toast duration both come from this one call; without the assertion a hand-set
+        // ToolTipIcon.Info would show a moved origin as ordinary good news.
+        Assert.Contains("WebOriginResolver.WarnsThatOriginMoved(", source, StringComparison.Ordinal);
     }
 
     // Critic's F1 on #964: #209's auto-restart balloon used to win outright, so the one launch most likely to hit port
