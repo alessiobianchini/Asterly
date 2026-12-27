@@ -12,7 +12,21 @@ public sealed class WebOriginResolverTests : IDisposable
 
     void IDisposable.Dispose() => Directory.Delete(_dir, recursive: true);
 
-    private string PortPath => Path.Combine(_dir, "preferred-port.txt");
+    // Derived from production rather than hard-coded (#960 review): every case below then exercises the file the host
+    // actually writes, so a renamed file cannot keep these green while docs/admin-guide.md goes stale.
+    private string PortPath => Path.Combine(_dir, Path.GetFileName(Program.GetRememberedPortFilePath()));
+
+    /// <summary>Same root-walk as ConfigurationDocTests: a doc row that no longer matches the code must fail here.</summary>
+    private static string RepoFile(params string[] parts)
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "docs", "admin-guide.md")))
+        {
+            dir = dir.Parent;
+        }
+
+        return Path.Combine([dir?.FullName ?? throw new FileNotFoundException("docs/admin-guide.md was not found above the test binaries."), .. parts]);
+    }
 
     private static (int Port, WebOriginResolver.PortChoice Choice) Resolve(
         int? remembered,
@@ -167,11 +181,18 @@ public sealed class WebOriginResolverTests : IDisposable
     }
 
     [Fact]
-    public void ARememberedPortFileKeepsTheNameItIsDocumentedBy()
+    public void TheRememberedPortFileIsTheOneDocumentedInTheAdminGuide()
     {
-        WebOriginResolver.WriteRememberedPort(PortPath, 5300);
+        // The whole file's purpose is to be found by the next launch, and admin-guide.md is where a support engineer is
+        // told where it lives. Asserting the name the test itself built (as this case first did) proved nothing, so both
+        // halves are pinned here - and the write stays in the temp folder, never %LocalAppData% (#234/#239).
+        var fileName = Path.GetFileName(Program.GetRememberedPortFilePath());
 
-        Assert.Equal("preferred-port.txt", Path.GetFileName(PortPath));
-        Assert.True(File.Exists(PortPath));
+        WebOriginResolver.WriteRememberedPort(PortPath, 5300);
+        var documentedRow = File.ReadAllLines(RepoFile("docs", "admin-guide.md"))
+            .FirstOrDefault(line => line.Contains(fileName, StringComparison.Ordinal));
+
+        Assert.NotNull(documentedRow);
+        Assert.Contains("%LocalAppData%\\MAFBot", documentedRow!, StringComparison.Ordinal);
     }
 }
