@@ -31,6 +31,11 @@ export function SettingsGeneralTab() {
   const [loadErrors, setLoadErrors] = useState<Partial<Record<LoadSection, string>>>({})
   const [botToken, setBotToken] = useState('')
   const [allowedChats, setAllowedChats] = useState('')
+  /**
+   * Whether the user typed in "Allowed chat IDs" since the last server answer. A chat paired through `/pair` is added
+   * on the server only, so an untouched field must not be sent back: it is stale and would delete that chat (#966).
+   */
+  const [allowedChatsEdited, setAllowedChatsEdited] = useState(false)
   const [pairingCode, setPairingCode] = useState('')
   const [pairingExpiresAt, setPairingExpiresAt] = useState('')
   /** Disables "Save bridge" while its own PUT is in flight, so a slow save cannot queue a second one (#965). */
@@ -70,6 +75,7 @@ export function SettingsGeneralTab() {
         if (cancelled) return
         setBridge(bridgeSettings)
         setAllowedChats(bridgeSettings.allowedChatIds.join(', '))
+        setAllowedChatsEdited(false)
         setLoadErrors((current) => ({ ...current, bridge: undefined }))
       })
       .catch((err: unknown) => {
@@ -126,11 +132,13 @@ export function SettingsGeneralTab() {
         writeEnabled: bridge.writeEnabled,
         botToken: botToken.trim() || null,
         boundRoomId: bridge.boundRoomId ?? null,
-        allowedChatIds: ids,
+        // Omitted when untouched, so the server keeps its own list including any chat paired after this form loaded (#966).
+        allowedChatIds: allowedChatsEdited ? ids : undefined,
         allowedRoomIds: bridge.allowedRoomIds,
       })
       setBridge(saved)
       setAllowedChats(saved.allowedChatIds.join(', '))
+      setAllowedChatsEdited(false)
       setBotToken('')
     } catch {
       setError('Failed to save the Telegram bridge setting.')
@@ -271,14 +279,14 @@ export function SettingsGeneralTab() {
                 <span className="block font-medium text-slate-800">Allowed chat IDs</span>
                 <input
                   value={allowedChats}
-                  onChange={(event) => setAllowedChats(event.target.value)}
+                  onChange={(event) => { setAllowedChats(event.target.value); setAllowedChatsEdited(true) }}
                   placeholder="123456789"
                   aria-describedby={chatIdsHintId}
                   className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"
                 />
               </label>
               <p id={chatIdsHintId} className="mt-1 text-xs text-slate-500">
-                Separate IDs with commas. Easier: click Create pairing code and send /pair from the chat &mdash; that adds its ID here.
+                Separate IDs with commas. Easier: click Create pairing code and send /pair from the chat &mdash; its ID appears here after you click Save bridge.
               </p>
             </div>
             <label className="text-sm md:col-span-2">
@@ -359,7 +367,7 @@ export function SettingsGeneralTab() {
           </div>
           {pairingCode && (
             <p className="mt-3 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">
-              Pairing code <strong>{pairingCode}</strong> expires at {pairingExpiresAt}. Send <strong>/pair {pairingCode}</strong> from Telegram.
+              Pairing code <strong>{pairingCode}</strong> expires at {pairingExpiresAt}. Send <strong>/pair {pairingCode}</strong> from Telegram. Once the chat replies, click Save bridge to load its ID into this form.
             </p>
           )}
           </>

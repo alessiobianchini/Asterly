@@ -471,3 +471,91 @@ describe('Telegram bridge card in dark mode (issue 965)', () => {
     fetchMock.mockRestore()
   })
 })
+
+// Issue 966: `/pair` writes the chat ID on the SERVER only (ChatBridgeProcessing.cs:258) while this form kept its own
+// copy of the list from the mount-time GET and always sent it, so saving after a pairing silently deleted the chat.
+// The mock below enforces the real contract: PUT replaces the list only when the field is present
+// (ChatBridgeEndpoints.cs:92), and the pairing is consumed by the server between two client requests.
+describe('Telegram pairing survives a later save (issue 966)', () => {
+  const PAIRED_CHAT_ID = 424242
+
+  function setupBridgeServer(initialChatIds: number[] = []) {
+    const server = { allowedChatIds: initialChatIds, pairingPending: false }
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input)
+      // The chat sends `/pair CODE` asynchronously: it lands before the next request this client makes.
+      if (server.pairingPending) {
+        server.pairingPending = false
+        server.allowedChatIds = [...server.allowedChatIds, PAIRED_CHAT_ID]
+      }
+      if (url.endsWith('/api/rooms')) return jsonAnswer(200, [])
+      if (url.endsWith('/api/app-settings')) {
+        const body = init?.method === 'PUT' ? String(init.body) : '{"keepAwakeEnabled":false,"automationEnabled":false}'
+        return jsonAnswer(200, JSON.parse(body))
+      }
+      if (url.endsWith('/api/chat-bridge/telegram/pairing-code')) {
+        server.pairingPending = true
+        return jsonAnswer(200, { code: 'PAIRME', expiresAt: new Date(Date.now() + 600_000).toISOString() })
+      }
+      if (url.endsWith('/api/chat-bridge/telegram')) {
+        if (init?.method === 'PUT') {
+          const sent = JSON.parse(String(init.body)) as { allowedChatIds?: number[] }
+          if (sent.allowedChatIds !== undefined) server.allowedChatIds = sent.allowedChatIds
+        }
+        return jsonAnswer(200, {
+          enabled: true,
+          writeEnabled: false,
+          tokenConfigured: true,
+          secretUnreadable: false,
+          boundRoomId: null,
+          allowedChatIds: server.allowedChatIds,
+          allowedRoomIds: [],
+          pairingCodeActive: false,
+        })
+      }
+      return jsonAnswer(200, {})
+    })
+    return { fetchMock, server }
+  }
+
+  it('keeps a chat paired after the form loaded when Save bridge is clicked', async () => {
+    const { fetchMock, server } = setupBridgeServer([])
+    render(<SettingsGeneralTab />)
+
+    await screen.findByRole('button', { name: /save bridge/i })
+    fireEvent.click(screen.getByRole('button', { name: /create pairing code/i }))
+    await screen.findByText('PAIRME')
+
+    fireEvent.click(screen.getByRole('button', { name: /save bridge/i }))
+
+    await waitFor(() => expect(server.allowedChatIds).toContain(PAIRED_CHAT_ID))
+    // The field showed the pre-pairing list; it must be refreshed from the server answer, not left stale.
+    const field = screen.getByRole('textbox', { name: 'Allowed chat IDs' })
+    await waitFor(() => expect(field).toHaveValue(String(PAIRED_CHAT_ID)))
+    fetchMock.mockRestore()
+  })
+
+  it('still saves chat IDs the user typed, so an untouched field cannot make the box read-only', async () => {
+    const { fetchMock, server } = setupBridgeServer([111])
+    render(<SettingsGeneralTab />)
+
+    const field = await screen.findByRole('textbox', { name: 'Allowed chat IDs' })
+    fireEvent.change(field, { target: { value: '111, 222' } })
+    fireEvent.click(screen.getByRole('button', { name: /save bridge/i }))
+
+    await waitFor(() => expect(server.allowedChatIds).toEqual([111, 222]))
+    fetchMock.mockRestore()
+  })
+
+  it('tells the user in the pairing message how the chat ID reaches this form', async () => {
+    const { fetchMock } = setupBridgeServer([])
+    render(<SettingsGeneralTab />)
+
+    await screen.findByRole('button', { name: /save bridge/i })
+    fireEvent.click(screen.getByRole('button', { name: /create pairing code/i }))
+    // /pairing code/i is ambiguous (the hint above and the Create button both contain it), so anchor on the notice.
+    const notice = await screen.findByText(/expires at/i)
+    expect(notice).toHaveTextContent(/save bridge/i)
+    fetchMock.mockRestore()
+  })
+})
