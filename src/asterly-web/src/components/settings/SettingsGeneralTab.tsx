@@ -142,6 +142,16 @@ export function SettingsGeneralTab() {
       setBotToken('')
     } catch {
       setError('Failed to save the Telegram bridge setting.')
+      // The PUT never landed, so the typed list is stale again: reload the server answer, otherwise the retry
+      // resends a list that omits a chat paired while the save was failing (#966 follow-up, #972).
+      try {
+        const current = await fetchChatBridgeSettings()
+        setBridge(current)
+        setAllowedChats(current.allowedChatIds.join(', '))
+        setAllowedChatsEdited(false)
+      } catch {
+        // A failed refresh leaves the form as it was; the error above already says the save did not happen.
+      }
     } finally {
       setSavingBridge(false)
     }
