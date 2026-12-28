@@ -1,5 +1,4 @@
 using System.IO.Compression;
-using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
@@ -36,7 +35,7 @@ public static class SupportBundle
                 db, protector, httpClientFactory, providers, configuration, ct, diskSpaceInfoProvider);
             var info = new
             {
-                version = typeof(SupportBundle).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion,
+                version = Observability.VersionString,
                 generatedAt = DateTimeOffset.UtcNow,
                 os = RuntimeInformation.OSDescription,
                 runtime = RuntimeInformation.FrameworkDescription,

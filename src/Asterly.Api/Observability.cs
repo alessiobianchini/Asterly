@@ -27,7 +27,7 @@ internal static partial class Observability
     internal static DateTimeOffset ProcessStartedAt =>
         Process.GetCurrentProcess().StartTime.ToUniversalTime();
 
-    private static readonly string Version =
+    internal static readonly string VersionString =
         typeof(Observability).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
         ?? typeof(Observability).Assembly.GetName().Version?.ToString()
         ?? "unknown";
@@ -91,7 +91,7 @@ internal static partial class Observability
                 verdict.Keyring,
                 verdict.LlmEndpoint,
                 activeRuns = runs.ActiveRunCount,
-                version = Version,
+                version = VersionString,
                 uptimeSeconds = (long)(timeProvider.GetUtcNow() - applicationStart.StartedAt).TotalSeconds
             };
             return ready ? Results.Ok(body) : Results.Json(body, statusCode: StatusCodes.Status503ServiceUnavailable);
