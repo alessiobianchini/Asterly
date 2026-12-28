@@ -31,8 +31,8 @@ It is free and open source under the MIT license.
   providers in one room. You bring the endpoint and the key.
 - **Tools through plugins.** Bots can use GitHub, Jira, Azure DevOps, a read-only SQL connection, web search, a
   local terminal, command-line coding agents and any MCP server.
-- **Human approval for risky calls.** Tool calls are sorted into four risk tiers. By default everything above
-  read-only waits for you to approve it in the chat.
+- **Human approval for risky calls.** Tool calls are sorted into four risk tiers. With the policy new bots get,
+  everything above read-only waits for you to approve it in the chat.
 - **A record of what happened.** Approvals, tool calls and configuration changes go to an append-only audit log that
   you can export as CSV or JSON.
 - **Long-running work.** Queue a message while a bot is working, set per-endpoint token budgets, schedule
@@ -138,6 +138,8 @@ Read these before you choose Asterly.
   Remote access exists to reach your own install from your own devices. It is not team sharing and is off by default.
 - **Turbo Mode removes approvals.** In a Turbo room every tool call runs unattended, whatever its tier. Use it only
   in rooms whose bots cannot reach anything you care about. See [decision 0008](docs/decisions/0008-turbo-mode-full-permissions.md).
+- **Three bundled bots start with approvals off.** UxUiDesigner, QAEngineer and Tester ship with the policy `None` and
+  show a "No approval" badge. Change it in **Settings > Bots** before you give them tools ([issue 1001](https://github.com/alessiobianchini/Asterly/issues/1001)).
 - **Approvals are a safety net, not a guarantee.** Tiers come from tool names and command patterns. A model can still
   be misled by text it reads. Review what you approve. See the [threat model](docs/threat-model.md).
 - **Windows only.** The desktop app is a 64-bit Windows build. There is no macOS, Linux or hosted version.

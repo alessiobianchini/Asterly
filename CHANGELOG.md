@@ -10,6 +10,7 @@ before 1.17.0, see [GitHub Releases](https://github.com/alessiobianchini/Asterly
 
 ### Changed
 
+- The chat header shows run status as a sentence, without the internal status code.
 - The README now describes the product for first-time visitors. Developer and release notes moved to
   [Development](docs/development.md) and [Releasing](docs/releasing.md).
 
