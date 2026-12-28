@@ -302,4 +302,73 @@ public sealed class AgentsMdCommandDocTests
     public void DocumentedWriteFormsStayGated(string command) =>
         Assert.False(TerminalCommandClassifier.IsReadOnly(command),
             $"AGENTS.md lists this as a write form needing approval, but the classifier accepts it: {command}");
+
+    // Issue 984: the same four web commands were listed in the Project "Checks:" bullet AND in the "Web lane in the
+    // bots' terminal channel." pitfall bullet, kept in sync by nothing. The pitfall bullet is now the single source
+    // and the Checks bullet only points at it, so the pin here is that the pointer resolves and that no command is
+    // duplicated - not that two copies of prose still agree (Critic's finding on #984: doc-vs-doc equality is green
+    // by construction and freezes wording).
+    private const string WebLaneMarker = "Web lane in the bots' terminal channel.";
+
+    /// <summary>The Project "Checks:" bullet, continuation lines joined.</summary>
+    private static string DocumentedChecksBullet()
+    {
+        var path = RepoFile("AGENTS.md");
+        var lines = File.ReadAllLines(path);
+        var start = Array.FindIndex(lines, l => l.StartsWith("- Checks:", StringComparison.Ordinal));
+        Assert.True(start >= 0, $"AGENTS.md ({path}) no longer has a \"- Checks:\" bullet to parse.");
+
+        var text = lines[start]["- Checks:".Length..];
+        for (var i = start + 1; i < lines.Length && !lines[i].StartsWith("- ", StringComparison.Ordinal) && !lines[i].StartsWith("## ", StringComparison.Ordinal); i++)
+        {
+            text = text + " " + lines[i].Trim();
+        }
+
+        return text;
+    }
+
+    [Fact]
+    public void ChecksBulletPointsAtTheWebLaneBullet()
+    {
+        var bullet = DocumentedChecksBullet();
+        Assert.Contains("dotnet test Asterly.sln", bullet, StringComparison.Ordinal);
+
+        var path = RepoFile("AGENTS.md");
+        var lines = File.ReadAllLines(path);
+        Assert.True(Array.Exists(lines, l => l.Contains(WebLaneMarker, StringComparison.Ordinal)),
+            $"AGENTS.md ({path}) no longer has a \"{WebLaneMarker}\" bullet, so the Checks bullet points at a section that does not exist.");
+        Assert.Contains(WebLaneMarker.TrimEnd('.'), DocumentedChecksBullet(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ChecksBulletDoesNotDuplicateTheWebLaneCommands()
+    {
+        var bullet = DocumentedChecksBullet();
+        var duplicated = DocumentedTokens(bullet).Where(t => t.Contains("verifyDepsBeforeRun", StringComparison.Ordinal)).ToArray();
+        Assert.True(duplicated.Length == 0,
+            "The web-lane commands are listed in both the Checks bullet and the Web-lane bullet; the Checks bullet must only point, "
+            + "otherwise the two copies can drift again (#984). Duplicated: " + string.Join(" | ", duplicated));
+    }
+
+    [Fact]
+    public void WebLaneBulletStillListsEveryHoistedSafeCheck()
+    {
+        // Expected set written out here on purpose, not parsed out of AGENTS.md: an edit that drops a command from the
+        // doc must go red rather than move the expectation along with it.
+        var path = RepoFile("AGENTS.md");
+        var text = string.Join(" ", File.ReadAllLines(path));
+        var start = text.IndexOf(WebLaneMarker, StringComparison.Ordinal);
+        Assert.True(start >= 0, $"AGENTS.md ({path}) lost its \"{WebLaneMarker}\" bullet.");
+        var end = text.IndexOf("- **LLM endpoint down.**", start, StringComparison.Ordinal);
+        Assert.True(end > start, "The Web-lane bullet no longer ends before the next pitfall bullet, so its commands cannot be parsed.");
+        var bullet = text[start..end];
+
+        foreach (var expected in new[] { "exec tsc -b", "run lint", "run audit:tokens", "exec vitest run" })
+        {
+            Assert.Contains(expected, bullet, StringComparison.Ordinal);
+            var withoutFlag = bullet.Split(expected).Length - 1;
+            var withFlag = bullet.Split("verifyDepsBeforeRun=false " + expected).Length - 1;
+            Assert.Equal(withoutFlag, withFlag);
+        }
+    }
 }

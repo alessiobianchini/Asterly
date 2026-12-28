@@ -11,14 +11,10 @@ the team, not a way to widen permissions: platform rules, approvals and run limi
 - Backend: .NET 11 minimal API in `src/Asterly.Api`, tests in `tests/Asterly.Api.Tests` (xunit). Desktop shell in
   `src/Asterly.Desktop`. Web app: React 19 + Vite + Tailwind in `src/asterly-web` (use `pnpm`, not `npm`).
 - Checks: `dotnet test Asterly.sln` (API and Desktop tests, Windows only; the Desktop projects joined the solution
-  in issue 641). In `src/asterly-web` use the hoisted-install form, never plain `pnpm exec`/`pnpm lint` (see "Web lane
-  in the bots' terminal channel" below): first
-  `pnpm install --frozen-lockfile --node-linker=hoisted --package-import-method=copy`, then
-  `pnpm --config.verifyDepsBeforeRun=false exec tsc -b`,
-  `pnpm --config.verifyDepsBeforeRun=false run lint`,
-  `pnpm --config.verifyDepsBeforeRun=false run audit:tokens`,
-  `pnpm --config.verifyDepsBeforeRun=false exec vitest run --maxWorkers=2`. CI runs `audit:tokens` too: it flags
-  color-like literals, so an issue reference such as `#282` in a component comment fails it (write `issue 282`).
+  in issue 641). For the web lane there is one source of truth: the "Web lane in the bots' terminal channel." bullet
+  below - run exactly those commands, never plain `pnpm exec`/`pnpm lint`. CI runs both lanes on every PR, including
+  `audit:tokens`: it flags color-like literals, so an issue reference such as `#282` in a component comment fails it
+  (write `issue 282`).
 - Off limits unless the issue says so: `src/Asterly.Api/Data/**` and schema upgrade code (#113), CI/CD workflows,
   dependencies, release tags, repository settings.
 
@@ -218,7 +214,7 @@ Facts that cost the team time before. Check the source of truth if one looks out
 - **Web lane in the bots' terminal channel.** `pnpm install --frozen-lockfile` fails there with
   `ERR_PNPM_CMD_SHIM_READ_MANIFEST ... untrusted mount point. (os error 448)` on a fresh worktree and on one that
   already has `node_modules`: the channel cannot traverse the store's hardlinks. `--package-import-method=copy` alone
-  does not help. What works (all observed): `pnpm install --frozen-lockfile --node-linker=hoisted
+  does not help. What works (all observed): once per worktree, run `pnpm install --frozen-lockfile --node-linker=hoisted
   --package-import-method=copy` (exit 0, **~75 s from scratch**, not the ~8 s an earlier version of this file claimed),
   then run every check with the pre-script deps check off —
   `pnpm --config.verifyDepsBeforeRun=false exec vitest run --maxWorkers=2`,
