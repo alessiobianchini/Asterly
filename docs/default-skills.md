@@ -59,7 +59,7 @@ the repository's MIT licence (`LICENSE`).
 
 | Skill | Purpose |
 | --- | --- |
-| Asterly conventions | Stack and test commands, Conventional Commits without AI trailers, small PRs, CI green on the head SHA before asking for a merge, bots merge only what AGENTS.md "Merging by bots" allows and never their own PR, off-limits areas (#113), work only in the assigned `asterly-work` worktree. |
+| Asterly conventions | Stack and test commands, Conventional Commits without AI trailers, small PRs, CI green on the head SHA before asking for a merge, bots never merge unless the supervisor names that PR and head SHA (AGENTS.md "Merging by bots", decision 0021), off-limits areas (#113), work only in the assigned `asterly-work` worktree. |
 | Memory first | Call `memory_search` before re-reading files or re-deriving decisions, read a file once, record durable facts in room messages, never write or commit scratch notes such as `.story-*.md` (also ignored by `.gitignore`). |
 
 They are included in every profile except `general`, which stays the name-agnostic baseline for unrecognized and
