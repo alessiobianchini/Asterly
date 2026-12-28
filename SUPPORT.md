@@ -14,7 +14,9 @@ promise.
 
 - **Bug:** open an issue with the [bug report form](https://github.com/alessiobianchini/Asterly/issues/new?template=bug_report.yml).
   Attach a support bundle: **Settings > Diagnostics > Download support bundle**. It holds the version, the doctor
-  report and redacted log tails. It never contains your database, keys, chat messages or secrets.
+  report and redacted log tails. It leaves out the database, keys and chat messages, and it masks
+  known secret formats. Issues are public and logs can still name hosts, folders or rooms, so open the zip and check it
+  before you attach it.
 - **Idea:** open an issue with the [feature request form](https://github.com/alessiobianchini/Asterly/issues/new?template=feature_request.yml).
 - **Security problem:** do not use a public issue. Follow [SECURITY.md](SECURITY.md).
 

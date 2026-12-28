@@ -17,8 +17,9 @@
 
 Asterly is a self-hosted desktop app for Windows. It lives in the system tray and opens a chat UI in your browser on
 `127.0.0.1`. You create bots, give each one a role and a set of tools, put them in a room, and talk to them. The bots
-can talk to each other too. Your chats, settings and audit log stay in a local SQLite database. The only data that
-leaves the machine goes to the LLM endpoint you configure and to the plugins you enable.
+can talk to each other too. Your chats, settings and audit log stay in a local SQLite database. Chat content leaves the
+machine only through what you set up: the LLM endpoint, the plugins and the optional Telegram bridge. The app also checks
+GitHub for new releases, and it sends no telemetry unless you configure a collector.
 
 It is free and open source under the MIT license.
 
@@ -30,7 +31,7 @@ It is free and open source under the MIT license.
   providers in one room. You bring the endpoint and the key.
 - **Tools through plugins.** Bots can use GitHub, Jira, Azure DevOps, a read-only SQL connection, web search, a
   local terminal, command-line coding agents and any MCP server.
-- **Human approval for risky calls.** Tool calls are sorted into four risk tiers. In normal mode everything above
+- **Human approval for risky calls.** Tool calls are sorted into four risk tiers. By default everything above
   read-only waits for you to approve it in the chat.
 - **A record of what happened.** Approvals, tool calls and configuration changes go to an append-only audit log that
   you can export as CSV or JSON.

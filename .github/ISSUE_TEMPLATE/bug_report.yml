@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         Do not report security vulnerabilities here. Use the private form in SECURITY.md.
-        Remove secrets from anything you paste. A support bundle (Settings > Diagnostics) never contains your database, keys or chat messages.
+        Remove secrets from anything you paste. A support bundle (Settings > Diagnostics) leaves out your database, keys and chat messages, but its logs can name hosts, folders or rooms. This issue is public: check the zip before you attach it.
   - type: input
     id: version
     attributes:
