@@ -1,0 +1,54 @@
+name: Bug report
+description: Something in Asterly does not work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not report security vulnerabilities here. Use the private form in SECURITY.md.
+        Remove secrets from anything you paste. A support bundle (Settings > Diagnostics) never contains your database, keys or chat messages.
+  - type: input
+    id: version
+    attributes:
+      label: Asterly version
+      description: For example 1.17.54. The support bundle also records it.
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      placeholder: Windows 11 23H2, 64-bit
+    validations:
+      required: true
+  - type: dropdown
+    id: provider
+    attributes:
+      label: LLM provider involved
+      options:
+        - Not relevant
+        - OpenAiCompatible
+        - AzureOpenAI
+        - Anthropic
+        - GoogleGemini
+        - Ollama
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected and what happened
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or support bundle
+      description: Attach the support bundle zip, or paste the relevant lines with secrets removed.
