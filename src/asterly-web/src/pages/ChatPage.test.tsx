@@ -146,6 +146,8 @@ function setupDefaultFetchMock(overrides?: {
   onChat?: (url: string, init?: RequestInit) => Response
   onStop?: (url: string, init?: RequestInit) => void
   rooms?: unknown[]
+  /** Answer for GET /api/endpoints read by the first-run guide; unset means the request fails. */
+  endpoints?: unknown[]
   otherRoomHistoryPending?: Promise<void>
   otherRoomMessages?: unknown[]
   /** Server-side run status for the active room; a function is consulted on every poll. */
@@ -171,6 +173,9 @@ function setupDefaultFetchMock(overrides?: {
 
     if (url.endsWith('/api/rooms') && method === 'GET') {
       return jsonResponse(overrides?.rooms ?? seededRooms)
+    }
+    if (url.endsWith('/api/endpoints') && method === 'GET' && overrides?.endpoints) {
+      return jsonResponse(overrides.endpoints)
     }
     if (url.includes(`/api/rooms/${ROOM_ID}/turbo-mode`) && method === 'PUT') {
       const body = JSON.parse(String(init?.body)) as { enabled: boolean }
@@ -445,6 +450,32 @@ describe('ChatPage', () => {
 
     expect(await screen.findByText('Hello team, please review our release plan.')).toBeInTheDocument()
     expect(screen.queryByText('No messages match "unicorn".')).not.toBeInTheDocument()
+  })
+
+  const unconfiguredEndpoint = [{
+    id: 'e1', name: 'freellmapi', provider: 'OpenAiCompatible', baseUrl: 'http://localhost:8000/v1',
+    hasApiKey: false, modelId: 'default', apiVersion: null, isDefault: true, createdAt: '2026-11-27T10:00:00Z',
+  }]
+
+  it('shows the setup guide in an empty room while no LLM endpoint is configured', async () => {
+    setupDefaultFetchMock({ approvals: [], messages: [], endpoints: unconfiguredEndpoint })
+    renderChatPage()
+
+    expect(await screen.findByRole('heading', { name: /set up asterly/i })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /add an llm endpoint/i })).toHaveAttribute('href', '/settings?tab=endpoints')
+  })
+
+  it('hides the setup guide when the room has messages or the endpoint lookup fails', async () => {
+    setupDefaultFetchMock({ endpoints: unconfiguredEndpoint })
+    const { unmount } = renderChatPage()
+    expect(await screen.findByText('Hello team, please review our release plan.')).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: /set up asterly/i })).not.toBeInTheDocument()
+    unmount()
+
+    setupDefaultFetchMock({ approvals: [], messages: [] })
+    renderChatPage()
+    expect(await screen.findByText('Start a conversation or @mention a bot to begin.')).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: /set up asterly/i })).not.toBeInTheDocument()
   })
 
   it('keeps the start-conversation empty state when filtering a room with no messages', async () => {
