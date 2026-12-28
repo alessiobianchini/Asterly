@@ -41,16 +41,19 @@ describe('MarkdownContent links', () => {
     ['relative path', '[x](./notes/page)'],
     ['root-relative path', '[x](/wiki/page)'],
     ['scheme-less host', '[x](example.com/page)'],
-    // The URL parser silently deletes tabs and carriage returns, so a host containing one parses to a
-    // different origin than the text that was written. The guard rejects them instead of guessing.
+    // Rejected by the code-point guard before the parser runs, so no browser-side stripping or
+    // percent-encoding is involved here: the raw text must never reach href.
     ['tab inside the host', '[x](http://exa\tmple.com/a)'],
     ['carriage return inside the host', '[x](https://example.com\r/a)'],
-    // DEL and NUL are not deleted by the parser: DEL is percent-encoded into a different path, NUL fails
-    // the host parse. Both must fall through rather than reach href.
+    // Same guard, other bytes: DEL (0x7F) and NUL (0x00) are rejected before the parser can percent-encode
+    // DEL into a different path or fail the host parse on NUL.
     ['DEL inside the path', '[x](https://example.com/a\x7fb)'],
     ['NUL inside the host', '[x](http://exa\x00mple.com/a)'],
     // Credentials survive a protocol check but let model-authored text point at a host the label hides.
     ['credentials in the url', '[x](http://user:pass@evil.com/)'],
+    // A username alone is the same destination-spoofing surface; this pins the username half of the check
+    // so narrowing it to password-only turns red instead of silently rendering http://user@evil.com/.
+    ['username only in the url', '[x](http://user@evil.com/)'],
   ])('does not turn %s into a link', (_name, content) => {
     expect(anchorOf(content)).toBeNull()
   })
