@@ -585,6 +585,7 @@ public static class AsterlyHost
         app.MapGet("/api/health", () => Results.Ok(new { status = "ok" }));
         app.MapReadinessEndpoint();
         app.MapSystemDoctorEndpoints();
+        app.MapSystemAboutEndpoint();
         app.MapAccessTokenRotationEndpoint();
         app.MapSupportBundleEndpoint();
         app.MapObservabilityEndpoints();

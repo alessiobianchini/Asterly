@@ -14,6 +14,7 @@ import { BotsSettingsTab } from '../components/settings/BotsSettingsTab'
 import { EndpointsSettingsTab } from '../components/settings/EndpointsSettingsTab'
 import { PluginsSettingsTab } from '../components/settings/PluginsSettingsTab'
 import { RoomsSettingsTab } from '../components/settings/RoomsSettingsTab'
+import { AboutPanel } from '../components/settings/AboutPanel'
 import { AuditSettingsTab } from '../components/settings/AuditSettingsTab'
 import { ObservabilitySettingsTab } from '../components/settings/ObservabilitySettingsTab'
 import { PluginUsageTable } from '../components/settings/PluginUsageTable'
@@ -174,7 +175,7 @@ export function SettingsPage() {
     { id: 'plugins', label: 'Plugins & MCP', Icon: Plug, keywords: 'mcp servers tools native', items: plugins.map((p) => p.name) },
     { id: 'skills', label: 'Skills', Icon: BookOpen, keywords: 'skill.md agent skills folder instructions skill_load', items: [] },
     { id: 'general', label: 'General', Icon: SlidersHorizontal, keywords: 'keep awake sleep power startup updates version', items: [] },
-    { id: 'diagnostics', label: 'Diagnostics', Icon: Stethoscope, keywords: 'doctor health check database keyring endpoints plugins workspaces troubleshoot', items: [] },
+    { id: 'diagnostics', label: 'Diagnostics', Icon: Stethoscope, keywords: 'about version licence support doctor health check database keyring endpoints plugins workspaces troubleshoot', items: [] },
     { id: 'observability', label: 'Observability', Icon: Activity, keywords: 'metrics traces logs requests tokens tool calls errors grafana dashboard monitoring', items: [] },
     { id: 'audit', label: 'Audit', Icon: ScrollText, keywords: 'audit log trail compliance export csv json actor approvals tool calls', items: [] },
     { id: 'transfer', label: 'Import & Export', Icon: ArrowLeftRight, keywords: 'backup restore bundle json secrets transfer', items: [] },
@@ -375,7 +376,12 @@ export function SettingsPage() {
                   />
                 )}
                 {activeTab === 'general' && <SettingsGeneralTab />}
-                {activeTab === 'diagnostics' && <SystemDoctorPanel />}
+                {activeTab === 'diagnostics' && (
+                  <>
+                    <AboutPanel />
+                    <SystemDoctorPanel />
+                  </>
+                )}
                 {activeTab === 'observability' && <ObservabilitySettingsTab />}
                 {activeTab === 'skills' && <SkillsSettingsTab />}
                 {activeTab === 'audit' && (

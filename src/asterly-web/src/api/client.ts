@@ -28,6 +28,7 @@ import type {
   SettingsExportBundle,
   SettingsImportPreview,
   SettingsImportResult,
+  SystemAbout,
   SystemDoctorReport,
   LogsResponse,
   MetricsSnapshot,
@@ -385,6 +386,11 @@ export function discoverEndpointModels(endpointId: string): Promise<DiscoverMode
 /** Runs the server-side diagnostics; slow (probes endpoints and plugins), so callers trigger it on demand. */
 export function fetchSystemDoctor(): Promise<SystemDoctorReport> {
   return requestJson<SystemDoctorReport>('/api/system/doctor', { signal: AbortSignal.timeout(60_000) })
+}
+
+/** Product name, version, commit and licence of the running build; no machine or user data. */
+export function fetchSystemAbout(): Promise<SystemAbout> {
+  return requestJson<SystemAbout>('/api/system/about')
 }
 
 export function fetchPlugins(): Promise<PluginResponse[]> {

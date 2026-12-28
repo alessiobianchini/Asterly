@@ -36,7 +36,7 @@ public static class SupportBundle
                 db, protector, httpClientFactory, providers, configuration, ct, diskSpaceInfoProvider);
             var info = new
             {
-                version = typeof(SupportBundle).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion,
+                version = Observability.VersionString,
                 generatedAt = DateTimeOffset.UtcNow,
                 os = RuntimeInformation.OSDescription,
                 runtime = RuntimeInformation.FrameworkDescription,
