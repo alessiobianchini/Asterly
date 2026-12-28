@@ -28,6 +28,7 @@ knowledge for the bots) is a different feature.
 - [Troubleshooting](troubleshooting.md): the errors users actually hit, with cause and fix.
 - [Performance](performance.md): the long-chat baseline, what each measurement covers and how to re-run it.
 - [Decision notes](decisions/README.md): why non-obvious choices were made.
+- [Brand guide](brand.md): name, descriptions, tone, logo usage, palette, typography and the image assets.
 
 ## Keeping it accurate
 
