@@ -41,6 +41,16 @@ describe('MarkdownContent links', () => {
     ['relative path', '[x](./notes/page)'],
     ['root-relative path', '[x](/wiki/page)'],
     ['scheme-less host', '[x](example.com/page)'],
+    // The URL parser silently deletes tabs and carriage returns, so a host containing one parses to a
+    // different origin than the text that was written. The guard rejects them instead of guessing.
+    ['tab inside the host', '[x](http://exa\tmple.com/a)'],
+    ['carriage return inside the host', '[x](https://example.com\r/a)'],
+    // DEL and NUL are not deleted by the parser: DEL is percent-encoded into a different path, NUL fails
+    // the host parse. Both must fall through rather than reach href.
+    ['DEL inside the path', '[x](https://example.com/a\x7fb)'],
+    ['NUL inside the host', '[x](http://exa\x00mple.com/a)'],
+    // Credentials survive a protocol check but let model-authored text point at a host the label hides.
+    ['credentials in the url', '[x](http://user:pass@evil.com/)'],
   ])('does not turn %s into a link', (_name, content) => {
     expect(anchorOf(content)).toBeNull()
   })
@@ -51,8 +61,16 @@ describe('MarkdownContent links', () => {
   })
 
   it('renders the normalised url, so the href is the value that was checked', () => {
-    // new URL strips tabs/newlines before deciding the protocol; the attribute must not keep them.
-    expect(anchorOf('[x](http://exa\tmple.com/a)')?.getAttribute('href')).toBe('http://example.com/a')
+    // The host is case-normalised by the parser; the attribute must show the normalised value the protocol
+    // check actually inspected, never the raw markdown text.
+    expect(anchorOf('[x](http://EXAMPLE.com/a)')?.getAttribute('href')).toBe('http://example.com/a')
+  })
+
+  it('does not render a link whose host hides a control character', () => {
+    // Guards the reject-before-parse rule above: the raw text must not reach href even normalised.
+    const { container } = render(<MarkdownContent content={'[x](http://exa\tmple.com/a)'} />)
+    expect(container.querySelector('a')).toBeNull()
+    expect(container.textContent).toBe('[x](http://exa\tmple.com/a)')
   })
 
   it('keeps the safety attributes on every rendered link', () => {

@@ -2,13 +2,33 @@ import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, Copy } from 'lucide-react'
 import type { WikiLink } from '../types/api'
 
-// Returns the parsed URL instead of a boolean so the caller renders exactly the value that was validated:
-// URL normalisation (it strips tabs/newlines around the scheme) happens before the protocol check, and the
-// result is what lands in href. Issue 994, CodeQL js/xss-through-dom.
+// C0 controls (0x00-0x1F, which includes tab, LF and CR) and DEL (0x7F). Scanned by code point so this
+// file's own source stays free of control characters.
+function hasControlCharacter(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index)
+    if (code <= 0x1f || code === 0x7f) {
+      return true
+    }
+  }
+  return false
+}
+
+// Returns the parsed URL instead of a boolean so the caller renders exactly the value that was validated.
+// Two inputs are rejected before the protocol check, because the WHATWG parser rewrites them into a URL
+// whose origin differs from the text the reader sees: control characters (it deletes tab/CR/LF and
+// percent-encodes DEL) and embedded credentials (which let model-authored link text hide the destination).
+// Issue 994, CodeQL js/xss-through-dom.
 function safeHttpUrl(raw: string): URL | null {
+  if (hasControlCharacter(raw)) {
+    return null
+  }
   try {
     const parsed = new URL(raw)
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed : null
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null
+    }
+    return parsed.username === '' && parsed.password === '' ? parsed : null
   } catch {
     return null
   }
