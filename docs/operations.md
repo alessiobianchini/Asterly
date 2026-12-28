@@ -14,6 +14,13 @@ Use `/api/health` for liveness and `/api/health/ready` for dependency readiness.
 protection key ring and the configured default endpoint
 (`src/Asterly.Api/Observability.cs`, [the project README](../README.md#observability-and-health)).
 
+## Check the version
+
+**Settings > Diagnostics > About Asterly** shows the version, short commit and license, with a **Copy version info**
+button and links to the documentation, release notes, issue tracker and security policy. The same facts, and nothing
+about the machine or its settings, are returned by `GET /api/system/about`
+(`src/Asterly.Api/Endpoints/SystemAboutEndpoints.cs`).
+
 ## Diagnose a run
 
 Open **Settings > Observability** for the local dashboard: run totals, traces and the redacted tail of `api.log`.

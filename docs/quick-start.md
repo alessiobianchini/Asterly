@@ -3,6 +3,10 @@
 Follow these steps on one Windows computer. Asterly is a single-user desktop app: the first person signed in owns full
 access to the installation (`docs/decisions/0013-identity-model-single-local-user.md`).
 
+An empty chat shows a **Set up Asterly** checklist with the steps below and whether each is done. The seeded default
+endpoint has no API key and does not count as done until you add a key or configure your own endpoint. The checklist
+disappears once an endpoint, a bot and a room exist.
+
 ## 1. Install and start Asterly
 
 Download `Asterly-Setup.exe` from the current release and run it. By default, the installer is per-user and does not
