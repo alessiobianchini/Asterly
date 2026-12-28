@@ -74,7 +74,7 @@ try {
   const setPolicy = (n, approvalPolicy) => call(`/api/bots/${bot(n).id}`, 'PUT', { name: n, llmEndpointId: bot(n).llmEndpointId, approvalPolicy })
   await setPolicy('Developer', 'Always')
   await setPolicy('Tester', 'Always')
-    await call('/api/rooms', 'POST', { name: '#reports-export', botIds: ['Researcher', 'Architect', 'Critic', 'Developer', 'Tester'].map((n) => bot(n).id), mentionOnly: true })
+  await call('/api/rooms', 'POST', { name: '#reports-export', botIds: ['Researcher', 'Architect', 'Critic', 'Developer', 'Tester'].map((n) => bot(n).id), mentionOnly: true })
 
   vite = spawn(process.execPath, [resolve('node_modules/vite/bin/vite.js'), '--host', '127.0.0.1', '--port', new URL(webUrl).port, '--strictPort'], {
     env: { ...process.env, ASTERLY_API_HTTP: apiUrl, VITE_API_BASE_URL: '' }, stdio: 'inherit',

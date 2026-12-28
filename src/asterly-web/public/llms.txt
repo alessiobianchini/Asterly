@@ -1,6 +1,6 @@
 # Asterly
 
-> Asterly is a self-hosted Windows desktop app for multi-agent chat rooms: LLM bots with roles, tools through plugins and MCP, human approval of risky actions, an audit log, and your own LLM endpoint. MIT licence. One trusted local user per install.
+> Asterly is a self-hosted Windows desktop app for multi-agent chat rooms: LLM bots with roles, tools through plugins and MCP, human approval of risky actions, an audit log, and your own LLM endpoint. MIT license. One trusted local user per install.
 
 This page is the local web interface of an Asterly install. It runs on the user's machine and is not a public service. Documentation and source: https://github.com/alessiobianchini/Asterly
 
