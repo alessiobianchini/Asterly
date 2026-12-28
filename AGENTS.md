@@ -11,9 +11,14 @@ the team, not a way to widen permissions: platform rules, approvals and run limi
 - Backend: .NET 11 minimal API in `src/Asterly.Api`, tests in `tests/Asterly.Api.Tests` (xunit). Desktop shell in
   `src/Asterly.Desktop`. Web app: React 19 + Vite + Tailwind in `src/asterly-web` (use `pnpm`, not `npm`).
 - Checks: `dotnet test Asterly.sln` (API and Desktop tests, Windows only; the Desktop projects joined the solution
-  in issue 641); in `src/asterly-web`: `pnpm exec tsc -b`, `pnpm lint`, `pnpm audit:tokens`,
-  `pnpm exec vitest run --maxWorkers=2`. CI runs `audit:tokens` too: it flags color-like literals, so an issue
-  reference such as `#282` in a component comment fails it (write `issue 282`).
+  in issue 641). In `src/asterly-web` use the hoisted-install form, never plain `pnpm exec`/`pnpm lint` (see "Web lane
+  in the bots' terminal channel" below): first
+  `pnpm install --frozen-lockfile --node-linker=hoisted --package-import-method=copy`, then
+  `pnpm --config.verifyDepsBeforeRun=false exec tsc -b`,
+  `pnpm --config.verifyDepsBeforeRun=false run lint`,
+  `pnpm --config.verifyDepsBeforeRun=false run audit:tokens`,
+  `pnpm --config.verifyDepsBeforeRun=false exec vitest run --maxWorkers=2`. CI runs `audit:tokens` too: it flags
+  color-like literals, so an issue reference such as `#282` in a component comment fails it (write `issue 282`).
 - Off limits unless the issue says so: `src/Asterly.Api/Data/**` and schema upgrade code (#113), CI/CD workflows,
   dependencies, release tags, repository settings.
 
@@ -214,11 +219,17 @@ Facts that cost the team time before. Check the source of truth if one looks out
   `ERR_PNPM_CMD_SHIM_READ_MANIFEST ... untrusted mount point. (os error 448)` on a fresh worktree and on one that
   already has `node_modules`: the channel cannot traverse the store's hardlinks. `--package-import-method=copy` alone
   does not help. What works (all observed): `pnpm install --frozen-lockfile --node-linker=hoisted
-  --package-import-method=copy` (exit 0, ~8 s), then run the checks with the pre-script deps check off —
+  --package-import-method=copy` (exit 0, **~75 s from scratch**, not the ~8 s an earlier version of this file claimed),
+  then run every check with the pre-script deps check off —
   `pnpm --config.verifyDepsBeforeRun=false exec vitest run --maxWorkers=2`,
-  `pnpm --config.verifyDepsBeforeRun=false exec tsc -b`, `pnpm --config.verifyDepsBeforeRun=false exec oxlint`.
+  `pnpm --config.verifyDepsBeforeRun=false exec tsc -b`,
+  `pnpm --config.verifyDepsBeforeRun=false run lint`,
+  `pnpm --config.verifyDepsBeforeRun=false run audit:tokens`.
   Never use plain `pnpm exec`/`pnpm lint` after that install: its pre-script install rewrites `node_modules` back to
-  the symlinked layout and breaks the links again. Tracked in #268.
+  the symlinked layout and breaks the links again. The flag is needed on *every* invocation, not only on install — one
+  plain call re-triggers the rewrite. Note also that a fully green `vitest run` can still hand back shell exit 1: it
+  writes jsdom's `Not implemented: navigation` to stderr and PowerShell turns that into a `NativeCommandError`. Read
+  the `Tests N passed` line, not the exit code. Tracked in #809 (the original #268 is closed).
 - **LLM endpoint down.** The internal endpoint is reached over a VPN that drops. On connect timeouts do not loop:
   the platform pauses nudges and resumes the room when the endpoint is back. Post one `BLOCKED` line if you are mid-task.
 - **Memory.** Room memory is compacted only at the start of a run. Durable facts belong in room messages (decision,
