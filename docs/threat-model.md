@@ -118,6 +118,6 @@ must travel with the database (`architecture-security.md:35-36`), and both shoul
 | One token, no roles or per-room authorization | Single-user product, and the identity model is decided: one trusted local user, no identity provider, no RBAC | `architecture-security.md:18-19`, [decision 0013](decisions/0013-identity-model-single-local-user.md) |
 | Turbo Mode bypasses all approvals | Accepted after an audit removed the tiered supervisor that was never called | `docs/decisions/0008-turbo-mode-full-permissions.md` |
 | Token budget is a soft guard, so a run can overshoot | Check-then-act by design; the guarantee is about starting work, not stopping mid-stream | `docs/decisions/0011-token-budget-is-a-soft-guard.md` |
-| Room content is sent to a third-party LLM | The provider is chosen by the user; no local-only mode exists | `configuration.md` |
+| Room content is sent to a third-party LLM | The provider is chosen by the user. A local server (for example Ollama) keeps content on the machine, but no setting enforces local-only use | `configuration.md` |
 | Data at rest relies on BitLocker | No database encryption layer; SQLCipher is out of scope here and needs its own decision | this page |
 | Remote access disables the loopback checks | Opt-in, and HTTPS is enforced by refusing a plain-HTTP non-loopback binding | `AccessControl.cs:36-50` |

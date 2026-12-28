@@ -25,7 +25,7 @@ full table with source lines is in the [administrator guide](admin-guide.md#wher
 | Approval requests and decisions | `mafbot.db` | No | Kept with the database |
 | Audit entries (approvals, tool calls, configuration changes) | `mafbot.db` | No | 180 days by default (`Audit:RetentionDays`, `0` keeps all); survive room deletion |
 | LLM keys, secret plugin settings, Telegram bot token | `mafbot.db` | Yes, Data Protection with DPAPI for the current Windows user | Until changed or deleted |
-| Key ring and access token | `mafbot.db.keys` | Key ring protected by DPAPI; the `access-token` file is plain text in that folder (`src/Asterly.Api/Security/AccessGate.cs:129`) | Until rotated or deleted |
+| Key ring and access token | `mafbot.db.keys` | Key ring protected by DPAPI; the `access-token` file is plain text with an ACL that admits only the current Windows user (`src/Asterly.Api/Security/AccessGate.cs:126-130`) | Until rotated or deleted |
 | Backups | `mafbot.db.backups` | No | Newest 10 per label (manual and scheduled backups are counted per label) |
 | Logs | `logs\desktop.log` (1 MiB plus one archive), `api.log` | Not applicable | Capped by size; secrets redacted by pattern |
 | Workspace wiki pages | `wiki` | No | Until deleted |
@@ -70,7 +70,7 @@ Everything here is initiated by software on the machine. The default install ope
 | **Update check** | A request to `api.github.com` for the latest release, which reveals the machine's IP address and the app's user agent to GitHub. No chat data. | 10 seconds after start, every 6 hours, on manual check; not on per-machine installs | Built in |
 | **Update download** | The installer and `SHA256SUMS` from GitHub release URLs | Only after a person confirms an update | Built in |
 | **OTLP collector** | Metrics and traces, with bounded categories and no message content as labels | Only if `OTEL_EXPORTER_OTLP_ENDPOINT` is set | The operator |
-| Support bundle | A zip with version, environment, doctor report, entity counts and redacted log tails. It never contains the database, keys, messages or secrets. | Only if you download it and send it somewhere | The operator |
+| Support bundle | A zip with version, environment, doctor report, entity counts and redacted log tails. It leaves out the database, keys and messages. Known secret formats are masked, but logs can still name hosts, folders or rooms: check the zip before you send it. | Only if you download it and send it somewhere | The operator |
 | Settings export | Configuration bundle. Secrets are excluded unless you ask for them. | Only if you export it | The operator |
 
 Not observed in the code paths reviewed for this page: advertising, analytics, crash-report or usage-statistics

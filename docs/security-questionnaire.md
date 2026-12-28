@@ -15,7 +15,7 @@ statement and not legal advice.
 | 1 | Do you hold a SOC 2, ISO 27001 or similar certification? | No | None exists. The project is community open source with no audited management system. |
 | 2 | Has an independent penetration test been performed? | No | None is known or published. An internal [threat model](threat-model.md) exists. |
 | 3 | Do you offer an SLA or contractual security commitments? | No | Support is community and best effort ([enterprise page](enterprise.md#support-model)). |
-| 4 | Is there a vulnerability disclosure channel? | Partly | The repository's [security policy](https://github.com/alessiobianchini/Asterly/security/policy) is the intended channel. Private reporting and secret scanning settings were off when [issue 587](https://github.com/alessiobianchini/Asterly/issues/587) was filed, and 587 is still open. Response times are not established. |
+| 4 | Is there a vulnerability disclosure channel? | Yes | Private vulnerability reporting on GitHub, described in the [security policy](https://github.com/alessiobianchini/Asterly/security/policy). Answers are best effort; there is no committed response time. |
 | 5 | Is the source code available for review? | Yes | Public repository, MIT license (`LICENSE`). |
 
 ## Hosting and architecture
@@ -38,7 +38,7 @@ statement and not legal advice.
 | 14 | Can individual users be attributed in logs? | No | Audit entries carry the OS account running the server and the client IP, which do not distinguish people ([decision 0013](decisions/0013-identity-model-single-local-user.md)). |
 | 15 | Can access be revoked? | Partly | Rotating the token (`POST /api/system/rotate-token`) revokes every session and bearer at once and is audited. One person cannot be revoked alone. Sessions last up to 30 days otherwise. |
 | 16 | Are default network exposures minimal? | Yes | Loopback only by default, checked on the socket peer and the `Host` header. `Access:AllowRemote` is off, and a non-loopback binding needs HTTPS or a trusted TLS proxy ([configuration: remote access](configuration.md#remote-access)). |
-| 17 | Can an administrator enforce settings a user cannot change? | Partly | Three values via `HKLM\SOFTWARE\Policies\Asterly` (Turbo Mode allowed, minimum approval policy, MCP command allowlist). Other settings are editable by the account Asterly runs as ([configuration](configuration.md#what-configuration-can-enforce)). |
+| 17 | Can an administrator enforce settings a user cannot change? | Partly | Three restrictions via `HKLM\SOFTWARE\Policies\Asterly` (Turbo Mode allowed, minimum approval policy, MCP command allowlist). Other settings are editable by the account Asterly runs as ([configuration](configuration.md#what-configuration-can-enforce)). |
 
 ## Encryption
 
@@ -65,7 +65,7 @@ statement and not legal advice.
 |---|---|---|---|
 | 27 | Is there a secure development process? | Partly | Pull requests, CI with build, tests, coverage floor and lint, pinned actions and a documented [threat model](threat-model.md). Much of the code is written by AI agents and merged by the repository owner on a mechanical CI gate; human line-by-line review of every change is not required ([decisions 0005 and 0021](decisions/0021-supervisor-merges-every-pr.md)). |
 | 28 | Is static analysis performed? | Partly | CodeQL for C# and JS/TS runs on pull requests and weekly, report-only: it cannot block a merge (`.github/workflows/codeql.yml`). |
-| 29 | Are dependencies scanned for vulnerabilities? | Yes | CI fails on High or Critical NuGet and npm advisories; Dependabot proposes weekly updates; NuGet lock files are enforced (`.github/workflows/ci.yml`, `.github/dependabot.yml`). Repository-level secret scanning and Dependabot security updates: see question 4. |
+| 29 | Are dependencies scanned for vulnerabilities? | Yes | CI fails on High or Critical NuGet and npm advisories; Dependabot proposes weekly updates; NuGet lock files are enforced (`.github/workflows/ci.yml`, `.github/dependabot.yml`). GitHub secret scanning with push protection and Dependabot security updates are on (repository settings, switched on 2026-12-29). |
 | 30 | Is a software bill of materials provided? | Yes | New releases carry a CycloneDX SBOM. Older releases do not ([administrator guide](admin-guide.md#release-integrity-and-provenance)). |
 | 31 | Are releases signed and verifiable? | Partly | Authenticode-signed with a self-signed certificate, SHA-256 checksums and GitHub build provenance for new releases. The certificate is not publicly trusted, so Windows warns ([issue 589](https://github.com/alessiobianchini/Asterly/issues/589)). |
 | 32 | Are third-party licenses documented? | Yes | `THIRD-PARTY-NOTICES.txt` ships with the installer and the release. Items marked `NEEDS REVIEW` are unresolved. |
