@@ -258,6 +258,20 @@ public sealed class AgentsMdCommandDocTests
             "gh actions are allowed without approval but AGENTS.md does not document them: " + string.Join(", ", unexpected));
     }
 
+    /// <summary>
+    /// Issue 993: two sections are cited by file name and heading from the asterly-conventions skill
+    /// (DefaultSkillCatalog.cs), which is composed into every non-general bot prompt. Nothing checked that the cited
+    /// headings still exist, so a rename here left each prompt pointing at a rule a bot cannot read.
+    /// </summary>
+    [Theory]
+    [InlineData("## Merging by bots")]
+    [InlineData("- **Web lane in the bots' terminal channel.**")]
+    public void HeadingsCitedByTheConventionsSkillStillExist(string anchor)
+    {
+        var path = RepoFile("AGENTS.md");
+        Assert.Contains(anchor, File.ReadAllText(path));
+    }
+
     /// <summary>One case per documented "branch" option, so a doc claim the classifier does not honour is red (507).</summary>
     public static IEnumerable<object[]> DocumentedBranchOptionForms()
     {
