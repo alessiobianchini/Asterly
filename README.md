@@ -64,6 +64,10 @@ It is free and open source under the MIT license.
 - **Threat model.** The trust boundaries and the controls for each are written down in the
   [threat model](docs/threat-model.md).
 
+Planning a pilot? Start with [Evaluating Asterly](docs/enterprise.md): who it fits, how to test each control, and the
+known gaps. The [security questionnaire](docs/security-questionnaire.md) and [data handling](docs/data-handling.md)
+pages answer the usual review questions.
+
 ## Install in 5 minutes
 
 You need a 64-bit Windows PC and an LLM endpoint.
@@ -149,6 +153,7 @@ Read these before you choose Asterly.
 - [Documentation index](docs/README.md)
 - [Quick start](docs/quick-start.md) and [How it works](docs/how-it-works.md)
 - [Concepts](docs/concepts.md), [Configuration](docs/configuration.md) and [Troubleshooting](docs/troubleshooting.md)
+- [Evaluating Asterly](docs/enterprise.md), [Security questionnaire](docs/security-questionnaire.md) and [Data handling](docs/data-handling.md)
 - [Administrator guide](docs/admin-guide.md) and [Operations](docs/operations.md)
 - [Architecture and security](docs/architecture-security.md) and [Threat model](docs/threat-model.md)
 - [Development](docs/development.md) and [Releasing](docs/releasing.md)

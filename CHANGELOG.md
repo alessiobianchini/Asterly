@@ -15,7 +15,14 @@ before 1.17.0, see [GitHub Releases](https://github.com/alessiobianchini/Asterly
 
 ### Added
 
+- An About card in **Settings > Diagnostics** with the running version, commit and license.
+- A setup checklist in an empty chat until an LLM endpoint, a bot and a room are in place.
+- Evaluation pages for reviewers: evaluating Asterly, security questionnaire and data handling.
 - `SECURITY.md`, `CONTRIBUTING.md`, `SUPPORT.md`, issue forms and a pull request template.
+
+### Security
+
+- Links in chat messages use the validated URL, and links with control characters or embedded credentials stay plain text.
 
 ## [1.17.x] - 2026-12-06 to 2026-12-28
 
