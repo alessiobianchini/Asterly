@@ -16,3 +16,48 @@ describe('MarkdownContent', () => {
     }
   })
 })
+
+// Issue 994 (CodeQL js/xss-through-dom): the anchor must render the value that was validated, not the raw
+// markdown text, so a parser-level difference cannot reintroduce a scripting URL.
+function anchorOf(content: string): HTMLAnchorElement | null {
+  const { container } = render(<MarkdownContent content={content} />)
+  return container.querySelector('a')
+}
+
+describe('MarkdownContent links', () => {
+  it('renders an http(s) link', () => {
+    expect(anchorOf('[docs](https://example.com/a?b=1#c)')?.getAttribute('href')).toBe(
+      'https://example.com/a?b=1#c',
+    )
+  })
+
+  it.each([
+    ['javascript', '[x](javascript:alert(1))'],
+    ['mixed-case javascript', '[x](JaVaScRiPt:alert(1))'],
+    ['javascript with a control character inside the scheme', '[x](java\tscript:alert(1))'],
+    ['javascript padded with spaces', '[x](   javascript:alert(1)   )'],
+    ['data', '[x](data:text/html,hello)'],
+    ['vbscript', '[x](vbscript:msgbox(1))'],
+    ['relative path', '[x](./notes/page)'],
+    ['root-relative path', '[x](/wiki/page)'],
+    ['scheme-less host', '[x](example.com/page)'],
+  ])('does not turn %s into a link', (_name, content) => {
+    expect(anchorOf(content)).toBeNull()
+  })
+
+  it('keeps unsafe link syntax visible as plain text', () => {
+    const { container } = render(<MarkdownContent content={'[x](javascript:alert(1))'} />)
+    expect(container.textContent).toBe('[x](javascript:alert(1))')
+  })
+
+  it('renders the normalised url, so the href is the value that was checked', () => {
+    // new URL strips tabs/newlines before deciding the protocol; the attribute must not keep them.
+    expect(anchorOf('[x](http://exa\tmple.com/a)')?.getAttribute('href')).toBe('http://example.com/a')
+  })
+
+  it('keeps the safety attributes on every rendered link', () => {
+    const anchor = anchorOf('[x](https://example.com/)')
+    expect(anchor?.getAttribute('rel')).toBe('noopener noreferrer')
+    expect(anchor?.getAttribute('target')).toBe('_blank')
+  })
+})

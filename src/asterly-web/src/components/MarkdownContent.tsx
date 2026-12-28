@@ -2,12 +2,15 @@ import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, Copy } from 'lucide-react'
 import type { WikiLink } from '../types/api'
 
-function isSafeHttpUrl(raw: string): boolean {
+// Returns the parsed URL instead of a boolean so the caller renders exactly the value that was validated:
+// URL normalisation (it strips tabs/newlines around the scheme) happens before the protocol check, and the
+// result is what lands in href. Issue 994, CodeQL js/xss-through-dom.
+function safeHttpUrl(raw: string): URL | null {
   try {
     const parsed = new URL(raw)
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:'
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed : null
   } catch {
-    return false
+    return null
   }
 }
 
@@ -64,11 +67,12 @@ function renderInline(text: string, onWikiLink?: (target: string) => void, wikiL
       }
     } else if (token.startsWith('[')) {
       const linkMatch = token.match(/^\[([^\]]+)\]\(([^)]+)\)$/)
-      if (linkMatch && isSafeHttpUrl(linkMatch[2].trim())) {
+      const safeUrl = linkMatch && safeHttpUrl(linkMatch[2].trim())
+      if (safeUrl) {
         parts.push(
           <a
             key={key++}
-            href={linkMatch[2].trim()}
+            href={safeUrl.href}
             target="_blank"
             rel="noopener noreferrer"
             className="font-medium text-indigo-600 underline decoration-indigo-300 underline-offset-2 hover:text-indigo-700"
