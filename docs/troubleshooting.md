@@ -32,6 +32,24 @@ Cause: the sign-in form was posted over plain `http://` from a machine other tha
 never accepted in clear text from another machine.
 Fix: reach Asterly through HTTPS, see [Remote access](configuration.md#remote-access).
 
+## Settings, the theme or test badges look reset after a restart
+
+Cause: the UI remembers theme, drafts and connection-test verdicts in browser storage, which belongs to an origin
+including its port. Asterly prefers port 5288, falls back to the port the last launch served on, and only then to an
+ephemeral one; that last case starts the app in a fresh, empty storage namespace.
+Source: `src/Asterly.Desktop/WebOriginResolver.cs:42-63` (the choice), `src/Asterly.Desktop/Program.cs:37` (where the
+remembered port lives).
+
+Confirm it: the tray balloon reads "Asterly started on a different address — Running at … Browser-stored settings will
+look reset - restart Asterly once the other program is closed", and `desktop.log` gets the matching line "Web UI origin
+moved to port … because no remembered port was free". A launch that reused the remembered port logs a line and
+deliberately stays quiet in the tray, because nothing moved for that user.
+Source: `src/Asterly.Desktop/WebOriginResolver.cs:70-126`, `src/Asterly.Desktop/TrayApplicationContext.cs:236-264`.
+
+Fix: close the program holding 5288 and restart Asterly; the storage is untouched and reappears at the original
+address. The file the next launch tries is `%LocalAppData%\MAFBot\preferred-port.txt`, listed under
+[Administrator guide: Where data lives](admin-guide.md#where-data-lives).
+
 ## GitHub tools return HTTP 401
 
 Cause: the GitHub plugin token is missing, expired, revoked, or not authorized for the configured repository.
