@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
 using Asterly.Api.Agents;
 using Asterly.Api.Data;
 using Asterly.Api.Orchestration;
@@ -71,6 +72,18 @@ public class RuntimeAgentFactoryTests
         Assert.Contains("Bots never merge", conventions);
         Assert.Contains("the supervisor", conventions);
         Assert.Contains("names this PR number and head SHA", conventions);
+        // Issue 993: AGENTS.md's web-lane bullet is the source of truth for the pnpm form; the skill may not prescribe
+        // the plain calls it forbids, because the skill text sits above the docs in every non-general bot prompt.
+        Assert.DoesNotContain("pnpm lint, test, build", conventions);
+        Assert.Contains("verifyDepsBeforeRun", conventions);
+        // This line grants authority, so pin the invariant rather than a phrasing: no permissive modal may ever sit on
+        // the same line as "merge" (decision 0021). Catches an appended exception clause, which a Contains prefix-match
+        // on "Bots never merge" would wave through.
+        foreach (var line in conventions.Split('\n').Select(l => l.Trim()))
+        {
+            Assert.False(Regex.IsMatch(line, @"\b(may|can|could|allowed to)\b.*\bmerg", RegexOptions.IgnoreCase),
+                "The conventions skill grants a merge permission it must not: " + line);
+        }
 
         var memory = DefaultSkillCatalog.Skills.Single(s => s.Id == "memory-first").Instructions;
         Assert.Contains("memory_search", memory);
