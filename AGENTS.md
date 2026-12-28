@@ -46,7 +46,8 @@ the team, not a way to widen permissions: platform rules, approvals and run limi
 7. **Commit.** Conventional Commits in English (`type(scope): description`), small and focused. Author
    `Alessio Bianchini <alessio.bianchini@doit.it>`. No `Co-Authored-By` or any other attribution trailer.
 8. **Pull request.** Push the branch, open a PR whose body says `Closes #<n>`. Do not merge, do not delete branches,
-   do not push to `main`. The supervisor checks CI on the head SHA and merges, except for the PRs in "Merging by bots".
+   do not push to `main`. The supervisor checks CI on the head SHA and merges; a bot merges only on the explicit per-PR
+   go in "Merging by bots".
 9. **Done.** Paste the test summary line, then post `DONE: <PR url>` and wait. Never claim work is merged or released.
 10. **Clean up.** A worktree you no longer need is deleted, not left behind: each one holds hundreds of MB of build
     output and `node_modules`. It is no longer needed once its PR is merged or closed, or its issue is abandoned. Check
@@ -129,8 +130,7 @@ in `docs/decisions/` (one short note each, see its README); read it before re-op
 | Fix, test or doc change inside an issue's scope | yes | Owner of the issue | Test summary line, `git diff` limited to the issue |
 | Which issue to take next | yes | ProductOwner | `gh issue list` output, priority order in "Backlog protocol" |
 | Review verdict on a PR | yes | Critic, SecurityEngineer, QAEngineer, UxUiDesigner | At most 3 findings, each with `file:line` |
-| Merge a docs-only or test-only PR | no | A bot that is not the author, see "Merging by bots" | Same gate as below, plus the file list |
-| Merge any other PR | no | Supervisor | Head SHA, at least 4 completed checks including `.NET 11 Build & Test`, all `success`, `mergeStateStatus: clean` |
+| Merge any PR, docs-only and test-only included | no | Supervisor | Head SHA, at least 4 completed checks including `.NET 11 Build & Test`, all `success`, `mergeStateStatus: clean`. A bot may run the merge only after the supervisor names that PR number and head SHA |
 | Release, tag, version bump | no | Supervisor, with human consent | Merged `main` SHA, green CI on that SHA |
 | Dependency, CI/CD workflow, repository settings, #113 | no | Human | Written approval in the issue or the chat |
 | Changing room rules or this file | yes | Supervisor | PR with the reason; rules stay under 4000 characters |
@@ -140,16 +140,23 @@ Reversible decisions: decide, act, report. Irreversible ones: never act on a gue
 
 ## Merging by bots
 
-Allowed only for a PR whose every changed file is under `docs/`, `tests/`, or is a `*.md` file or a `*.test.ts(x)`
-file. Anything else, and anything touching #113, CI/CD, dependencies or `Directory.Build.props`, is the supervisor's.
+Bots do not merge. Room rule 5 says the human supervisor verifies CI and merges, and room rules outrank this file
+(`docs/room-rules.md:4`), so an earlier docs-only / test-only lane here was dead text: it produced a merge of #983 by
+a bot and a needless round-trip on #985. Decision 0021 supersedes 0006.
+
+The only exception is an explicit go for a specific PR: the supervisor writes "merge <n>" in the room or on the PR,
+naming it. Without that sentence for that PR number, do not run `gh pr merge` in any form — even on a docs-only diff
+you reviewed yourself. The checklist below still applies: run it and post the evidence, then wait for the go.
 
 1. You did not author the PR, and Critic or QAEngineer has given a verdict on this head SHA.
-2. `gh pr diff <n> --name-only` shows only allowed paths. Quote the list.
+2. `gh pr diff <n> --name-only` shows the changed paths. Quote the list; anything touching #113, CI/CD, dependencies
+   or `Directory.Build.props` is the supervisor's regardless of who merges.
 3. `github_get_checks` on the head SHA: at least 4 completed checks including `.NET 11 Build & Test`, all `success`,
    and the PR is mergeable and clean. Quote the head SHA. A run that shows only GitGuardian proves nothing.
-4. `gh pr merge <n> --squash --delete-branch --match-head-commit <sha>`, then post `MERGED: <PR url> <sha>`.
-   Never release, tag, bump the version, or merge your own PR. If any step fails once, post `BLOCKED`.
-5. After merging, close the issue the PR names with `gh issue close`, with a comment that links the PR.
+4. Only after the named go: `gh pr merge <n> --squash --delete-branch --match-head-commit <sha>`, then post
+   `MERGED: <PR url> <sha>`. Never release, tag, bump the version, or merge your own PR. If any step fails once, post
+   `BLOCKED`.
+5. After a merge, close the issue the PR names with `gh issue close`, with a comment that links the PR.
 
 ## Reporting realistically
 
