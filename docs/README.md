@@ -8,8 +8,8 @@ knowledge for the bots) is a different feature.
 | You are | Start with |
 |---|---|
 | A new user | [Quick start](quick-start.md) for the first working room, then [How it works](how-it-works.md) for what happens inside a turn. Use [Troubleshooting](troubleshooting.md) if something does not answer. |
-| An operator | [Administrator guide](admin-guide.md) for install, upgrades and uninstall, then [Configuration](configuration.md), [Resilience](resilience.md), [Architecture and security](architecture-security.md), and the release and signing notes in the [README](../README.md#release-signing-and-update-verification). |
-| A contributor | [Room rules](room-rules.md) for how the bots work, [Default skills](default-skills.md), the [decision notes](decisions/README.md) and [AGENTS.md](../AGENTS.md). |
+| An operator | [Administrator guide](admin-guide.md) for install, upgrades and uninstall, then [Configuration](configuration.md), [Resilience](resilience.md), [Architecture and security](architecture-security.md), and the release and signing notes in [Releasing](releasing.md). |
+| A contributor | [Development](development.md) and [CONTRIBUTING.md](../CONTRIBUTING.md), then [Room rules](room-rules.md) for how the bots work, [Default skills](default-skills.md), the [decision notes](decisions/README.md) and [AGENTS.md](../AGENTS.md). |
 
 ## Pages
 
@@ -27,6 +27,8 @@ knowledge for the bots) is a different feature.
 - [Default skills](default-skills.md): the bundled skills, role profiles, and Agent Skills loaded from folders (`SKILL.md`).
 - [Troubleshooting](troubleshooting.md): the errors users actually hit, with cause and fix.
 - [Performance](performance.md): the long-chat baseline, what each measurement covers and how to re-run it.
+- [Development](development.md): repository layout, prerequisites, running from source, verification and CI.
+- [Releasing](releasing.md): the release workflow, signing, and how the updater verifies a download.
 - [Decision notes](decisions/README.md): why non-obvious choices were made.
 
 ## Keeping it accurate

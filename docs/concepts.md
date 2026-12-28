@@ -63,3 +63,22 @@ Room memory is a compacted summary of old chat messages. Automation can send hea
 leave `IDLE:` and `NEEDS-USER:` markers for the bots to control the loop
 ([Configuration: Room automation](configuration.md#room-automation),
 [Resilience](resilience.md)).
+
+## Workspace wiki
+
+Open **Wiki** from the chat header to browse and edit Markdown pages. Pages are stored as ordinary `.md` files with
+YAML front matter so they can be reviewed and versioned with Git. The desktop app defaults to
+`%LocalAppData%\MAFBot\wiki`; other hosts default to `wiki` beneath the API content root. Set `Wiki:RootPath` in
+configuration (or the `Wiki__RootPath` environment variable) to choose another relative or absolute directory. Wiki
+page paths are validated and confined to that configured root.
+
+Use `[[Page]]` or `[[Page|display text]]` to link pages. The editor offers link suggestions, previews Markdown as you
+type, reports backlinks, supports page moves and renames, and warns about orphaned backlinks before deletion.
+`Ctrl+P` opens the wiki quick switcher. In chat, include `@wiki` followed by a topic or question to add relevant local
+wiki pages to the bots' context (`src/Asterly.Api/Wiki/`, `src/Asterly.Api/Endpoints/WikiEndpoints.cs`).
+
+## Room lifecycle
+
+Rooms can be renamed, archived, restored, and deleted from the sidebar's room-actions menu or **Settings > Rooms**.
+Archived rooms keep their messages and configuration, remain available in the sidebar's **Archived** section, and are
+included in settings exports. Room names are case-insensitively unique.

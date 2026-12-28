@@ -7,11 +7,11 @@ what a setting *does*, see [configuration](configuration.md); for retries and th
 ## System requirements
 
 - 64-bit Windows. The published build is a self-contained `win-x64` executable
-  ([README](../README.md#standalone-windows-build)). The installer defaults to per-user with no administrator rights;
+  ([Development](development.md#standalone-windows-build)). The installer defaults to per-user with no administrator rights;
   an elevated `/ALLUSERS` install is available for managed fleets (`installer/Asterly.iss:11-14`).
 - No .NET or Node.js install: the app ships as a self-contained single-file executable
-  ([README](../README.md#architecture)). The .NET 11 SDK, Node 24+ and pnpm 11+ in
-  [README > Prerequisites](../README.md#prerequisites) are for *building*, not for running.
+  ([Development](development.md#architecture)). The .NET 11 SDK, Node 24+ and pnpm 11+ in
+  [Development > Prerequisites](development.md#prerequisites) are for *building*, not for running.
 - Edge or Chrome for the app window, with the default browser as fallback (`src/Asterly.Desktop/Program.cs:250-271`).
 
 ## Install
@@ -132,7 +132,7 @@ See [what configuration can enforce](configuration.md#what-configuration-can-enf
 ## Where data lives
 
 All of it under `%LocalAppData%\MAFBot` — the folder keeps its pre-rename name
-([README](../README.md#getting-started), `src/Asterly.Desktop/Program.cs:26-28`).
+([Development](development.md#getting-started), `src/Asterly.Desktop/Program.cs:26-28`).
 
 | Path | Contents | Source |
 | --- | --- | --- |
@@ -140,7 +140,7 @@ All of it under `%LocalAppData%\MAFBot` — the folder keeps its pre-rename name
 | `%LocalAppData%\MAFBot\mafbot.db.keys` | Data Protection key ring, the access token, and the API's session state | `src/Asterly.Api/AsterlyHost.cs:459-484` |
 | `%LocalAppData%\MAFBot\mafbot.db.backups` | Online `VACUUM INTO` backups, newest 10 per label | `src/Asterly.Api/Data/DatabaseMaintenance.cs:9,12-29,69-79` |
 | `%LocalAppData%\MAFBot\logs` | `desktop.log` (capped at 1 MiB plus one `desktop.log.1` generation) and the API's `api.log` | `src/Asterly.Desktop/Program.cs:32-39`, [configuration](configuration.md) `Support:LogsDirectory` |
-| `%LocalAppData%\MAFBot\wiki` | Workspace wiki Markdown pages | [README](../README.md#workspace-wiki), `Wiki:RootPath` |
+| `%LocalAppData%\MAFBot\wiki` | Workspace wiki Markdown pages | [Concepts](concepts.md#workspace-wiki), `Wiki:RootPath` |
 | `%LocalAppData%\MAFBot\active-url.txt` | The loopback URL the tray process is serving | `src/Asterly.Desktop/Program.cs:30` |
 | `%LocalAppData%\MAFBot\preferred-port.txt` | The port the last launch served on, so a machine with 5288 taken keeps the same browser storage origin instead of starting empty ([#960](https://github.com/alessiobianchini/Asterly/issues/960)) | `src/Asterly.Desktop/Program.cs:37`, `WebOriginResolver.cs` |
 
@@ -183,7 +183,7 @@ By default Asterly listens on `http://127.0.0.1:5288` and accepts remote connect
 | --- | --- | --- |
 | `https://api.github.com/repos/alessiobianchini/Asterly/releases/latest` | 10 s after start, then every 6 h, plus the manual "check for updates" | `src/Asterly.Desktop/GitHubUpdateService.cs:22-23`, `src/Asterly.Desktop/TrayApplicationContext.cs:155,367-376` |
 | `https://github.com/alessiobianchini/Asterly/releases` | the browser link on the release page | `src/Asterly.Desktop/GitHubUpdateService.cs:24` |
-| Release asset URLs (`Asterly-Setup.exe`, `SHA256SUMS`) | only during a download the user starts; the installer is refused unless its SHA-256 is listed in `SHA256SUMS` | `src/Asterly.Desktop/GitHubUpdateService.cs:25-28`, [README](../README.md#release-signing-and-update-verification) |
+| Release asset URLs (`Asterly-Setup.exe`, `SHA256SUMS`) | only during a download the user starts; the installer is refused unless its SHA-256 is listed in `SHA256SUMS` | `src/Asterly.Desktop/GitHubUpdateService.cs:25-28`, [Releasing](releasing.md#release-signing-and-update-verification) |
 | Your configured LLM base URLs | every model call | [configuration](configuration.md), `OpenAiCompatible`/`AzureOpenAI`/`Anthropic`/`GoogleGemini`/`Ollama` ([README](../README.md#supported-llm-providers)) |
 | Your configured plugin and webhook targets | tool calls | [configuration](configuration.md) |
 | Any OTLP collector you point it at | telemetry, **only** if `OTEL_EXPORTER_OTLP_ENDPOINT` is set; unset means no exporter is registered and nothing leaves | `src/Asterly.ServiceDefaults/Extensions.cs:84-91` |
@@ -191,7 +191,7 @@ By default Asterly listens on `http://127.0.0.1:5288` and accepts remote connect
 There is no telemetry upload by default: the OTLP exporter is added only when `OTEL_EXPORTER_OTLP_ENDPOINT` has a value
 (`src/Asterly.ServiceDefaults/Extensions.cs:86-91`), and `src/Asterly.Api/appsettings.json` defines no telemetry
 endpoint. The in-app dashboard is served from memory and from `api.log`
-([README](../README.md#observability-and-health)). No crash-reporting or analytics service is contacted from the files
+([Operations](operations.md#health-and-observability-reference)). No crash-reporting or analytics service is contacted from the files
 above.
 
 Certificate pinning is **not observed in the files this page cites**, so treat outbound TLS as the system trust store:
@@ -233,7 +233,7 @@ run's activity or `api.log`, so a silently missing host looks like a model probl
   (`src/Asterly.Desktop/UpdateVerifier.cs:17-20,58-66`); without them the release is unsigned and only the checksum is
   checked. A renewed certificate must keep the same subject. Whichever way, a failed check deletes the download,
   installs nothing and points at the release page
-  ([README > Release signing](../README.md#release-signing-and-update-verification)). To find out which case your fleet
+  ([Releasing > Release signing](releasing.md#release-signing-and-update-verification)). To find out which case your fleet
   is in, run `Get-AuthenticodeSignature Asterly-Setup.exe` on a downloaded installer: `NotSigned` means no pinned
   signer, `Valid` means the updater also checks the subject.
 - **Manual.** Run the new `Asterly-Setup.exe`; a per-user install upgrades in place, while a per-machine upgrade must
