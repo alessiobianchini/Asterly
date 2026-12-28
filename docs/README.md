@@ -30,6 +30,12 @@ knowledge for the bots) is a different feature.
 - [Decision notes](decisions/README.md): why non-obvious choices were made.
 - [Brand guide](brand.md): name, descriptions, tone, logo usage, palette, typography and the image assets.
 
+## Evaluating Asterly
+
+- [Enterprise evaluation](enterprise.md): who it fits, the controls and how to verify them, known gaps, a pilot checklist and the support model.
+- [Security questionnaire](security-questionnaire.md): answers to the questions vendor reviews usually ask, each with its evidence.
+- [Data handling](data-handling.md): what is stored, for how long, how to delete it, and what leaves the machine.
+
 ## Keeping it accurate
 
 - A behavior change updates the matching page in the same pull request.

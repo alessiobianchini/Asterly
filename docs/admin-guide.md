@@ -123,11 +123,10 @@ environment and `appsettings.user.json` remain writable by the account running A
 administrator's channel against *other* accounts and against a leaked access token, not against the account Asterly
 runs as. HKLM and the machine-scope environment are genuinely not writable by a standard user, but a same-named
 user-scope variable shadows a machine-scope one in the process environment block ASP.NET Core reads, so neither is
-enforceable on its own. An enforced policy needs the server-side policy layer tracked in
-[issue 584](https://github.com/alessiobianchini/Asterly/issues/584); the per-machine install in
-[issue 603](https://github.com/alessiobianchini/Asterly/issues/603) is the separate packaging half and does not by itself
-make any setting here enforceable. That is why the fleet checklist below cannot include "lock down Turbo Mode".
-See [what configuration can enforce](configuration.md#what-configuration-can-enforce).
+enforceable on its own. What an administrator can enforce is the machine policy under `HKLM\SOFTWARE\Policies\Asterly`:
+it can forbid Turbo Mode, set a minimum approval policy and restrict MCP commands, and the user file cannot loosen it
+([decision 0020](decisions/0020-hklm-machine-policy.md)). A per-machine install does not by itself make any setting
+enforceable. See [what configuration can enforce](configuration.md#what-configuration-can-enforce).
 
 ## Where data lives
 
@@ -152,8 +151,8 @@ folder as user-profile-protected, not as encrypted. See [architecture and securi
 Anyone running as that Windows user can decrypt the saved secrets, and anyone who can read the profile folder can read
 the database. `src/Asterly.Api/AsterlyHost.cs:50` calls `ProtectKeysWithDpapi()` without the machine flag, so the key
 ring is bound to the current user account rather than to the machine.
-Encrypting at rest is a product decision tracked in [issue 602](https://github.com/alessiobianchini/Asterly/issues/602);
-the model is documented in [architecture and security](architecture-security.md#security-model). Until then, restrict
+The database itself is not encrypted; use BitLocker or device encryption. The
+model is documented in [architecture and security](architecture-security.md#security-model). Restrict
 the profile folder itself, and note that a non-loopback deployment with `Access:AllowRemote` puts
 chat content on the network.
 
@@ -304,7 +303,9 @@ work around by copying:
 5. Decide the watchdog: `Resilience:AutoRestart:*` controls the `AsterlyWatchdog` scheduled task that runs
    `Asterly.exe --watch` every minute (`src/Asterly.Desktop/WatchdogTask.cs:16-22`,
    [resilience](resilience.md#unexpected-exits)); `false` removes the task.
-6. Leave `Access:AllowRemote` at `false` unless you have read the
+6. Set the machine policy if you need to forbid Turbo Mode or require approvals
+   ([what configuration can enforce](configuration.md#what-configuration-can-enforce)).
+7. Leave `Access:AllowRemote` at `false` unless you have read the
    [remote access notes](configuration.md#remote-access) first.
 
 The installer registers no Windows service or all-users Run key. A per-machine install changes the program-file
