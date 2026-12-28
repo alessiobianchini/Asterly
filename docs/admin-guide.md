@@ -151,7 +151,7 @@ folder as user-profile-protected, not as encrypted. See [architecture and securi
 Anyone running as that Windows user can decrypt the saved secrets, and anyone who can read the profile folder can read
 the database. `src/Asterly.Api/AsterlyHost.cs:50` calls `ProtectKeysWithDpapi()` without the machine flag, so the key
 ring is bound to the current user account rather than to the machine.
-The database itself is not encrypted, and no change to that is planned today; use BitLocker or device encryption. The
+The database itself is not encrypted; use BitLocker or device encryption. The
 model is documented in [architecture and security](architecture-security.md#security-model). Restrict
 the profile folder itself, and note that a non-loopback deployment with `Access:AllowRemote` puts
 chat content on the network.
