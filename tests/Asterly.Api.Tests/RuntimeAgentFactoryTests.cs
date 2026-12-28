@@ -65,8 +65,11 @@ public class RuntimeAgentFactoryTests
         // Issue 990 / decision 0021: the docs-only and test-only lane of 0006 is gone, so the skill may not grant it either.
         Assert.DoesNotContain("Only the owner merges", conventions);
         Assert.DoesNotContain("Merge only what", conventions);
+        Assert.DoesNotContain("docs-only", conventions);
+        Assert.DoesNotContain("test-only", conventions);
         Assert.Contains("Merging by bots", conventions);
         Assert.Contains("Bots never merge", conventions);
+        Assert.Contains("the supervisor", conventions);
         Assert.Contains("names this PR number and head SHA", conventions);
 
         var memory = DefaultSkillCatalog.Skills.Single(s => s.Id == "memory-first").Instructions;
