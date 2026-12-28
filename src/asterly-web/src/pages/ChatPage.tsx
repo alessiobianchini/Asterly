@@ -1,3 +1,4 @@
+import { FirstRunGuide } from '../components/FirstRunGuide'
 import { KeyboardShortcutsDialog } from '../components/KeyboardShortcutsDialog'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
@@ -1015,6 +1016,7 @@ export function ChatPage() {
           {!isLoading && messages.length === 0 && approvals.length === 0 && (
             <div className="flex h-full flex-col items-center justify-center gap-3 text-sm text-slate-500">
               <p>Start a conversation or @mention a bot to begin.</p>
+              {workspaceStatus === 'ready' && <FirstRunGuide botCount={allBots.length} roomCount={rooms.length} />}
               {activeRoom && activeRoom.bots.length > 0 && (
                 <div role="group" aria-label="Bots in this room" className="grid w-full max-w-xl gap-2 sm:grid-cols-2">
                   {activeRoom.bots.slice(0, 6).map((bot) => (

@@ -634,3 +634,34 @@ test('one Escape closes only the top layer when the shortcuts dialog opens over 
   await expect(confirm).toBeHidden()
   await expect.poll(() => page.evaluate(() => document.body.style.overflow)).toBe('')
 })
+
+for (const colorScheme of ['light', 'dark'] as const) {
+  for (const width of [375, 1024]) {
+    test(`${colorScheme} ${width}px first-run guide and About card stay contained and pass axe`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 })
+      await page.emulateMedia({ colorScheme })
+      await seed(page)
+      // Later routes win: an empty room whose only endpoint is the untouched seeded placeholder is a fresh install.
+      await page.route('**/api/rooms/*/messages*', (route) => route.fulfill({ json: [] }))
+      await page.route('**/api/rooms/*/approvals*', (route) => route.fulfill({ json: [] }))
+      await page.route('**/api/endpoints', (route) => route.fulfill({ json: [{
+        id: 'endpoint-1', name: 'freellmapi', provider: 'OpenAiCompatible', baseUrl: 'http://localhost:8000/v1',
+        modelId: 'auto', hasApiKey: false, isDefault: true, createdAt: bot.createdAt,
+      }] }))
+      await page.route('**/api/system/about', (route) => route.fulfill({ json: {
+        name: 'Asterly', version: '1.2.3', commit: '0123456789abcdef', license: 'MIT',
+      } }))
+
+      await page.goto('/')
+      await expect(page.getByRole('heading', { name: 'Set up Asterly' })).toBeVisible()
+      await assertContained(page)
+      await assertAccessible(page)
+
+      await page.goto('/settings?tab=diagnostics')
+      await expect(page.getByRole('heading', { name: 'About Asterly' })).toBeVisible()
+      await expect(page.getByText('0123456', { exact: true })).toBeVisible()
+      await assertContained(page)
+      await assertAccessible(page)
+    })
+  }
+}

@@ -527,6 +527,13 @@ export interface SystemDoctorReport {
   checks: SystemDoctorCheck[]
 }
 
+export interface SystemAbout {
+  name: string
+  version: string
+  commit: string | null
+  license: string
+}
+
 export interface AppSettings {
   keepAwakeEnabled: boolean
   /** App-wide automation master switch (`Automation:Enabled`); read-only, it has no runtime writer (#576). */
