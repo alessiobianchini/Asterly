@@ -20,6 +20,25 @@ Telegram messages to start room runs** is off by default. When enabled, an allow
 the bound room with every tool those bots have, including under Turbo Mode. There is no Telegram command to approve
 a tool call. Bind a room whose bots have read-only tools if you enable write access.
 
+## Editing the allowlist
+
+The field and pairing are two routes to the same list, and only pairing is automatic. `/pair <code>` adds the chat's
+ID on the server; the form sends its typed list only when you changed it, so an untouched field cannot overwrite a chat
+that paired after the page loaded (`src/asterly-web/src/components/settings/SettingsGeneralTab.tsx:142-146`). Every
+save also carries a hash of the list it was edited from, and a save that writes a list is rejected when that hash no
+longer matches the server's, so a stale edit is detected instead of silently deleting a chat
+(`src/Asterly.Api/Endpoints/ChatBridgeEndpoints.cs:96-101`, issue 977). Reordering IDs is not a conflict: the hash is
+computed over the sorted list (`ChatBridgeEndpoints.cs:173-177`).
+
+When that check fires the save returns HTTP 409 with "A chat paired since this form was loaded, so the chat-ID list was
+not overwritten. Reload the list and apply your change again." The form then reloads the server's list into the field
+and shows your unsaved list beside it as "Your list was not saved. It was: … — add what you wanted on top of the
+reloaded IDs and save again." Nothing was written, so the fix is to re-apply your change on the fresh list
+(`SettingsGeneralTab.tsx:155-172`).
+
+A chat that paired while the form was open appears in the field only after **Save bridge** or a reload; the field's own
+hint says so (`SettingsGeneralTab.tsx:322`).
+
 ## Commands
 
 - `/status` reports the bound room and active-run state.

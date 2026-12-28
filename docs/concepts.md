@@ -33,7 +33,10 @@ Configure it under **Settings > LLM Endpoints**
 Plugins expose tools such as GitHub, terminal, SQL, web search or MCP to bots. Configure them under
 **Settings > Plugins & MCP** (`src/Asterly.Api/Plugins/`). Skills are prompt guidance only: they do not grant plugin
 access or tool permissions. Plugin credentials and tool exposure are documented in
-[Configuration](configuration.md) and [Default skills](default-skills.md).
+[Configuration](configuration.md) and [Default skills](default-skills.md). The plugin status dot and the **Settings >
+LLM Endpoints** `API key rejected` badge can carry the note "Remembered from an earlier visit to this address; re-test
+to confirm it.": that verdict comes from browser storage rather than from this visit, so re-run the connection test or
+Discover Models to confirm it (`src/asterly-web/src/components/settings/rememberedVerdict.ts:11-12`).
 
 ## Room rules
 
