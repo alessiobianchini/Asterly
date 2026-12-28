@@ -31,6 +31,12 @@ knowledge for the bots) is a different feature.
 - [Releasing](releasing.md): the release workflow, signing, and how the updater verifies a download.
 - [Decision notes](decisions/README.md): why non-obvious choices were made.
 
+## Evaluating Asterly
+
+- [Enterprise evaluation](enterprise.md): who it fits, the controls and how to verify them, known gaps, a pilot checklist and the support model.
+- [Security questionnaire](security-questionnaire.md): answers to the questions vendor reviews usually ask, each with its evidence.
+- [Data handling](data-handling.md): what is stored, for how long, how to delete it, and what leaves the machine.
+
 ## Keeping it accurate
 
 - A behavior change updates the matching page in the same pull request.
