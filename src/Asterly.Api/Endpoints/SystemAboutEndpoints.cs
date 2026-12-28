@@ -3,7 +3,7 @@ namespace Asterly.Api.Endpoints;
 /// <summary>Product facts only: no paths, user, machine or settings values.</summary>
 public sealed record AboutInfo(string Name, string Version, string? Commit, string License);
 
-/// <summary>GET /api/system/about: product name, version, commit and licence for support and security reviews.</summary>
+/// <summary>GET /api/system/about: product name, version, commit and license for support and security reviews.</summary>
 public static class SystemAbout
 {
     public static void MapSystemAboutEndpoint(this WebApplication app) =>

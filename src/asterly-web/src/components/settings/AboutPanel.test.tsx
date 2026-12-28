@@ -12,7 +12,7 @@ afterEach(() => {
 const about = { name: 'Asterly', version: '1.17.54', commit: 'abcdef1234567890', license: 'MIT' }
 
 describe('AboutPanel', () => {
-  it('shows a loading state, then version, short commit and licence', async () => {
+  it('shows a loading state, then version, short commit and license', async () => {
     vi.mocked(fetchSystemAbout).mockResolvedValue(about)
     render(<AboutPanel />)
 
@@ -62,7 +62,7 @@ describe('AboutPanel', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /copy version info/i }))
 
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith('Asterly 1.17.54 (commit abcdef1), MIT licence'))
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('Asterly 1.17.54 (commit abcdef1), MIT license'))
     expect(await screen.findByRole('button', { name: /copied/i })).toBeInTheDocument()
   })
 

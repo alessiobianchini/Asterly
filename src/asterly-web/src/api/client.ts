@@ -388,7 +388,7 @@ export function fetchSystemDoctor(): Promise<SystemDoctorReport> {
   return requestJson<SystemDoctorReport>('/api/system/doctor', { signal: AbortSignal.timeout(60_000) })
 }
 
-/** Product name, version, commit and licence of the running build; no machine or user data. */
+/** Product name, version, commit and license of the running build; no machine or user data. */
 export function fetchSystemAbout(): Promise<SystemAbout> {
   return requestJson<SystemAbout>('/api/system/about')
 }

@@ -16,7 +16,7 @@ protection key ring and the configured default endpoint
 
 ## Check the version
 
-**Settings > Diagnostics > About Asterly** shows the version, short commit and licence, with a **Copy version info**
+**Settings > Diagnostics > About Asterly** shows the version, short commit and license, with a **Copy version info**
 button and links to the documentation, release notes, issue tracker and security policy. The same facts, and nothing
 about the machine or its settings, are returned by `GET /api/system/about`
 (`src/Asterly.Api/Endpoints/SystemAboutEndpoints.cs`).

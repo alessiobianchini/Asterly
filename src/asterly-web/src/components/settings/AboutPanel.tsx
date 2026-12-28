@@ -15,7 +15,7 @@ const LINKS = [
 const BUTTON_CLASS =
   'inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50'
 
-/** Version, commit and licence of the running build (GET /api/system/about), plus where to get help. */
+/** Version, commit and license of the running build (GET /api/system/about), plus where to get help. */
 export function AboutPanel() {
   const [about, setAbout] = useState<SystemAbout | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -41,7 +41,7 @@ export function AboutPanel() {
 
   const shortCommit = about?.commit?.slice(0, 7) ?? null
   const summary = about
-    ? `${about.name} ${about.version}${shortCommit ? ` (commit ${shortCommit})` : ''}, ${about.license} licence`
+    ? `${about.name} ${about.version}${shortCommit ? ` (commit ${shortCommit})` : ''}, ${about.license} license`
     : ''
 
   async function copy() {
@@ -91,7 +91,7 @@ export function AboutPanel() {
                 <dd className="font-mono text-slate-800">{shortCommit}</dd>
               </>
             ) : null}
-            <dt className="text-slate-500">Licence</dt>
+            <dt className="text-slate-500">License</dt>
             <dd className="text-slate-800">{about.license}</dd>
           </dl>
           <div className="mt-3">
