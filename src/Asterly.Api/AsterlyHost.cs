@@ -121,6 +121,7 @@ public static class AsterlyHost
         builder.Services.AddDbContext<AsterlyDbContext>((services, options) =>
             options.UseSqlite(connectionString)
                 .AddInterceptors(new SqliteBusyTimeoutInterceptor(), SecretProtectionInterceptor.Instance,
+                    new DeviceAttributionInterceptor(services.GetRequiredService<RequestCredentialAccessor>()),
                     services.GetRequiredService<AuditSaveInterceptor>(), services.GetRequiredService<AuditTransactionInterceptor>()));
         builder.Services.AddSingleton<IDiskSpaceInfoProvider, DriveInfoDiskSpaceProvider>();
         builder.Services.AddHttpClient(string.Empty)
@@ -482,6 +483,31 @@ public static class AsterlyHost
             await db.Database.ExecuteSqlRawAsync(
                 "CREATE INDEX IF NOT EXISTS \"IX_AuditEntries_RunId\" ON \"AuditEntries\" (\"RunId\");",
                 cancellationToken);
+            // Issue 1007: device attribution (nullable, old rows stay null) and the per-device token table.
+            await EnsureColumnExistsAsync(
+                db,
+                "AuditEntries",
+                "DeviceLabel",
+                "ALTER TABLE \"AuditEntries\" ADD COLUMN \"DeviceLabel\" TEXT NULL;",
+                cancellationToken);
+            await EnsureColumnExistsAsync(
+                db,
+                "PendingApprovals",
+                "ResolvedByDevice",
+                "ALTER TABLE \"PendingApprovals\" ADD COLUMN \"ResolvedByDevice\" TEXT NULL;",
+                cancellationToken);
+            await db.Database.ExecuteSqlRawAsync(
+                """
+                CREATE TABLE IF NOT EXISTS "AccessTokens" (
+                    "Id" TEXT NOT NULL CONSTRAINT "PK_AccessTokens" PRIMARY KEY,
+                    "Label" TEXT NOT NULL,
+                    "TokenHash" TEXT NOT NULL,
+                    "CreatedAt" INTEGER NOT NULL,
+                    "LastUsedAt" INTEGER NULL,
+                    "ExpiresAt" INTEGER NULL,
+                    "RevokedAt" INTEGER NULL);
+                """,
+                cancellationToken);
             await RoomMemoryIndex.EnsureSchemaAsync(db, cancellationToken);
             if (!connectionString.Contains(":memory:", StringComparison.OrdinalIgnoreCase))
             {
@@ -518,6 +544,8 @@ public static class AsterlyHost
                 await db.SaveChangesAsync(cancellationToken);
             }
             await DbSeeder.SeedAsync(db, cancellationToken);
+            // Device tokens (issue 1007): read once; a failure leaves them refused and never blocks the owner token.
+            await app.Services.GetRequiredService<DeviceTokenStore>().LoadAsync(cancellationToken);
         }
 
         app.Logger.LogInformation(
@@ -587,6 +615,7 @@ public static class AsterlyHost
         app.MapSystemDoctorEndpoints();
         app.MapSystemAboutEndpoint();
         app.MapAccessTokenRotationEndpoint();
+        app.MapAccessTokenEndpoints();
         app.MapSupportBundleEndpoint();
         app.MapObservabilityEndpoints();
         app.MapBotsEndpoints();

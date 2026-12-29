@@ -18,6 +18,7 @@ public class AsterlyDbContext(DbContextOptions<AsterlyDbContext> options) : DbCo
     public DbSet<AuditEntry> AuditEntries => Set<AuditEntry>();
     public DbSet<AppSetting> AppSettings => Set<AppSetting>();
     public DbSet<RoomMemoryChunk> RoomMemoryChunks => Set<RoomMemoryChunk>();
+    public DbSet<AccessToken> AccessTokens => Set<AccessToken>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
@@ -115,6 +116,8 @@ public class AsterlyDbContext(DbContextOptions<AsterlyDbContext> options) : DbCo
             entity.HasKey(p => p.Id);
             entity.HasIndex(p => p.Name).IsUnique();
         });
+
+        modelBuilder.Entity<AccessToken>(entity => entity.HasKey(t => t.Id));
 
         modelBuilder.Entity<AppSetting>(entity =>
         {

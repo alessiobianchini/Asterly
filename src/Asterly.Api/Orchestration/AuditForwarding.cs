@@ -178,6 +178,7 @@ internal sealed class AuditForwardingState(AuditForwarder forwarder)
         OsUser = entry.OsUser,
         ChatRoomId = entry.ChatRoomId,
         RunId = entry.RunId,
+        DeviceLabel = entry.DeviceLabel,
     };
 }
 
