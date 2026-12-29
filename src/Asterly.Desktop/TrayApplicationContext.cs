@@ -12,19 +12,11 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Microsoft.Win32;
 
 namespace Asterly.Desktop;
 
 internal sealed class TrayApplicationContext : ApplicationContext
 {
-    private const string StartupRunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    private const string StartupAppName = "Asterly";
-    private const string LegacyStartupAppName = "MAFBot";
-    private const string SettingsKeyPath = @"Software\Asterly";
-    private const string LegacySettingsKeyPath = @"Software\MAFBot";
-    private const string NotificationsValueName = "DesktopNotifications";
-
     private readonly string _dataDir;
     private readonly string _logFile;
     private readonly SessionJournal _session;
@@ -89,16 +81,18 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _statusItem = new ToolStripMenuItem("Status: Starting...") { Enabled = false };
         _startupItem = new ToolStripMenuItem("Start with Windows")
         {
-            Checked = IsAutoStartEnabled(),
+            Checked = DesktopPreferences.IsAutoStartEnabled(),
             CheckOnClick = true
         };
-        _startupItem.Click += (_, _) => ToggleAutoStart(_startupItem.Checked);
+        _startupItem.Click += (_, _) => DesktopPreferences.ToggleAutoStart(
+            _startupItem.Checked, Program.AppendLog, LogError);
         _notificationsItem = new ToolStripMenuItem("Notify on Approvals and Finished Runs")
         {
-            Checked = AreNotificationsEnabled(),
+            Checked = DesktopPreferences.AreNotificationsEnabled(),
             CheckOnClick = true
         };
-        _notificationsItem.Click += (_, _) => SetNotificationsEnabled(_notificationsItem.Checked);
+        _notificationsItem.Click += (_, _) => DesktopPreferences.SetNotificationsEnabled(
+            _notificationsItem.Checked, LogError);
 
         _openItem = new ToolStripMenuItem("Open Asterly", null, (_, _) => Program.OpenBrowser(BuildSignInUrl()))
         {
@@ -273,12 +267,12 @@ internal sealed class TrayApplicationContext : ApplicationContext
             {
                 try
                 {
-                    MigrateLegacyAutoStart();
-                    if (IsAutoStartEnabled())
+                    DesktopPreferences.MigrateLegacyAutoStart(Program.AppendLog);
+                    if (DesktopPreferences.IsAutoStartEnabled())
                     {
                         WatchdogTask.KeepRegistered(
                             Environment.ProcessPath,
-                            autoRestartEnabled: AutoRestartsEnabled(),
+                            autoRestartEnabled: DesktopPreferences.AutoRestartsEnabled(),
                             log: Program.AppendLog);
                     }
                 }
@@ -694,108 +688,6 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
     // Windows truncates balloon titles at 63 and text at 255 characters; clip with an ellipsis instead.
     private static string Clip(string value, int max) => value.Length <= max ? value : value[..(max - 1)] + "…";
-
-    private static bool AreNotificationsEnabled()
-    {
-        foreach (var path in new[] { SettingsKeyPath, LegacySettingsKeyPath })
-        {
-            using var key = Registry.CurrentUser.OpenSubKey(path, writable: false);
-            if (key?.GetValue(NotificationsValueName) is int value)
-            {
-                return value != 0;
-            }
-        }
-
-        return true;
-    }
-
-    private void SetNotificationsEnabled(bool enable)
-    {
-        try
-        {
-            using var key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
-            key.SetValue(NotificationsValueName, enable ? 1 : 0, RegistryValueKind.DWord);
-        }
-        catch (Exception ex)
-        {
-            LogError("Failed to save the notification setting", ex);
-        }
-    }
-
-    private static bool IsAutoStartEnabled()
-    {
-        using var key = Registry.CurrentUser.OpenSubKey(StartupRunKeyPath, writable: false);
-        return HasValue(key, StartupAppName) || HasValue(key, LegacyStartupAppName);
-    }
-
-    private static bool HasValue(Microsoft.Win32.RegistryKey? key, string name) =>
-        key?.GetValue(name) is string value && !string.IsNullOrWhiteSpace(value);
-
-    /// <summary>
-    /// Issue 433: a build from before the rename registered sign-in start as "MAFBot" and pointed it at MAFBot.exe,
-    /// which the installer removes. Re-point the entry at this executable under the new name and drop the old one, so
-    /// the user's choice survives the upgrade. A machine that never opted in has no old value and gets nothing.
-    /// </summary>
-    private static void MigrateLegacyAutoStart()
-    {
-        using var key = Registry.CurrentUser.OpenSubKey(StartupRunKeyPath, writable: true);
-        if (!HasValue(key, LegacyStartupAppName))
-        {
-            return;
-        }
-
-        if (Environment.ProcessPath is { Length: > 0 } exePath)
-        {
-            key!.SetValue(StartupAppName, $"\"{exePath}\"");
-            key.DeleteValue(LegacyStartupAppName, throwOnMissingValue: false);
-            Program.AppendLog("Moved the sign-in start entry from the name MAFBot to Asterly.");
-        }
-    }
-
-    private void ToggleAutoStart(bool enable)
-    {
-        try
-        {
-            using var key = Registry.CurrentUser.OpenSubKey(StartupRunKeyPath, writable: true)
-                ?? Registry.CurrentUser.CreateSubKey(StartupRunKeyPath);
-
-            if (enable)
-            {
-                var exePath = Environment.ProcessPath;
-                if (!string.IsNullOrWhiteSpace(exePath))
-                {
-                    key.SetValue(StartupAppName, $"\"{exePath}\"");
-                }
-
-                // Issue #209: the keeper is registered here, not silently on first launch, so it stays behind the same
-                // explicit opt-in as the logon entry. A watcher that runs for a user who asked for neither would be an
-                // unannounced persistence mechanism.
-                // #234: through KeepRegistered rather than Register, because ticking the logon box while the settings
-                // switch auto-restart off would otherwise install a per-minute task whose every firing decides to do
-                // nothing. The Run key still decides whether this machine may have persistence at all.
-                WatchdogTask.KeepRegistered(exePath, AutoRestartsEnabled(), Program.AppendLog);
-            }
-            else
-            {
-                key.DeleteValue(StartupAppName, throwOnMissingValue: false);
-                key.DeleteValue(LegacyStartupAppName, throwOnMissingValue: false);
-                WatchdogTask.Unregister(Program.AppendLog);
-            }
-        }
-        catch (Exception ex)
-        {
-            LogError("Failed to update auto-start registry key", ex);
-        }
-    }
-
-    /// <summary>
-    /// What <c>Resilience:AutoRestart</c> says about this install, read from the same file the watcher reads so the two
-    /// halves of the feature cannot disagree (#234). Unreadable settings answer "restarts are on", matching
-    /// <see cref="RestartSupervisor.ReadOptions"/>: a file this app cannot parse must not silently delete the
-    /// persistence that keeps it alive.
-    /// </summary>
-    private static bool AutoRestartsEnabled() =>
-        RestartSupervisor.WillRestartAnything(RestartSupervisor.ReadOptions(Program.DataDir, Program.AppendLog));
 
     /// <summary>
     /// Issue 303: asks before an exit or an update cancels bot runs. No active runs means no prompt. The default button
