@@ -33,7 +33,7 @@ changes are outside the approved scope of this change.
 | --- | --- | --- |
 | `ConnectionStrings:DefaultConnection` | `Data Source=mafbot.db` | SQLite connection string. |
 | `DataProtection:KeysPath` | `<database file>.keys` beside the database | Optional Data Protection key-ring directory. |
-| `Audit:EventLog:Enabled` | `false` | Forward saved audit metadata to the Windows Application Event Log. See [Windows audit forwarding](#windows-audit-forwarding). |
+| `Audit:EventLog:Enabled` | `false` | Forward saved audit metadata to the Windows Application Event Log. See [Windows audit forwarding](#windows-audit-forwarding). Machine policy can force it on ([machine policy values](#machine-policy-values)). |
 | `Audit:EventLog:Source` | `Asterly` | Pre-registered Application Event Log source; changing it requires a restart. |
 | `Approvals:TimeoutMinutes` | `120` | Minutes before an unanswered approval expires; must be positive. Fractional values are allowed. When the key is missing or not positive the code falls back to `30` minutes, so an invalid value silently shortens the window. |
 | `Approvals:ApprovalOverrides` | `{}` | Per-tool tier overrides; see [approval classification](../APPROVAL_CLASSIFICATION.md). Invalid tiers fail application startup. |
@@ -67,7 +67,7 @@ changes are outside the approved scope of this change.
 | `Resilience:AutoRestart:MaxRestarts` | `3` | Restarts allowed inside the window before the app stays stopped; `0` turns them off, keeps the exit logging and removes the `AsterlyWatchdog` scheduled task. |
 | `Resilience:AutoRestart:WindowMinutes` | `10` | Sliding window that counts those restarts, so a crash loop stops spinning without blocking a later run. |
 | `Support:LogsDirectory` | `<database folder>/logs` | Folder whose `*.log` files the support bundle includes. |
-| `Access:AllowRemote` | `false` | Allow non-loopback API access. Requires HTTPS, see "Remote access" below, and the [security model](architecture-security.md#security-model) before enabling. |
+| `Access:AllowRemote` | `false` | Allow non-loopback API access. Requires HTTPS, see "Remote access" below, and the [security model](architecture-security.md#security-model) before enabling. Machine policy can pin it off ([machine policy values](#machine-policy-values)). |
 | (Settings) Telegram chat bridge | `disabled`; room-run access `off` | Outbound Telegram polling, bot token, pairing code, private-chat allowlist, bound room, allowed `/room` IDs, last processed update ID and the separate write-access toggle are stored in the existing `AppSettings` key/value table. Groups are ignored; an empty allowed-room list disables `/room`. Updates older than five minutes are acknowledged without execution. Runs, `/stop`, `/room` and successful pairing are audited with source and chat ID, with refused commands and failed pairs limited to one entry per chat per hour. The token is Data Protection encrypted and never returned in Settings responses. When write access is enabled, an allowlisted chat can drive the bound room's bots with their configured tools, including under Turbo Mode; prefer a room whose bots have read-only tools. Replies and notifications leave the machine for Telegram, and redaction covers known secrets only. The token travels in the Telegram API URL path; request URL logging is disabled. See [Telegram chat bridge](chat-bridge.md). |
 | `RateLimiting:ChatPermitsPerMinute` | `60` | Chat requests per client IP per minute. |
 | `RateLimiting:ApiPermitsPerMinute` | `300` | Protected API requests per client IP per minute. |
@@ -126,12 +126,56 @@ as. The proposed `%ProgramData%\Asterly\policy.json` source in
 [issue 898](https://github.com/alessiobianchini/Asterly/issues/898) is not loaded because its owner and DACL are not
 validated.
 
-The registry key accepts only these values, named after the configuration keys (case-insensitively): `TurboMode:Allowed` as
-`REG_DWORD` 0 or 1, `Approval:MinimumPolicy` as `REG_SZ`, and `Plugins:Mcp:AllowedCommands` as `REG_MULTI_SZ` (an
-empty list explicitly denies all MCP commands). Unknown registry values or unsupported value types reject the registry
-source and fail closed on all three supported keys. Startup logs identify unsupported names without logging policy
-values. A missing registry key changes nothing. Every other setting in the table stays as described above. See
-[decision 0013](decisions/0013-identity-model-single-local-user.md) for why there is no second identity to check against.
+#### Machine policy values
+
+The registry key accepts only the values below, named after the configuration keys (case-insensitively). Anything else
+(an unknown name, a wrong type, a value outside the accepted set) **rejects the whole registry source and fails closed on
+every supported value**, whichever one was wrong. Startup logs name the unsupported values without logging their content.
+A missing registry key changes nothing.
+
+| Value | Type | Accepted | Effect | "Fail closed" means |
+| --- | --- | --- | --- | --- |
+| `TurboMode:Allowed` | `REG_DWORD` | 0 or 1 | 0 forbids Turbo Mode on every room. | Turbo Mode is forbidden. |
+| `Approval:MinimumPolicy` | `REG_SZ` | `None`, `CriticalOnly`, `Always` | Lowest approval policy any bot runs with. | The floor is `CriticalOnly`. |
+| `Plugins:Mcp:AllowedCommands` | `REG_MULTI_SZ` | commands, or an empty list | Which MCP commands may run; an empty list allows none. | No MCP command is allowed. |
+| `Plugins:Mcp:AllowPrivateUrlEndpoints` | `REG_DWORD` | 0 or 1 | 1 relaxes the MCP loopback and private-address rule (not a restriction). | The rule keeps applying. |
+| `Llm:AllowedEndpointHosts` | `REG_MULTI_SZ` | hosts, or an empty list | Which hosts an LLM endpoint may use; an empty list allows none. See [LLM endpoint host policy](#llm-endpoint-host-policy). | No host is allowed. |
+| `Updates:Enabled` | `REG_DWORD` | 0 or 1 | 0 turns the automatic and manual update check off and the tray shows "Updates managed by IT". 1 is accepted and changes nothing. | The update check is off. |
+| `Access:AllowRemote` | `REG_DWORD` | **0 only** | 0 pins remote access off against every other source. | Remote access is off. |
+| `Audit:EventLog:Enabled` | `REG_DWORD` | **1 only** | 1 forces forwarding to the Windows event log on. | Forwarding is on. |
+
+`Access:AllowRemote` = 1 and `Audit:EventLog:Enabled` = 0 are malformed on purpose. A policy may close remote access and
+may require audit forwarding, but it is never a way to open the machine to the network or to stop a record, so the
+opposite value is not honoured and rejects the source instead. "Fail closed" is therefore chosen per value as the
+answer that exposes less and keeps more evidence, not as "everything off": for audit that is forwarding **on**, and for
+updates it is **no check**. Each value is pinned against `appsettings.user.json` (the user file cannot reverse it, and a
+source added later cannot either) and appears under **Administrator-managed settings** in the application. The desktop
+process reads `Updates:Enabled` straight from the registry, so it holds even when the API host did not start.
+
+Group Policy templates for all eight values are in `installer/policy` (`Asterly.admx` and `en-US/Asterly.adml`); see
+[Group Policy templates](admin-guide.md#group-policy-templates). A test pins them to this table.
+
+#### LLM endpoint host policy
+
+`Llm:AllowedEndpointHosts` decides where chat content may be sent. Unset, nothing changes. Set, an LLM endpoint (or a
+bot's own base URL) may be used only if the **host of its URL** equals an entry, ignoring case. An entry is a host name
+(`api.example.com`), an IPv4 address, an IPv6 address in brackets (`[::1]`), or `*.example.com`, which matches
+subdomains at any depth and never `example.com` itself. An entry with a scheme, port, path, user name, a lone `*` or a
+blank line is malformed, and **a malformed or empty list allows no host**. Hosts are compared after parsing the URL, so
+`https://api.example.com@evil.example/` is `evil.example`, a trailing dot, upper case, `bücher.example` versus its
+punycode form and equivalent IP spellings all compare equal, and the port and path never matter.
+
+It is enforced on creating and updating endpoints and bot base URLs, on settings import (including the dry run), on model
+discovery (every redirect hop must also be allowed), in the readiness and doctor probes (which then do not contact the
+host, so the API key is not sent), and at call time for every model call, memory compaction, speaker selection and
+outage probe, including endpoints saved before the policy was set. A save returns 400 naming the key and the allowed
+hosts and writes an `llm.endpoint_policy_denied` audit entry (address reduced to scheme, host and path, no credentials).
+A call-time refusal fails the run with the same readable message, sends nothing, and is audited at most once per host
+every 15 minutes. Existing rows are never deleted: fix them in **Settings > LLM Endpoints**. The seeded default endpoint
+points at a local address, so on a machine with this policy either list that host or replace the endpoint.
+
+The same key is read from `appsettings.json`, the environment (indexed keys) or the command line
+like the MCP allowlist, and is pinned the same way; the registry is what holds against the account Asterly runs as.
 
 Two properties do hold regardless of who edits the files:
 
@@ -185,7 +229,9 @@ Forwarding is off by default. To enable it, first have an administrator register
 New-EventLog -LogName Application -Source Asterly
 ```
 
-Set `Audit:EventLog:Enabled` to `true` in the application configuration and restart Asterly. Configure Windows Event
+Set `Audit:EventLog:Enabled` to `true` in the application configuration and restart Asterly, or require it
+machine-wide with the `Audit:EventLog:Enabled` = 1 [machine policy value](#machine-policy-values), which the user file
+cannot switch off. Configure Windows Event
 Forwarding or the organization's SIEM agent to collect the Application log for that source. Asterly never elevates
 or creates a source. If the source is missing or not registered in Application, it warns once and disables the sink
 until restart. On non-Windows systems it warns and disables the sink. Other write failures warn once per outage and
@@ -344,6 +390,10 @@ memory compaction and supervisor calls count towards the endpoint they use. When
 by an unlimited token budget.
 
 ## Remote access
+
+Machine policy can only close it: the `Access:AllowRemote` = 0 [policy value](#machine-policy-values) pins remote access
+off against the user file, the environment and the command line, and a non-loopback binding then stops startup. The
+value 1 is not accepted from policy.
 
 `Access:AllowRemote=true` lets other machines reach the API, and the single access token gives full control of every
 room and tool (there are no roles: do not share it, see [decision 0013](decisions/0013-identity-model-single-local-user.md)).

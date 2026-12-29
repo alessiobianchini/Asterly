@@ -124,9 +124,33 @@ administrator's channel against *other* accounts and against a leaked access tok
 runs as. HKLM and the machine-scope environment are genuinely not writable by a standard user, but a same-named
 user-scope variable shadows a machine-scope one in the process environment block ASP.NET Core reads, so neither is
 enforceable on its own. What an administrator can enforce is the machine policy under `HKLM\SOFTWARE\Policies\Asterly`:
-it can forbid Turbo Mode, set a minimum approval policy and restrict MCP commands, and the user file cannot loosen it
+it can forbid Turbo Mode, set a minimum approval policy, restrict MCP commands and LLM endpoint hosts, switch off the
+update check, pin remote access off and require audit forwarding, and the user file cannot loosen it
 ([decision 0020](decisions/0020-hklm-machine-policy.md)). A per-machine install does not by itself make any setting
 enforceable. See [what configuration can enforce](configuration.md#what-configuration-can-enforce).
+
+## Group Policy templates
+
+`installer/policy/Asterly.admx` and `installer/policy/en-US/Asterly.adml` describe every machine policy value
+(`HKLM\SOFTWARE\Policies\Asterly`, [the table](configuration.md#machine-policy-values)). They are in the repository,
+not in the installer. To use them:
+
+1. Copy `Asterly.admx` to `%SystemRoot%\PolicyDefinitions` (or your domain's central store,
+   `\\<domain>\SYSVOL\<domain>\Policies\PolicyDefinitions`) and `Asterly.adml` to its `en-US` subfolder.
+2. In the Group Policy editor open **Computer Configuration > Administrative Templates > Asterly**.
+3. Set the policies you need. **Not configured** leaves Asterly's own default in force; each policy's help text says
+   what that default is.
+
+Two policies only work in one direction on purpose: **Forbid remote access** writes 0 and **Forward audit entries to
+the Windows event log** writes 1. Setting either to **Disabled** deletes the value instead of writing the opposite
+number, because the application rejects the opposite number as malformed. The templates cannot write a value the
+application calls malformed (a test pins this). The two list policies take one entry per line and must not contain
+blank lines, schemes, ports or paths; a bad line fails the whole Asterly policy source closed. Restart Asterly after a
+change: the policy is read when the application starts (the update switch is read on every check).
+
+Not verified: these templates were checked against the code and as XML, but no live Group Policy deployment was
+tested, and the list policies' empty-line handling in the Group Policy editor was not observed. Test on a pilot
+machine and look for the `The machine policy registry key ...` lines in `api.log` before rolling out.
 
 ## Where data lives
 
@@ -220,7 +244,11 @@ run's activity or `api.log`, so a silently missing host looks like a model probl
   the installer, verify its SHA-256 against `SHA256SUMS` and the Authenticode signature (`GitHubUpdateService.cs:172-204`),
   write the clean-exit marker, start the setup with `/VERYSILENT` and exit (`:500-515`). So on a shared or kiosk machine
   the update waits for someone who is logged in.
-- **No setting turns the check off** (there is no `Update:*` key in `src/Asterly.Api/appsettings.json`). A blocked
+- **Machine policy turns the check off.** `Updates:Enabled` = 0 under `HKLM\SOFTWARE\Policies\Asterly` (or the
+  **Allow Asterly to check for updates** Group Policy set to Disabled) stops the automatic and the manual check on every
+  install, and the tray shows **Updates managed by IT**. The desktop process reads it from the registry on each check,
+  so the user file cannot turn it back on. A per-machine install keeps its own behaviour whatever the policy says. Not
+  verified on a live GPO deployment. Without the policy, a blocked
   `api.github.com` or an unreachable release page has that effect and only logs. If a release publishes no `SHA256SUMS`
   asset the download is refused outright (`src/Asterly.Desktop/GitHubUpdateService.cs:188-191`), and when the release has
   no installer asset the tray just opens the release page in the browser (`TrayApplicationContext.cs:487-491`).
@@ -303,8 +331,12 @@ work around by copying:
 5. Decide the watchdog: `Resilience:AutoRestart:*` controls the `AsterlyWatchdog` scheduled task that runs
    `Asterly.exe --watch` every minute (`src/Asterly.Desktop/WatchdogTask.cs:16-22`,
    [resilience](resilience.md#unexpected-exits)); `false` removes the task.
-6. Set the machine policy if you need to forbid Turbo Mode or require approvals
-   ([what configuration can enforce](configuration.md#what-configuration-can-enforce)).
+6. Set the machine policy if you need to forbid Turbo Mode, require approvals, limit LLM hosts, switch off the update
+   check, pin remote access off or require audit forwarding
+   ([machine policy values](configuration.md#machine-policy-values)); import the
+   [Group Policy templates](#group-policy-templates) first if you use GPO. If you set the LLM host list, check
+   **Settings > Diagnostics** afterwards: an endpoint on an unlisted host (including the seeded `localhost` one) is
+   reported as not contacted.
 7. Leave `Access:AllowRemote` at `false` unless you have read the
    [remote access notes](configuration.md#remote-access) first.
 

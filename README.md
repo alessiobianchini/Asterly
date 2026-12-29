@@ -57,8 +57,11 @@ It is free and open source under the MIT license.
   The API listens on loopback only unless you turn remote access on. The
   [administrator guide](docs/admin-guide.md#outbound-network-endpoints) lists every outbound connection.
 - **Administrator policy.** Machine-wide settings under `HKLM\SOFTWARE\Policies\Asterly` can forbid Turbo Mode, set
-  a minimum approval policy and restrict which MCP commands may run. Users cannot override them. See
-  [decision 0020](docs/decisions/0020-hklm-machine-policy.md).
+  a minimum approval policy, restrict which MCP commands may run and which hosts LLM endpoints may use, switch off
+  the update check, pin remote access off and require audit forwarding. Group Policy templates are in
+  [`installer/policy`](installer/policy). Users cannot override them. See
+  [decision 0020](docs/decisions/0020-hklm-machine-policy.md) and
+  [decision 0022](docs/decisions/0022-machine-policy-endpoints-updates-access-audit.md).
 - **Supply chain.** Each recent release ships a CycloneDX SBOM, a `SHA256SUMS` file and GitHub build-provenance
   attestations. See [release integrity](docs/admin-guide.md#release-integrity-and-provenance).
 - **Threat model.** The trust boundaries and the controls for each are written down in the
