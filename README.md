@@ -138,8 +138,6 @@ Read these before you choose Asterly.
   Remote access exists to reach your own install from your own devices. It is not team sharing and is off by default.
 - **Turbo Mode removes approvals.** In a Turbo room every tool call runs unattended, whatever its tier. Use it only
   in rooms whose bots cannot reach anything you care about. See [decision 0008](docs/decisions/0008-turbo-mode-full-permissions.md).
-- **Three bundled bots start with approvals off.** UxUiDesigner, QAEngineer and Tester ship with the policy `None` and
-  show a "No approval" badge. Change it in **Settings > Bots** before you give them tools ([issue 1001](https://github.com/alessiobianchini/Asterly/issues/1001)).
 - **Approvals are a safety net, not a guarantee.** Tiers come from tool names and command patterns. A model can still
   be misled by text it reads. Review what you approve. See the [threat model](docs/threat-model.md).
 - **Windows only.** The desktop app is a 64-bit Windows build. There is no macOS, Linux or hosted version.

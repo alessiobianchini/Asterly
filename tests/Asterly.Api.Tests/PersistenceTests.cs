@@ -107,6 +107,23 @@ public class PersistenceTests
         }
     }
 
+    /// <summary>Issue 1001: no bundled bot may start with tool approvals off.</summary>
+    [Fact]
+    public async Task SeedAsync_EveryBundledBotAsksForApproval()
+    {
+        var (connection, options) = await CreateInMemorySqliteAsync();
+        await using var _ = connection;
+        await using var db = new AsterlyDbContext(options);
+
+        await DbSeeder.SeedAsync(db);
+
+        var withoutApproval = await db.Bots
+            .Where(b => b.ApprovalPolicy == ApprovalPolicy.None)
+            .Select(b => b.Name)
+            .ToListAsync();
+        Assert.Empty(withoutApproval);
+    }
+
     [Fact]
     public async Task PendingApproval_PersistsLinkedToChatRoomAndBot()
     {

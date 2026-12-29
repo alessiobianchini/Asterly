@@ -25,6 +25,8 @@ before 1.17.0, see [GitHub Releases](https://github.com/alessiobianchini/Asterly
 
 ### Security
 
+- All bundled bots now ask for approval in a new installation. UxUiDesigner, QAEngineer and Tester used to start with
+  approvals off. Existing installations keep their settings: look for the "No approval" badge in **Settings > Bots**.
 - Links in chat messages use the validated URL, and links with control characters or embedded credentials stay plain text.
 
 ## [1.17.x] - 2026-12-06 to 2026-12-28
