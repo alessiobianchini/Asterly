@@ -1,5 +1,6 @@
 using Asterly.Api.Agents;
 using Asterly.Api.Data;
+using Asterly.Api.Security;
 using Asterly.Api.Plugins;
 
 namespace Asterly.Api.Orchestration;
@@ -90,6 +91,12 @@ public sealed record LockedSettings(IReadOnlyList<string> Keys, ApprovalPolicy? 
         if (UpdatePolicy.IsDisabled(configuration))
         {
             keys.Add(UpdatePolicy.EnabledKey);
+        }
+
+        // Issue 1004: remote access can only be pinned off, so a lock always means "not reachable from the network".
+        if (RemoteAccessPolicy.IsForbidden(configuration))
+        {
+            keys.Add(RemoteAccessPolicy.AllowRemoteKey);
         }
 
         // No floor is reported as null, not as None, so the UI can tell "this install restricts nothing" from

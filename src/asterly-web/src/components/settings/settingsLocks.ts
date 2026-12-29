@@ -11,6 +11,7 @@ export const TURBO_LOCK_KEY = 'TurboMode:Allowed'
 export const MCP_ALLOWLIST_KEY = 'Plugins:Mcp:AllowedCommands'
 export const LLM_HOSTS_KEY = 'Llm:AllowedEndpointHosts'
 export const UPDATES_KEY = 'Updates:Enabled'
+export const REMOTE_ACCESS_KEY = 'Access:AllowRemote'
 
 /** What an install that never mentions a policy reports: no floor, which is not the same answer as a floor of None. */
 export type ApprovalFloor = ApprovalPolicy | null | undefined
@@ -248,6 +249,12 @@ const LOCKED_SETTING_COPY: Record<string, LockedSettingCopy> = {
     label: 'Update checks',
     // Captured only in the restrictive direction (LockedSettings.Capture): a locked Updates:Enabled means "off here".
     reason: 'Your organization manages updates for this installation, so Asterly does not check for them.',
+  },
+  [REMOTE_ACCESS_KEY.toLowerCase()]: {
+    key: REMOTE_ACCESS_KEY,
+    label: 'Remote access',
+    // Pinned in the closing direction only (RemoteAccessPolicy): a locked Access:AllowRemote always means "off here".
+    reason: 'Your organization does not allow remote access: Asterly only accepts connections from this computer.',
   },
 }
 

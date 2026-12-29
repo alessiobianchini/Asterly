@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.Win32;
 using Asterly.Api.Agents;
 using Asterly.Api.Plugins;
+using Asterly.Api.Security;
 using Microsoft.Extensions.Configuration;
 
 namespace Asterly.Api.Orchestration;
@@ -63,6 +64,8 @@ internal static class MachinePolicy
         LlmEndpointPolicy.AllowedHostsKey,
         // Issue 1004: 0 stops the update check. Read by the desktop process straight from the machine policy.
         UpdatePolicy.EnabledKey,
+        // Issue 1004: 0 pins remote access off; 1 is malformed, because policy must never grant exposure.
+        RemoteAccessPolicy.AllowRemoteKey,
     ];
 
     /// <summary>
@@ -72,6 +75,7 @@ internal static class MachinePolicy
     internal static readonly string[] PinnedSnapshotKeys =
     [
         UpdatePolicy.DisabledSnapshotKey,
+        RemoteAccessPolicy.ForbiddenSnapshotKey,
     ];
 
     internal static Dictionary<string, string?> CapturePins(IConfiguration configuration)
@@ -161,6 +165,7 @@ internal static class MachinePolicy
         string? privateUrlOptOutSnapshot = null;
         string? llmHostsSnapshot = null;
         string? updatesDisabledSnapshot = null;
+        var remoteForbidden = false;
         foreach (var (name, value) in values)
         {
             var canonicalName = AllowedKeys.First(
@@ -217,6 +222,21 @@ internal static class MachinePolicy
                         {
                             updatesDisabledSnapshot = "true";
                         }
+                    }
+                    else
+                    {
+                        invalid.Add(name);
+                    }
+
+                    break;
+
+                case RemoteAccessPolicy.AllowRemoteKey:
+                    // Only the closing direction is a policy. A value of 1 would be a grant, and a grant that arrives by
+                    // GPO is exactly the mistake (or the attack) this refuses to honour, so it rejects the source.
+                    if (value.Kind is RegistryValueType.DWord && value.Value is 0)
+                    {
+                        settings[name] = "false";
+                        remoteForbidden = true;
                     }
                     else
                     {
@@ -308,6 +328,14 @@ internal static class MachinePolicy
             });
         }
 
+        if (remoteForbidden)
+        {
+            configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [RemoteAccessPolicy.ForbiddenSnapshotKey] = "true",
+            });
+        }
+
         if (updatesDisabledSnapshot is not null)
         {
             configuration.AddInMemoryCollection(new Dictionary<string, string?>
@@ -337,6 +365,9 @@ internal static class MachinePolicy
             // Closed for updates means no update check: the safest answer to "I could not read what IT wants".
             [UpdatePolicy.EnabledKey] = "false",
             [UpdatePolicy.DisabledSnapshotKey] = "true",
+            // Closed for remote access means off, whatever any other source says.
+            [RemoteAccessPolicy.AllowRemoteKey] = "false",
+            [RemoteAccessPolicy.ForbiddenSnapshotKey] = "true",
         });
 
 }
