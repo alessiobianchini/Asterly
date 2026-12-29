@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Asterly.Api.Agents;
 using Asterly.Api.Data;
 using Asterly.Api.Orchestration;
 using Asterly.Api.Plugins;
@@ -30,6 +31,7 @@ public class ManagedSettingsKeyDriftTests
         ApprovalPolicyFloor.MinimumPolicyKey,
         TurboModePolicy.AllowedKey,
         McpCommandPolicy.AllowedCommandsKey,
+        LlmEndpointPolicy.AllowedHostsKey,
     ];
 
     /// <summary>Walks up from the test binaries to the folder holding Asterly.sln, so a stray file cannot pin a foreign tree.</summary>
@@ -88,6 +90,7 @@ public class ManagedSettingsKeyDriftTests
             [ApprovalPolicyFloor.MinimumPolicyKey] = nameof(ApprovalPolicy.Always),
             [TurboModePolicy.AllowedKey] = "false",
             [McpCommandPolicy.AllowedCommandsKey + ":0"] = "npx",
+            [LlmEndpointPolicy.AllowedHostsKey + ":0"] = "api.example.com",
         }).Build();
 
         var reported = LockedSettings.Capture(configuration).Keys;

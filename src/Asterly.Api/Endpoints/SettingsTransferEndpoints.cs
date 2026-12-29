@@ -123,12 +123,19 @@ public static partial class SettingsTransferEndpoints
         group.MapPost("/import/preview", async (
             SettingsImportRequest request,
             AsterlyDbContext db,
+            IConfiguration configuration,
             CancellationToken ct) =>
         {
             var validationError = ValidateImportRequest(request);
             if (validationError is not null)
             {
                 return validationError;
+            }
+
+            // The dry run says what the real import would refuse, and writes nothing, the refusal audit included.
+            if (FindLlmEndpointRefusal(request.Bundle!, configuration) is { } llmRefusal)
+            {
+                return Results.BadRequest(new { error = llmRefusal.Refusal });
             }
 
             var bundle = request.Bundle!;
@@ -161,6 +168,15 @@ public static partial class SettingsTransferEndpoints
 
             var bundle = request.Bundle!;
             var isReplace = string.Equals(request.Mode?.Trim(), "replace", StringComparison.OrdinalIgnoreCase);
+
+            // Issue 1004: every address the bundle would store is checked before anything is written, so a refused
+            // bundle changes nothing, replace mode included.
+            if (FindLlmEndpointRefusal(bundle, configuration) is { } llmRefusal)
+            {
+                await LlmEndpointPolicy.RecordDenialAsync(db, llmRefusal.BaseUrl, llmRefusal.Subject, llmRefusal.Refusal,
+                    httpContext.Connection.RemoteIpAddress?.ToString(), ct);
+                return Results.BadRequest(new { error = llmRefusal.Refusal });
+            }
 
             var existingPlugins = await db.PluginRegistryEntries.AsNoTracking().ToListAsync(ct);
             foreach (var item in bundle.Plugins ?? [])
@@ -524,6 +540,31 @@ public static partial class SettingsTransferEndpoints
             if (inner is not null)
             {
                 return inner;
+            }
+        }
+
+        return null;
+    }
+
+    private sealed record LlmEndpointRefusal(string BaseUrl, string Subject, string Refusal);
+
+    /// <summary>The first endpoint or bot override in the bundle whose host the machine policy does not allow, or null.</summary>
+    private static LlmEndpointRefusal? FindLlmEndpointRefusal(SettingsExportBundle bundle, IConfiguration configuration)
+    {
+        foreach (var endpoint in bundle.Endpoints ?? [])
+        {
+            if (LlmEndpointPolicy.Evaluate(configuration, endpoint.BaseUrl) is { Allowed: false } decision)
+            {
+                return new(endpoint.BaseUrl, endpoint.Name, decision.Refusal ?? "The LLM endpoint host is not allowed.");
+            }
+        }
+
+        foreach (var bot in bundle.Bots ?? [])
+        {
+            if (!string.IsNullOrWhiteSpace(bot.BaseUrlOverride) &&
+                LlmEndpointPolicy.Evaluate(configuration, bot.BaseUrlOverride) is { Allowed: false } decision)
+            {
+                return new(bot.BaseUrlOverride, bot.Name, decision.Refusal ?? "The LLM endpoint host is not allowed.");
             }
         }
 

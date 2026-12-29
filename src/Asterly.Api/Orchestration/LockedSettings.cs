@@ -1,3 +1,4 @@
+using Asterly.Api.Agents;
 using Asterly.Api.Data;
 using Asterly.Api.Plugins;
 
@@ -74,6 +75,14 @@ public sealed record LockedSettings(IReadOnlyList<string> Keys, ApprovalPolicy? 
         if (McpCommandPolicy.IsConfigured(configuration))
         {
             keys.Add(McpCommandPolicy.AllowedCommandsKey);
+        }
+
+        // Issue 1004: locked as soon as an administrator restricted the hosts at all, including the restriction a
+        // malformed list or an unreadable policy source falls back to (deny everything), because that is what the
+        // enforcement applies.
+        if (LlmEndpointPolicy.IsConfigured(configuration))
+        {
+            keys.Add(LlmEndpointPolicy.AllowedHostsKey);
         }
 
         // No floor is reported as null, not as None, so the UI can tell "this install restricts nothing" from

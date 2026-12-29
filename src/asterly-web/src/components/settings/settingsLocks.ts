@@ -9,6 +9,7 @@ import type { ApprovalPolicy } from '../../types/api'
 export const APPROVAL_FLOOR_KEY = 'Approval:MinimumPolicy'
 export const TURBO_LOCK_KEY = 'TurboMode:Allowed'
 export const MCP_ALLOWLIST_KEY = 'Plugins:Mcp:AllowedCommands'
+export const LLM_HOSTS_KEY = 'Llm:AllowedEndpointHosts'
 
 /** What an install that never mentions a policy reports: no floor, which is not the same answer as a floor of None. */
 export type ApprovalFloor = ApprovalPolicy | null | undefined
@@ -233,6 +234,13 @@ const LOCKED_SETTING_COPY: Record<string, LockedSettingCopy> = {
     label: 'MCP command allowlist',
     // The lock is captured once at startup (AsterlyHost.cs:112,126), so an admin lifting it takes effect on restart.
     reason: 'Your organization sets which MCP commands may be run. Changes apply after the app restarts.',
+  },
+  [LLM_HOSTS_KEY.toLowerCase()]: {
+    key: LLM_HOSTS_KEY,
+    label: 'LLM endpoint hosts',
+    // The refusal the save returns names the allowed hosts, so the card does not repeat a list it cannot keep current.
+    reason:
+      'Your organization decides which hosts may be used as LLM endpoints. An endpoint on another host cannot be saved or used. Changes apply after the app restarts.',
   },
 }
 

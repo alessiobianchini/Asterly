@@ -132,7 +132,10 @@ public static class AsterlyHost
         builder.Services.AddHttpClient(LlmEndpointsApi.DiscoveryHttpClientName)
             .ConfigurePrimaryHttpMessageHandler(() => ConfigureNetworkHandler(
                 new SocketsHttpHandler { AllowAutoRedirect = false },
-                builder.Configuration));
+                builder.Configuration))
+            // Issue 1004: every request this client sends is held to Llm:AllowedEndpointHosts, hop by hop.
+            .ConfigureAdditionalHttpMessageHandlers((handlers, services) =>
+                handlers.Add(new LlmEndpointPolicyHandler(services.GetRequiredService<IConfiguration>())));
         // Built-in plugin providers (#256): same reason as model discovery - a configured endpoint must not be able
         // to aim the API process at an internal address through a redirect it chases inside its own handler. The
         // vetted hop-walk in SafeEndpointClient is the only thing that follows them.
@@ -151,7 +154,12 @@ public static class AsterlyHost
                     ConnectTimeout = Observability.HealthProbeTimeout
                 },
                 builder.Configuration))
-            .ConfigureAdditionalHttpMessageHandlers((handlers, _) => handlers.Clear());
+            .ConfigureAdditionalHttpMessageHandlers((handlers, services) =>
+            {
+                handlers.Clear();
+                // Issue 1004: the readiness and doctor probes send the endpoint's API key, so they obey the allowlist.
+                handlers.Add(new LlmEndpointPolicyHandler(services.GetRequiredService<IConfiguration>()));
+            });
         // LLM calls: no handler-level retries (the orchestrator retries only before the first token); the connect
         // timeout comes from Resilience:ConnectTimeoutSeconds, the 10-minute cap bounds a whole streamed answer.
         var llmConnectTimeout = ResilienceOptions.Read(builder.Configuration).ConnectTimeout;
@@ -178,6 +186,8 @@ public static class AsterlyHost
                 // #265: the vetting handler is the one thing that survives the Clear, and it gets the app logger so a
                 // refused hop leaves a server-side trace instead of only an opaque SDK error in the chat.
                 handlers.Add(new EndpointRedirectPolicy(services.GetRequiredService<ILoggerFactory>().CreateLogger<EndpointRedirectPolicy>()));
+                // Inside the redirect handler, so a replayed hop is checked as well as the first request (issue 1004).
+                handlers.Add(new LlmEndpointPolicyHandler(services.GetRequiredService<IConfiguration>()));
             });
         builder.Services.AddSingleton<IBotPluginProvider, GitHubPluginProvider>();
         builder.Services.AddSingleton<IBotPluginProvider, AzureDevOpsPluginProvider>();
@@ -190,6 +200,7 @@ public static class AsterlyHost
         builder.Services.AddSingleton<IBotPluginProvider, JiraPluginProvider>();
         builder.Services.AddSingleton<IBotPluginProvider, SqlReadOnlyPluginProvider>();
         builder.Services.AddSingleton<IBotPluginProvider, NotifierPluginProvider>();
+        builder.Services.AddSingleton<LlmEndpointDenialAuditor>();
         builder.Services.AddSingleton<ILlmClientFactory, MultiProviderLlmClientFactory>();
         builder.Services.AddSingleton(approvalOptions);
         builder.Services.AddSingleton<IRuntimeAgentFactory>(sp => new RuntimeAgentFactory(
@@ -726,6 +737,9 @@ public static class AsterlyHost
             // restriction, so what holds is the answer these sources gave at this moment - "false" included, because
             // an administrator who never mentioned it still decided that private endpoints stay refused.
             var adminAllowsPrivateUrlEndpoints = McpCommandPolicy.CapturePrivateUrlOptOut(configuration);
+            // Issue 1004: the LLM endpoint host allowlist is pinned the same way. The machine policy's own snapshot
+            // wins when it wrote one; otherwise what the earlier sources say now ("null" when they say nothing).
+            var adminLlmHosts = configuration[LlmEndpointPolicy.SnapshotKey] ?? LlmEndpointPolicy.Capture(configuration);
             // #881: captured from these same sources at this same moment - before the user file is layered in - and
             // through the same policies that decide the pins below, so the contract the UI renders can never disagree
             // with what enforcement actually holds against the user.
@@ -769,6 +783,7 @@ public static class AsterlyHost
             {
                 [McpCommandPolicy.SnapshotKey] = adminMcpCommands,
                 [McpCommandPolicy.PrivateUrlOptOutSnapshotKey] = adminAllowsPrivateUrlEndpoints,
+                [LlmEndpointPolicy.SnapshotKey] = adminLlmHosts,
             });
             return new StartupConfigurationDiagnostics(skippedUserSettingsPath, adminForbidsTurboMode, locked);
         }

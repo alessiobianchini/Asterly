@@ -1,6 +1,7 @@
 using System.Security;
 using System.Text.Json;
 using Microsoft.Win32;
+using Asterly.Api.Agents;
 using Asterly.Api.Plugins;
 using Microsoft.Extensions.Configuration;
 
@@ -48,7 +49,7 @@ internal static class MachinePolicy
         IReadOnlyList<string>? InvalidSettings = null,
         string? McpCommandsSnapshot = null);
 
-    private static readonly string[] AllowedKeys =
+    internal static readonly string[] AllowedKeys =
     [
         TurboModePolicy.AllowedKey,
         ApprovalPolicyFloor.MinimumPolicyKey,
@@ -57,6 +58,9 @@ internal static class MachinePolicy
         // fail-closed the whole source and silently drop their allowlist; the pin in AsterlyHost is what makes the
         // value they set survive the user file.
         McpCommandPolicy.PrivateUrlOptOutKey,
+        // Issue 1004: where chat content may be sent. Pinned in AsterlyHost like the MCP allowlist and reported by
+        // LockedSettings.Capture, which is what lets it be accepted here at all.
+        LlmEndpointPolicy.AllowedHostsKey,
     ];
 
     internal static RegistryOutcome ApplyRegistry(
@@ -130,6 +134,7 @@ internal static class MachinePolicy
         var invalid = new List<string>();
         string? mcpCommandsSnapshot = null;
         string? privateUrlOptOutSnapshot = null;
+        string? llmHostsSnapshot = null;
         foreach (var (name, value) in values)
         {
             var canonicalName = AllowedKeys.First(
@@ -168,6 +173,28 @@ internal static class MachinePolicy
                     {
                         settings[name] = optOut == 1 ? "true" : "false";
                         privateUrlOptOutSnapshot = optOut == 1 ? "true" : "false";
+                    }
+                    else
+                    {
+                        invalid.Add(name);
+                    }
+
+                    break;
+
+                case LlmEndpointPolicy.AllowedHostsKey:
+                    // Same shape as the MCP allowlist: REG_MULTI_SZ, an empty list is an explicit deny-all, and one
+                    // entry that is not a bare host or *.domain rejects the whole source rather than being skipped,
+                    // because a skipped entry would silently narrow or (worse) misread the administrator's list.
+                    if (value.Kind is RegistryValueType.MultiString && value.Value is string[] hosts &&
+                        LlmEndpointPolicy.TryNormalizeList(hosts, out var trimmedHosts))
+                    {
+                        for (var index = 0; index < trimmedHosts.Length; index++)
+                        {
+                            settings[$"{name}:{index}"] = trimmedHosts[index];
+                        }
+
+                        settings[name] = null;
+                        llmHostsSnapshot = JsonSerializer.Serialize(trimmedHosts);
                     }
                     else
                     {
@@ -229,11 +256,19 @@ internal static class MachinePolicy
             });
         }
 
+        if (llmHostsSnapshot is not null)
+        {
+            configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [LlmEndpointPolicy.SnapshotKey] = llmHostsSnapshot,
+            });
+        }
+
         return new(RegistryStatus.Applied, McpCommandsSnapshot: mcpCommandsSnapshot);
     }
 
     /// <summary>
-    /// Marks all three supported settings as restricted, and clears the internal MCP snapshot so an earlier allowlist
+    /// Marks every supported restriction as closed, and clears the internal MCP snapshot so an earlier allowlist
     /// cannot survive an invalid policy source through configuration-array merging.
     /// </summary>
     private static void FailClosed(ConfigurationManager configuration) =>
@@ -243,6 +278,10 @@ internal static class MachinePolicy
             [ApprovalPolicyFloor.MinimumPolicyKey] = null,
             [McpCommandPolicy.AllowedCommandsKey] = null,
             [McpCommandPolicy.SnapshotKey] = "[]",
+            // Closed for the LLM allowlist means no host is allowed: a source nobody could read must not leave chat
+            // content free to go anywhere. An empty list is the deny-all answer the resolver already understands.
+            [LlmEndpointPolicy.AllowedHostsKey] = null,
+            [LlmEndpointPolicy.SnapshotKey] = "[]",
         });
 
 }
