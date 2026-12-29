@@ -1,0 +1,81 @@
+# Changelog
+
+All notable user-visible changes to Asterly are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+The 1.17.x line is summarized as one group below. For exact contents and assets of any release, including versions
+before 1.17.0, see [GitHub Releases](https://github.com/alessiobianchini/Asterly/releases).
+
+## [Unreleased]
+
+### Changed
+
+- The chat header shows run status as a sentence, without the internal status code.
+- The README now describes the product for first-time visitors. Developer and release notes moved to
+  [Development](docs/development.md) and [Releasing](docs/releasing.md).
+
+### Added
+
+- An About card in **Settings > Diagnostics** with the running version, commit and license.
+- A setup checklist in an empty chat until an LLM endpoint, a bot and a room are in place.
+- Evaluation pages for reviewers: evaluating Asterly, security questionnaire and data handling.
+- `SECURITY.md`, `CONTRIBUTING.md`, `SUPPORT.md`, issue forms and a pull request template.
+
+### Security
+
+- Links in chat messages use the validated URL, and links with control characters or embedded credentials stay plain text.
+
+## [1.17.x] - 2026-12-06 to 2026-12-28
+
+Releases 1.17.0 to 1.17.54. Some version numbers in the range were never tagged. Derived from the commit history
+between the `v1.16.0` and `v1.17.54` tags.
+
+### Added
+
+- **Approvals and policy:** an administrator can set a minimum approval policy, forbid Turbo Mode and restrict MCP
+  endpoints through machine policy under `HKLM\SOFTWARE\Policies\Asterly`. Locked settings show in the UI.
+- **Audit:** per-plugin and per-bot tool usage reports, audit forwarding to the Windows Application Event Log, and
+  configuration changes recorded with the keys that changed.
+- **Installer:** optional per-machine install mode (`/ALLUSERS`) for managed fleets.
+- **Telegram chat bridge:** outbound-only, with pairing and an allowlist of private chats.
+- **Data lifecycle:** scheduled online backups, chat retention (`Chat:RetentionDays`), and secure removal of deleted
+  chat content with an audited backup removal.
+- **Network:** support for authenticated corporate proxies.
+- **Skills:** Agent Skills loaded from folders and assigned to individual bots, plus a read-only Skills tab in Settings.
+- **Chat:** send messages while a run is active (delivered at the next turn), edit or delete a queued message, a
+  failed-run entry with Retry, tool-call arguments and duration in a collapsed view, and a keyboard shortcuts dialog.
+- **Rooms:** per-room automation overrides, a live automation indicator, a Turbo Mode banner, and a per-room option to
+  hide the banner.
+- **Limits:** a configurable token budget per LLM endpoint, with a room override.
+- **Agents and plugins:** a read-only research helper tool, native GitHub pull request, checks and comment tools, and
+  a type-first new-plugin dialog.
+- **Reliability:** a per-user watchdog that restarts Asterly after a crash, and a confirmation before Exit or an
+  update cancels active bot runs.
+- **Observability:** a latency percentile trend in the Settings dashboard.
+- **Supply chain:** new releases include a CycloneDX SBOM, build-provenance attestations, a `SHA256SUMS` that covers
+  them, and `THIRD-PARTY-NOTICES.txt`.
+
+### Changed
+
+- The in-app updater pins the release signer's public key, and a `v*` release build fails without signing secrets.
+- Remote access requires HTTPS or a trusted TLS proxy.
+- Browser sign-in uses a revocable session instead of a copy of the access token.
+- Settings editors and confirmations use accessible in-app dialogs instead of browser dialogs.
+- Long chats load faster: history is paged, markdown rendering is memoized and the mounted transcript is bounded.
+- Superseded installers are cleaned up after a completed update.
+
+### Fixed
+
+- More secret formats are masked in tool output, plugin responses, audit lists and exports (AWS keys, JWTs, private
+  keys, webhook URLs, SQL connection strings). The notifier webhook URL and SQL connection string are encrypted at rest.
+- Origin-changing redirects from plugin endpoints are refused, and MCP endpoint rules cover more loopback and private
+  address spellings.
+- Approval-bypass flags in the terminal and CLI agent plugins are refused, including under the approval floor.
+- Approval decisions are recorded only by the caller that wins the decision.
+- Replace-import of settings keeps stored credentials and never stores the redaction placeholder.
+- The web UI recovers from render crashes, announces finished replies and new approvals to screen readers, and gives
+  approval buttons unique names.
+- Telegram: editing the chat-ID list now reports a conflict instead of overwriting a pairing.
+
+[Unreleased]: https://github.com/alessiobianchini/Asterly/compare/v1.17.54...HEAD
+[1.17.x]: https://github.com/alessiobianchini/Asterly/releases

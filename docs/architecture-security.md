@@ -147,6 +147,8 @@ Turbo Mode is a room-level opt-in, and it is **full permissions**: in a Turbo ro
 with no approval prompt and no supervisor in its path. The tier matrix and the approval gates above are normal-mode
 mechanics only. See [decision 0008](decisions/0008-turbo-mode-full-permissions.md).
 
+Toggle it in the chat header or with `Ctrl+Shift+T`; it is off by default. The room's **Turbo Log** records when it was switched on or off. It is not a record of per-call approvals, because in Turbo there are none. Room preferences are included in settings export/import bundles.
+
 Two gates survive Turbo:
 
 - a reply from a bot whose `ApprovalPolicy` is `Always` is still approval-gated;

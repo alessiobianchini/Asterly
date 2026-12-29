@@ -67,13 +67,13 @@ per-user by default, so that account owns all three channels. The optional `/ALL
 `appsettings.json` under Program Files, but not user-scope environment variables or `appsettings.user.json`. See
 [what configuration can enforce](configuration.md#what-configuration-can-enforce). In Turbo Mode
 no tool call is approval-gated; the surviving gates are listed in the
-[Turbo Mode section of the README](../README.md#turbo-mode) and [decision 0008](decisions/0008-turbo-mode-full-permissions.md).
+[Turbo Mode in architecture and security](architecture-security.md#turbo-mode-and-audit-log) and [decision 0008](decisions/0008-turbo-mode-full-permissions.md).
 
 ## This documentation versus the in-app Wiki
 
 The pages you are reading are files in the repository — the product wiki. The **in-app Wiki** is a different feature:
 Markdown pages with YAML front matter that bots and users edit at runtime, stored under the data folder and served by
-`GET /api/wiki` (`src/Asterly.Api/Endpoints/WikiEndpoints.cs`, [the project README](../README.md#workspace-wiki)).
+`GET /api/wiki` (`src/Asterly.Api/Endpoints/WikiEndpoints.cs`, [Concepts](concepts.md#workspace-wiki)).
 
 ## Where your data lives
 
