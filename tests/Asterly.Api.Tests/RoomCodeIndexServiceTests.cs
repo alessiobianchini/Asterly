@@ -126,4 +126,24 @@ public sealed class RoomCodeIndexServiceTests : IDisposable
             locked.SetAccessControl(security);
         }
     }
+
+    [Fact]
+    public void RefreshIndex_StopsAtTheSizeLimitAndSaysSo()
+    {
+        for (var i = 0; i < 5; i++)
+        {
+            File.WriteAllText(Path.Combine(_tempRoot, $"File{i}.cs"), new string('x', 100));
+        }
+
+        var service = new RoomCodeIndexService { MaxTotalBytes = 250 };
+        var roomId = Guid.NewGuid();
+        var status = service.RefreshIndex(roomId, [_tempRoot]);
+
+        Assert.Equal(RoomIndexState.Ready, status.State);
+        Assert.Equal(2, status.IndexedFileCount);
+        Assert.StartsWith("The index reached its size limit", status.ErrorMessage);
+
+        // A second refresh reads nothing new and must land on the same answer.
+        Assert.Equal(2, service.RefreshIndex(roomId, [_tempRoot]).IndexedFileCount);
+    }
 }

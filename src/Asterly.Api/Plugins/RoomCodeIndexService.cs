@@ -29,6 +29,20 @@ public sealed class RoomCodeIndexService
 {
     private const long MaxFileBytes = 512 * 1024;
 
+    /// <summary>
+    /// Source size one room may index. The lines are kept in memory at roughly twice their size on disk, and a folder
+    /// holding a hundred checkouts of one repository took more than 1 GB.
+    /// </summary>
+    internal long MaxTotalBytes { get; init; } = 64 * 1024 * 1024;
+
+    /// <summary>What one refresh met on its way: folders it could not read, and the size it has indexed so far.</summary>
+    private sealed class Walk
+    {
+        public int SkippedFolders;
+        public long Bytes;
+        public bool LimitReached;
+    }
+
     private static readonly HashSet<string> ExcludedDirectories = new(StringComparer.OrdinalIgnoreCase)
     {
         ".git", ".hg", ".svn", "node_modules", "bin", "obj", "dist", "build",
@@ -98,7 +112,7 @@ public sealed class RoomCodeIndexService
                 }
 
                 var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                var skippedFolders = 0;
+                var walk = new Walk();
 
                 foreach (var root in roots)
                 {
@@ -111,7 +125,7 @@ public sealed class RoomCodeIndexService
                     }
 
                     var ignorePatterns = LoadGitIgnorePatterns(root);
-                    IndexDirectory(root, root, roots, ignorePatterns, seenPaths, data.Files, ref skippedFolders);
+                    IndexDirectory(root, root, roots, ignorePatterns, seenPaths, data.Files, walk);
                 }
 
                 // Remove files that no longer exist or are no longer in allowed roots.
@@ -124,12 +138,7 @@ public sealed class RoomCodeIndexService
                 data.State = RoomIndexState.Ready;
                 data.LastIndexedAt = DateTimeOffset.UtcNow;
                 // Ready but incomplete: say so, or a search that finds nothing would read as "not in the code".
-                data.ErrorMessage = skippedFolders switch
-                {
-                    0 => null,
-                    1 => "1 folder could not be read and was skipped.",
-                    _ => $"{skippedFolders} folders could not be read and were skipped."
-                };
+                data.ErrorMessage = Describe(walk);
                 return new RoomIndexStatus(data.State, data.Files.Count, data.LastIndexedAt, data.ErrorMessage);
             }
             catch (Exception ex)
@@ -260,15 +269,34 @@ public sealed class RoomCodeIndexService
         return false;
     }
 
-    private static void IndexDirectory(
+    private string? Describe(Walk walk)
+    {
+        var limit = walk.LimitReached
+            ? $"The index reached its size limit of {MaxTotalBytes / (1024 * 1024)} MB and is incomplete: allow a narrower folder."
+            : null;
+        var skipped = walk.SkippedFolders switch
+        {
+            0 => null,
+            1 => "1 folder could not be read and was skipped.",
+            _ => $"{walk.SkippedFolders} folders could not be read and were skipped."
+        };
+        return limit is not null && skipped is not null ? $"{limit} {skipped}" : limit ?? skipped;
+    }
+
+    private void IndexDirectory(
         string root,
         string currentDir,
         IReadOnlyList<string> allowedRoots,
         List<Regex> ignorePatterns,
         HashSet<string> seenPaths,
         Dictionary<string, IndexedFileEntry> files,
-        ref int skippedFolders)
+        Walk walk)
     {
+        if (walk.LimitReached)
+        {
+            return;
+        }
+
         string[] directories;
         string[] filePaths;
         try
@@ -279,7 +307,7 @@ public sealed class RoomCodeIndexService
         // One folder this account cannot read must not cost the room its whole index. The root itself still fails.
         catch (Exception ex) when (ex is UnauthorizedAccessException or IOException && currentDir != root)
         {
-            skippedFolders++;
+            walk.SkippedFolders++;
             return;
         }
 
@@ -293,7 +321,7 @@ public sealed class RoomCodeIndexService
                 continue;
             }
 
-            IndexDirectory(root, dir, allowedRoots, ignorePatterns, seenPaths, files, ref skippedFolders);
+            IndexDirectory(root, dir, allowedRoots, ignorePatterns, seenPaths, files, walk);
         }
 
         foreach (var file in filePaths)
@@ -318,6 +346,13 @@ public sealed class RoomCodeIndexService
                     continue;
                 }
 
+                if (walk.Bytes + info.Length > MaxTotalBytes)
+                {
+                    walk.LimitReached = true;
+                    return;
+                }
+
+                walk.Bytes += info.Length;
                 seenPaths.Add(file);
 
                 // Incremental check: skip reading if unchanged.

@@ -11,6 +11,7 @@ before 1.17.0, see [GitHub Releases](https://github.com/alessiobianchini/Asterly
 ### Fixed
 
 - The code index of a room no longer fails as a whole when one folder cannot be read: it skips the folder and says so.
+- The code index of a room is limited to 64 MB of source, so a folder with many checkouts cannot fill the memory.
 - Saving a room's automation from a tab opened before a configuration change is refused instead of restoring the old values.
 
 ### Security
