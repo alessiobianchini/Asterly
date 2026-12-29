@@ -12,6 +12,7 @@ export const MCP_ALLOWLIST_KEY = 'Plugins:Mcp:AllowedCommands'
 export const LLM_HOSTS_KEY = 'Llm:AllowedEndpointHosts'
 export const UPDATES_KEY = 'Updates:Enabled'
 export const REMOTE_ACCESS_KEY = 'Access:AllowRemote'
+export const AUDIT_EVENT_LOG_KEY = 'Audit:EventLog:Enabled'
 
 /** What an install that never mentions a policy reports: no floor, which is not the same answer as a floor of None. */
 export type ApprovalFloor = ApprovalPolicy | null | undefined
@@ -255,6 +256,12 @@ const LOCKED_SETTING_COPY: Record<string, LockedSettingCopy> = {
     label: 'Remote access',
     // Pinned in the closing direction only (RemoteAccessPolicy): a locked Access:AllowRemote always means "off here".
     reason: 'Your organization does not allow remote access: Asterly only accepts connections from this computer.',
+  },
+  [AUDIT_EVENT_LOG_KEY.toLowerCase()]: {
+    key: AUDIT_EVENT_LOG_KEY,
+    label: 'Windows event log forwarding',
+    // Forced on only (AuditForwardingPolicy): a locked Audit:EventLog:Enabled always means "forwarded here".
+    reason: 'Your organization requires audit entries to be forwarded to the Windows event log. Changes apply after the app restarts.',
   },
 }
 

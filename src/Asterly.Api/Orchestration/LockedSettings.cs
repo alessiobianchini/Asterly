@@ -99,6 +99,12 @@ public sealed record LockedSettings(IReadOnlyList<string> Keys, ApprovalPolicy? 
             keys.Add(RemoteAccessPolicy.AllowRemoteKey);
         }
 
+        // Issue 1004: forwarding can only be forced on, so a lock always means "forwarded to the event log here".
+        if (AuditForwardingPolicy.IsForced(configuration))
+        {
+            keys.Add(AuditForwardingPolicy.EnabledKey);
+        }
+
         // No floor is reported as null, not as None, so the UI can tell "this install restricts nothing" from
         // "the floor is None", which are different answers to give an operator. An unreadable value resolves to
         // CriticalOnly, which restricts, so it is reported the way the enforcement applies it (#852).

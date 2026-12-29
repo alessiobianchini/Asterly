@@ -35,6 +35,7 @@ public class ManagedSettingsKeyDriftTests
         LlmEndpointPolicy.AllowedHostsKey,
         UpdatePolicy.EnabledKey,
         RemoteAccessPolicy.AllowRemoteKey,
+        AuditForwardingPolicy.EnabledKey,
     ];
 
     /// <summary>Walks up from the test binaries to the folder holding Asterly.sln, so a stray file cannot pin a foreign tree.</summary>
@@ -96,6 +97,7 @@ public class ManagedSettingsKeyDriftTests
             [LlmEndpointPolicy.AllowedHostsKey + ":0"] = "api.example.com",
             [UpdatePolicy.DisabledSnapshotKey] = "true",
             [RemoteAccessPolicy.ForbiddenSnapshotKey] = "true",
+            [AuditForwardingPolicy.ForcedSnapshotKey] = "true",
         }).Build();
 
         var reported = LockedSettings.Capture(configuration).Keys;

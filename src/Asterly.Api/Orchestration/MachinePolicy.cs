@@ -66,6 +66,8 @@ internal static class MachinePolicy
         UpdatePolicy.EnabledKey,
         // Issue 1004: 0 pins remote access off; 1 is malformed, because policy must never grant exposure.
         RemoteAccessPolicy.AllowRemoteKey,
+        // Issue 1004: 1 forces the Windows event log forwarding on; 0 is malformed.
+        AuditForwardingPolicy.EnabledKey,
     ];
 
     /// <summary>
@@ -76,6 +78,7 @@ internal static class MachinePolicy
     [
         UpdatePolicy.DisabledSnapshotKey,
         RemoteAccessPolicy.ForbiddenSnapshotKey,
+        AuditForwardingPolicy.ForcedSnapshotKey,
     ];
 
     internal static Dictionary<string, string?> CapturePins(IConfiguration configuration)
@@ -166,6 +169,7 @@ internal static class MachinePolicy
         string? llmHostsSnapshot = null;
         string? updatesDisabledSnapshot = null;
         var remoteForbidden = false;
+        var auditForced = false;
         foreach (var (name, value) in values)
         {
             var canonicalName = AllowedKeys.First(
@@ -237,6 +241,21 @@ internal static class MachinePolicy
                     {
                         settings[name] = "false";
                         remoteForbidden = true;
+                    }
+                    else
+                    {
+                        invalid.Add(name);
+                    }
+
+                    break;
+
+                case AuditForwardingPolicy.EnabledKey:
+                    // Only the forcing direction is a policy; "0" would let a GPO stop the record an administrator
+                    // may be relying on, so it rejects the source instead of being honoured.
+                    if (value.Kind is RegistryValueType.DWord && value.Value is 1)
+                    {
+                        settings[name] = "true";
+                        auditForced = true;
                     }
                     else
                     {
@@ -328,6 +347,14 @@ internal static class MachinePolicy
             });
         }
 
+        if (auditForced)
+        {
+            configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [AuditForwardingPolicy.ForcedSnapshotKey] = "true",
+            });
+        }
+
         if (remoteForbidden)
         {
             configuration.AddInMemoryCollection(new Dictionary<string, string?>
@@ -368,6 +395,9 @@ internal static class MachinePolicy
             // Closed for remote access means off, whatever any other source says.
             [RemoteAccessPolicy.AllowRemoteKey] = "false",
             [RemoteAccessPolicy.ForbiddenSnapshotKey] = "true",
+            // Closed for audit means recording continues: forwarding is forced on.
+            [AuditForwardingPolicy.EnabledKey] = "true",
+            [AuditForwardingPolicy.ForcedSnapshotKey] = "true",
         });
 
 }
