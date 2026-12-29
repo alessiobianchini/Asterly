@@ -8,6 +8,8 @@ before 1.17.0, see [GitHub Releases](https://github.com/alessiobianchini/Asterly
 
 ## [Unreleased]
 
+## [1.18.0] - 2026-12-29
+
 ### Added
 
 - Per-device access tokens. In **Settings > General > Devices** the owner creates a labelled token for each phone, laptop
@@ -98,6 +100,7 @@ between the `v1.16.0` and `v1.17.54` tags.
   approval buttons unique names.
 - Telegram: editing the chat-ID list now reports a conflict instead of overwriting a pairing.
 
-[Unreleased]: https://github.com/alessiobianchini/Asterly/compare/v1.17.55...HEAD
+[Unreleased]: https://github.com/alessiobianchini/Asterly/compare/v1.18.0...HEAD
+[1.18.0]: https://github.com/alessiobianchini/Asterly/compare/v1.17.55...v1.18.0
 [1.17.55]: https://github.com/alessiobianchini/Asterly/compare/v1.17.54...v1.17.55
 [1.17.x]: https://github.com/alessiobianchini/Asterly/releases
