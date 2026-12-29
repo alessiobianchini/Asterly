@@ -37,7 +37,7 @@ public sealed class RoomFilesystemLinkTests : IDisposable
         }
     }
 
-    private static bool TryCreateDirectoryLink(string link, string target)
+    internal static bool TryCreateDirectoryLink(string link, string target)
     {
         try
         {

@@ -10,6 +10,16 @@ public sealed class AgentSkillLoaderTests : IDisposable
 
     public void Dispose()
     {
+        // Remove links first so the recursive delete never walks into the targets.
+        var workspace = Path.Combine(_root, "ws");
+        foreach (var dir in Directory.Exists(workspace) ? Directory.GetDirectories(workspace) : [])
+        {
+            if (new DirectoryInfo(dir).LinkTarget is not null)
+            {
+                Directory.Delete(dir);
+            }
+        }
+
         if (Directory.Exists(_root))
         {
             Directory.Delete(_root, recursive: true);
@@ -144,5 +154,46 @@ public sealed class AgentSkillLoaderTests : IDisposable
 
         Assert.True(read.Truncated);
         Assert.Equal(AgentSkillLoader.MaxReadChars, read.Text.Length);
+    }
+
+    [Theory]
+    [InlineData("skills", "")]
+    [InlineData(".claude", "skills")]
+    public void Scan_DoesNotFollowALinkedContainerOutOfTheAllowedFolders(string link, string below)
+    {
+        var workspace = Path.Combine(_root, "ws");
+        var outside = Path.Combine(_root, "outside");
+        Directory.CreateDirectory(workspace);
+        WriteSkillFile(Path.Combine(outside, below, "leaky"), "leaky");
+        if (!RoomFilesystemLinkTests.TryCreateDirectoryLink(Path.Combine(workspace, link), outside))
+        {
+            return;
+        }
+
+        var result = AgentSkillLoader.Scan(null, [workspace]);
+
+        Assert.Empty(result.Skills);
+        Assert.Equal("The folder is a link that leads outside the room's allowed folders.", Assert.Single(result.Invalid).Reason);
+    }
+
+    [Fact]
+    public void Scan_FollowsALinkedContainerThatStaysInsideTheAllowedFolders()
+    {
+        var workspace = Path.Combine(_root, "ws");
+        var shared = Path.Combine(_root, "shared");
+        Directory.CreateDirectory(workspace);
+        WriteSkillFile(Path.Combine(shared, "handy"), "handy");
+        if (!RoomFilesystemLinkTests.TryCreateDirectoryLink(Path.Combine(workspace, "skills"), shared))
+        {
+            return;
+        }
+
+        Assert.Equal("handy", Assert.Single(AgentSkillLoader.Scan(null, [workspace, shared]).Skills).Name);
+    }
+
+    private static void WriteSkillFile(string folder, string name)
+    {
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "SKILL.md"), $"---\nname: {name}\ndescription: Test skill.\n---\nBody\n");
     }
 }
