@@ -8,6 +8,15 @@ before 1.17.0, see [GitHub Releases](https://github.com/alessiobianchini/Asterly
 
 ## [Unreleased]
 
+### Fixed
+
+- The code index of a room no longer fails as a whole when one folder cannot be read: it skips the folder and says so.
+- Saving a room's automation from a tab opened before a configuration change is refused instead of restoring the old values.
+
+### Security
+
+- The code index no longer follows a link that leads outside a room's allowed folders. The file tools already refused it.
+
 ## [1.18.0] - 2026-12-29
 
 ### Added
