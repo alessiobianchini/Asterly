@@ -490,8 +490,11 @@ public class RoomAutomationEndpointsTests
         Assert.Equal(new RoomAutomationView(true, 60, true, 10),
             await anotherTab.GetFromJsonAsync<RoomAutomationView>($"/api/rooms/{id}/automation"));
 
-        // The stale tab saves the whole state it read, changing nothing it knows about.
-        var conflict = await SaveAsync(tab, id, new
+        // The stale tab saves the whole state it read, changing nothing it knows about. After the restart that tab's
+        // requests reach the new process, so the save is sent with the pre-restart client while still carrying the tag
+        // read before the edit.
+        using var restartedTab = factoryAfter.CreateAuthenticatedClient();
+        var conflict = await SaveAsync(restartedTab, id, new
         {
             heartbeatEnabled = true, heartbeatMinutes = 30, watchdogEnabled = true, stallMinutes = 10,
         }, readBeforeTheEdit);
