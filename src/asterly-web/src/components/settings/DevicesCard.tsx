@@ -213,7 +213,7 @@ export function DevicesCard() {
                   aria-label="Device token"
                   value={created.token}
                   onFocus={(event) => event.currentTarget.select()}
-                  className="min-w-0 flex-1 rounded-md border border-amber-300 bg-white px-2 py-1.5 font-mono text-xs text-slate-900"
+                  className="w-full min-w-0 rounded-md border border-amber-300 sm:w-auto sm:flex-1 bg-white px-2 py-1.5 font-mono text-xs text-slate-900"
                 />
                 <button
                   type="button"
