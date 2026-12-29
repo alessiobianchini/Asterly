@@ -749,7 +749,7 @@ export function RoomsSettingsTab({
             {editingId && form.allowedFoldersText.trim().length > 0 && (
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
                 <div>
-                  {indexStatus?.errorMessage ? (
+                  {indexStatus?.errorMessage && indexStatus.state === 'Error' ? (
                     <span className="text-red-600">Index error: {indexStatus.errorMessage}</span>
                   ) : indexStatus ? (
                     <span>
@@ -757,6 +757,7 @@ export function RoomsSettingsTab({
                       {indexStatus.lastIndexedAt
                         ? ` (updated ${new Date(indexStatus.lastIndexedAt).toLocaleTimeString()})`
                         : ''}
+                      {indexStatus.errorMessage ? `. ${indexStatus.errorMessage}` : ''}
                     </span>
                   ) : (
                     <span>Code index: not yet indexed</span>

@@ -29,6 +29,20 @@ public sealed class RoomCodeIndexService
 {
     private const long MaxFileBytes = 512 * 1024;
 
+    /// <summary>
+    /// Source size one room may index. The lines are kept in memory at roughly twice their size on disk, and a folder
+    /// holding a hundred checkouts of one repository took more than 1 GB.
+    /// </summary>
+    internal long MaxTotalBytes { get; init; } = 64 * 1024 * 1024;
+
+    /// <summary>What one refresh met on its way: folders it could not read, and the size it has indexed so far.</summary>
+    private sealed class Walk
+    {
+        public int SkippedFolders;
+        public long Bytes;
+        public bool LimitReached;
+    }
+
     private static readonly HashSet<string> ExcludedDirectories = new(StringComparer.OrdinalIgnoreCase)
     {
         ".git", ".hg", ".svn", "node_modules", "bin", "obj", "dist", "build",
@@ -98,6 +112,7 @@ public sealed class RoomCodeIndexService
                 }
 
                 var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var walk = new Walk();
 
                 foreach (var root in roots)
                 {
@@ -110,7 +125,7 @@ public sealed class RoomCodeIndexService
                     }
 
                     var ignorePatterns = LoadGitIgnorePatterns(root);
-                    IndexDirectory(root, root, ignorePatterns, seenPaths, data.Files);
+                    IndexDirectory(root, root, roots, ignorePatterns, seenPaths, data.Files, walk);
                 }
 
                 // Remove files that no longer exist or are no longer in allowed roots.
@@ -122,7 +137,9 @@ public sealed class RoomCodeIndexService
 
                 data.State = RoomIndexState.Ready;
                 data.LastIndexedAt = DateTimeOffset.UtcNow;
-                return new RoomIndexStatus(data.State, data.Files.Count, data.LastIndexedAt, null);
+                // Ready but incomplete: say so, or a search that finds nothing would read as "not in the code".
+                data.ErrorMessage = Describe(walk);
+                return new RoomIndexStatus(data.State, data.Files.Count, data.LastIndexedAt, data.ErrorMessage);
             }
             catch (Exception ex)
             {
@@ -252,25 +269,62 @@ public sealed class RoomCodeIndexService
         return false;
     }
 
-    private static void IndexDirectory(
+    private string? Describe(Walk walk)
+    {
+        var limit = walk.LimitReached
+            ? $"The index reached its size limit of {MaxTotalBytes / (1024 * 1024)} MB and is incomplete: allow a narrower folder."
+            : null;
+        var skipped = walk.SkippedFolders switch
+        {
+            0 => null,
+            1 => "1 folder could not be read and was skipped.",
+            _ => $"{walk.SkippedFolders} folders could not be read and were skipped."
+        };
+        return limit is not null && skipped is not null ? $"{limit} {skipped}" : limit ?? skipped;
+    }
+
+    private void IndexDirectory(
         string root,
         string currentDir,
+        IReadOnlyList<string> allowedRoots,
         List<Regex> ignorePatterns,
         HashSet<string> seenPaths,
-        Dictionary<string, IndexedFileEntry> files)
+        Dictionary<string, IndexedFileEntry> files,
+        Walk walk)
     {
-        foreach (var dir in Directory.EnumerateDirectories(currentDir))
+        if (walk.LimitReached)
+        {
+            return;
+        }
+
+        string[] directories;
+        string[] filePaths;
+        try
+        {
+            directories = Directory.GetDirectories(currentDir);
+            filePaths = Directory.GetFiles(currentDir);
+        }
+        // One folder this account cannot read must not cost the room its whole index. The root itself still fails.
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException && currentDir != root)
+        {
+            walk.SkippedFolders++;
+            return;
+        }
+
+        foreach (var dir in directories)
         {
             var dirName = Path.GetFileName(dir);
-            if (ExcludedDirectories.Contains(dirName) || IsIgnoredByGitIgnore(root, dir, ignorePatterns))
+            // A linked folder can lead outside the room's allowed folders (#106) or back to a parent. What it points at
+            // inside them is indexed at its real place, so no linked folder is followed.
+            if (ExcludedDirectories.Contains(dirName) || IsIgnoredByGitIgnore(root, dir, ignorePatterns) || IsLink(new DirectoryInfo(dir)))
             {
                 continue;
             }
 
-            IndexDirectory(root, dir, ignorePatterns, seenPaths, files);
+            IndexDirectory(root, dir, allowedRoots, ignorePatterns, seenPaths, files, walk);
         }
 
-        foreach (var file in Directory.EnumerateFiles(currentDir))
+        foreach (var file in filePaths)
         {
             var fileName = Path.GetFileName(file);
             var ext = Path.GetExtension(file);
@@ -286,11 +340,19 @@ public sealed class RoomCodeIndexService
             try
             {
                 var info = new FileInfo(file);
-                if (info.Length > MaxFileBytes)
+                if (info.Length > MaxFileBytes ||
+                    (IsLink(info) && TerminalCommandClassifier.ThroughLinkOutside(file, allowedRoots)))
                 {
                     continue;
                 }
 
+                if (walk.Bytes + info.Length > MaxTotalBytes)
+                {
+                    walk.LimitReached = true;
+                    return;
+                }
+
+                walk.Bytes += info.Length;
                 seenPaths.Add(file);
 
                 // Incremental check: skip reading if unchanged.
@@ -308,6 +370,22 @@ public sealed class RoomCodeIndexService
             {
                 // Skip unreadable files.
             }
+        }
+    }
+
+    /// <summary>
+    /// True for a symbolic link or junction, and for one that cannot be resolved. A cloud placeholder (OneDrive) is a
+    /// reparse point too, but has no target and is an ordinary file or folder here.
+    /// </summary>
+    private static bool IsLink(FileSystemInfo entry)
+    {
+        try
+        {
+            return entry.Attributes.HasFlag(FileAttributes.ReparsePoint) && entry.LinkTarget is not null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return true;
         }
     }
 }

@@ -145,4 +145,26 @@ public sealed class RoomFilesystemLinkTests : IDisposable
 
         Assert.Contains("inside-content", result);
     }
+
+    [Theory]
+    [InlineData("escape")]
+    [InlineData("loop")]
+    public void CodeIndex_DoesNotFollowALinkOutsideTheRoomOrALoop(string kind)
+    {
+        File.WriteAllText(Path.Combine(_outside, "Leak.cs"), "class OutsideToken {}\n");
+        File.WriteAllText(Path.Combine(_root, "Inside.cs"), "class InsideToken {}\n");
+        if (!TryCreateDirectoryLink(Path.Combine(_root, kind), kind == "loop" ? _root : _outside))
+        {
+            return;
+        }
+
+        var service = new RoomCodeIndexService();
+        var roomId = Guid.NewGuid();
+        var status = service.RefreshIndex(roomId, [_root]);
+
+        Assert.Empty(service.Search(roomId, "OutsideToken"));
+        Assert.Equal(RoomIndexState.Ready, status.State);
+        Assert.Single(service.Search(roomId, "InsideToken"));
+        Assert.Equal(1, status.IndexedFileCount);
+    }
 }

@@ -1,3 +1,5 @@
+using System.Security.AccessControl;
+using System.Security.Principal;
 using Asterly.Api.Plugins;
 
 namespace Asterly.Api.Tests;
@@ -89,5 +91,59 @@ public sealed class RoomCodeIndexServiceTests : IDisposable
         Assert.Equal(RoomIndexState.Error, status.State);
         Assert.NotNull(status.ErrorMessage);
         Assert.Contains("not found", status.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void RefreshIndex_SkipsAnUnreadableFolderAndSaysSo()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        File.WriteAllText(Path.Combine(_tempRoot, "Program.cs"), "class ReachableToken {}\n");
+        var locked = new DirectoryInfo(Path.Combine(_tempRoot, "locked"));
+        locked.Create();
+        var deny = new FileSystemAccessRule(
+            WindowsIdentity.GetCurrent().User!, FileSystemRights.ListDirectory, AccessControlType.Deny);
+        var security = locked.GetAccessControl();
+        security.AddAccessRule(deny);
+        locked.SetAccessControl(security);
+        try
+        {
+            var service = new RoomCodeIndexService();
+            var roomId = Guid.NewGuid();
+            var status = service.RefreshIndex(roomId, [_tempRoot]);
+
+            Assert.Equal(RoomIndexState.Ready, status.State);
+            Assert.Single(service.Search(roomId, "ReachableToken"));
+            Assert.Equal("1 folder could not be read and was skipped.", status.ErrorMessage);
+            Assert.Equal(status, service.GetStatus(roomId));
+        }
+        finally
+        {
+            security.RemoveAccessRule(deny);
+            locked.SetAccessControl(security);
+        }
+    }
+
+    [Fact]
+    public void RefreshIndex_StopsAtTheSizeLimitAndSaysSo()
+    {
+        for (var i = 0; i < 5; i++)
+        {
+            File.WriteAllText(Path.Combine(_tempRoot, $"File{i}.cs"), new string('x', 100));
+        }
+
+        var service = new RoomCodeIndexService { MaxTotalBytes = 250 };
+        var roomId = Guid.NewGuid();
+        var status = service.RefreshIndex(roomId, [_tempRoot]);
+
+        Assert.Equal(RoomIndexState.Ready, status.State);
+        Assert.Equal(2, status.IndexedFileCount);
+        Assert.StartsWith("The index reached its size limit", status.ErrorMessage);
+
+        // A second refresh reads nothing new and must land on the same answer.
+        Assert.Equal(2, service.RefreshIndex(roomId, [_tempRoot]).IndexedFileCount);
     }
 }
