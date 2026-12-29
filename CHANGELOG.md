@@ -8,6 +8,11 @@ before 1.17.0, see [GitHub Releases](https://github.com/alessiobianchini/Asterly
 
 ## [Unreleased]
 
+### Fixed
+
+- After an install or update, bot terminals can follow linked folders again (for example pnpm's default layout). Before, it
+  took a new Windows sign-in.
+
 ### Security
 
 - A linked skills folder no longer loads skills from outside a room's allowed folders.

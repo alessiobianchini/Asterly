@@ -138,7 +138,7 @@ public sealed class UpdateRelaunchTests : IDisposable
     public void TheSilentInstallerIsToldToLaunchTheApp()
     {
         var launchLine = File.ReadLines(InstallerScript())
-            .Where(l => l.TrimStart().StartsWith("Filename: \"{app}", StringComparison.Ordinal))
+            .Where(l => l.TrimStart().StartsWith("Filename:", StringComparison.Ordinal) && l.Contains("{app}\\{#MyAppExeName}", StringComparison.Ordinal))
             .ToArray();
 
         // One [Run] line for the exe: no skipifsilent (that flag is what left the app stopped after every silent
@@ -150,5 +150,8 @@ public sealed class UpdateRelaunchTests : IDisposable
         // PrivilegesRequired=lowest plus a possible elevated setup: without this flag the tray can come back with the
         // installer's token instead of the user's session.
         Assert.Contains("runascurrentuser", entry, StringComparison.OrdinalIgnoreCase);
+        // Issue 1029: started directly, the app inherits Setup's RedirectionGuard and hands it to every bot terminal, where
+        // junctions then fail. Explorer passes the launch to the running shell, which does not carry it.
+        Assert.Contains("Filename: \"{win}\\explorer.exe\"; Parameters: \"\"\"{app}\\{#MyAppExeName}\"\"\"", entry, StringComparison.Ordinal);
     }
 }
