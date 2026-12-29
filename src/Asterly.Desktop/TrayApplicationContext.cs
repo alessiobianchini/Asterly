@@ -272,7 +272,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
                     {
                         WatchdogTask.KeepRegistered(
                             Environment.ProcessPath,
-                            autoRestartEnabled: DesktopPreferences.AutoRestartsEnabled(),
+                            autoRestartEnabled: DesktopPreferences.AutoRestartsEnabled(Program.AppendLog),
                             log: Program.AppendLog);
                     }
                 }
