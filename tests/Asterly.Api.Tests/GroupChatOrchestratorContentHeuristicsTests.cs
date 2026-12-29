@@ -236,9 +236,11 @@ public class GroupChatOrchestratorContentHeuristicsTests
     [Fact]
     public void AnUnterminatedTagIsNotStrippedYet()
     {
-        // "[Fi" may still grow into "[Finch]" in the next chunk, so the streaming selector keeps buffering.
-        // IsPossibleSpeakerPrefixStart is private and drives that decision; this pins the half-tag contract
-        // from the public side: a partial tag survives stripping untouched.
+        // A half tag such as "[Fi" is not stripped by StripLeadingSpeakerPrefixes: the strip regex needs the
+        // closing ']'. The decision that matters for streaming ("may this still grow into a tag?") belongs to
+        // IsPossibleSpeakerPrefixStart and is pinned by
+        // GroupChatOrchestratorTests.RunRoomTurnAsync_StripsCrossBotAndSpacedPrefixes_LiveAndPersisted, which
+        // goes red when that helper is forced to return false; this case only documents the strip half.
         Assert.Equal("[Fi", GroupChatOrchestrator.StripLeadingSpeakerPrefixes("[Fi", ["Finch"]));
         Assert.Equal("[Fin", GroupChatOrchestrator.StripLeadingSpeakerPrefixes("[Fin", ["Finch"]));
     }
