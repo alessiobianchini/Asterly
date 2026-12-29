@@ -4,7 +4,6 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Activity, ArrowDown, BookOpen, Download, Eraser, Paperclip, Pencil, Search, Send, Settings, ShieldAlert, Square, X, Zap } from 'lucide-react'
 import {
-  fetchAuditEntries,
   fetchBots,
   fetchRooms,
   archiveRoom,
@@ -32,7 +31,8 @@ import { TURBO_LOCK_KEY, describeLockedSetting } from '../components/settings/se
 import { ManagedSettingBadge } from '../components/settings/ManagedSettingBadge'
 import { useChatAutoScroll } from '../hooks/useChatAutoScroll'
 import { useDocumentTitle } from '../hooks/useDocumentTitle'
-import type { AuditEntryResponse, BotResponse, RoomResponse } from '../types/api'
+import { useTurboAuditLog } from '../hooks/useTurboAuditLog'
+import type { BotResponse, RoomResponse } from '../types/api'
 
 /** Same rule as the server (SpeakerSelector.ExtractMentionedBots): "@Name", case-insensitive, not inside a word. */
 function mentionsAnyBot(text: string, botNames: string[]): boolean {
@@ -66,13 +66,17 @@ export function ChatPage() {
   const [mentionHint, setMentionHint] = useState<string | null>(null)
   const [pageError, setPageError] = useState<string | null>(null)
   const [roomActionNotice, setRoomActionNotice] = useState<string | null>(null)
-  const [turboAuditEntries, setTurboAuditEntries] = useState<AuditEntryResponse[]>([])
-  const [turboAuditError, setTurboAuditError] = useState<string | null>(null)
-  const [turboAuditRoomId, setTurboAuditRoomId] = useState<string | null>(null)
-  const [isTurboAuditOpen, setIsTurboAuditOpen] = useState(false)
+  const {
+    turboAuditEntries,
+    turboAuditError,
+    turboAuditRoomId,
+    isTurboAuditOpen,
+    setIsTurboAuditOpen,
+    loadTurboAudit,
+    handleToggleTurboAudit,
+  } = useTurboAuditLog()
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
   const { viewportRef, contentRef, handleScroll, scrollToBottom, isFollowing } = useChatAutoScroll(activeRoomId)
-  const turboAuditRequestId = useRef(0)
 
   const [workspaceStatus, setWorkspaceStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [workspaceReload, setWorkspaceReload] = useState(0)
@@ -374,32 +378,6 @@ export function ChatPage() {
     window.addEventListener('keydown', handleTurboShortcut)
     return () => window.removeEventListener('keydown', handleTurboShortcut)
   }, [activeRoom, handleToggleTurboMode])
-
-  async function loadTurboAudit(roomId: string) {
-    const requestId = ++turboAuditRequestId.current
-    setTurboAuditError(null)
-    try {
-      const entries = await fetchAuditEntries(roomId)
-      if (requestId !== turboAuditRequestId.current) return
-      setTurboAuditEntries(entries.filter((entry) =>
-        entry.action.startsWith('turbo.'),
-      ))
-    } catch (err: unknown) {
-      if (requestId !== turboAuditRequestId.current) return
-      setTurboAuditError(err instanceof Error ? err.message : 'Failed to load Turbo Log.')
-    }
-  }
-
-  async function handleToggleTurboAudit() {
-    if (!activeRoom) return
-    const isVisibleForActiveRoom = isTurboAuditOpen && turboAuditRoomId === activeRoom.id
-    const shouldOpen = !isVisibleForActiveRoom
-    setIsTurboAuditOpen(shouldOpen)
-    if (shouldOpen) {
-      setTurboAuditRoomId(activeRoom.id)
-      await loadTurboAudit(activeRoom.id)
-    }
-  }
 
   async function handleSelectBot(botId: string) {
     setPageError(null)
@@ -794,7 +772,7 @@ export function ChatPage() {
                 >
                 <button
                   type="button"
-                  onClick={() => void handleToggleTurboAudit()}
+                  onClick={() => activeRoom && void handleToggleTurboAudit(activeRoom.id)}
                   aria-expanded={isTurboAuditOpen && turboAuditRoomId === activeRoom.id}
                   title="Open Turbo Log"
                   className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
