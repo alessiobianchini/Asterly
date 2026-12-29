@@ -249,6 +249,8 @@ public sealed class ConfigurationDefaultsDocTests
         ["Plugins:Mcp:AllowedCommands"] = "Unset means unrestricted; MCP command policy tests cover the absent and empty-list cases.",
         ["Approval:MinimumPolicy"] = "Unset means no floor, i.e. the pre-829 behaviour; ApprovalPolicyFloorTests cover the absent, valid and unreadable-value cases.",
         ["Plugins:Mcp:AllowPrivateUrlEndpoints"] = "Unset means the rule is on wherever the allowlist is set; McpCommandPolicyTests cover the absent, true and unreadable-value cases.",
+        ["Llm:AllowedEndpointHosts"] = "Machine policy value with no default: unset means no host is restricted; LlmEndpointPolicyTests cover the absent, empty and malformed-list cases.",
+        ["Updates:Enabled"] = "Machine policy value with no default: unset means the update check behaves as before; UpdatePolicyTests cover the absent, 0, 1 and malformed cases.",
     };
 
     [Fact]

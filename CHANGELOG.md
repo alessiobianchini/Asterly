@@ -16,6 +16,14 @@ before 1.17.0, see [GitHub Releases](https://github.com/alessiobianchini/Asterly
   export. A label names a device, not a verified person, and a device token still gives full use of the app. Only the
   owner token can create, list or revoke device tokens or rotate the owner token; rotating it revokes every device token.
   See [decision 0024](docs/decisions/0024-per-device-access-tokens.md).
+- Machine policy for LLM endpoint hosts (`Llm:AllowedEndpointHosts`): an administrator decides which hosts may be used
+  as LLM endpoints. It applies when saving and importing endpoints and bot base URLs, to model discovery and health
+  checks, and to every model call. Refusals are audited as `llm.endpoint_policy_denied`.
+- Machine policy to turn off the update check (`Updates:Enabled` = 0), pin remote access off (`Access:AllowRemote` = 0)
+  and require Windows event log forwarding (`Audit:EventLog:Enabled` = 1). Each is shown under
+  **Administrator-managed settings**.
+- Group Policy templates (`installer/policy/Asterly.admx` and `en-US/Asterly.adml`) for every machine policy value.
+  They have not been tested on a live Group Policy deployment.
 
 ## [1.17.55] - 2026-12-29
 

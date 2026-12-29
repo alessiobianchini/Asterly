@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="utf-8"?>
+<policyDefinitionResources revision="1.0" schemaVersion="1.0" xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
+  <displayName>Asterly</displayName>
+  <description>Machine policy settings for Asterly, a self-hosted desktop application for AI assistants.</description>
+  <resources>
+    <stringTable>
+      <string id="SupportedWindows10">Windows 10 and later</string>
+      <string id="CategoryAsterly">Asterly</string>
+
+      <string id="TurboModeAllowed">Allow Turbo Mode</string>
+      <string id="TurboModeAllowed_Explain">Controls whether rooms may use Turbo Mode, which lets assistants act without asking for approval.
+
+Enabled: Turbo Mode may be used (the same as not configuring this policy).
+
+Disabled: Turbo Mode is off for every user of this computer, and the setting cannot be changed in the application.
+
+Not configured: Turbo Mode is allowed, and each room decides.
+
+Registry value: TurboMode:Allowed (REG_DWORD, 1 or 0).</string>
+
+      <string id="ApprovalMinimumPolicy">Minimum approval policy for bots</string>
+      <string id="ApprovalMinimumPolicy_Explain">Sets the lowest approval policy any bot may run with. A bot configured below it runs at this floor, and the application refuses to save a lower one. The floor only raises a bot's own policy and never lowers it.
+
+Enabled: the policy selected below is the minimum.
+
+Disabled: the same as not configured.
+
+Not configured: no floor; each bot keeps the approval policy its owner chose.
+
+Registry value: Approval:MinimumPolicy (REG_SZ: None, CriticalOnly or Always).</string>
+      <string id="ApprovalFloor_None">None (no minimum)</string>
+      <string id="ApprovalFloor_CriticalOnly">Critical only</string>
+      <string id="ApprovalFloor_Always">Always ask</string>
+
+      <string id="McpAllowedCommands">Allowed MCP commands</string>
+      <string id="McpAllowedCommands_Explain">Lists the programs an MCP server may be started with. Enter one command per line, for example npx or a full path. Matching is on the program name only. Do not leave blank lines: a blank entry makes the whole Asterly policy source invalid and every restriction in it fails closed.
+
+Enabled: only the listed commands may be registered or started. An empty list allows no command at all, so only MCP servers reached by an http or https address can be used. While this list is set, addresses on this computer or on private networks are refused unless the policy "Allow private-network MCP endpoints" is enabled.
+
+Disabled: the same as not configured.
+
+Not configured: any command may be used.
+
+Registry value: Plugins:Mcp:AllowedCommands (REG_MULTI_SZ).</string>
+
+      <string id="McpAllowPrivateUrlEndpoints">Allow private-network MCP endpoints</string>
+      <string id="McpAllowPrivateUrlEndpoints_Explain">Relaxes one rule that only applies while "Allowed MCP commands" is set: by default an MCP endpoint that addresses this computer (localhost, 127.0.0.1, ::1) or a private network (10.x, 172.16-31.x, 192.168.x, 169.254.x, 100.64-127.x, fc00::/7, fe80::/10) is refused.
+
+Enabled: those addresses are allowed.
+
+Disabled: those addresses are refused (the same as not configured).
+
+Not configured: those addresses are refused whenever "Allowed MCP commands" is set, and allowed when it is not.
+
+Registry value: Plugins:Mcp:AllowPrivateUrlEndpoints (REG_DWORD, 1 or 0).</string>
+
+      <string id="LlmAllowedEndpointHosts">Allowed LLM endpoint hosts</string>
+      <string id="LlmAllowedEndpointHosts_Explain">Restricts which hosts Asterly may use as LLM endpoints. It does not cover plugins, web fetches, CLI agents, MCP servers or the Telegram bridge, which have their own settings. An LLM endpoint, or a bot's own base URL, may be saved, imported, tested or used only if the host of its URL is in this list. This covers endpoint and bot saves, settings import, model discovery, the health checks and every model call, including endpoints stored before this policy was set.
+
+Enter one host per line. A host is a name such as api.example.com, an IPv4 address, or an IPv6 address in square brackets such as [::1]. Matching ignores upper and lower case, a trailing dot, the port and the path. A line that starts with *. such as *.example.com matches subdomains only, never example.com itself. Do not enter a scheme (https://), a port, a path, a user name or a lone *: such a line is invalid, and an invalid line (or a blank one) makes the whole Asterly policy source invalid, so every restriction in it fails closed and no LLM host is allowed.
+
+Enabled: only the listed hosts may be used. An empty list allows no host at all.
+
+Disabled: the same as not configured.
+
+Not configured: any host may be used.
+
+Registry value: Llm:AllowedEndpointHosts (REG_MULTI_SZ).</string>
+
+      <string id="UpdatesEnabled">Allow Asterly to check for updates</string>
+      <string id="UpdatesEnabled_Explain">Controls the automatic and the manual update check, and the download of an update, in the Asterly tray application.
+
+Enabled: the same as not configured. It does not turn updates on for a per-machine installation, which never updates itself.
+
+Disabled: the update check is off and the tray menu shows "Updates managed by IT". The local settings file cannot turn it back on.
+
+Not configured: a per-user installation checks for updates; a per-machine installation never updates itself.
+
+Registry value: Updates:Enabled (REG_DWORD, 1 or 0).</string>
+
+      <string id="ForbidRemoteAccess">Forbid remote access</string>
+      <string id="ForbidRemoteAccess_Explain">Keeps Asterly reachable only from this computer. Asterly then refuses to start with a network address and refuses requests that do not come from this computer, whatever the local settings file, environment variables or command line say.
+
+Enabled: remote access is off and cannot be turned on locally. The policy writes the value 0.
+
+Disabled: the policy value is removed, the same as not configured. Disabling never grants remote access.
+
+Not configured: remote access is off unless the local settings enable it.
+
+A policy cannot allow remote access: a value of 1 is rejected as invalid and fails the whole Asterly policy source closed.
+
+Registry value: Access:AllowRemote (REG_DWORD, only 0 is accepted).</string>
+
+      <string id="ForwardAuditToEventLog">Forward audit entries to the Windows event log</string>
+      <string id="ForwardAuditToEventLog_Explain">Requires Asterly to copy its audit entries to the Windows Application event log, where an existing log collector can pick them up.
+
+Enabled: forwarding is on and the local settings file cannot turn it off. The policy writes the value 1.
+
+Disabled: the policy value is removed, the same as not configured. Disabling never switches forwarding off.
+
+Not configured: forwarding is off unless the local settings turn it on.
+
+A policy cannot switch forwarding off: a value of 0 is rejected as invalid and fails the whole Asterly policy source closed, which keeps forwarding on.
+
+Registry value: Audit:EventLog:Enabled (REG_DWORD, only 1 is accepted).</string>
+    </stringTable>
+    <presentationTable>
+      <presentation id="ApprovalMinimumPolicy">
+        <dropdownList refId="ApprovalMinimumPolicy_Value" noSort="true" defaultItem="1">Minimum approval policy:</dropdownList>
+      </presentation>
+      <presentation id="McpAllowedCommands">
+        <text>Allowed commands (one per line):</text>
+        <multiTextBox refId="McpAllowedCommands_List" />
+      </presentation>
+      <presentation id="LlmAllowedEndpointHosts">
+        <text>Allowed hosts (one per line):</text>
+        <multiTextBox refId="LlmAllowedEndpointHosts_List" />
+      </presentation>
+    </presentationTable>
+  </resources>
+</policyDefinitionResources>

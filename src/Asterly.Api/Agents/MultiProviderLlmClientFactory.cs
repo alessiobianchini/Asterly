@@ -12,7 +12,10 @@ namespace Asterly.Api.Agents;
 /// <summary>
 /// Builds and caches <see cref="IChatClient"/> instances across supported LLM providers.
 /// </summary>
-public sealed class MultiProviderLlmClientFactory(IHttpClientFactory? httpClientFactory = null) : ILlmClientFactory
+public sealed class MultiProviderLlmClientFactory(
+    IHttpClientFactory? httpClientFactory = null,
+    IConfiguration? configuration = null,
+    LlmEndpointDenialAuditor? denialAuditor = null) : ILlmClientFactory
 {
     // #261: this fallback runs when no IHttpClientFactory is injected, so it needs the same redirect vetting as the
     // registered client: redirects off on the inner handler, replayed by EndpointRedirectPolicy after each hop is
@@ -34,6 +37,18 @@ public sealed class MultiProviderLlmClientFactory(IHttpClientFactory? httpClient
         ArgumentException.ThrowIfNullOrWhiteSpace(endpoint.ModelId);
 
         var baseUrl = endpoint.BaseUrl.Trim();
+
+        // Issue 1004: the allowlist is also enforced here, where every run, compaction, speaker selection and outage
+        // probe obtains its client, because a row saved before the policy existed was never checked at save time.
+        // Checked before the cache on purpose: a client built earlier must not outlive the answer. Nothing is sent.
+        var decision = LlmEndpointPolicy.Evaluate(configuration, baseUrl);
+        if (!decision.Allowed)
+        {
+            var refusal = decision.Refusal ?? "The LLM endpoint host is not allowed.";
+            denialAuditor?.Record(baseUrl, endpoint.Name, refusal);
+            throw new LlmEndpointPolicyException($"Endpoint '{endpoint.Name}' was refused: {refusal}");
+        }
+
         var apiKey = SecretProtector.Readable(endpoint.ApiKey)?.Trim() ?? string.Empty;
         var modelId = endpoint.ModelId.Trim();
         var apiVersion = endpoint.ApiVersion?.Trim() ?? string.Empty;

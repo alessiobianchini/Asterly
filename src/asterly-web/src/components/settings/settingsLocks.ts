@@ -9,6 +9,10 @@ import type { ApprovalPolicy } from '../../types/api'
 export const APPROVAL_FLOOR_KEY = 'Approval:MinimumPolicy'
 export const TURBO_LOCK_KEY = 'TurboMode:Allowed'
 export const MCP_ALLOWLIST_KEY = 'Plugins:Mcp:AllowedCommands'
+export const LLM_HOSTS_KEY = 'Llm:AllowedEndpointHosts'
+export const UPDATES_KEY = 'Updates:Enabled'
+export const REMOTE_ACCESS_KEY = 'Access:AllowRemote'
+export const AUDIT_EVENT_LOG_KEY = 'Audit:EventLog:Enabled'
 
 /** What an install that never mentions a policy reports: no floor, which is not the same answer as a floor of None. */
 export type ApprovalFloor = ApprovalPolicy | null | undefined
@@ -233,6 +237,31 @@ const LOCKED_SETTING_COPY: Record<string, LockedSettingCopy> = {
     label: 'MCP command allowlist',
     // The lock is captured once at startup (AsterlyHost.cs:112,126), so an admin lifting it takes effect on restart.
     reason: 'Your organization sets which MCP commands may be run. Changes apply after the app restarts.',
+  },
+  [LLM_HOSTS_KEY.toLowerCase()]: {
+    key: LLM_HOSTS_KEY,
+    label: 'LLM endpoint hosts',
+    // The refusal the save returns names the allowed hosts, so the card does not repeat a list it cannot keep current.
+    reason:
+      'Your organization decides which hosts may be used as LLM endpoints. An endpoint on another host cannot be saved or used. Changes apply after the app restarts.',
+  },
+  [UPDATES_KEY.toLowerCase()]: {
+    key: UPDATES_KEY,
+    label: 'Update checks',
+    // Captured only in the restrictive direction (LockedSettings.Capture): a locked Updates:Enabled means "off here".
+    reason: 'Your organization manages updates for this installation, so Asterly does not check for them.',
+  },
+  [REMOTE_ACCESS_KEY.toLowerCase()]: {
+    key: REMOTE_ACCESS_KEY,
+    label: 'Remote access',
+    // Pinned in the closing direction only (RemoteAccessPolicy): a locked Access:AllowRemote always means "off here".
+    reason: 'Your organization does not allow remote access: Asterly only accepts connections from this computer.',
+  },
+  [AUDIT_EVENT_LOG_KEY.toLowerCase()]: {
+    key: AUDIT_EVENT_LOG_KEY,
+    label: 'Windows event log forwarding',
+    // Forced on only (AuditForwardingPolicy): a locked Audit:EventLog:Enabled always means "forwarded here".
+    reason: 'Your organization requires audit entries to be forwarded to the Windows event log. Changes apply after the app restarts.',
   },
 }
 

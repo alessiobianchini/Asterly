@@ -1,7 +1,9 @@
 using System.Text.RegularExpressions;
+using Asterly.Api.Agents;
 using Asterly.Api.Data;
 using Asterly.Api.Orchestration;
 using Asterly.Api.Plugins;
+using Asterly.Api.Security;
 using Microsoft.Extensions.Configuration;
 
 namespace Asterly.Api.Tests;
@@ -30,6 +32,10 @@ public class ManagedSettingsKeyDriftTests
         ApprovalPolicyFloor.MinimumPolicyKey,
         TurboModePolicy.AllowedKey,
         McpCommandPolicy.AllowedCommandsKey,
+        LlmEndpointPolicy.AllowedHostsKey,
+        UpdatePolicy.EnabledKey,
+        RemoteAccessPolicy.AllowRemoteKey,
+        AuditForwardingPolicy.EnabledKey,
     ];
 
     /// <summary>Walks up from the test binaries to the folder holding Asterly.sln, so a stray file cannot pin a foreign tree.</summary>
@@ -88,6 +94,10 @@ public class ManagedSettingsKeyDriftTests
             [ApprovalPolicyFloor.MinimumPolicyKey] = nameof(ApprovalPolicy.Always),
             [TurboModePolicy.AllowedKey] = "false",
             [McpCommandPolicy.AllowedCommandsKey + ":0"] = "npx",
+            [LlmEndpointPolicy.AllowedHostsKey + ":0"] = "api.example.com",
+            [UpdatePolicy.DisabledSnapshotKey] = "true",
+            [RemoteAccessPolicy.ForbiddenSnapshotKey] = "true",
+            [AuditForwardingPolicy.ForcedSnapshotKey] = "true",
         }).Build();
 
         var reported = LockedSettings.Capture(configuration).Keys;

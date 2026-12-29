@@ -13,7 +13,8 @@ internal sealed class AuditForwarder(IAuditSink sink, IConfiguration configurati
 
     internal bool Enabled => _enabled;
 
-    internal static bool IsEnabled(IConfiguration configuration) => configuration.GetValue<bool>("Audit:EventLog:Enabled");
+    internal static bool IsEnabled(IConfiguration configuration) =>
+        AuditForwardingPolicy.IsForced(configuration) || configuration.GetValue<bool>(AuditForwardingPolicy.EnabledKey);
 
     internal void Forward(IEnumerable<AuditEntry> entries)
     {
