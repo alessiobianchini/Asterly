@@ -65,6 +65,8 @@ Besides the owner token in the keys folder, the owner can issue one token per de
 only its hash is stored in the `AccessTokens` table, so a lost token is replaced, not recovered. Give each device a label
 that names the device ("Office laptop"), with an optional expiry.
 
+Another machine can reach Asterly only when remote access is on (`Access:AllowRemote`, off by default and possibly forbidden by policy); see [remote access](configuration.md#remote-access).
+
 - **Revoke** a device when it is lost or retired: its bearer access, browser sessions and open streams end at once, and
   other devices are not affected. A restart does not bring a revoked token back. Rotating the owner token revokes every
   device token as well.

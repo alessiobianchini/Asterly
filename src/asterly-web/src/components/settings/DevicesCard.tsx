@@ -133,6 +133,10 @@ export function DevicesCard() {
         A label names a device, not a verified person. A device token gives full use of the app, including bots with a
         terminal, so it is not isolation from the owner.
       </p>
+      <p className="mt-1 text-sm text-slate-500">
+        Another machine can reach Asterly only when remote access is on (<code>Access:AllowRemote</code>, off by default);
+        see the remote access section of the configuration guide.
+      </p>
 
       {loadError ? (
         <div role="alert" className="mt-3 flex flex-wrap items-center gap-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
@@ -264,7 +268,7 @@ export function DevicesCard() {
                       ) : null}
                     </dl>
                   </div>
-                  {token.status !== 'revoked' ? (
+                  {token.status !== 'revoked' || !token.revokedAt ? (
                     <button
                       type="button"
                       onClick={() => void revoke(token)}

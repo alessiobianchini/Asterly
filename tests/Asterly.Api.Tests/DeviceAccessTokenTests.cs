@@ -699,6 +699,123 @@ public sealed class DeviceAccessTokenTests : IDisposable
         Assert.Equal("active", row.GetProperty("status").GetString());
     }
 
+    private sealed class SaveSwitch
+    {
+        public volatile bool Fail;
+    }
+
+    private sealed class SwitchedDbContext(DbContextOptions<AsterlyDbContext> options, SaveSwitch gate) : AsterlyDbContext(options)
+    {
+        public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default) =>
+            gate.Fail && ChangeTracker.Entries<AccessToken>().Any(e => e.State == EntityState.Modified)
+                ? throw new InvalidOperationException("the token table is read-only")
+                : base.SaveChangesAsync(cancellationToken);
+    }
+
+    private WebApplicationFactory<Program> CreateSwitchedHost(SaveSwitch gate) => CreateHost(services =>
+    {
+        services.RemoveAll<AsterlyDbContext>();
+        services.AddScoped<AsterlyDbContext>(sp => new SwitchedDbContext(
+            sp.GetRequiredService<DbContextOptions<AsterlyDbContext>>(), gate));
+    });
+
+    [Fact]
+    public async Task Revoke_RetryAfterAFailedSave_PersistsAndSurvivesARestart()
+    {
+        var gate = new SaveSwitch();
+        Created device;
+        string cookie;
+        await using (var factory = CreateSwitchedHost(gate))
+        {
+            using var client = NewClient(factory);
+            var owner = factory.Services.GetRequiredService<AccessGate>().Token;
+            device = await CreateTokenAsync(client, owner, "Phone");
+            cookie = await SignInWithTokenAsync(client, device.Token);
+
+            gate.Fail = true;
+            Assert.Equal(HttpStatusCode.InternalServerError, await RevokeAsync(client, owner, device.Id));
+            Assert.Equal(HttpStatusCode.Unauthorized, await StatusAsync(client, "/api/rooms", bearer: device.Token));
+            Assert.Equal(HttpStatusCode.Unauthorized, await StatusAsync(client, "/api/rooms", cookie: cookie));
+
+            gate.Fail = false;
+            Assert.Equal(HttpStatusCode.NoContent, await RevokeAsync(client, owner, device.Id));
+        }
+
+        await using var restarted = CreateHost();
+        using var again = NewClient(restarted);
+        var ownerAgain = restarted.Services.GetRequiredService<AccessGate>().Token;
+        Assert.Equal(HttpStatusCode.Unauthorized, await StatusAsync(again, "/api/rooms", bearer: device.Token));
+        Assert.Equal(HttpStatusCode.Unauthorized, await StatusAsync(again, "/api/rooms", cookie: cookie));
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(again, "/api/rooms", bearer: ownerAgain));
+    }
+
+    [Fact]
+    public async Task Rotation_WhoseDeviceRecordFailed_IsFinishedByARevokeAndSurvivesARestart()
+    {
+        var gate = new SaveSwitch();
+        Created device;
+        await using (var factory = CreateSwitchedHost(gate))
+        {
+            using var client = NewClient(factory);
+            var owner = factory.Services.GetRequiredService<AccessGate>().Token;
+            device = await CreateTokenAsync(client, owner, "Phone");
+
+            gate.Fail = true;
+            using var rotate = Request(HttpMethod.Post, "/api/system/rotate-token", owner);
+            using var rotated = await client.SendAsync(rotate);
+            Assert.Equal(HttpStatusCode.InternalServerError, rotated.StatusCode);
+            Assert.Equal(HttpStatusCode.Unauthorized, await StatusAsync(client, "/api/rooms", bearer: device.Token));
+
+            gate.Fail = false;
+            var newOwner = factory.Services.GetRequiredService<AccessGate>().Token;
+            Assert.Equal(HttpStatusCode.NoContent, await RevokeAsync(client, newOwner, device.Id));
+        }
+
+        await using var restarted = CreateHost();
+        using var again = NewClient(restarted);
+        Assert.Equal(HttpStatusCode.Unauthorized, await StatusAsync(again, "/api/rooms", bearer: device.Token));
+    }
+
+    [Fact]
+    public async Task List_FinishesAPendingRevocation_SoARestartCannotBringTheTokenBack()
+    {
+        var gate = new SaveSwitch();
+        Created device;
+        await using (var factory = CreateSwitchedHost(gate))
+        {
+            using var client = NewClient(factory);
+            var owner = factory.Services.GetRequiredService<AccessGate>().Token;
+            device = await CreateTokenAsync(client, owner, "Phone");
+            gate.Fail = true;
+            Assert.Equal(HttpStatusCode.InternalServerError, await RevokeAsync(client, owner, device.Id));
+            gate.Fail = false;
+
+            using var list = Request(HttpMethod.Get, "/api/system/access-tokens", owner);
+            var tokens = (await (await client.SendAsync(list)).Content.ReadFromJsonAsync<JsonElement>(Json)).GetProperty("tokens");
+            Assert.Equal("revoked", Assert.Single(tokens.EnumerateArray()).GetProperty("status").GetString());
+        }
+
+        await using var restarted = CreateHost();
+        using var again = NewClient(restarted);
+        Assert.Equal(HttpStatusCode.Unauthorized, await StatusAsync(again, "/api/rooms", bearer: device.Token));
+    }
+
+    [Fact]
+    public async Task ExpiredToken_NeitherCountsTowardTheCapNorKeepsItsLabel()
+    {
+        await using var factory = CreateHost();
+        using var client = NewClient(factory);
+        var owner = factory.Services.GetRequiredService<AccessGate>().Token;
+        var old = await CreateTokenAsync(client, owner, "Guest", _clock.GetUtcNow().AddHours(1));
+        _clock.Advance(TimeSpan.FromHours(2));
+
+        var fresh = await CreateTokenAsync(client, owner, "Guest");
+
+        Assert.NotEqual(old.Id, fresh.Id);
+        Assert.Equal(HttpStatusCode.Unauthorized, await StatusAsync(client, "/api/rooms", bearer: old.Token));
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(client, "/api/rooms", bearer: fresh.Token));
+    }
+
     private sealed class MutableTimeProvider : TimeProvider
     {
         private DateTimeOffset _now = DateTimeOffset.UtcNow;

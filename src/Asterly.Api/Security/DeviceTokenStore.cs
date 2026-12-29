@@ -327,6 +327,25 @@ public sealed class DeviceTokenStore(
         }
     }
 
+    private void DenyInMemory(AccessToken row)
+    {
+        if (_revoked.Any(r => r.Id == row.Id))
+        {
+            return;
+        }
+
+        try
+        {
+            _revoked = [.. _revoked, new RevokedEntry(row.Id, row.Label, Convert.FromHexString(row.TokenHash))];
+        }
+        catch (FormatException)
+        {
+        }
+
+        gate.RevokeSessionsOf(row.Id);
+        CancelRequests(row.Id);
+    }
+
     private void CancelRequests(Guid deviceId)
     {
         if (_requests.TryGetValue(deviceId, out var bucket))
@@ -401,13 +420,15 @@ public sealed class DeviceTokenStore(
                 throw new InvalidOperationException("The device token table is unavailable.");
             }
 
-            if (_active.Length >= MaxActiveTokens)
+            // An expired token is not active: it neither counts toward the cap nor keeps its label.
+            var live = _active.Where(e => e.ExpiresAt is not { } expiry || expiry > now).ToArray();
+            if (live.Length >= MaxActiveTokens)
             {
                 throw new DeviceTokenException($"At most {MaxActiveTokens} device tokens can be active. Revoke one first.", isConflict: true);
             }
 
             var key = Key(normalized);
-            if (_active.Any(e => Key(e.Label) == key))
+            if (live.Any(e => Key(e.Label) == key))
             {
                 throw new DeviceTokenException("A device token with this label is already active.", isConflict: true);
             }
@@ -450,36 +471,42 @@ public sealed class DeviceTokenStore(
         await _mutation.WaitAsync(ct);
         try
         {
+            // Denied in memory first, whatever the record says: the bearer fails at once.
             var entry = _active.FirstOrDefault(e => e.Id == id);
-            if (entry is null)
+            if (entry is not null)
             {
-                if (!await LoadCoreAsync(ct))
-                {
-                    throw new InvalidOperationException("The device token table is unavailable.");
-                }
-
-                await using var lookup = scopes.CreateAsyncScope();
-                var existing = await lookup.ServiceProvider.GetRequiredService<AsterlyDbContext>()
-                    .AccessTokens.AsNoTracking().FirstOrDefaultAsync(t => t.Id == id, ct);
-                return existing is null ? RevokeResult.NotFound
-                    : existing.RevokedAt is not null ? RevokeResult.AlreadyRevoked
-                    : RevokeResult.NotFound;
+                _active = [.. _active.Where(e => e.Id != id)];
+                _revoked = [.. _revoked, new RevokedEntry(entry.Id, entry.Label, entry.Hash)];
+                gate.RevokeSessionsOf(id);
+                CancelRequests(id);
+            }
+            else if (!await LoadCoreAsync(ct))
+            {
+                throw new InvalidOperationException("The device token table is unavailable.");
             }
 
-            _active = [.. _active.Where(e => e.Id != id)];
-            _revoked = [.. _revoked, new RevokedEntry(entry.Id, entry.Label, entry.Hash)];
-            gate.RevokeSessionsOf(id);
-            CancelRequests(id);
-
+            // The row decides, not the memory: a revocation whose write failed earlier leaves a row without RevokedAt,
+            // and a retry must persist it or a restart would load the token as active again.
             await using var scope = scopes.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<AsterlyDbContext>();
             var row = await db.AccessTokens.FirstOrDefaultAsync(t => t.Id == id, CancellationToken.None);
-            if (row is { RevokedAt: null })
+            if (row is null)
             {
-                row.RevokedAt = time.GetUtcNow();
-                await db.SaveChangesAsync(CancellationToken.None);
+                return entry is null ? RevokeResult.NotFound : RevokeResult.Revoked;
             }
 
+            if (row.RevokedAt is not null)
+            {
+                return RevokeResult.AlreadyRevoked;
+            }
+
+            if (entry is null)
+            {
+                DenyInMemory(row);
+            }
+
+            row.RevokedAt = time.GetUtcNow();
+            await db.SaveChangesAsync(CancellationToken.None);
             return RevokeResult.Revoked;
         }
         finally
@@ -528,10 +555,47 @@ public sealed class DeviceTokenStore(
 
     public async Task<IReadOnlyList<DeviceTokenInfo>> ListAsync(CancellationToken ct)
     {
+        // Under the mutation lock, so a token being created (row written, memory not yet updated) is not mistaken for a
+        // pending revocation.
+        await _mutation.WaitAsync(ct);
+        try
+        {
+            return await ListCoreAsync(ct);
+        }
+        finally
+        {
+            _mutation.Release();
+        }
+    }
+
+    private async Task<IReadOnlyList<DeviceTokenInfo>> ListCoreAsync(CancellationToken ct)
+    {
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AsterlyDbContext>();
-        var rows = await db.AccessTokens.AsNoTracking().ToListAsync(ct);
+        var rows = await db.AccessTokens.ToListAsync(ct);
         var live = _active.ToDictionary(e => e.Id);
+
+        // A row without RevokedAt that memory no longer holds is a revocation whose write failed: refuse it in the list
+        // and try to record it now, so the next restart cannot bring it back.
+        var pending = _loaded ? rows.Where(r => r.RevokedAt is null && !live.ContainsKey(r.Id)).ToList() : [];
+        if (pending.Count > 0)
+        {
+            try
+            {
+                foreach (var row in pending)
+                {
+                    DenyInMemory(row);
+                    row.RevokedAt = time.GetUtcNow();
+                }
+
+                await db.SaveChangesAsync(CancellationToken.None);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogWarning(ex, "A pending device token revocation could not be recorded.");
+            }
+        }
+
         return [.. rows
             .OrderByDescending(r => r.CreatedAt)
             .Select(r => ToInfo(r, live.TryGetValue(r.Id, out var entry) && entry.LastUsedTicks != 0
@@ -540,7 +604,7 @@ public sealed class DeviceTokenStore(
 
     private DeviceTokenInfo ToInfo(AccessToken row, DateTimeOffset? liveLastUsed)
     {
-        var status = row.RevokedAt is not null ? "revoked"
+        var status = row.RevokedAt is not null || (_loaded && _active.All(e => e.Id != row.Id)) ? "revoked"
             : row.ExpiresAt is { } expiry && expiry <= time.GetUtcNow() ? "expired"
             : "active";
         var lastUsed = liveLastUsed is { } live && (row.LastUsedAt is null || live > row.LastUsedAt) ? live : row.LastUsedAt;
