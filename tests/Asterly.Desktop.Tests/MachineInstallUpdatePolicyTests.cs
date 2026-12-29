@@ -44,6 +44,22 @@ public sealed class MachineInstallUpdatePolicyTests
         Assert.True(result);
     }
 
+    [Theory]
+    [InlineData(@"C:\Program Files\Asterly\Asterly.exe", false, true)]
+    [InlineData(@"C:\Program Files\Asterly\Asterly.exe", true, true)]
+    [InlineData(@"C:\Users\Tester\AppData\Local\Programs\Asterly\Asterly.exe", true, true)]
+    [InlineData(@"C:\Users\Tester\AppData\Local\Programs\Asterly\Asterly.exe", false, false)]
+    public void UpdatesAreManagedWhenTheInstallIsMachineWideOrThePolicyTurnsThemOff(
+        string executable, bool policyDisablesUpdates, bool expected)
+    {
+        var result = GitHubUpdateService.IsManagedByAdministrator(
+            () => executable,
+            () => @"C:\Program Files",
+            () => policyDisablesUpdates);
+
+        Assert.Equal(expected, result);
+    }
+
     [Fact]
     public void InstallerKeepsPerUserModeAsDefaultAndAllowsCommandLineOverride()
     {

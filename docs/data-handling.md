@@ -85,9 +85,12 @@ directly and fails on proxy-only networks by design ([architecture](architecture
 - No telemetry is uploaded to the project or to any other party by default.
 - The local dashboard (**Settings > Observability**) is served from memory and from `api.log`. Nothing is sent.
 - OpenTelemetry export exists but is inactive unless you set `OTEL_EXPORTER_OTLP_ENDPOINT`.
-- The update check is the only built-in contact with a third party. No setting turns it off on a per-user install.
-  Block `api.github.com`, or deploy per machine, where the app shows "Updates managed by IT" and does not check.
-  Blocking it leaves the app working.
+- The update check is the only built-in contact with a third party. An administrator turns it off with the machine
+  policy `Updates:Enabled` = 0 ([configuration](configuration.md#machine-policy-values)), on any install, and the app
+  shows "Updates managed by IT". Without that policy a per-user install checks, and you can block `api.github.com`
+  or deploy per machine, which also shows "Updates managed by IT" and does not check. Blocking it leaves the app working.
+- An administrator can limit which hosts may be used as LLM endpoints (not plugins or the Telegram bridge) with the machine policy `Llm:AllowedEndpointHosts`
+  ([LLM endpoint host policy](configuration.md#llm-endpoint-host-policy)). Without it any endpoint the operator configures is used.
 
 ## The operator chooses the LLM provider and carries that responsibility
 

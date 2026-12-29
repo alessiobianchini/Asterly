@@ -1,7 +1,9 @@
 using System.Security;
 using System.Text.Json;
 using Microsoft.Win32;
+using Asterly.Api.Agents;
 using Asterly.Api.Plugins;
+using Asterly.Api.Security;
 using Microsoft.Extensions.Configuration;
 
 namespace Asterly.Api.Orchestration;
@@ -48,7 +50,7 @@ internal static class MachinePolicy
         IReadOnlyList<string>? InvalidSettings = null,
         string? McpCommandsSnapshot = null);
 
-    private static readonly string[] AllowedKeys =
+    internal static readonly string[] AllowedKeys =
     [
         TurboModePolicy.AllowedKey,
         ApprovalPolicyFloor.MinimumPolicyKey,
@@ -57,7 +59,41 @@ internal static class MachinePolicy
         // fail-closed the whole source and silently drop their allowlist; the pin in AsterlyHost is what makes the
         // value they set survive the user file.
         McpCommandPolicy.PrivateUrlOptOutKey,
+        // Issue 1004: where chat content may be sent. Pinned in AsterlyHost like the MCP allowlist and reported by
+        // LockedSettings.Capture, which is what lets it be accepted here at all.
+        LlmEndpointPolicy.AllowedHostsKey,
+        // Issue 1004: 0 stops the update check. Read by the desktop process straight from the machine policy.
+        UpdatePolicy.EnabledKey,
+        // Issue 1004: 0 pins remote access off; 1 is malformed, because policy must never grant exposure.
+        RemoteAccessPolicy.AllowRemoteKey,
+        // Issue 1004: 1 forces the Windows event log forwarding on; 0 is malformed.
+        AuditForwardingPolicy.EnabledKey,
     ];
+
+    /// <summary>
+    /// The internal answers this source writes that the host must put back after it reads the user file, because the
+    /// file sits later in the chain and could otherwise overwrite them (issue 1004).
+    /// </summary>
+    internal static readonly string[] PinnedSnapshotKeys =
+    [
+        UpdatePolicy.DisabledSnapshotKey,
+        RemoteAccessPolicy.ForbiddenSnapshotKey,
+        AuditForwardingPolicy.ForcedSnapshotKey,
+    ];
+
+    internal static Dictionary<string, string?> CapturePins(IConfiguration configuration)
+    {
+        var pins = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var key in PinnedSnapshotKeys)
+        {
+            if (configuration[key] is { } value)
+            {
+                pins[key] = value;
+            }
+        }
+
+        return pins;
+    }
 
     internal static RegistryOutcome ApplyRegistry(
         ConfigurationManager configuration,
@@ -130,6 +166,10 @@ internal static class MachinePolicy
         var invalid = new List<string>();
         string? mcpCommandsSnapshot = null;
         string? privateUrlOptOutSnapshot = null;
+        string? llmHostsSnapshot = null;
+        string? updatesDisabledSnapshot = null;
+        var remoteForbidden = false;
+        var auditForced = false;
         foreach (var (name, value) in values)
         {
             var canonicalName = AllowedKeys.First(
@@ -168,6 +208,76 @@ internal static class MachinePolicy
                     {
                         settings[name] = optOut == 1 ? "true" : "false";
                         privateUrlOptOutSnapshot = optOut == 1 ? "true" : "false";
+                    }
+                    else
+                    {
+                        invalid.Add(name);
+                    }
+
+                    break;
+
+                case UpdatePolicy.EnabledKey:
+                    // 0 switches the check off; 1 is accepted and is the same as no policy. Anything else is
+                    // malformed, never "probably off" and never "probably on".
+                    if (value.Kind is RegistryValueType.DWord && value.Value is int updates && updates is 0 or 1)
+                    {
+                        settings[name] = updates == 1 ? "true" : "false";
+                        if (updates == 0)
+                        {
+                            updatesDisabledSnapshot = "true";
+                        }
+                    }
+                    else
+                    {
+                        invalid.Add(name);
+                    }
+
+                    break;
+
+                case RemoteAccessPolicy.AllowRemoteKey:
+                    // Only the closing direction is a policy. A value of 1 would be a grant, and a grant that arrives by
+                    // GPO is exactly the mistake (or the attack) this refuses to honour, so it rejects the source.
+                    if (value.Kind is RegistryValueType.DWord && value.Value is 0)
+                    {
+                        settings[name] = "false";
+                        remoteForbidden = true;
+                    }
+                    else
+                    {
+                        invalid.Add(name);
+                    }
+
+                    break;
+
+                case AuditForwardingPolicy.EnabledKey:
+                    // Only the forcing direction is a policy; "0" would let a GPO stop the record an administrator
+                    // may be relying on, so it rejects the source instead of being honoured.
+                    if (value.Kind is RegistryValueType.DWord && value.Value is 1)
+                    {
+                        settings[name] = "true";
+                        auditForced = true;
+                    }
+                    else
+                    {
+                        invalid.Add(name);
+                    }
+
+                    break;
+
+                case LlmEndpointPolicy.AllowedHostsKey:
+                    // Same shape as the MCP allowlist: REG_MULTI_SZ, an empty list is an explicit deny-all, and one
+                    // entry that is not a bare host or *.domain rejects the whole source rather than being skipped,
+                    // because a skipped entry would silently narrow or (worse) misread the administrator's list.
+                    if (value.Kind is RegistryValueType.MultiString && value.Value is string[] hosts &&
+                        LlmEndpointPolicy.TryNormalizeList(hosts, out var trimmedHosts))
+                    {
+                        for (var index = 0; index < trimmedHosts.Length; index++)
+                        {
+                            settings[$"{name}:{index}"] = trimmedHosts[index];
+                        }
+
+                        settings[name] = null;
+                        llmHostsSnapshot = JsonSerializer.Serialize(trimmedHosts);
                     }
                     else
                     {
@@ -229,11 +339,43 @@ internal static class MachinePolicy
             });
         }
 
+        if (llmHostsSnapshot is not null)
+        {
+            configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [LlmEndpointPolicy.SnapshotKey] = llmHostsSnapshot,
+            });
+        }
+
+        if (auditForced)
+        {
+            configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [AuditForwardingPolicy.ForcedSnapshotKey] = "true",
+            });
+        }
+
+        if (remoteForbidden)
+        {
+            configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [RemoteAccessPolicy.ForbiddenSnapshotKey] = "true",
+            });
+        }
+
+        if (updatesDisabledSnapshot is not null)
+        {
+            configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [UpdatePolicy.DisabledSnapshotKey] = updatesDisabledSnapshot,
+            });
+        }
+
         return new(RegistryStatus.Applied, McpCommandsSnapshot: mcpCommandsSnapshot);
     }
 
     /// <summary>
-    /// Marks all three supported settings as restricted, and clears the internal MCP snapshot so an earlier allowlist
+    /// Marks every supported restriction as closed, and clears the internal MCP snapshot so an earlier allowlist
     /// cannot survive an invalid policy source through configuration-array merging.
     /// </summary>
     private static void FailClosed(ConfigurationManager configuration) =>
@@ -243,6 +385,19 @@ internal static class MachinePolicy
             [ApprovalPolicyFloor.MinimumPolicyKey] = null,
             [McpCommandPolicy.AllowedCommandsKey] = null,
             [McpCommandPolicy.SnapshotKey] = "[]",
+            // Closed for the LLM allowlist means no host is allowed: a source nobody could read must not leave chat
+            // content free to go anywhere. An empty list is the deny-all answer the resolver already understands.
+            [LlmEndpointPolicy.AllowedHostsKey] = null,
+            [LlmEndpointPolicy.SnapshotKey] = "[]",
+            // Closed for updates means no update check: the safest answer to "I could not read what IT wants".
+            [UpdatePolicy.EnabledKey] = "false",
+            [UpdatePolicy.DisabledSnapshotKey] = "true",
+            // Closed for remote access means off, whatever any other source says.
+            [RemoteAccessPolicy.AllowRemoteKey] = "false",
+            [RemoteAccessPolicy.ForbiddenSnapshotKey] = "true",
+            // Closed for audit means recording continues: forwarding is forced on.
+            [AuditForwardingPolicy.EnabledKey] = "true",
+            [AuditForwardingPolicy.ForcedSnapshotKey] = "true",
         });
 
 }

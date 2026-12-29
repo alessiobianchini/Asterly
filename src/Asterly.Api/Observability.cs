@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Reflection;
 using System.Text.RegularExpressions;
+using Asterly.Api.Agents;
 using Asterly.Api.Data;
 using Asterly.Api.Orchestration;
 using Asterly.Api.Security;
@@ -20,6 +21,9 @@ internal sealed record ApplicationStartInfo(DateTimeOffset StartedAt)
 internal static partial class Observability
 {
     public const string CorrelationHeader = "X-Correlation-Id";
+    /// <summary>The probe verdict for an endpoint whose host <c>Llm:AllowedEndpointHosts</c> does not allow (issue 1004).</summary>
+    internal const string BlockedByPolicy = "blocked_by_policy";
+
     public const string HealthProbeClientName = "Asterly.HealthProbe";
     internal static readonly TimeSpan HealthProbeTimeout = TimeSpan.FromSeconds(2);
 
@@ -66,6 +70,7 @@ internal static partial class Observability
             SecretProtector protector,
             InMemoryRunRegistry runs,
             IHttpClientFactory httpClientFactory,
+            IConfiguration configuration,
             ApplicationStartInfo applicationStart,
             TimeProvider timeProvider,
             ReadinessProbeCache readinessCache,
@@ -78,7 +83,7 @@ internal static partial class Observability
                     // With no database the endpoint list cannot be read, so the probe is skipped instead of
                     // throwing: readiness must still answer 503 with "not_checked" (behaviour kept from #678).
                     var llmEndpoint = database == "connected"
-                        ? await LlmEndpointStatusAsync(db, httpClientFactory, token)
+                        ? await LlmEndpointStatusAsync(db, httpClientFactory, configuration, token)
                         : "not_checked";
                     return new ReadinessVerdict(database, KeyringStatus(protector), llmEndpoint);
                 },
@@ -100,6 +105,7 @@ internal static partial class Observability
     private static async Task<string> LlmEndpointStatusAsync(
         AsterlyDbContext db,
         IHttpClientFactory httpClientFactory,
+        IConfiguration configuration,
         CancellationToken ct)
     {
         var baseUrl = await db.LlmEndpoints
@@ -107,20 +113,27 @@ internal static partial class Observability
             .ThenBy(endpoint => endpoint.Name)
             .Select(endpoint => endpoint.BaseUrl)
             .FirstOrDefaultAsync(ct);
-        return await ProbeLlmEndpointAsync(baseUrl, httpClientFactory, ct);
+        return await ProbeLlmEndpointAsync(baseUrl, httpClientFactory, ct, configuration);
     }
 
     /// <summary>HEAD probe of an LLM base URL: "reachable" (any HTTP answer), "unreachable" or "not_configured".</summary>
     internal static async Task<string> ProbeLlmEndpointAsync(
         string? baseUrl,
         IHttpClientFactory httpClientFactory,
-        CancellationToken ct)
+        CancellationToken ct,
+        IConfiguration? policy = null)
     {
         if (string.IsNullOrWhiteSpace(baseUrl) ||
             !Uri.TryCreate(baseUrl, UriKind.Absolute, out var endpointUri) ||
             (endpointUri.Scheme != Uri.UriSchemeHttp && endpointUri.Scheme != Uri.UriSchemeHttps))
         {
             return "not_configured";
+        }
+
+        // Issue 1004: a host the machine policy does not allow is never contacted, not even by a probe.
+        if (!LlmEndpointPolicy.Evaluate(policy, baseUrl).Allowed)
+        {
+            return BlockedByPolicy;
         }
 
         var probeUri = new UriBuilder(endpointUri)
@@ -161,13 +174,19 @@ internal static partial class Observability
         string? baseUrl,
         string? apiKey,
         IHttpClientFactory httpClientFactory,
-        CancellationToken ct)
+        CancellationToken ct,
+        IConfiguration? policy = null)
     {
         if (string.IsNullOrWhiteSpace(baseUrl) ||
             !Uri.TryCreate(baseUrl, UriKind.Absolute, out var endpointUri) ||
             (endpointUri.Scheme != Uri.UriSchemeHttp && endpointUri.Scheme != Uri.UriSchemeHttps))
         {
             return "not_configured";
+        }
+
+        if (!LlmEndpointPolicy.Evaluate(policy, baseUrl).Allowed)
+        {
+            return BlockedByPolicy;
         }
 
         var modelsUri = new UriBuilder(endpointUri)

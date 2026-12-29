@@ -38,7 +38,7 @@ statement and not legal advice.
 | 14 | Can individual users be attributed in logs? | No | Audit entries carry the OS account running the server and the client IP, which do not distinguish people ([decision 0013](decisions/0013-identity-model-single-local-user.md)). |
 | 15 | Can access be revoked? | Partly | Rotating the token (`POST /api/system/rotate-token`) revokes every session and bearer at once and is audited. One person cannot be revoked alone. Sessions last up to 30 days otherwise. |
 | 16 | Are default network exposures minimal? | Yes | Loopback only by default, checked on the socket peer and the `Host` header. `Access:AllowRemote` is off, and a non-loopback binding needs HTTPS or a trusted TLS proxy ([configuration: remote access](configuration.md#remote-access)). |
-| 17 | Can an administrator enforce settings a user cannot change? | Partly | Three restrictions via `HKLM\SOFTWARE\Policies\Asterly` (Turbo Mode allowed, minimum approval policy, MCP command allowlist). Other settings are editable by the account Asterly runs as ([configuration](configuration.md#what-configuration-can-enforce)). |
+| 17 | Can an administrator enforce settings a user cannot change? | Partly | Eight values via `HKLM\SOFTWARE\Policies\Asterly`: Turbo Mode allowed, minimum approval policy, MCP command allowlist, the MCP private-address opt-out, the LLM endpoint host allowlist, the update check, remote access (off only) and event log forwarding (on only), with ADMX and ADML templates. Other settings are editable by the account Asterly runs as ([configuration](configuration.md#machine-policy-values)). No live Group Policy deployment was tested. |
 
 ## Encryption
 
@@ -55,7 +55,7 @@ statement and not legal advice.
 | # | Question | Answer | Detail and evidence |
 |---|---|---|---|
 | 23 | Is there an audit log of security-relevant actions? | Yes | Append-only table covering approvals, tool calls, Turbo changes and configuration changes. No API edits or deletes entries. A local user can still edit the SQLite file ([architecture](architecture-security.md#turbo-mode-and-audit-log)). |
-| 24 | Can logs be exported or sent to a SIEM? | Partly | `GET /api/audit/export` (CSV or JSON). Optional best-effort forwarding of restricted metadata to the Windows Application event log, off by default; not a tamper-proof pipeline ([configuration](configuration.md#windows-audit-forwarding)). |
+| 24 | Can logs be exported or sent to a SIEM? | Partly | `GET /api/audit/export` (CSV or JSON). Optional best-effort forwarding of restricted metadata to the Windows Application event log, off by default and enforceable on by machine policy; not a tamper-proof pipeline ([configuration](configuration.md#windows-audit-forwarding)). |
 | 25 | What is the log retention? | Yes | Audit 180 days by default, configurable, `0` keeps all (`Audit:RetentionDays`). Application logs are capped files (`desktop.log` 1 MiB plus one archive). |
 | 26 | Are secrets kept out of logs? | Partly | Known secret patterns and values are redacted. The redactor cannot identify every secret, and approval comments are not necessarily redacted ([configuration](configuration.md#windows-audit-forwarding), [architecture](architecture-security.md#turbo-mode-and-audit-log)). |
 

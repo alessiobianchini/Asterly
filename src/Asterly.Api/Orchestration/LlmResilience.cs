@@ -55,6 +55,13 @@ public static class LlmResilience
     /// <summary>Returns the transient failure, or null when retrying cannot help (4xx other than 408/429, bugs).</summary>
     public static LlmFailure? Classify(Exception ex)
     {
+        // An administrator's refusal is final, not an outage: it is neither retried nor parked for recovery, however the
+        // SDK or the HTTP stack wrapped it.
+        if (IsPolicyRefusal(ex))
+        {
+            return null;
+        }
+
         var retryAfter = ex.Data[RetryAfterDataKey] as TimeSpan?;
         switch (ex)
         {
@@ -83,6 +90,28 @@ public static class LlmResilience
             default:
                 return null;
         }
+    }
+
+    private static bool IsPolicyRefusal(Exception ex) => FindPolicyRefusal(ex) is not null;
+
+    private static Agents.LlmEndpointPolicyException? FindPolicyRefusal(Exception? ex, int depth = 0)
+    {
+        if (ex is null || depth > 16)
+        {
+            return null;
+        }
+
+        if (ex is Agents.LlmEndpointPolicyException refusal)
+        {
+            return refusal;
+        }
+
+        if (ex is AggregateException aggregate)
+        {
+            return aggregate.InnerExceptions.Select(e => FindPolicyRefusal(e, depth + 1)).FirstOrDefault(r => r is not null);
+        }
+
+        return FindPolicyRefusal(ex.InnerException, depth + 1);
     }
 
     private static LlmFailure? ByStatus(int status, TimeSpan? retryAfter) => status switch
@@ -188,6 +217,11 @@ public static class LlmResilience
             }
 
             return attempts > 1 ? $"{text} after {attempts} attempts. Try again later." : $"{text}. Try again later.";
+        }
+
+        if (FindPolicyRefusal(error) is { } refusal)
+        {
+            return Plugins.SecretRedactor.Redact(refusal.Message);
         }
 
         var status = error switch

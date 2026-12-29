@@ -74,6 +74,13 @@ public static partial class BotsEndpoints
                 return FloorRefusal(configuration);
             }
 
+            // Issue 1004: a per-bot base URL replaces the endpoint's, so it is held to the same host allowlist.
+            if (!string.IsNullOrWhiteSpace(request.BaseUrlOverride) &&
+                await LlmEndpointPolicy.RefuseAsync(db, configuration, request.BaseUrlOverride, request.Name, httpContext, ct) is { } llmPolicyRefusal)
+            {
+                return llmPolicyRefusal;
+            }
+
             if (!JsonBindingHelpers.TryNormalizeStringArrayJson(request.PluginBindingsJson, "PluginBindingsJson", out var normalizedPlugins, out var pluginErr))
             {
                 return Results.BadRequest(new { error = pluginErr });
@@ -149,6 +156,13 @@ public static partial class BotsEndpoints
                 await db.SaveChangesAsync(ct);
 
                 return FloorRefusal(configuration);
+            }
+
+            // Issue 1004: a per-bot base URL replaces the endpoint's, so it is held to the same host allowlist.
+            if (!string.IsNullOrWhiteSpace(request.BaseUrlOverride) &&
+                await LlmEndpointPolicy.RefuseAsync(db, configuration, request.BaseUrlOverride, request.Name, httpContext, ct) is { } llmPolicyRefusal)
+            {
+                return llmPolicyRefusal;
             }
 
             // Issue 583: the audit detail lists only the fields this request actually changed.

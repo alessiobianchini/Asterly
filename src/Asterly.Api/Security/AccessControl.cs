@@ -24,7 +24,7 @@ public static class AccessControl
     /// </summary>
     public const string ReadinessRateLimitPolicy = "readiness";
 
-    private const string AllowRemoteKey = "Access:AllowRemote";
+    private const string AllowRemoteKey = RemoteAccessPolicy.AllowRemoteKey;
 
     private const string ContentSecurityPolicy =
         "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +
@@ -78,7 +78,7 @@ public static class AccessControl
     internal static void AddAsterlyAccessControl(this WebApplicationBuilder builder, string keysPath)
     {
         var configuration = builder.Configuration;
-        var allowRemote = configuration.GetValue<bool>(AllowRemoteKey);
+        var allowRemote = RemoteAccessPolicy.IsAllowed(configuration);
 
         var kestrelUrls = configuration.GetSection("Kestrel:Endpoints").GetChildren().Select(e => e["Url"]);
         var urls = string.Join(';', new[] { builder.WebHost.GetSetting(WebHostDefaults.ServerUrlsKey), configuration["urls"] }
@@ -123,7 +123,7 @@ public static class AccessControl
     /// <summary>Security headers plus loopback/Host checks. Runs before forwarded headers, on the socket peer.</summary>
     internal static void UseAsterlyNetworkGuards(this WebApplication app)
     {
-        var allowRemote = app.Configuration.GetValue<bool>(AllowRemoteKey);
+        var allowRemote = RemoteAccessPolicy.IsAllowed(app.Configuration);
         app.Use(async (context, next) =>
         {
             context.Response.OnStarting(() =>

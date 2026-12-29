@@ -1,3 +1,4 @@
+using Asterly.Api.Agents;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Text.Json;
@@ -119,7 +120,7 @@ public static class SystemDoctor
         }
 
         var providerList = providers.ToList();
-        var endpointChecks = endpoints.Select(e => CheckEndpointAsync(e, httpClientFactory, ct));
+        var endpointChecks = endpoints.Select(e => CheckEndpointAsync(e, httpClientFactory, configuration, ct));
         var pluginChecks = plugins.Select(p => CheckPluginAsync(p, providerList, ct));
         var workspaceChecks = rooms
             .SelectMany(r => ParseFolders(r.AllowedFoldersJson).Select(folder => (r.Id, r.Name, folder)))
@@ -166,15 +167,18 @@ public static class SystemDoctor
         return new DoctorReport(overall, DateTimeOffset.UtcNow, checks);
     }
 
-    private static async Task<DoctorCheck?> CheckEndpointAsync(LlmEndpoint endpoint, IHttpClientFactory httpClientFactory, CancellationToken ct)
+    private static async Task<DoctorCheck?> CheckEndpointAsync(LlmEndpoint endpoint, IHttpClientFactory httpClientFactory, IConfiguration? configuration, CancellationToken ct)
     {
         var label = endpoint.IsDefault ? $"'{endpoint.Name}' (default)" : $"'{endpoint.Name}'";
-        var probe = await Observability.ProbeLlmEndpointAuthAsync(endpoint.BaseUrl, endpoint.ApiKey, httpClientFactory, ct);
+        var probe = await Observability.ProbeLlmEndpointAuthAsync(endpoint.BaseUrl, endpoint.ApiKey, httpClientFactory, ct, configuration);
         var (status, message) = probe switch
         {
             "reachable" => (Ok, $"LLM endpoint {label} is reachable."),
             "credentials_rejected" => (Error, $"LLM endpoint {label} rejected the API key (HTTP 401/403). Check the API key in Settings → LLM endpoints."),
             "not_configured" => (Error, $"LLM endpoint {label} has no valid http(s) base URL."),
+            // Never probed, so the key was not sent: the refusal says which setting decided and which hosts are allowed.
+            Observability.BlockedByPolicy => (Error, $"LLM endpoint {label} was not contacted. " +
+                (LlmEndpointPolicy.Evaluate(configuration, endpoint.BaseUrl).Refusal ?? "Its host is not allowed by the administrator policy.")),
             _ => (endpoint.IsDefault ? Error : Warn, $"LLM endpoint {label} is unreachable. Check that the server is running and the base URL is correct.")
         };
         return new DoctorCheck($"llm:{endpoint.Id}", "llm", $"LLM: {endpoint.Name}", status, message);

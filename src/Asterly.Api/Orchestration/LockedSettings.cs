@@ -1,4 +1,6 @@
+using Asterly.Api.Agents;
 using Asterly.Api.Data;
+using Asterly.Api.Security;
 using Asterly.Api.Plugins;
 
 namespace Asterly.Api.Orchestration;
@@ -74,6 +76,33 @@ public sealed record LockedSettings(IReadOnlyList<string> Keys, ApprovalPolicy? 
         if (McpCommandPolicy.IsConfigured(configuration))
         {
             keys.Add(McpCommandPolicy.AllowedCommandsKey);
+        }
+
+        // Issue 1004: locked as soon as an administrator restricted the hosts at all, including the restriction a
+        // malformed list or an unreadable policy source falls back to (deny everything), because that is what the
+        // enforcement applies.
+        if (LlmEndpointPolicy.IsConfigured(configuration))
+        {
+            keys.Add(LlmEndpointPolicy.AllowedHostsKey);
+        }
+
+        // Issue 1004: only the restrictive direction is a lock, as for Turbo Mode. "Updates:Enabled" of 1 changes
+        // nothing, and a policy that failed closed reports as managed because updates really are off.
+        if (UpdatePolicy.IsDisabled(configuration))
+        {
+            keys.Add(UpdatePolicy.EnabledKey);
+        }
+
+        // Issue 1004: remote access can only be pinned off, so a lock always means "not reachable from the network".
+        if (RemoteAccessPolicy.IsForbidden(configuration))
+        {
+            keys.Add(RemoteAccessPolicy.AllowRemoteKey);
+        }
+
+        // Issue 1004: forwarding can only be forced on, so a lock always means "forwarded to the event log here".
+        if (AuditForwardingPolicy.IsForced(configuration))
+        {
+            keys.Add(AuditForwardingPolicy.EnabledKey);
         }
 
         // No floor is reported as null, not as None, so the UI can tell "this install restricts nothing" from

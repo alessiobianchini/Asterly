@@ -46,12 +46,18 @@ public static class LlmEndpointsApi
             return endpoint is null ? Results.NotFound() : Results.Ok(ToResponse(endpoint));
         });
 
-        group.MapPost("/", async (LlmEndpointUpsertRequest request, AsterlyDbContext db, HttpContext httpContext, CancellationToken ct) =>
+        group.MapPost("/", async (LlmEndpointUpsertRequest request, AsterlyDbContext db, IConfiguration configuration, HttpContext httpContext, CancellationToken ct) =>
         {
             var validationError = await ValidateEndpointRequestAsync(db, request, existingId: null, ct);
             if (validationError is not null)
             {
                 return validationError;
+            }
+
+            // Issue 1004: where chat content may be sent is the administrator's decision, checked before anything is stored.
+            if (await LlmEndpointPolicy.RefuseAsync(db, configuration, request.BaseUrl, request.Name.Trim(), httpContext, ct) is { } policyRefusal)
+            {
+                return policyRefusal;
             }
 
             if (request.IsDefault == true)
@@ -87,7 +93,7 @@ public static class LlmEndpointsApi
             return Results.Created($"/api/endpoints/{endpoint.Id}", ToResponse(endpoint));
         });
 
-        group.MapPut("/{id:guid}", async (Guid id, LlmEndpointUpsertRequest request, AsterlyDbContext db, HttpContext httpContext, CancellationToken ct) =>
+        group.MapPut("/{id:guid}", async (Guid id, LlmEndpointUpsertRequest request, AsterlyDbContext db, IConfiguration configuration, HttpContext httpContext, CancellationToken ct) =>
         {
             var endpoint = await db.LlmEndpoints.FirstOrDefaultAsync(e => e.Id == id, ct);
             if (endpoint is null)
@@ -99,6 +105,11 @@ public static class LlmEndpointsApi
             if (validationError is not null)
             {
                 return validationError;
+            }
+
+            if (await LlmEndpointPolicy.RefuseAsync(db, configuration, request.BaseUrl, request.Name.Trim(), httpContext, ct) is { } policyRefusal)
+            {
+                return policyRefusal;
             }
 
             if (request.IsDefault == true)
@@ -163,6 +174,8 @@ public static class LlmEndpointsApi
             Guid id,
             AsterlyDbContext db,
             IHttpClientFactory httpClientFactory,
+            IConfiguration configuration,
+            HttpContext httpContext,
             CancellationToken ct) =>
         {
             var endpoint = await db.LlmEndpoints.AsNoTracking().FirstOrDefaultAsync(e => e.Id == id, ct);
@@ -177,6 +190,12 @@ public static class LlmEndpointsApi
                 return Results.BadRequest(new { error = "Endpoint BaseUrl must be a valid HTTP or HTTPS URL." });
             }
 
+            // A row saved before the policy existed is refused here too, before a request is built (issue 1004).
+            if (await LlmEndpointPolicy.RefuseAsync(db, configuration, endpoint.BaseUrl, endpoint.Name, httpContext, ct) is { } policyRefusal)
+            {
+                return policyRefusal;
+            }
+
             using var request = BuildDiscoveryRequest(endpoint);
             var configuredHost = baseUri.Host;
 
@@ -185,7 +204,7 @@ public static class LlmEndpointsApi
             {
                 var client = httpClientFactory.CreateClient(DiscoveryHttpClientName);
                 var (firstResponse, refusal) = await FollowRedirectsSafelyAsync(
-                    client, request, configuredHost, ct);
+                    client, request, configuredHost, configuration, ct);
                 if (refusal is not null)
                 {
                     return Results.BadRequest(new { error = refusal });
@@ -199,7 +218,7 @@ public static class LlmEndpointsApi
                     response.Dispose();
                     using var fallbackRequest = BuildAzureModelsFallbackRequest(endpoint);
                     var (fallbackResponse, fallbackRefusal) = await FollowRedirectsSafelyAsync(
-                        client, fallbackRequest, configuredHost, ct);
+                        client, fallbackRequest, configuredHost, configuration, ct);
                     if (fallbackRefusal is not null)
                     {
                         return Results.BadRequest(new { error = fallbackRefusal });
@@ -384,6 +403,7 @@ public static class LlmEndpointsApi
         HttpClient client,
         HttpRequestMessage start,
         string configuredHost,
+        IConfiguration configuration,
         CancellationToken ct)
     {
         // The caller owns `start`; every hop request created here is owned by this method and disposed below.
@@ -405,6 +425,13 @@ public static class LlmEndpointsApi
                     if (next.Scheme != Uri.UriSchemeHttp && next.Scheme != Uri.UriSchemeHttps)
                     {
                         return (null, "Model discovery was redirected to a non-HTTP address, which is refused.");
+                    }
+
+                    // Issue 1004: a redirect may not carry discovery to a host the allowlist does not name.
+                    var hopDecision = LlmEndpointPolicy.EvaluateUri(configuration, next);
+                    if (!hopDecision.Allowed)
+                    {
+                        return (null, hopDecision.Refusal);
                     }
 
                     if (WebSearchPluginProvider.IsPrivateOrLoopbackHost(next))
