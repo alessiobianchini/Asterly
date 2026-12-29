@@ -183,12 +183,21 @@ public sealed record RoomAutomationOverride(
 
     /// <summary>Loads one room's override, or null when it was never changed.</summary>
     public static async Task<RoomAutomationOverride?> LoadAsync(AsterlyDbContext db, Guid roomId, CancellationToken ct)
+        => (await LoadVersionedAsync(db, roomId, ct)).Stored;
+
+    /// <summary>
+    /// The same row read for a write: the override it encodes plus the exact text it was stored as. The text is what
+    /// a conditional save compares against, so it has to be the value this request actually read and not a
+    /// re-serialization of it (issue 1017).
+    /// </summary>
+    public static async Task<(RoomAutomationOverride? Stored, string? Value)> LoadVersionedAsync(
+        AsterlyDbContext db, Guid roomId, CancellationToken ct)
     {
         var value = await db.AppSettings.AsNoTracking()
             .Where(s => s.Key == KeyFor(roomId))
             .Select(s => s.Value)
             .FirstOrDefaultAsync(ct);
-        return FromJson(value);
+        return (FromJson(value), value);
     }
 
     /// <summary>
@@ -228,6 +237,7 @@ public sealed record RoomAutomationOverride(
     /// <summary>Writes or clears one room's override; clearing restores the appsettings values.</summary>
     public static async Task SaveAsync(AsterlyDbContext db, Guid roomId, RoomAutomationOverride stored, CancellationToken ct)
     {
+        // The unconditional path, used by callers that read nothing first; it stays as it was (issue 559).
         var key = KeyFor(roomId);
         var row = await db.AppSettings.FindAsync([key], ct);
         stored = Normalized(stored);
@@ -249,6 +259,53 @@ public sealed record RoomAutomationOverride(
         }
 
         await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>
+    /// Writes or clears one room's override, but only while the row still holds <paramref name="expectedValue"/> — the
+    /// text this request read and merged into. That is what makes the read-merge-write atomic: two requests that read
+    /// the same row both pass an If-Match check computed from their own read, and the second overwrites a change the
+    /// first never saw (issue 1017). Returns false when the row moved, so the caller can refuse with a 409 instead of
+    /// reporting a save that undid someone else's.
+    /// A null <paramref name="expectedValue"/> means the read found no row, so the write may only create one; a row
+    /// that appeared in between is the same lost update in the other direction.
+    /// </summary>
+    public static async Task<bool> TrySaveAsync(
+        AsterlyDbContext db, Guid roomId, RoomAutomationOverride stored, string? expectedValue, CancellationToken ct)
+    {
+        var key = KeyFor(roomId);
+        var normalized = Normalized(stored);
+        // What a save that lands on the configured state stores is no row at all: the room follows appsettings again.
+        var json = normalized.IsEmpty ? null : normalized.ToJson();
+
+        if (json is null)
+        {
+            return expectedValue is null
+                || await db.AppSettings.Where(s => s.Key == key && s.Value == expectedValue)
+                    .ExecuteDeleteAsync(ct) == 1;
+        }
+
+        if (expectedValue is null)
+        {
+            // No row to condition on, so the primary key is the guard: the room can only have one override row, and
+            // the second of two racing inserts is rejected rather than overwriting the first.
+            db.AppSettings.Add(new AppSetting { Key = key, Value = json, UpdatedAt = DateTimeOffset.UtcNow });
+            try
+            {
+                await db.SaveChangesAsync(ct);
+                return true;
+            }
+            catch (DbUpdateException)
+            {
+                return false;
+            }
+        }
+
+        return await db.AppSettings
+            .Where(s => s.Key == key && s.Value == expectedValue)
+            .ExecuteUpdateAsync(target => target
+                .SetProperty(s => s.Value, json)
+                .SetProperty(s => s.UpdatedAt, DateTimeOffset.UtcNow), ct) == 1;
     }
 }
 

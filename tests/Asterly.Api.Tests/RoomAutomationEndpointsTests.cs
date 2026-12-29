@@ -25,7 +25,9 @@ public class RoomAutomationEndpointsTests
     {
         return new WebApplicationFactory<Program>().WithWebHostBuilder(host =>
         {
-            host.UseSetting("ConnectionStrings:DefaultConnection", $"Data Source={dbPath}");
+            // The busy timeout matters only for the concurrent-PUT test below, and is harmless for the rest: a
+            // serialized request never waits on the write lock (issue 1017).
+            host.UseSetting("ConnectionStrings:DefaultConnection", $"Data Source={dbPath};Default Timeout=30");
             foreach (var (key, value) in settings)
             {
                 host.UseSetting(key, value);
@@ -509,6 +511,64 @@ public class RoomAutomationEndpointsTests
         var db = scope.ServiceProvider.GetRequiredService<AsterlyDbContext>();
         Assert.Empty(await db.AppSettings.Where(s => s.Key.StartsWith("automation_override:")).ToListAsync());
         Assert.Empty(await db.AuditEntries.Where(a => a.Action == "room.automation_changed").ToListAsync());
+    }
+
+    // Issue 1017: the If-Match check above compares the tag each request recomputes from *its own* read, so two saves
+    // whose reads both land before either write accept the same precondition and the second undoes the first with no
+    // refusal. The write itself has to be conditioned on the stored value the merge started from.
+    [Fact]
+    public async Task TwoSavesThatOverlapFromTheSameRead_OnlyOneIsApplied()
+    {
+        // A file database with its own connection per scope: an in-memory database would serialise the two requests
+        // and hide the window the test is about (see GroupChatOrchestratorApprovalRaceTests).
+        var dbPath = NewDatabasePath();
+        using var factory = FactoryOn(dbPath,
+            ("Automation:Rooms:0:Name", "automation-room"),
+            ("Automation:Rooms:0:HeartbeatMinutes", "30"),
+            ("Automation:Rooms:0:StallMinutes", "10"));
+        var (id, _) = await SeedRoomAsync(factory, "automation-room");
+        using var tabA = factory.CreateAuthenticatedClient();
+        using var tabB = factory.CreateAuthenticatedClient();
+
+        // Both tabs edit the same room, so both saves take the update path rather than racing to insert a first row.
+        await SaveAsync(tabA, id, new
+        {
+            heartbeatEnabled = true, heartbeatMinutes = 15, watchdogEnabled = true, stallMinutes = 10,
+        }, await VersionAsync(tabA, id));
+
+        var appliedBoth = 0;
+        for (var i = 0; i < 25; i++)
+        {
+            // The state both tabs were shown; each then saves a different interval built on top of it.
+            var seenByBoth = await VersionAsync(tabA, id);
+
+            var results = await Task.WhenAll(
+                SaveAsync(tabA, id, new
+                {
+                    heartbeatEnabled = true, heartbeatMinutes = 21, watchdogEnabled = true, stallMinutes = 10,
+                }, seenByBoth),
+                SaveAsync(tabB, id, new
+                {
+                    heartbeatEnabled = true, heartbeatMinutes = 27, watchdogEnabled = true, stallMinutes = 10,
+                }, seenByBoth));
+
+            appliedBoth += results.Count(r => r.StatusCode == HttpStatusCode.OK) == 2 ? 1 : 0;
+
+            // Whatever the outcome, a refusal has to leave the winner's value in place rather than a mix of the two.
+            var state = await tabA.GetFromJsonAsync<RoomAutomationView>($"/api/rooms/{id}/automation");
+            Assert.Contains(state!.HeartbeatMinutes, new[] { 21, 27 });
+
+            // Rewind to a value distinct from both, so the next round starts from a fresh tag.
+            await SaveAsync(tabA, id, new
+            {
+                heartbeatEnabled = true, heartbeatMinutes = 15 + i % 3, watchdogEnabled = true, stallMinutes = 10,
+            }, await VersionAsync(tabA, id));
+        }
+
+        Assert.Equal(0, appliedBoth);
+
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        File.Delete(dbPath);
     }
 
     [Fact]
