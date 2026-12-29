@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { readAguiEvents } from '../api/aguiStream'
 import {
   ApiError,
   BackendUnreachableError,
@@ -669,63 +670,14 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
           return true
         }
 
-        const reader = response.body.getReader()
-        const decoder = new TextDecoder()
-        let buffer = ''
-        let runEnded = false
-
-        try {
-          while (true) {
-            const { done, value } = await reader.read()
-            if (activeRoomIdRef.current !== targetRoomId) {
-              break
-            }
-
-            if (done) {
-              buffer += decoder.decode()
-            } else {
-              buffer += decoder.decode(value, { stream: true })
-            }
-
-            const frames = buffer.split(/\r?\n\r?\n/)
-            buffer = done ? '' : (frames.pop() ?? '')
-
-            for (const frame of frames) {
-              if (!frame.trim()) continue
-              const lines = frame
-                .split(/\r?\n/)
-                .filter((line) => line.startsWith('data:'))
-                .map((line) => line.slice(5).trimStart())
-
-              if (lines.length === 0) {
-                continue
-              }
-
-              const rawJson = lines.join('\n')
-              if (!rawJson || rawJson === '[DONE]') {
-                continue
-              }
-
-              try {
-                const parsed = JSON.parse(rawJson) as AguiEvent
-                handleAguiEvent(parsed, targetRoomId)
-                runEnded ||= parsed.type === 'RUN_FINISHED' || parsed.type === 'RUN_ERROR'
-              } catch {
-                // Skip malformed SSE frame without aborting the stream.
-              }
-            }
-
-            if (done) {
-              // The server always ends a run with RUN_FINISHED/RUN_ERROR: an earlier end means the stream was cut.
-              if (!runEnded && activeRoomIdRef.current === targetRoomId) {
-                setRecovery('following')
-              }
-              break
-            }
-          }
-        } finally {
-          await reader.cancel().catch(() => {})
-          reader.releaseLock()
+        const runEnded = await readAguiEvents(
+          response.body,
+          () => activeRoomIdRef.current === targetRoomId,
+          (event) => handleAguiEvent(event, targetRoomId),
+        )
+        // The server always ends a run with RUN_FINISHED/RUN_ERROR: an earlier end means the stream was cut.
+        if (!runEnded && activeRoomIdRef.current === targetRoomId) {
+          setRecovery('following')
         }
       } catch (err: unknown) {
         if (activeRoomIdRef.current !== targetRoomId) {
