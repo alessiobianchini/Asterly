@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Group Policy administrative template for Asterly (issue 1004, decision 0022).
+  Every policy writes under HKLM\SOFTWARE\Policies\Asterly, the only machine policy source Asterly reads (decision 0020).
+  A test in tests/Asterly.Api.Tests (AdmxTemplatesTests) pins this file to MachinePolicy.AllowedKeys: the value names,
+  the registry types, and the rule that no policy can write a value the application calls malformed.
+  Policies that only hold in one direction (Access:AllowRemote, Audit:EventLog:Enabled) have no disabledValue, so
+  "Disabled" deletes the value instead of writing the number the application would reject.
+-->
+<policyDefinitions revision="1.0" schemaVersion="1.0" xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
+  <policyNamespaces>
+    <target prefix="asterly" namespace="Asterly.Policies.Asterly" />
+  </policyNamespaces>
+  <resources minRequiredRevision="1.0" />
+  <supportedOn>
+    <definitions>
+      <definition name="SUPPORTED_Windows10" displayName="$(string.SupportedWindows10)" />
+    </definitions>
+  </supportedOn>
+  <categories>
+    <category name="Asterly" displayName="$(string.CategoryAsterly)" />
+  </categories>
+  <policies>
+    <policy name="TurboModeAllowed" class="Machine" displayName="$(string.TurboModeAllowed)" explainText="$(string.TurboModeAllowed_Explain)" key="SOFTWARE\Policies\Asterly" valueName="TurboMode:Allowed">
+      <parentCategory ref="Asterly" />
+      <supportedOn ref="SUPPORTED_Windows10" />
+      <enabledValue>
+        <decimal value="1" />
+      </enabledValue>
+      <disabledValue>
+        <decimal value="0" />
+      </disabledValue>
+    </policy>
+    <policy name="ApprovalMinimumPolicy" class="Machine" displayName="$(string.ApprovalMinimumPolicy)" explainText="$(string.ApprovalMinimumPolicy_Explain)" presentation="$(presentation.ApprovalMinimumPolicy)" key="SOFTWARE\Policies\Asterly">
+      <parentCategory ref="Asterly" />
+      <supportedOn ref="SUPPORTED_Windows10" />
+      <elements>
+        <enum id="ApprovalMinimumPolicy_Value" valueName="Approval:MinimumPolicy" required="true">
+          <item displayName="$(string.ApprovalFloor_None)">
+            <value>
+              <string>None</string>
+            </value>
+          </item>
+          <item displayName="$(string.ApprovalFloor_CriticalOnly)">
+            <value>
+              <string>CriticalOnly</string>
+            </value>
+          </item>
+          <item displayName="$(string.ApprovalFloor_Always)">
+            <value>
+              <string>Always</string>
+            </value>
+          </item>
+        </enum>
+      </elements>
+    </policy>
+    <policy name="McpAllowedCommands" class="Machine" displayName="$(string.McpAllowedCommands)" explainText="$(string.McpAllowedCommands_Explain)" presentation="$(presentation.McpAllowedCommands)" key="SOFTWARE\Policies\Asterly">
+      <parentCategory ref="Asterly" />
+      <supportedOn ref="SUPPORTED_Windows10" />
+      <elements>
+        <multiText id="McpAllowedCommands_List" valueName="Plugins:Mcp:AllowedCommands" />
+      </elements>
+    </policy>
+    <policy name="McpAllowPrivateUrlEndpoints" class="Machine" displayName="$(string.McpAllowPrivateUrlEndpoints)" explainText="$(string.McpAllowPrivateUrlEndpoints_Explain)" key="SOFTWARE\Policies\Asterly" valueName="Plugins:Mcp:AllowPrivateUrlEndpoints">
+      <parentCategory ref="Asterly" />
+      <supportedOn ref="SUPPORTED_Windows10" />
+      <enabledValue>
+        <decimal value="1" />
+      </enabledValue>
+      <disabledValue>
+        <decimal value="0" />
+      </disabledValue>
+    </policy>
+    <policy name="LlmAllowedEndpointHosts" class="Machine" displayName="$(string.LlmAllowedEndpointHosts)" explainText="$(string.LlmAllowedEndpointHosts_Explain)" presentation="$(presentation.LlmAllowedEndpointHosts)" key="SOFTWARE\Policies\Asterly">
+      <parentCategory ref="Asterly" />
+      <supportedOn ref="SUPPORTED_Windows10" />
+      <elements>
+        <multiText id="LlmAllowedEndpointHosts_List" valueName="Llm:AllowedEndpointHosts" />
+      </elements>
+    </policy>
+    <policy name="UpdatesEnabled" class="Machine" displayName="$(string.UpdatesEnabled)" explainText="$(string.UpdatesEnabled_Explain)" key="SOFTWARE\Policies\Asterly" valueName="Updates:Enabled">
+      <parentCategory ref="Asterly" />
+      <supportedOn ref="SUPPORTED_Windows10" />
+      <enabledValue>
+        <decimal value="1" />
+      </enabledValue>
+      <disabledValue>
+        <decimal value="0" />
+      </disabledValue>
+    </policy>
+    <policy name="ForbidRemoteAccess" class="Machine" displayName="$(string.ForbidRemoteAccess)" explainText="$(string.ForbidRemoteAccess_Explain)" key="SOFTWARE\Policies\Asterly" valueName="Access:AllowRemote">
+      <parentCategory ref="Asterly" />
+      <supportedOn ref="SUPPORTED_Windows10" />
+      <enabledValue>
+        <decimal value="0" />
+      </enabledValue>
+    </policy>
+    <policy name="ForwardAuditToEventLog" class="Machine" displayName="$(string.ForwardAuditToEventLog)" explainText="$(string.ForwardAuditToEventLog_Explain)" key="SOFTWARE\Policies\Asterly" valueName="Audit:EventLog:Enabled">
+      <parentCategory ref="Asterly" />
+      <supportedOn ref="SUPPORTED_Windows10" />
+      <enabledValue>
+        <decimal value="1" />
+      </enabledValue>
+    </policy>
+  </policies>
+</policyDefinitions>
