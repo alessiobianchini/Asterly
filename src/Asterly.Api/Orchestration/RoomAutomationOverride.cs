@@ -184,36 +184,23 @@ public sealed record RoomAutomationOverride(
     /// <summary>Loads one room's override, or null when it was never changed.</summary>
     public static async Task<RoomAutomationOverride?> LoadAsync(AsterlyDbContext db, Guid roomId, CancellationToken ct)
     {
-        var (stored, _) = await LoadWithVersionAsync(db, roomId, ct);
-        return stored;
-    }
-
-    /// <summary>
-    /// Reads one room's override and the version tag naming the state it was read from (issue 577). The PUT is a
-    /// read-merge-write, so it has to know which state it merged into; without that, a second tab's save silently
-    /// discards whatever the first one changed. The tag hashes the stored JSON, so it needs no column and no schema
-    /// change (#113). It names the stored override only: a room following appsettings, or an override that resolves
-    /// to nothing, both tag the absent row.
-    /// </summary>
-    public static async Task<(RoomAutomationOverride? Stored, string Version)> LoadWithVersionAsync(
-        AsterlyDbContext db, Guid roomId, CancellationToken ct)
-    {
         var value = await db.AppSettings.AsNoTracking()
             .Where(s => s.Key == KeyFor(roomId))
             .Select(s => s.Value)
             .FirstOrDefaultAsync(ct);
-        return (FromJson(value), TagFor(value));
+        return FromJson(value);
     }
 
     /// <summary>
-    /// The tag of the state <see cref="SaveAsync"/> would leave behind for this override, so a save can answer with
-    /// the precondition for its own result without reading the row back.
+    /// The tag naming a state the client was shown (issues 577, 1015). The PUT is a read-merge-write, so it has to
+    /// know which state it merged into; without that, a second tab's save silently discards whatever the first one
+    /// changed. The tag is derived from the effective view rather than from the stored row, because appsettings is
+    /// part of that state: a row-only tag was identical before and after an edit to "Automation:Rooms", so a tab
+    /// opened before the edit could save the values it had read and pin them as an override, hiding the edit for
+    /// good. Deriving it keeps the tag free of any column or schema change (#113).
     /// </summary>
-    public static string VersionFor(RoomAutomationOverride? stored) =>
-        TagFor(stored is null || Normalized(stored).IsEmpty ? null : Normalized(stored).ToJson());
-
-    private static string TagFor(string? value) =>
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value ?? "<no override>"))[..8]).ToLowerInvariant();
+    public static string VersionFor(RoomAutomationStateView state) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(state, JsonOptions)))[..8]).ToLowerInvariant();
 
     /// <summary>Loads every override, used once per tick to find rooms that only the UI turned on.</summary>
     public static async Task<Dictionary<Guid, RoomAutomationOverride>> LoadAllAsync(AsterlyDbContext db, CancellationToken ct)

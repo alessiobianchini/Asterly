@@ -28,11 +28,13 @@ internal static class RoomAutomationEndpoints
                 return Results.NotFound();
             }
 
-            var (stored, version) = await RoomAutomationOverride.LoadWithVersionAsync(db, room.Id, ct);
-            // The tag names the state this answer describes, so a later save can say which state it edited (issue 577).
-            httpContext.Response.Headers.ETag = QuoteTag(version);
-            return Results.Ok(RoomAutomationOverride.State(RoomAutomationOverride.Resolve(Configured(room.Name, configuration), stored)
-                ?? RoomAutomationOverride.OffBase(room.Name)));
+            var stored = await RoomAutomationOverride.LoadAsync(db, room.Id, ct);
+            // The tag names the state this answer describes, so a later save can say which state it edited (issues 577,
+            // 1015): the effective view — appsettings with the row on top — not the row alone.
+            var state = RoomAutomationOverride.State(RoomAutomationOverride.Resolve(Configured(room.Name, configuration), stored)
+                ?? RoomAutomationOverride.OffBase(room.Name));
+            httpContext.Response.Headers.ETag = QuoteTag(RoomAutomationOverride.VersionFor(state));
+            return Results.Ok(state);
         });
 
         group.MapPut("/{id:guid}/automation", async (
@@ -89,13 +91,17 @@ internal static class RoomAutomationEndpoints
             }
 
             var configured = Configured(room.Name, configuration);
-            var (stored, currentVersion) = await RoomAutomationOverride.LoadWithVersionAsync(db, id, ct);
+            var stored = await RoomAutomationOverride.LoadAsync(db, id, ct);
+            // The state a client that read before this request would have seen, and therefore the state its If-Match
+            // names (issues 577, 1015).
+            var currentTag = RoomAutomationOverride.VersionFor(RoomAutomationOverride.State(
+                RoomAutomationOverride.Resolve(configured, stored) ?? RoomAutomationOverride.OffBase(room.Name)));
 
             // The merge below starts from the row it just read, so a client that read a different state would silently
             // undo whatever happened in between (issue 577). If-Match carries the tag from that read; a client that
             // sends none has no state to be stale about, so its write stays unconditional.
             if (httpContext.Request.Headers.IfMatch is { Count: > 0 } ifMatch
-                && !IfMatchAccepts(ifMatch, currentVersion))
+                && !IfMatchAccepts(ifMatch, currentTag))
             {
                 // 409 rather than RFC 9110's 412 for a failed If-Match, matching the decision recorded on issue 577
                 // and the client's single "someone else saved first" branch.
@@ -127,8 +133,9 @@ internal static class RoomAutomationEndpoints
             await RoomAutomationOverride.SaveAsync(db, id, saved, ct);
 
             var result = RoomAutomationOverride.State(await EffectiveConfigAsync(db, room, configuration, ct));
-            // The tag of the state just written, so the caller's next save has a precondition that holds.
-            httpContext.Response.Headers.ETag = QuoteTag(RoomAutomationOverride.VersionFor(saved));
+            // The tag of the state this save produced, so the caller's next save has a precondition that holds and a
+            // fresh GET computes the same one (issues 577, 1015).
+            httpContext.Response.Headers.ETag = QuoteTag(RoomAutomationOverride.VersionFor(result));
             // "disabled"/"enabled" would misreport the common case: turning one job off in a room that keeps the
             // other running. The audit says whether automation started, stopped or just changed.
             var anyAfter = result.HeartbeatEnabled || result.WatchdogEnabled;
