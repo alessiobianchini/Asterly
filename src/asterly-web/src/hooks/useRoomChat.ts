@@ -131,10 +131,10 @@ export interface DeferredMessage {
   content: string
 }
 
-/** Status pill text: a retry reads as a sentence for people; other statuses keep their `status: detail` form. */
+/** Status pill text for people: the server's detail is already a sentence, so the internal status code is not shown. */
 export function describeOrchestratorStatus(status: string, detail?: string | null): string {
   if (status === 'retrying') return detail ? `Reconnecting: ${detail}` : 'Reconnecting'
-  return detail ? `${status}: ${detail}` : status
+  return detail || status.replaceAll('_', ' ')
 }
 
 export function useRoomChat(roomId: string | null): UseRoomChatResult {

@@ -1,7 +1,7 @@
 {
   "name": "Asterly — Multi-Agent Workspace",
   "short_name": "Asterly",
-  "description": "Multi-agent workspace for orchestrating AI agents, collaborating in chat rooms, and managing shared knowledge.",
+  "description": "Asterly is a self-hosted Windows app for multi-agent chat rooms: LLM bots with roles, tools through plugins and MCP, human approval of risky actions, an audit log, and your own LLM endpoint.",
   "id": "/",
   "start_url": "/",
   "scope": "/",

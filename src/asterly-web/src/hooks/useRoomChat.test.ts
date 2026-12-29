@@ -799,8 +799,11 @@ describe('describeOrchestratorStatus', () => {
     )
   })
 
-  it('keeps other statuses as status: detail, or just the status without detail', () => {
-    expect(describeOrchestratorStatus('watchdog_resume', 'resuming Dev')).toBe('watchdog_resume: resuming Dev')
+  it('shows the detail alone, or a readable status when there is none', () => {
+    expect(describeOrchestratorStatus('waiting_approval', 'Waiting for approval for Dev...')).toBe(
+      'Waiting for approval for Dev...',
+    )
+    expect(describeOrchestratorStatus('selecting_speaker', null)).toBe('selecting speaker')
     expect(describeOrchestratorStatus('selecting', undefined)).toBe('selecting')
   })
 })

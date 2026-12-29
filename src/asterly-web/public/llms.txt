@@ -1,18 +1,22 @@
-# Asterly — Multi-Agent Workspace
+# Asterly
 
-> Asterly is a multi-agent workspace for orchestrating AI agents, collaborating in chat rooms, and managing shared knowledge.
+> Asterly is a self-hosted Windows desktop app for multi-agent chat rooms: LLM bots with roles, tools through plugins and MCP, human approval of risky actions, an audit log, and your own LLM endpoint. MIT license. One trusted local user per install.
 
-## Overview
-
-Asterly provides a unified web interface for interacting with multiple AI agents, configuring workspace rules and models, and browsing the built-in knowledge wiki.
+This page is the local web interface of an Asterly install. It runs on the user's machine and is not a public service. Documentation and source: https://github.com/alessiobianchini/Asterly
 
 ## Routes
 
-- `/`: Main multi-agent chat workspace.
-- `/wiki`: Knowledge base and documentation wiki.
-- `/settings`: Workspace, agent, and model configuration.
+- `/`: chat rooms with `@mention` routing between bots.
+- `/wiki`: the in-app Wiki, project knowledge for the bots.
+- `/settings`: bots, rooms, LLM endpoints, plugins and MCP servers, skills, audit export and settings import and export.
 
-## Technical Stack
+## Docs
 
-- Frontend: React, TypeScript, Vite, Tailwind CSS
-- Backend: .NET (Asterly.Api, Asterly.AppHost, Asterly.ServiceDefaults)
+- [Documentation index](https://github.com/alessiobianchini/Asterly/blob/main/docs/README.md)
+- [Architecture and security](https://github.com/alessiobianchini/Asterly/blob/main/docs/architecture-security.md)
+
+## Technical stack
+
+- Desktop host: .NET 11 Windows tray application embedding the API and the web assets.
+- Backend: ASP.NET Core minimal API (`Asterly.Api`), SQLite, AG-UI streaming.
+- Frontend: React 19, TypeScript, Vite, Tailwind CSS.
