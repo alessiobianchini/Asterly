@@ -449,6 +449,23 @@ public class RoomAutomationEndpointsTests
     }
 
     [Fact]
+    public async Task APreconditionThatNamesNoTagIsRefusedRatherThanAppliedToEverything()
+    {
+        // "If-Match: \"\"" carries a header, so the caller asked to be guarded, but it names no state. Treated as
+        // unconditional it would overwrite a privileged setting with no precondition at all (issue 1017 review, F3).
+        using var factory = Factory(("Automation:Rooms:0:Name", "automation-room"));
+        using var client = factory.CreateAuthenticatedClient();
+        var (id, _) = await SeedRoomAsync(factory, "automation-room");
+        await SaveAsync(client, id, new { heartbeatEnabled = true, heartbeatMinutes = 20 });
+
+        var response = await SaveAsync(client, id, new { heartbeatEnabled = false }, "\"\"");
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal(new RoomAutomationView(true, 20, true, 10),
+            await client.GetFromJsonAsync<RoomAutomationView>($"/api/rooms/{id}/automation"));
+    }
+
+    [Fact]
     public async Task AWildcardPreconditionWritesWhateverIsStored()
     {
         // If-Match: * means "write regardless of the current state". It can never detect a lost write, so the
@@ -553,6 +570,9 @@ public class RoomAutomationEndpointsTests
                 }, seenByBoth));
 
             appliedBoth += results.Count(r => r.StatusCode == HttpStatusCode.OK) == 2 ? 1 : 0;
+            // Refusing both every round would satisfy "not both" without ever applying a save, so the other half of
+            // the contract is asserted here: this race always lets exactly one writer through (issue 1017 review).
+            Assert.Equal(1, results.Count(r => r.StatusCode == HttpStatusCode.OK));
 
             // Whatever the outcome, a refusal has to leave the winner's value in place rather than a mix of the two.
             var state = await tabA.GetFromJsonAsync<RoomAutomationView>($"/api/rooms/{id}/automation");

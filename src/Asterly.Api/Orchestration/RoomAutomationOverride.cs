@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Asterly.Api.Data;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
 namespace Asterly.Api.Orchestration;
@@ -280,23 +281,39 @@ public sealed record RoomAutomationOverride(
 
         if (json is null)
         {
-            return expectedValue is null
-                || await db.AppSettings.Where(s => s.Key == key && s.Value == expectedValue)
-                    .ExecuteDeleteAsync(ct) == 1;
+            if (expectedValue is null)
+            {
+                // The read found no row, so a clear has nothing of its own to delete. It is not automatically right,
+                // though: a save that landed in between created a row, and reporting success here would leave that
+                // value in place while the caller believes the override is gone. Refusing is the honest answer
+                // (issue 1017 review). The check cannot be atomic without a transaction, so it narrows the window
+                // rather than closing it; the write and clear paths above do condition on a value and are exact.
+                return !await db.AppSettings.AnyAsync(s => s.Key == key, ct);
+            }
+
+            return await db.AppSettings.Where(s => s.Key == key && s.Value == expectedValue)
+                .ExecuteDeleteAsync(ct) == 1;
         }
 
         if (expectedValue is null)
         {
             // No row to condition on, so the primary key is the guard: the room can only have one override row, and
             // the second of two racing inserts is rejected rather than overwriting the first.
-            db.AppSettings.Add(new AppSetting { Key = key, Value = json, UpdatedAt = DateTimeOffset.UtcNow });
+            var setting = new AppSetting { Key = key, Value = json, UpdatedAt = DateTimeOffset.UtcNow };
+            db.AppSettings.Add(setting);
             try
             {
                 await db.SaveChangesAsync(ct);
                 return true;
             }
-            catch (DbUpdateException)
+            catch (DbUpdateException ex) when (IsAlreadyPresent(ex))
             {
+                // Only a unique-key collision means "someone else's save landed first". A full disk or a locked
+                // database raises the same exception type, and answering 409 for those would tell the user another
+                // change won when nothing did; those propagate as the 500 they are (issue 1017 review, point 1).
+                // The rejected INSERT also has to leave the context, or whatever the caller saves next re-runs it,
+                // collides with the winner's row again, and turns this 409 into a 500.
+                db.Entry(setting).State = EntityState.Detached;
                 return false;
             }
         }
@@ -307,6 +324,28 @@ public sealed record RoomAutomationOverride(
                 .SetProperty(s => s.Value, json)
                 .SetProperty(s => s.UpdatedAt, DateTimeOffset.UtcNow), ct) == 1;
     }
+
+    /// <summary>
+    /// Whether a failed save is the one failure this path can read as "someone else wrote first": a SQLite
+    /// constraint violation (SQLITE_CONSTRAINT, error 19). Anything else the same exception type carries — a full
+    /// disk, a locked database, a broken connection — is not a conflict, and answering 409 for those would claim
+    /// another change won when nothing did (issue 1017 review, point 1).
+    /// </summary>
+    private static bool IsAlreadyPresent(Exception ex)
+    {
+        for (Exception? current = ex; current is not null; current = current.InnerException)
+        {
+            if (current is SqliteException sqlite)
+            {
+                return sqlite.SqliteErrorCode == SqliteConstraintError;
+            }
+        }
+
+        return false;
+    }
+
+    // SQLITE_CONSTRAINT, the main code every UNIQUE and PRIMARY KEY failure reports.
+    private const int SqliteConstraintError = 19;
 }
 
 /// <summary>Body of GET/PUT <c>/api/rooms/{id}/automation</c>: the effective per-room automation state.</summary>

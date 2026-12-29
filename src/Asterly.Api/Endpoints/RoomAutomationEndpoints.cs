@@ -143,7 +143,7 @@ internal static class RoomAutomationEndpoints
                 if (!await RoomAutomationOverride.TrySaveAsync(db, id, saved, storedValue, ct))
                 {
                     // Someone else's save landed between this request's read and its write, and their change is in the
-                    // row. Refusing keeps the audit honest: nothing was changed and nothing is logged.
+                    // row. Refusing keeps the audit honest: nothing was changed and nothing is logged (#577).
                     return AutomationConflict();
                 }
             }
@@ -229,11 +229,25 @@ internal static class RoomAutomationEndpoints
 
     /// <summary>
     /// Whether an If-Match header asks for no protection at all: a lone wildcard. Such a caller cannot be refused for
-    /// a state it never named, so its write stays unconditional even though the tag check passes.
+    /// a state it never named, so its write stays unconditional even though the tag check passes. A header that names
+    /// nothing at all (<c>If-Match: ""</c>) is not "no protection": it names no state either, so it is treated as
+    /// guarded. That case is already refused by <see cref="IfMatchAccepts"/> before this is consulted, and keeping the
+    /// two helpers honest about it is what stops the ordering of those checks from silently becoming an
+    /// unconditional write of a privileged setting (issue 1017 review).
     /// </summary>
-    private static bool IfMatchIsUnconditional(StringValues ifMatch) =>
+    private static bool IfMatchIsUnconditional(StringValues ifMatch)
+    {
+        var candidates = IfMatchCandidates(ifMatch).ToList();
+        return candidates.Count > 0 && candidates.All(candidate => candidate == "*");
+    }
+
+    /// <summary>
+    /// The tags an If-Match header offers: each value split on commas, whitespace and weak markers removed, so both
+    /// helpers above and below read the header the same way.
+    /// </summary>
+    private static IEnumerable<string> IfMatchCandidates(StringValues ifMatch) =>
         ifMatch.SelectMany(v => (v ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            .All(candidate => (candidate.StartsWith("W/", StringComparison.OrdinalIgnoreCase) ? candidate[2..] : candidate) == "*");
+            .Select(candidate => candidate.StartsWith("W/", StringComparison.OrdinalIgnoreCase) ? candidate[2..] : candidate);
 
     /// <summary>An ETag header value: the strong form, quoted, of the tag the body and If-Match both use.</summary>
     private static string QuoteTag(string tag) => $"\"{tag}\"";
@@ -246,10 +260,9 @@ internal static class RoomAutomationEndpoints
     private static bool IfMatchAccepts(StringValues ifMatch, string currentTag)
     {
         var quoted = QuoteTag(currentTag);
-        foreach (var candidate in ifMatch.SelectMany(v => (v ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)))
+        foreach (var value in IfMatchCandidates(ifMatch))
         {
             // A weak tag ([W/"x"]) from a proxy still names the state it came from, so compare the value inside it.
-            var value = candidate.StartsWith("W/", StringComparison.OrdinalIgnoreCase) ? candidate[2..] : candidate;
             if (value == "*" || value == quoted || value.Trim('"') == currentTag)
             {
                 return true;
