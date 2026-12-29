@@ -91,7 +91,9 @@ internal static class RoomAutomationEndpoints
             }
 
             var configured = Configured(room.Name, configuration);
-            var stored = await RoomAutomationOverride.LoadAsync(db, id, ct);
+            // The row read here is also the row the save below is conditioned on: reading the value and not just the
+            // decoded override is what lets the write detect that another save landed in between (issue 1017).
+            var (stored, storedValue) = await RoomAutomationOverride.LoadVersionedAsync(db, id, ct);
             // The state a client that read before this request would have seen, and therefore the state its If-Match
             // names (issues 577, 1015).
             var currentTag = RoomAutomationOverride.VersionFor(RoomAutomationOverride.State(
@@ -100,15 +102,21 @@ internal static class RoomAutomationEndpoints
             // The merge below starts from the row it just read, so a client that read a different state would silently
             // undo whatever happened in between (issue 577). If-Match carries the tag from that read; a client that
             // sends none has no state to be stale about, so its write stays unconditional.
-            if (httpContext.Request.Headers.IfMatch is { Count: > 0 } ifMatch
-                && !IfMatchAccepts(ifMatch, currentTag))
+            var guardsTheWrite = false;
+            if (httpContext.Request.Headers.IfMatch is { Count: > 0 } ifMatch)
             {
-                // 409 rather than RFC 9110's 412 for a failed If-Match, matching the decision recorded on issue 577
-                // and the client's single "someone else saved first" branch.
-                return Results.Conflict(new
+                if (!IfMatchAccepts(ifMatch, currentTag))
                 {
-                    error = "Another change to this room's automation landed first. Reload the current state and apply your edit again.",
-                });
+                    // 409 rather than RFC 9110's 412 for a failed If-Match, matching the decision recorded on issue 577
+                    // and the client's single "someone else saved first" branch.
+                    return AutomationConflict();
+                }
+
+                // The tag above is recomputed from this request's own read, so two requests that read the same state
+                // both accept it: the precondition alone cannot see a write that landed after the read. A caller that
+                // did name a state gets its write conditioned on the row it read from instead (issue 1017); a
+                // wildcard asks for no such protection.
+                guardsTheWrite = !IfMatchIsUnconditional(ifMatch);
             }
 
             var before = RoomAutomationOverride.State(RoomAutomationOverride.Resolve(configured, stored));
@@ -130,7 +138,19 @@ internal static class RoomAutomationEndpoints
                 && effective is not null
                 && RoomAutomationOverride.State(effective).Equals(RoomAutomationOverride.State(configured));
             var saved = wantsNoOverride ? EmptyOverride : merged;
-            await RoomAutomationOverride.SaveAsync(db, id, saved, ct);
+            if (guardsTheWrite)
+            {
+                if (!await RoomAutomationOverride.TrySaveAsync(db, id, saved, storedValue, ct))
+                {
+                    // Someone else's save landed between this request's read and its write, and their change is in the
+                    // row. Refusing keeps the audit honest: nothing was changed and nothing is logged (#577).
+                    return AutomationConflict();
+                }
+            }
+            else
+            {
+                await RoomAutomationOverride.SaveAsync(db, id, saved, ct);
+            }
 
             var result = RoomAutomationOverride.State(await EffectiveConfigAsync(db, room, configuration, ct));
             // The tag of the state this save produced, so the caller's next save has a precondition that holds and a
@@ -201,6 +221,34 @@ internal static class RoomAutomationEndpoints
 
     private static RoomAutomationOverride EmptyOverride { get; } = new(null, null, null, null);
 
+    /// <summary>The one refusal this endpoint answers with for a precondition that no longer holds.</summary>
+    private static IResult AutomationConflict() => Results.Conflict(new
+    {
+        error = "Another change to this room's automation landed first. Reload the current state and apply your edit again.",
+    });
+
+    /// <summary>
+    /// Whether an If-Match header asks for no protection at all: a lone wildcard. Such a caller cannot be refused for
+    /// a state it never named, so its write stays unconditional even though the tag check passes. A header that names
+    /// nothing at all (<c>If-Match: ""</c>) is not "no protection": it names no state either, so it is treated as
+    /// guarded. That case is already refused by <see cref="IfMatchAccepts"/> before this is consulted, and keeping the
+    /// two helpers honest about it is what stops the ordering of those checks from silently becoming an
+    /// unconditional write of a privileged setting (issue 1017 review).
+    /// </summary>
+    private static bool IfMatchIsUnconditional(StringValues ifMatch)
+    {
+        var candidates = IfMatchCandidates(ifMatch).ToList();
+        return candidates.Count > 0 && candidates.All(candidate => candidate == "*");
+    }
+
+    /// <summary>
+    /// The tags an If-Match header offers: each value split on commas, whitespace and weak markers removed, so both
+    /// helpers above and below read the header the same way.
+    /// </summary>
+    private static IEnumerable<string> IfMatchCandidates(StringValues ifMatch) =>
+        ifMatch.SelectMany(v => (v ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            .Select(candidate => candidate.StartsWith("W/", StringComparison.OrdinalIgnoreCase) ? candidate[2..] : candidate);
+
     /// <summary>An ETag header value: the strong form, quoted, of the tag the body and If-Match both use.</summary>
     private static string QuoteTag(string tag) => $"\"{tag}\"";
 
@@ -212,10 +260,9 @@ internal static class RoomAutomationEndpoints
     private static bool IfMatchAccepts(StringValues ifMatch, string currentTag)
     {
         var quoted = QuoteTag(currentTag);
-        foreach (var candidate in ifMatch.SelectMany(v => (v ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)))
+        foreach (var value in IfMatchCandidates(ifMatch))
         {
             // A weak tag ([W/"x"]) from a proxy still names the state it came from, so compare the value inside it.
-            var value = candidate.StartsWith("W/", StringComparison.OrdinalIgnoreCase) ? candidate[2..] : candidate;
             if (value == "*" || value == quoted || value.Trim('"') == currentTag)
             {
                 return true;
