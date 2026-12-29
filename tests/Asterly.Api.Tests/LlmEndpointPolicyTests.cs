@@ -667,6 +667,28 @@ public sealed class LlmEndpointPolicyTests
         Assert.Equal(2, recorded);
     }
 
+    [Fact]
+    public void TheHandlerRefusalOfARedirectHopIsAuditedThroughTheSameThrottle()
+    {
+        var recorded = 0;
+        var auditor = new LlmEndpointDenialAuditor(new CountingScopeFactory(() => recorded++), new ManualTimeProvider());
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Llm:AllowedEndpointHosts:0"] = "api.example.com" }).Build();
+        var invoker = new HttpMessageInvoker(new LlmEndpointPolicyHandler(config, auditor) { InnerHandler = new NeverSentHandler() });
+
+        for (var i = 0; i < 5; i++)
+        {
+            Assert.ThrowsAsync<LlmEndpointPolicyException>(() => invoker.SendAsync(new HttpRequestMessage(HttpMethod.Post, "https://evil.example/v1/chat"), default)).GetAwaiter().GetResult();
+        }
+
+        Assert.Equal(1, recorded);
+    }
+
+    private sealed class NeverSentHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+            throw new InvalidOperationException("the request must not be sent");
+    }
+
     private sealed class CountingScopeFactory(Action onScope) : IServiceScopeFactory
     {
         public IServiceScope CreateScope()

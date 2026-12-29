@@ -135,7 +135,7 @@ public static class AsterlyHost
                 builder.Configuration))
             // Issue 1004: every request this client sends is held to Llm:AllowedEndpointHosts, hop by hop.
             .ConfigureAdditionalHttpMessageHandlers((handlers, services) =>
-                handlers.Add(new LlmEndpointPolicyHandler(services.GetRequiredService<IConfiguration>())));
+                handlers.Add(new LlmEndpointPolicyHandler(services.GetRequiredService<IConfiguration>(), services.GetService<LlmEndpointDenialAuditor>())));
         // Built-in plugin providers (#256): same reason as model discovery - a configured endpoint must not be able
         // to aim the API process at an internal address through a redirect it chases inside its own handler. The
         // vetted hop-walk in SafeEndpointClient is the only thing that follows them.
@@ -158,7 +158,7 @@ public static class AsterlyHost
             {
                 handlers.Clear();
                 // Issue 1004: the readiness and doctor probes send the endpoint's API key, so they obey the allowlist.
-                handlers.Add(new LlmEndpointPolicyHandler(services.GetRequiredService<IConfiguration>()));
+                handlers.Add(new LlmEndpointPolicyHandler(services.GetRequiredService<IConfiguration>(), services.GetService<LlmEndpointDenialAuditor>()));
             });
         // LLM calls: no handler-level retries (the orchestrator retries only before the first token); the connect
         // timeout comes from Resilience:ConnectTimeoutSeconds, the 10-minute cap bounds a whole streamed answer.
@@ -187,7 +187,7 @@ public static class AsterlyHost
                 // refused hop leaves a server-side trace instead of only an opaque SDK error in the chat.
                 handlers.Add(new EndpointRedirectPolicy(services.GetRequiredService<ILoggerFactory>().CreateLogger<EndpointRedirectPolicy>()));
                 // Inside the redirect handler, so a replayed hop is checked as well as the first request (issue 1004).
-                handlers.Add(new LlmEndpointPolicyHandler(services.GetRequiredService<IConfiguration>()));
+                handlers.Add(new LlmEndpointPolicyHandler(services.GetRequiredService<IConfiguration>(), services.GetService<LlmEndpointDenialAuditor>()));
             });
         builder.Services.AddSingleton<IBotPluginProvider, GitHubPluginProvider>();
         builder.Services.AddSingleton<IBotPluginProvider, AzureDevOpsPluginProvider>();

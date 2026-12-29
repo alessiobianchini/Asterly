@@ -174,6 +174,11 @@ A call-time refusal fails the run with the same readable message, sends nothing,
 every 15 minutes. Existing rows are never deleted: fix them in **Settings > LLM Endpoints**. The seeded default endpoint
 points at a local address, so on a machine with this policy either list that host or replace the endpoint.
 
+**Scope.** The list covers LLM endpoints only. Plugins, `web_fetch`, CLI agents, MCP servers and the Telegram bridge can
+still send content elsewhere and are governed by their own settings ([MCP command policy](#mcp-command-policy),
+the plugin and web fetch settings). A redirect from an allowed host to an unlisted one is refused too, and is audited
+like any other refusal. A refusal is final: it is not retried and does not put the room into outage recovery.
+
 The same key is read from `appsettings.json`, the environment (indexed keys) or the command line
 like the MCP allowlist, and is pinned the same way; the registry is what holds against the account Asterly runs as.
 

@@ -375,14 +375,17 @@ public sealed class LlmEndpointDenialAuditor(IServiceScopeFactory scopes, TimePr
 }
 
 /// <summary>Holds every request of the LLM clients to the allowlist, whichever hop it is, so a redirect cannot leave it.</summary>
-internal sealed class LlmEndpointPolicyHandler(IConfiguration configuration) : DelegatingHandler
+internal sealed class LlmEndpointPolicyHandler(IConfiguration configuration, LlmEndpointDenialAuditor? auditor = null) : DelegatingHandler
 {
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         var decision = LlmEndpointPolicy.EvaluateUri(configuration, request.RequestUri);
         if (!decision.Allowed)
         {
-            throw new LlmEndpointPolicyException(decision.Refusal ?? "The LLM endpoint host is not allowed.");
+            var refusal = decision.Refusal ?? "The LLM endpoint host is not allowed.";
+            // A redirect hop or a replayed request is refused here, not by the factory, so it is audited here too.
+            auditor?.Record(request.RequestUri?.OriginalString, "request", refusal);
+            throw new LlmEndpointPolicyException(refusal);
         }
 
         return base.SendAsync(request, cancellationToken);
