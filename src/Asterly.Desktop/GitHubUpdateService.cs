@@ -76,6 +76,20 @@ internal static class GitHubUpdateService
     }
 
     /// <summary>
+    /// Whether an administrator owns updates on this machine (issue 1004): a per-machine install never self-updates,
+    /// and the machine policy value <c>Updates:Enabled</c> of 0 switches the check off for every install. Both
+    /// answers come from sources the local user cannot write, so the user settings file never turns it back on.
+    /// </summary>
+    internal static bool IsManagedByAdministrator(
+        Func<string?> executablePathProbe,
+        Func<string?> programFilesPathProbe,
+        Func<bool> policyDisablesUpdates)
+    {
+        ArgumentNullException.ThrowIfNull(policyDisablesUpdates);
+        return IsInstalledUnderProgramFiles(executablePathProbe, programFilesPathProbe) || policyDisablesUpdates();
+    }
+
+    /// <summary>
     /// The one way the update client is built. Issue #302: the framework's own redirect handling has to be off, because
     /// <see cref="SendVettedRequestAsync"/> is what checks every hop - and a hop it follows silently is a hop that never
     /// reaches the host allowlist, which is how a <c>*.github.com</c> response could probe loopback.

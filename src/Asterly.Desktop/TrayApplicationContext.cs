@@ -453,7 +453,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         {
             SetUpdateMenuItemText("Updates managed by IT");
             MessageBox.Show(
-                "Updates for this per-machine installation are managed by your IT administrator. Contact them to install updates.",
+                "Updates for this installation are managed by your IT administrator. Contact them to install updates.",
                 "Asterly Updates",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Information);
@@ -505,9 +505,11 @@ internal sealed class TrayApplicationContext : ApplicationContext
         }
     }
 
-    private static bool IsMachineWideInstall() => GitHubUpdateService.IsInstalledUnderProgramFiles(
+    // Machine-wide installs and machines whose Updates:Enabled policy is 0 both leave updates to the administrator.
+    private static bool IsMachineWideInstall() => GitHubUpdateService.IsManagedByAdministrator(
         () => Environment.ProcessPath,
-        () => Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles));
+        () => Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+        Asterly.Api.Orchestration.UpdatePolicy.IsDisabledByMachinePolicy);
 
     private async Task PromptAndInstallUpdateAsync(UpdateCheckResult update)
     {

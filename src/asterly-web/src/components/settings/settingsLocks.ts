@@ -10,6 +10,7 @@ export const APPROVAL_FLOOR_KEY = 'Approval:MinimumPolicy'
 export const TURBO_LOCK_KEY = 'TurboMode:Allowed'
 export const MCP_ALLOWLIST_KEY = 'Plugins:Mcp:AllowedCommands'
 export const LLM_HOSTS_KEY = 'Llm:AllowedEndpointHosts'
+export const UPDATES_KEY = 'Updates:Enabled'
 
 /** What an install that never mentions a policy reports: no floor, which is not the same answer as a floor of None. */
 export type ApprovalFloor = ApprovalPolicy | null | undefined
@@ -241,6 +242,12 @@ const LOCKED_SETTING_COPY: Record<string, LockedSettingCopy> = {
     // The refusal the save returns names the allowed hosts, so the card does not repeat a list it cannot keep current.
     reason:
       'Your organization decides which hosts may be used as LLM endpoints. An endpoint on another host cannot be saved or used. Changes apply after the app restarts.',
+  },
+  [UPDATES_KEY.toLowerCase()]: {
+    key: UPDATES_KEY,
+    label: 'Update checks',
+    // Captured only in the restrictive direction (LockedSettings.Capture): a locked Updates:Enabled means "off here".
+    reason: 'Your organization manages updates for this installation, so Asterly does not check for them.',
   },
 }
 

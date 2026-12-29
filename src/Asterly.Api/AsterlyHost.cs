@@ -740,6 +740,9 @@ public static class AsterlyHost
             // Issue 1004: the LLM endpoint host allowlist is pinned the same way. The machine policy's own snapshot
             // wins when it wrote one; otherwise what the earlier sources say now ("null" when they say nothing).
             var adminLlmHosts = configuration[LlmEndpointPolicy.SnapshotKey] ?? LlmEndpointPolicy.Capture(configuration);
+            // The machine policy's own internal answers (update switch, remote access, audit forwarding), put back
+            // after the user file below.
+            var machinePins = MachinePolicy.CapturePins(configuration);
             // #881: captured from these same sources at this same moment - before the user file is layered in - and
             // through the same policies that decide the pins below, so the contract the UI renders can never disagree
             // with what enforcement actually holds against the user.
@@ -785,6 +788,10 @@ public static class AsterlyHost
                 [McpCommandPolicy.PrivateUrlOptOutSnapshotKey] = adminAllowsPrivateUrlEndpoints,
                 [LlmEndpointPolicy.SnapshotKey] = adminLlmHosts,
             });
+            if (machinePins.Count > 0)
+            {
+                configuration.AddInMemoryCollection(machinePins);
+            }
             return new StartupConfigurationDiagnostics(skippedUserSettingsPath, adminForbidsTurboMode, locked);
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidDataException or FormatException)

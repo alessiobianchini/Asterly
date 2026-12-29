@@ -61,7 +61,32 @@ internal static class MachinePolicy
         // Issue 1004: where chat content may be sent. Pinned in AsterlyHost like the MCP allowlist and reported by
         // LockedSettings.Capture, which is what lets it be accepted here at all.
         LlmEndpointPolicy.AllowedHostsKey,
+        // Issue 1004: 0 stops the update check. Read by the desktop process straight from the machine policy.
+        UpdatePolicy.EnabledKey,
     ];
+
+    /// <summary>
+    /// The internal answers this source writes that the host must put back after it reads the user file, because the
+    /// file sits later in the chain and could otherwise overwrite them (issue 1004).
+    /// </summary>
+    internal static readonly string[] PinnedSnapshotKeys =
+    [
+        UpdatePolicy.DisabledSnapshotKey,
+    ];
+
+    internal static Dictionary<string, string?> CapturePins(IConfiguration configuration)
+    {
+        var pins = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var key in PinnedSnapshotKeys)
+        {
+            if (configuration[key] is { } value)
+            {
+                pins[key] = value;
+            }
+        }
+
+        return pins;
+    }
 
     internal static RegistryOutcome ApplyRegistry(
         ConfigurationManager configuration,
@@ -135,6 +160,7 @@ internal static class MachinePolicy
         string? mcpCommandsSnapshot = null;
         string? privateUrlOptOutSnapshot = null;
         string? llmHostsSnapshot = null;
+        string? updatesDisabledSnapshot = null;
         foreach (var (name, value) in values)
         {
             var canonicalName = AllowedKeys.First(
@@ -173,6 +199,24 @@ internal static class MachinePolicy
                     {
                         settings[name] = optOut == 1 ? "true" : "false";
                         privateUrlOptOutSnapshot = optOut == 1 ? "true" : "false";
+                    }
+                    else
+                    {
+                        invalid.Add(name);
+                    }
+
+                    break;
+
+                case UpdatePolicy.EnabledKey:
+                    // 0 switches the check off; 1 is accepted and is the same as no policy. Anything else is
+                    // malformed, never "probably off" and never "probably on".
+                    if (value.Kind is RegistryValueType.DWord && value.Value is int updates && updates is 0 or 1)
+                    {
+                        settings[name] = updates == 1 ? "true" : "false";
+                        if (updates == 0)
+                        {
+                            updatesDisabledSnapshot = "true";
+                        }
                     }
                     else
                     {
@@ -264,6 +308,14 @@ internal static class MachinePolicy
             });
         }
 
+        if (updatesDisabledSnapshot is not null)
+        {
+            configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [UpdatePolicy.DisabledSnapshotKey] = updatesDisabledSnapshot,
+            });
+        }
+
         return new(RegistryStatus.Applied, McpCommandsSnapshot: mcpCommandsSnapshot);
     }
 
@@ -282,6 +334,9 @@ internal static class MachinePolicy
             // content free to go anywhere. An empty list is the deny-all answer the resolver already understands.
             [LlmEndpointPolicy.AllowedHostsKey] = null,
             [LlmEndpointPolicy.SnapshotKey] = "[]",
+            // Closed for updates means no update check: the safest answer to "I could not read what IT wants".
+            [UpdatePolicy.EnabledKey] = "false",
+            [UpdatePolicy.DisabledSnapshotKey] = "true",
         });
 
 }

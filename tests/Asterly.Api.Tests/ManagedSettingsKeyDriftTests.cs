@@ -32,6 +32,7 @@ public class ManagedSettingsKeyDriftTests
         TurboModePolicy.AllowedKey,
         McpCommandPolicy.AllowedCommandsKey,
         LlmEndpointPolicy.AllowedHostsKey,
+        UpdatePolicy.EnabledKey,
     ];
 
     /// <summary>Walks up from the test binaries to the folder holding Asterly.sln, so a stray file cannot pin a foreign tree.</summary>
@@ -91,6 +92,7 @@ public class ManagedSettingsKeyDriftTests
             [TurboModePolicy.AllowedKey] = "false",
             [McpCommandPolicy.AllowedCommandsKey + ":0"] = "npx",
             [LlmEndpointPolicy.AllowedHostsKey + ":0"] = "api.example.com",
+            [UpdatePolicy.DisabledSnapshotKey] = "true",
         }).Build();
 
         var reported = LockedSettings.Capture(configuration).Keys;
