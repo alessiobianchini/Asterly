@@ -51,7 +51,9 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 [Run]
 ; Issue #224: per-user silent self-updates must relaunch the tray after the installer. Machine installs leave launch
 ; to the standard user, never the elevated installer.
-Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall runascurrentuser; Check: not IsAdminInstallMode
+; Issue 1029: through Explorer, which hands the launch to the running shell. Started directly, the app inherits Setup's
+; RedirectionGuard (an Inno Setup defect while Setup is not elevated) and bot terminals cannot follow junctions.
+Filename: "{win}\explorer.exe"; Parameters: """{app}\{#MyAppExeName}"""; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall runascurrentuser; Check: not IsAdminInstallMode
 
 [UninstallRun]
 ; Issue #209: the watchdog task must not outlive the exe it points at, or it fails every minute forever and leaves a
