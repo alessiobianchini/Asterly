@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Asterly.Api.Endpoints;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 
 namespace Asterly.Api.Tests;
@@ -10,7 +11,9 @@ public class SystemAboutTests : IClassFixture<WebApplicationFactory<Program>>
 {
     private readonly WebApplicationFactory<Program> _factory;
 
-    public SystemAboutTests(WebApplicationFactory<Program> factory) => _factory = factory;
+    // Own database: classes run in parallel, and two hosts creating the default one at the same time collide.
+    public SystemAboutTests(WebApplicationFactory<Program> factory) => _factory = factory.WithWebHostBuilder(builder =>
+        builder.UseSetting("ConnectionStrings:DefaultConnection", $"Data Source={Path.Combine(Path.GetTempPath(), $"asterly-about-{Guid.NewGuid():N}.db")}"));
 
     [Theory]
     [InlineData("1.17.54+abcdef1234567890", "1.17.54", "abcdef1234567890")]
