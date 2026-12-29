@@ -8,6 +8,10 @@ before 1.17.0, see [GitHub Releases](https://github.com/alessiobianchini/Asterly
 
 ## [Unreleased]
 
+### Security
+
+- A linked skills folder no longer loads skills from outside a room's allowed folders.
+
 ## [1.18.1] - 2026-12-29
 
 ### Fixed

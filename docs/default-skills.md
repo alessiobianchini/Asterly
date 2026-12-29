@@ -156,7 +156,8 @@ read-only `skill_load` tool (`SKILL.md`, or a file inside that skill folder). Ru
 
 - `name`: lowercase letters, digits and hyphens, up to 64 characters, equal to the folder name; `description` is required and at most 1024 characters.
 - `SKILL.md` is at most 64 KB; a read returns at most 32,000 characters and says when it cut the text.
-- A path outside the skill folder, an absolute path or a link is refused. Invalid skills are skipped with a reason.
+- A path outside the skill folder, an absolute path or a link is refused. A room's skills folder may be a link only if
+  it leads to one of the room's allowed folders. Invalid skills are skipped with a reason.
 - Skills are instructions only: they never run scripts, add tools or change approvals. `skill_load` is Tier 0 (read-only).
 
 Settings shows what is loaded: **Settings → Skills** lists every skill with its source (global or a named room), its folder path, whether it is active and, for an overridden global skill, the rooms that override it; skills that failed to load are listed under "Not loaded" with the reason. Assign Agent Skills to an individual bot in **Settings → Bots** using **Agent Skills for this bot**. Only selected names are offered to that bot; a selected room skill is available only in rooms where that name is loaded, and the room's existing override precedence still applies.

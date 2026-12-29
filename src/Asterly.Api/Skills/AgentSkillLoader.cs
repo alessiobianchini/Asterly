@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Asterly.Api.Plugins;
 
 namespace Asterly.Api.Skills;
 
@@ -42,11 +43,22 @@ public static partial class AgentSkillLoader
 
         // Rank decides precedence: room skills (in scan order) beat global ones.
         var rank = 0;
-        foreach (var workspace in DistinctWorkspaceRoots(workspaceRoots))
+        var workspaces = DistinctWorkspaceRoots(workspaceRoots).ToList();
+        foreach (var workspace in workspaces)
         {
             foreach (var relative in WorkspaceSkillFolders)
             {
-                ScanFolder(Path.Combine(workspace, relative), AgentSkillSource.Room, rank++, found, invalid);
+                var folder = Path.GetFullPath(Path.Combine(workspace, relative));
+                // A linked container could load skills from outside the room's folders (#1024). The global folder is the
+                // operator's own choice and may be a link.
+                if (Directory.Exists(folder) && TerminalCommandClassifier.ThroughLinkOutside(folder, workspaces))
+                {
+                    invalid.Add(new AgentSkillIssue(folder, "The folder is a link that leads outside the room's allowed folders."));
+                    rank++;
+                    continue;
+                }
+
+                ScanFolder(folder, AgentSkillSource.Room, rank++, found, invalid);
             }
         }
 
