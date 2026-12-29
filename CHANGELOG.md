@@ -10,8 +10,8 @@ before 1.17.0, see [GitHub Releases](https://github.com/alessiobianchini/Asterly
 
 ### Added
 
-- Machine policy for LLM endpoint hosts (`Llm:AllowedEndpointHosts`): an administrator decides which hosts chat content
-  may be sent to. It applies when saving and importing endpoints and bot base URLs, to model discovery and health
+- Machine policy for LLM endpoint hosts (`Llm:AllowedEndpointHosts`): an administrator decides which hosts may be used
+  as LLM endpoints. It applies when saving and importing endpoints and bot base URLs, to model discovery and health
   checks, and to every model call. Refusals are audited as `llm.endpoint_policy_denied`.
 - Machine policy to turn off the update check (`Updates:Enabled` = 0), pin remote access off (`Access:AllowRemote` = 0)
   and require Windows event log forwarding (`Audit:EventLog:Enabled` = 1). Each is shown under

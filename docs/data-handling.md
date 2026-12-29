@@ -89,7 +89,7 @@ directly and fails on proxy-only networks by design ([architecture](architecture
   policy `Updates:Enabled` = 0 ([configuration](configuration.md#machine-policy-values)), on any install, and the app
   shows "Updates managed by IT". Without that policy a per-user install checks, and you can block `api.github.com`
   or deploy per machine, which also shows "Updates managed by IT" and does not check. Blocking it leaves the app working.
-- An administrator can limit which hosts chat content may be sent to with the machine policy `Llm:AllowedEndpointHosts`
+- An administrator can limit which hosts may be used as LLM endpoints (not plugins or the Telegram bridge) with the machine policy `Llm:AllowedEndpointHosts`
   ([LLM endpoint host policy](configuration.md#llm-endpoint-host-policy)). Without it any endpoint the operator configures is used.
 
 ## The operator chooses the LLM provider and carries that responsibility

@@ -55,7 +55,7 @@ Not configured: those addresses are refused whenever "Allowed MCP commands" is s
 Registry value: Plugins:Mcp:AllowPrivateUrlEndpoints (REG_DWORD, 1 or 0).</string>
 
       <string id="LlmAllowedEndpointHosts">Allowed LLM endpoint hosts</string>
-      <string id="LlmAllowedEndpointHosts_Explain">Restricts where chat content may be sent. An LLM endpoint, or a bot's own base URL, may be saved, imported, tested or used only if the host of its URL is in this list. This covers endpoint and bot saves, settings import, model discovery, the health checks and every model call, including endpoints stored before this policy was set.
+      <string id="LlmAllowedEndpointHosts_Explain">Restricts which hosts Asterly may use as LLM endpoints. It does not cover plugins, web fetches, CLI agents, MCP servers or the Telegram bridge, which have their own settings. An LLM endpoint, or a bot's own base URL, may be saved, imported, tested or used only if the host of its URL is in this list. This covers endpoint and bot saves, settings import, model discovery, the health checks and every model call, including endpoints stored before this policy was set.
 
 Enter one host per line. A host is a name such as api.example.com, an IPv4 address, or an IPv6 address in square brackets such as [::1]. Matching ignores upper and lower case, a trailing dot, the port and the path. A line that starts with *. such as *.example.com matches subdomains only, never example.com itself. Do not enter a scheme (https://), a port, a path, a user name or a lone *: such a line is invalid, and an invalid line (or a blank one) makes the whole Asterly policy source invalid, so every restriction in it fails closed and no LLM host is allowed.
 

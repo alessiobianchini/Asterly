@@ -157,7 +157,7 @@ Group Policy templates for all eight values are in `installer/policy` (`Asterly.
 
 #### LLM endpoint host policy
 
-`Llm:AllowedEndpointHosts` decides where chat content may be sent. Unset, nothing changes. Set, an LLM endpoint (or a
+`Llm:AllowedEndpointHosts` decides which hosts may be used as LLM endpoints. Unset, nothing changes. Set, an LLM endpoint (or a
 bot's own base URL) may be used only if the **host of its URL** equals an entry, ignoring case. An entry is a host name
 (`api.example.com`), an IPv4 address, an IPv6 address in brackets (`[::1]`), or `*.example.com`, which matches
 subdomains at any depth and never `example.com` itself. An entry with a scheme, port, path, user name, a lone `*` or a
