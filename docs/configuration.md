@@ -396,11 +396,7 @@ by an unlimited token budget.
 
 ## Remote access
 
-Machine policy can only close it: the `Access:AllowRemote` = 0 [policy value](#machine-policy-values) pins remote access
-off against the user file, the environment and the command line, and a non-loopback binding then stops startup. The
-value 1 is not accepted from policy.
-
-`Access:AllowRemote=true` lets other machines reach the API, and the single access token gives full control of every
+`Access:AllowRemote=true` lets other machines reach the API, and the access token gives full control of every
 room and tool (there are no roles: do not share it, see [decision 0013](decisions/0013-identity-model-single-local-user.md)).
 It means "this install, reached from another device of yours", not team sharing. So it is only accepted over HTTPS:
 
@@ -411,3 +407,12 @@ It means "this install, reached from another device of yours", not team sharing.
   proxy such as Caddy or nginx that terminates TLS and forwards to `http://127.0.0.1:5288`.
 - A sign-in POST that reaches `/auth/login` over plain HTTP from another machine is rejected, the cookie is `Secure`
   on HTTPS, and HTTPS responses carry `Strict-Transport-Security`.
+
+For another device of yours, create a **device token** for it in Settings > General > Devices instead of copying the owner
+token: it gives the same full use, but you can revoke that device alone and the audit log names it
+([decision 0024](decisions/0024-per-device-access-tokens.md)). A label names a device, not a verified person. There is no
+configuration key for device tokens; they live in the `AccessTokens` table.
+
+Machine policy can only close remote access: the `Access:AllowRemote` = 0 [policy value](#machine-policy-values) pins remote access
+off against the user file, the environment and the command line, and a non-loopback binding then stops startup. The
+value 1 is not accepted from policy.

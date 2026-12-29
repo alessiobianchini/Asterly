@@ -1416,10 +1416,19 @@ public sealed class GroupChatOrchestrator(
         return !content.Contains('@') && !tail.Contains('?') && InProgressRegex.IsMatch(tail) ? "work_in_progress" : null;
     }
 
+    public Task<bool> ResolveApprovalAsync(
+        Guid approvalId,
+        bool approved,
+        string? comment,
+        CancellationToken ct = default,
+        string? clientIp = null) =>
+        ResolveApprovalAsync(approvalId, approved, comment, resolvedByDevice: null, ct, clientIp);
+
     public async Task<bool> ResolveApprovalAsync(
         Guid approvalId,
         bool approved,
         string? comment,
+        string? resolvedByDevice,
         CancellationToken ct = default,
         string? clientIp = null)
     {
@@ -1447,9 +1456,12 @@ public sealed class GroupChatOrchestrator(
         approval.Status = approved ? "Approved" : "Rejected";
         approval.Comment = comment;
         approval.ResolvedAt = DateTimeOffset.UtcNow;
-        db.AuditEntries.Add(AuditLog.Create(
+        approval.ResolvedByDevice = resolvedByDevice;
+        var resolved = AuditLog.Create(
             "approval.resolved", approval.ChatRoomId, approval.BotName, approval.Title, approval.Status, comment, clientIp: clientIp,
-            runId: runId));
+            runId: runId);
+        resolved.DeviceLabel = resolvedByDevice;
+        db.AuditEntries.Add(resolved);
 
         await db.SaveChangesAsync(ct);
         scope.ServiceProvider.GetService<AsterlyMetrics>()?.Approval(approved ? "approved" : "rejected");

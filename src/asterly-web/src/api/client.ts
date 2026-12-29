@@ -29,6 +29,9 @@ import type {
   SettingsImportPreview,
   SettingsImportResult,
   SystemAbout,
+  CreatedDeviceToken,
+  CredentialInfo,
+  DeviceTokenInfo,
   SystemDoctorReport,
   LogsResponse,
   MetricsSnapshot,
@@ -391,6 +394,26 @@ export function fetchSystemDoctor(): Promise<SystemDoctorReport> {
 /** Product name, version, commit and license of the running build; no machine or user data. */
 export function fetchSystemAbout(): Promise<SystemAbout> {
   return requestJson<SystemAbout>('/api/system/about')
+}
+
+/** Which credential this browser is signed in with: the owner token or a device token (issue 1007). */
+export function fetchCredential(): Promise<CredentialInfo> {
+  return requestJson<CredentialInfo>('/api/system/credential')
+}
+
+export async function fetchDeviceTokens(): Promise<DeviceTokenInfo[]> {
+  return (await requestJson<{ tokens: DeviceTokenInfo[] }>('/api/system/access-tokens')).tokens
+}
+
+export function createDeviceToken(label: string, expiresAt: string | null): Promise<CreatedDeviceToken> {
+  return requestJson<CreatedDeviceToken>('/api/system/access-tokens', {
+    method: 'POST',
+    body: JSON.stringify({ label, expiresAt }),
+  })
+}
+
+export function revokeDeviceToken(id: string): Promise<void> {
+  return requestJson<void>(`/api/system/access-tokens/${id}`, { method: 'DELETE' })
 }
 
 export function fetchPlugins(): Promise<PluginResponse[]> {

@@ -13,4 +13,5 @@ internal sealed record AuditForwardedEntry(
     string? Bot,
     string? Actor,
     Guid? RoomId,
-    Guid? RunId);
+    Guid? RunId,
+    string? Device = null);

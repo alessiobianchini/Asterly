@@ -192,6 +192,35 @@ public class PendingApproval
     public string? Comment { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? ResolvedAt { get; set; }
+
+    /// <summary>
+    /// Label of the device credential that resolved the approval (snapshot, issue 1007). Null when the owner token
+    /// resolved it, or when it was resolved automatically (timeout, restart, policy). A label names a device, not a person.
+    /// </summary>
+    public string? ResolvedByDevice { get; set; }
+}
+
+/// <summary>
+/// A per-device access token (issue 1007). Only the SHA-256 of the token is stored; the token itself is shown once
+/// at creation. The owner token lives in the key file, not here.
+/// </summary>
+public class AccessToken
+{
+    public Guid Id { get; set; }
+
+    /// <summary>Operator-chosen name of the device. Validated by <c>DeviceTokenStore.ValidateLabel</c>.</summary>
+    public string Label { get; set; } = string.Empty;
+
+    /// <summary>Lower-case hex SHA-256 of the token. Never the token.</summary>
+    public string TokenHash { get; set; } = string.Empty;
+
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+
+    /// <summary>Throttled: written at most every few minutes, so it can lag the real last use.</summary>
+    public DateTimeOffset? LastUsedAt { get; set; }
+
+    public DateTimeOffset? ExpiresAt { get; set; }
+    public DateTimeOffset? RevokedAt { get; set; }
 }
 
 /// <summary>
@@ -250,4 +279,10 @@ public class AuditEntry
     public string? Actor { get; set; }
     public string? OsUser { get; set; }
     public string? ClientIp { get; set; }
+
+    /// <summary>
+    /// Label of the device credential whose request wrote the entry (snapshot, issue 1007). Null for the owner token,
+    /// for work that continues after the request ended (a run) and for entries written before this column existed.
+    /// </summary>
+    public string? DeviceLabel { get; set; }
 }

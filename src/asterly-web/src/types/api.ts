@@ -446,6 +446,32 @@ export interface AuditEntryResponse {
   actor: string | null
   osUser: string | null
   clientIp: string | null
+  /** Label of the device token that made the request; null for the owner token and for background work (issue 1007). */
+  deviceLabel?: string | null
+}
+
+export type DeviceTokenStatus = 'active' | 'expired' | 'revoked'
+
+export interface DeviceTokenInfo {
+  id: string
+  label: string
+  createdAt: string
+  lastUsedAt: string | null
+  expiresAt: string | null
+  revokedAt: string | null
+  status: DeviceTokenStatus
+}
+
+export interface CreatedDeviceToken {
+  info: DeviceTokenInfo
+  /** The token itself, returned once. The server keeps only its hash. */
+  token: string
+  auditRecorded: boolean
+}
+
+export interface CredentialInfo {
+  kind: 'owner' | 'device'
+  label: string | null
 }
 
 export interface SettingsExportBundle {

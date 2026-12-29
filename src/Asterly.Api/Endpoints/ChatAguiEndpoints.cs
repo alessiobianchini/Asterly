@@ -58,6 +58,7 @@ public static class ChatAguiEndpoints
                 approvalId,
                 request.Approved,
                 request.Comment,
+                httpContext.RequestServices.GetRequiredService<Security.RequestCredentialAccessor>().Current?.DeviceLabel,
                 ct,
                 httpContext.Connection.RemoteIpAddress?.ToString());
 

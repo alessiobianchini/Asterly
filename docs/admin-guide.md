@@ -58,6 +58,30 @@ For a per-machine install, Asterly's database, keys, logs and other data remain 
 service (`src/Asterly.Desktop/WatchdogTask.cs`). Start-up via the optional `startup` task is also per-user. The
 per-machine install only changes where the program files are installed.
 
+## Device access tokens
+
+Besides the owner token in the keys folder, the owner can issue one token per device in **Settings > General > Devices**
+(`/api/system/access-tokens`, [decision 0024](decisions/0024-per-device-access-tokens.md)). The token is shown once and
+only its hash is stored in the `AccessTokens` table, so a lost token is replaced, not recovered. Give each device a label
+that names the device ("Office laptop"), with an optional expiry.
+
+Another machine can reach Asterly only when remote access is on (`Access:AllowRemote`, off by default and possibly forbidden by policy); see [remote access](configuration.md#remote-access).
+
+- **Revoke** a device when it is lost or retired: its bearer access, browser sessions and open streams end at once, and
+  other devices are not affected. A restart does not bring a revoked token back. Rotating the owner token revokes every
+  device token as well.
+- A device token gives **full use of the app**, including bots with a terminal that run as the Windows account that owns
+  the install and can read the owner token file. It is not isolation, and a label names a device, not a verified person.
+- Only a session or bearer made with the owner token can create, list or revoke device tokens or rotate the owner token;
+  a device gets 403. Sign in with the owner token (tray icon) to manage them.
+- The audit log, its CSV and JSON export and the Windows event forwarding show the device label of entries made with a
+  device token (`deviceLabel`; empty means the owner token, background work, or an entry from before the feature).
+  Using a revoked or expired token is audited as `auth.device_token_rejected`, at most once a minute per token, never
+  with the token or its hash.
+- In database recovery mode device tokens are refused; the owner token still signs in. A run keeps going in the
+  background after its device is revoked. Two Asterly hosts sharing one database file do not see each other's revocations
+  until restart.
+
 ## Third-party notices
 
 The installer places `THIRD-PARTY-NOTICES.txt` beside `Asterly.exe`. It lists the bundled NuGet and production npm
@@ -160,7 +184,7 @@ All of it under `%LocalAppData%\MAFBot` — the folder keeps its pre-rename name
 | Path | Contents | Source |
 | --- | --- | --- |
 | `%LocalAppData%\MAFBot\mafbot.db` | SQLite database: chat history, bots, rooms, endpoints, plugin settings, approvals, audit entries | `src/Asterly.Desktop/TrayApplicationContext.cs:163` |
-| `%LocalAppData%\MAFBot\mafbot.db.keys` | Data Protection key ring, the access token, and the API's session state | `src/Asterly.Api/AsterlyHost.cs:459-484` |
+| `%LocalAppData%\MAFBot\mafbot.db.keys` | Data Protection key ring, the owner access token, and the API's session state | `src/Asterly.Api/AsterlyHost.cs:459-484` |
 | `%LocalAppData%\MAFBot\mafbot.db.backups` | Online `VACUUM INTO` backups, newest 10 per label | `src/Asterly.Api/Data/DatabaseMaintenance.cs:9,12-29,69-79` |
 | `%LocalAppData%\MAFBot\logs` | `desktop.log` (capped at 1 MiB plus one `desktop.log.1` generation) and the API's `api.log` | `src/Asterly.Desktop/Program.cs:32-39`, [configuration](configuration.md) `Support:LogsDirectory` |
 | `%LocalAppData%\MAFBot\wiki` | Workspace wiki Markdown pages | [Concepts](concepts.md#workspace-wiki), `Wiki:RootPath` |

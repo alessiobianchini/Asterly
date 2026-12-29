@@ -114,7 +114,8 @@ internal static class AuditLog
             entry.BotName is null ? null : SecretRedactor.Redact(entry.BotName),
             entry.Actor is not null ? SecretRedactor.Redact(entry.Actor)
                 : entry.OsUser is not null ? "os:" + SecretRedactor.Redact(entry.OsUser) : null,
-            entry.ChatRoomId, entry.RunId);
+            entry.ChatRoomId, entry.RunId,
+            entry.DeviceLabel is null ? null : SecretRedactor.Redact(entry.DeviceLabel));
     }
 
     private static readonly HashSet<string> SafeOutcomes = new(StringComparer.OrdinalIgnoreCase)

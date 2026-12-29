@@ -93,6 +93,8 @@ public static class AccessControl
         }
 
         builder.Services.AddSingleton(new AccessGate(Path.Combine(keysPath, "access-token")));
+        builder.Services.AddSingleton<DeviceTokenStore>();
+        builder.Services.AddScoped<RequestCredentialAccessor>();
 
         var chatPermits = PositiveOr(configuration.GetValue<int?>("RateLimiting:ChatPermitsPerMinute"), 20);
         var apiPermits = PositiveOr(configuration.GetValue<int?>("RateLimiting:ApiPermitsPerMinute"), 300);
@@ -205,16 +207,30 @@ public static class AccessControl
             }
 
             var gate = context.RequestServices.GetRequiredService<AccessGate>();
+            var devices = context.RequestServices.GetRequiredService<DeviceTokenStore>();
             var authorization = context.Request.Headers.Authorization.ToString();
+            RequestCredential? credential = null;
             if (authorization.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
             {
-                if (gate.IsValid(authorization["Bearer ".Length..].Trim()))
+                var candidate = authorization["Bearer ".Length..].Trim();
+                if (gate.IsValid(candidate))
                 {
-                    await next();
-                    return;
+                    credential = RequestCredential.Owner;
+                }
+                else
+                {
+                    var device = devices.Authenticate(candidate);
+                    if (device.Status == DeviceAuthStatus.Valid)
+                    {
+                        credential = new RequestCredential(device.Id, device.Label);
+                    }
+                    else
+                    {
+                        await AuditRejectedDeviceTokenAsync(context, devices, device);
+                    }
                 }
             }
-            else if (HasValidAccessCookie(context.Request, gate))
+            else if (TryGetSessionCredential(context.Request, gate, devices, out var sessionCredential))
             {
                 // The cookie is ambient: a state-changing request must come from this app's own pages.
                 if (!HttpMethods.IsGet(context.Request.Method) &&
@@ -226,15 +242,97 @@ public static class AccessControl
                     return;
                 }
 
+                credential = sessionCredential;
+            }
+
+            if (credential is null)
+            {
+                await WriteErrorAsync(
+                    context,
+                    StatusCodes.Status401Unauthorized,
+                    "Authentication required. Open Asterly from the tray icon, or sign in at /auth/login.");
+                return;
+            }
+
+            // Default deny (issue 1007): managing access is the owner's alone, whatever the endpoint checks. A stolen
+            // device could otherwise mint itself a second token or rotate the owner's.
+            if (!credential.IsOwner && RequiresOwner(context.Request.Path))
+            {
+                await WriteErrorAsync(
+                    context,
+                    StatusCodes.Status403Forbidden,
+                    "A device token cannot manage access tokens. Sign in with the owner token.");
+                return;
+            }
+
+            context.RequestServices.GetRequiredService<RequestCredentialAccessor>().Current = credential;
+            if (credential.DeviceId is not { } deviceId)
+            {
                 await next();
                 return;
             }
 
-            await WriteErrorAsync(
-                context,
-                StatusCodes.Status401Unauthorized,
-                "Authentication required. Open Asterly from the tray icon, or sign in at /auth/login.");
+            // A request made with a device credential ends when that device is revoked or expires, streams included.
+            devices.TryGetActive(deviceId, out _, out var expiresAt);
+            var original = context.RequestAborted;
+            using var tracked = devices.Track(deviceId, expiresAt, original);
+            context.RequestAborted = tracked.Token;
+            try
+            {
+                await next();
+            }
+            finally
+            {
+                context.RequestAborted = original;
+            }
         });
+    }
+
+    /// <summary>Paths only the owner credential may call: access-token management and owner-token rotation.</summary>
+    private static bool RequiresOwner(PathString path) =>
+        path.StartsWithSegments("/api/system/access-tokens") || path.StartsWithSegments("/api/system/rotate-token");
+
+    /// <summary>
+    /// Second line of defence for the owner-only endpoints: refuses unless the middleware recorded the owner credential.
+    /// A missing credential counts as not the owner.
+    /// </summary>
+    internal static IResult? DenyUnlessOwner(HttpContext context) =>
+        context.RequestServices.GetRequiredService<RequestCredentialAccessor>().Current is { IsOwner: true }
+            ? null
+            : Results.Json(
+                new { error = "A device token cannot manage access tokens. Sign in with the owner token." },
+                statusCode: StatusCodes.Status403Forbidden);
+
+    /// <summary>
+    /// A revoked or expired device token was presented. One audit entry a minute per token (never the token or its
+    /// hash); a database failure here must not change the 401.
+    /// </summary>
+    private static async Task AuditRejectedDeviceTokenAsync(HttpContext context, DeviceTokenStore devices, DeviceAuthResult result)
+    {
+        if (result.Status is not (DeviceAuthStatus.Revoked or DeviceAuthStatus.Expired) || !devices.ShouldAuditRejection(result.Id))
+        {
+            return;
+        }
+
+        try
+        {
+            await using var scope = context.RequestServices.GetRequiredService<IServiceScopeFactory>().CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<AsterlyDbContext>();
+            db.AuditEntries.Add(AuditLog.Create(
+                "auth.device_token_rejected",
+                roomId: null,
+                botName: null,
+                target: $"device-token:{result.Id}",
+                outcome: "denied",
+                detail: $"A {result.Status.ToString().ToLowerInvariant()} device token was refused (label '{result.Label}'). The token value is never logged.",
+                clientIp: context.Connection.RemoteIpAddress?.ToString()));
+            await db.SaveChangesAsync(CancellationToken.None);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(AccessControl).FullName!)
+                .LogWarning(ex, "A refused device token could not be audited.");
+        }
     }
 
     internal static void MapAuthEndpoints(this WebApplication app)
@@ -250,7 +348,7 @@ public static class AccessControl
             return LoginPage(code is null ? null : "This sign-in link has expired or was already used.", StatusCodes.Status200OK, returnUrl);
         }).RequireRateLimiting(ChatRateLimitPolicy);
 
-        app.MapPost("/auth/login", async (AccessGate gate, HttpContext context) =>
+        app.MapPost("/auth/login", async (AccessGate gate, DeviceTokenStore devices, HttpContext context) =>
         {
             // The token must not be posted in clear text from another machine (#428).
             var peer = context.Connection.RemoteIpAddress;
@@ -263,11 +361,22 @@ public static class AccessControl
             var form = await context.Request.ReadFormAsync(context.RequestAborted);
             // A form field, so the destination the user arrived with survives the manual token entry (#715).
             var returnUrl = form["returnUrl"].ToString();
-            if (gate.IsValid(form["token"].ToString().Trim()))
+            var token = form["token"].ToString().Trim();
+            if (gate.IsValid(token))
             {
                 AppendSessionCookie(context, gate);
                 return Results.Redirect(IsLocalPath(returnUrl) ? returnUrl : "/");
             }
+
+            // A device token signs in like the owner token, but its session remembers which device made it (issue 1007).
+            var device = devices.Authenticate(token);
+            if (device.Status == DeviceAuthStatus.Valid)
+            {
+                AppendSessionCookie(context, gate, device.Id);
+                return Results.Redirect(IsLocalPath(returnUrl) ? returnUrl : "/");
+            }
+
+            await AuditRejectedDeviceTokenAsync(context, devices, device);
 
             return LoginPage("Invalid access token.", StatusCodes.Status401Unauthorized, returnUrl);
         }).DisableAntiforgery().RequireRateLimiting(ChatRateLimitPolicy);
@@ -297,9 +406,28 @@ public static class AccessControl
     /// was copied out of a backup or a screen share stops granting access without a restart (issue 586).
     /// </summary>
     internal static void MapAccessTokenRotationEndpoint(this WebApplication app) =>
-        app.MapPost("/api/system/rotate-token", async (AccessGate gate, AsterlyDbContext db, HttpContext context, ILoggerFactory loggerFactory, CancellationToken ct) =>
+        app.MapPost("/api/system/rotate-token", async (AccessGate gate, DeviceTokenStore devices, AsterlyDbContext db, HttpContext context, ILoggerFactory loggerFactory, CancellationToken ct) =>
         {
+            if (DenyUnlessOwner(context) is { } denied)
+            {
+                return denied;
+            }
+
             gate.RotateToken();
+
+            // Rotation keeps its meaning, every bearer and session stops, so device tokens go too. They are denied in
+            // memory even if recording it fails; the operator is told, because a restart could bring them back.
+            var devicesNotRecorded = false;
+            try
+            {
+                await devices.RevokeAllAsync(CancellationToken.None);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                devicesNotRecorded = true;
+                loggerFactory.CreateLogger(typeof(AccessControl).FullName!)
+                    .LogError(ex, "The access token was rotated but the device tokens could not be marked revoked.");
+            }
 
             // The rotation already happened, so a failed audit write must not turn into a 500: that would tell the
             // operator nothing was revoked while every browser and bearer holder had just been signed out.
@@ -325,6 +453,14 @@ public static class AccessControl
                     statusCode: StatusCodes.Status500InternalServerError);
             }
 
+            if (devicesNotRecorded)
+            {
+                return Results.Problem(
+                    "The access token was rotated and every device token is refused now, but the revocation of the device tokens could not be saved. " +
+                    "Revoke them again from Settings, Devices, before restarting Asterly.",
+                    statusCode: StatusCodes.Status500InternalServerError);
+            }
+
             return Results.Ok(new { sessionsRevoked = true });
         });
 
@@ -332,16 +468,40 @@ public static class AccessControl
     private static bool IsLocalPath(string? url) =>
         url is ['/'] || url is ['/', not ('/' or '\\'), ..];
 
-    private static bool HasValidAccessCookie(HttpRequest request, AccessGate gate) =>
-        (request.Cookies.TryGetValue(AccessGate.CookieName, out var current) && gate.IsValidSession(current)) ||
-        (request.Cookies.TryGetValue(AccessGate.LegacyCookieName, out var legacy) && gate.IsValidSession(legacy));
+    /// <summary>
+    /// A valid session cookie, and who created it. A device's session also needs that device to be active now, so a
+    /// token that expired or was revoked cannot keep a browser signed in.
+    /// </summary>
+    private static bool TryGetSessionCredential(HttpRequest request, AccessGate gate, DeviceTokenStore devices, out RequestCredential? credential)
+    {
+        foreach (var name in new[] { AccessGate.CookieName, AccessGate.LegacyCookieName })
+        {
+            if (request.Cookies.TryGetValue(name, out var value) && gate.TryGetSession(value, out var deviceId))
+            {
+                if (deviceId is null)
+                {
+                    credential = RequestCredential.Owner;
+                    return true;
+                }
+
+                if (devices.TryGetActive(deviceId.Value, out var label, out _))
+                {
+                    credential = new RequestCredential(deviceId, label);
+                    return true;
+                }
+            }
+        }
+
+        credential = null;
+        return false;
+    }
 
     private static string? SessionCookieValue(HttpContext context) =>
         context.Request.Cookies.TryGetValue(AccessGate.CookieName, out var current) ? current :
         context.Request.Cookies.TryGetValue(AccessGate.LegacyCookieName, out var legacy) ? legacy : null;
 
-    private static void AppendSessionCookie(HttpContext context, AccessGate gate) =>
-        context.Response.Cookies.Append(AccessGate.CookieName, gate.IssueSession(), new CookieOptions
+    private static void AppendSessionCookie(HttpContext context, AccessGate gate, Guid? deviceId = null) =>
+        context.Response.Cookies.Append(AccessGate.CookieName, gate.IssueSession(deviceId), new CookieOptions
         {
             HttpOnly = true,
             SameSite = SameSiteMode.Strict,

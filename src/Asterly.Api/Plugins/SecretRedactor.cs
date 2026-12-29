@@ -25,6 +25,8 @@ public static class SecretRedactor
         (new Regex(@"(\bBearer\s+)[A-Za-z0-9\-._~+/]+=*", Options), "$1" + Mask),
         // GitHub tokens: ghp_/gho_/ghu_/ghs_/ghr_ and fine-grained github_pat_
         (new Regex(@"\b(gh[pousr]_|github_pat_)[A-Za-z0-9_]{16,}", Options), "$1" + Mask),
+        // Per-device access tokens (issue 1007): recognizable prefix, 43 base64url characters.
+        (new Regex(@"\b(asterly_dt_)[A-Za-z0-9\-_]{16,}", Options), "$1" + Mask),
         // OpenAI/Anthropic-style keys: sk-..., sk-ant-..., sk-proj-...
         (new Regex(@"\b(sk-)[A-Za-z0-9\-_]{16,}", Options), "$1" + Mask),
         // Slack tokens

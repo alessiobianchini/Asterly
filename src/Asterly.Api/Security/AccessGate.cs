@@ -37,7 +37,7 @@ public sealed class AccessGate
 
     private sealed record CurrentSecret(string Token, byte[] Bytes);
 
-    private readonly record struct SessionRecord(DateTimeOffset ExpiresAt, long Epoch);
+    private readonly record struct SessionRecord(DateTimeOffset ExpiresAt, long Epoch, Guid? DeviceId);
 
     public AccessGate(string tokenPath)
     {
@@ -63,7 +63,7 @@ public sealed class AccessGate
     /// Expired sessions are dropped here, and the oldest live ones beyond <see cref="MaxLiveSessions"/> are evicted,
     /// so a re-authentication loop cannot grow the store and a legitimate sign-in always succeeds.
     /// </summary>
-    public string IssueSession()
+    public string IssueSession(Guid? deviceId = null)
     {
         var now = DateTimeOffset.UtcNow;
         foreach (var (sessionId, record) in _sessions)
@@ -75,7 +75,7 @@ public sealed class AccessGate
         }
 
         var newSessionId = NewSecret();
-        _sessions[newSessionId] = new SessionRecord(now.Add(SessionLifetime), Volatile.Read(ref _sessionEpoch));
+        _sessions[newSessionId] = new SessionRecord(now.Add(SessionLifetime), Volatile.Read(ref _sessionEpoch), deviceId);
 
         var overflow = _sessions.Count - MaxLiveSessions;
         if (overflow > 0)
@@ -104,6 +104,37 @@ public sealed class AccessGate
         _sessions.TryGetValue(candidate, out var record) &&
         record.Epoch == Volatile.Read(ref _sessionEpoch) &&
         record.ExpiresAt > DateTimeOffset.UtcNow;
+
+    /// <summary>
+    /// Validates a session and says which credential created it: null for the owner token, the device id for a device
+    /// token (issue 1007). The caller must also check that the device is still active.
+    /// </summary>
+    public bool TryGetSession(string? candidate, out Guid? deviceId)
+    {
+        deviceId = null;
+        if (string.IsNullOrEmpty(candidate) ||
+            !_sessions.TryGetValue(candidate, out var record) ||
+            record.Epoch != Volatile.Read(ref _sessionEpoch) ||
+            record.ExpiresAt <= DateTimeOffset.UtcNow)
+        {
+            return false;
+        }
+
+        deviceId = record.DeviceId;
+        return true;
+    }
+
+    /// <summary>Ends every browser session that a device token created; sessions of the owner and of other devices stay.</summary>
+    public void RevokeSessionsOf(Guid deviceId)
+    {
+        foreach (var (sessionId, record) in _sessions)
+        {
+            if (record.DeviceId == deviceId)
+            {
+                _sessions.TryRemove(sessionId, out _);
+            }
+        }
+    }
 
     /// <summary>Drops one session, so the cookie of the browser that signed out stops working everywhere it was copied.</summary>
     public void RevokeSession(string? candidate)

@@ -10,6 +10,12 @@ before 1.17.0, see [GitHub Releases](https://github.com/alessiobianchini/Asterly
 
 ### Added
 
+- Per-device access tokens. In **Settings > General > Devices** the owner creates a labelled token for each phone, laptop
+  or browser, with an optional expiry, and revokes one without signing out the others. A token is shown once and only its
+  hash is stored. Audit entries and approval decisions made with a device token show its label, also in the CSV and JSON
+  export. A label names a device, not a verified person, and a device token still gives full use of the app. Only the
+  owner token can create, list or revoke device tokens or rotate the owner token; rotating it revokes every device token.
+  See [decision 0024](docs/decisions/0024-per-device-access-tokens.md).
 - Machine policy for LLM endpoint hosts (`Llm:AllowedEndpointHosts`): an administrator decides which hosts may be used
   as LLM endpoints. It applies when saving and importing endpoints and bot base URLs, to model discovery and health
   checks, and to every model call. Refusals are audited as `llm.endpoint_policy_denied`.

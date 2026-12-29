@@ -303,7 +303,7 @@ public static class AuditEndpoints
     }
 
     private static readonly string[] ExportColumns =
-        ["id", "createdAt", "action", "chatRoomId", "runId", "botName", "target", "outcome", "detail", "actor", "osUser", "clientIp"];
+        ["id", "createdAt", "action", "chatRoomId", "runId", "botName", "target", "outcome", "detail", "actor", "osUser", "clientIp", "deviceLabel"];
 
     // The list and the export both go through ToResponse, so they cannot diverge on what they mask.
     private static AuditEntryResponse ToResponse(AuditEntry a) => new(
@@ -318,7 +318,8 @@ public static class AuditEndpoints
         Redact(a.Detail),
         RedactOrNull(a.Actor),
         RedactOrNull(a.OsUser),
-        a.ClientIp);
+        a.ClientIp,
+        RedactOrNull(a.DeviceLabel));
 
     private static string[] ExportValues(AuditEntry entry)
     {
@@ -337,6 +338,7 @@ public static class AuditEndpoints
             a.Actor ?? string.Empty,
             a.OsUser ?? string.Empty,
             a.ClientIp ?? string.Empty,
+            a.DeviceLabel ?? string.Empty,
         ];
     }
 
@@ -376,7 +378,7 @@ public static class AuditEndpoints
             writer.WriteStartObject();
             for (var i = 0; i < ExportColumns.Length; i++)
             {
-                if (values[i].Length == 0 && ExportColumns[i] is "chatRoomId" or "runId" or "botName" or "actor" or "osUser" or "clientIp")
+                if (values[i].Length == 0 && ExportColumns[i] is "chatRoomId" or "runId" or "botName" or "actor" or "osUser" or "clientIp" or "deviceLabel")
                 {
                     writer.WriteNull(ExportColumns[i]);
                 }
@@ -405,5 +407,6 @@ public static class AuditEndpoints
         string Detail,
         string? Actor,
         string? OsUser,
-        string? ClientIp);
+        string? ClientIp,
+        string? DeviceLabel = null);
 }
