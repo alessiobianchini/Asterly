@@ -8,10 +8,13 @@ before 1.17.0, see [GitHub Releases](https://github.com/alessiobianchini/Asterly
 
 ## [Unreleased]
 
+## [1.18.2] - 2026-12-29
+
 ### Fixed
 
 - After an install or update, bot terminals can follow linked folders again (for example pnpm's default layout). Before, it
   took a new Windows sign-in.
+- When two tabs save a room's automation at the same moment, one is refused instead of silently overwriting the other.
 
 ### Security
 
@@ -121,7 +124,8 @@ between the `v1.16.0` and `v1.17.54` tags.
   approval buttons unique names.
 - Telegram: editing the chat-ID list now reports a conflict instead of overwriting a pairing.
 
-[Unreleased]: https://github.com/alessiobianchini/Asterly/compare/v1.18.1...HEAD
+[Unreleased]: https://github.com/alessiobianchini/Asterly/compare/v1.18.2...HEAD
+[1.18.2]: https://github.com/alessiobianchini/Asterly/compare/v1.18.1...v1.18.2
 [1.18.1]: https://github.com/alessiobianchini/Asterly/compare/v1.18.0...v1.18.1
 [1.18.0]: https://github.com/alessiobianchini/Asterly/compare/v1.17.55...v1.18.0
 [1.17.55]: https://github.com/alessiobianchini/Asterly/compare/v1.17.54...v1.17.55
