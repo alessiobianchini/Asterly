@@ -8,6 +8,8 @@ before 1.17.0, see [GitHub Releases](https://github.com/alessiobianchini/Asterly
 
 ## [Unreleased]
 
+## [1.17.55] - 2026-12-29
+
 ### Changed
 
 - The chat header shows run status as a sentence, without the internal status code.
@@ -77,5 +79,6 @@ between the `v1.16.0` and `v1.17.54` tags.
   approval buttons unique names.
 - Telegram: editing the chat-ID list now reports a conflict instead of overwriting a pairing.
 
-[Unreleased]: https://github.com/alessiobianchini/Asterly/compare/v1.17.54...HEAD
+[Unreleased]: https://github.com/alessiobianchini/Asterly/compare/v1.17.55...HEAD
+[1.17.55]: https://github.com/alessiobianchini/Asterly/compare/v1.17.54...v1.17.55
 [1.17.x]: https://github.com/alessiobianchini/Asterly/releases
