@@ -90,7 +90,6 @@ Does not fit:
 | Gap | Detail | Tracking |
 |---|---|---|
 | No identity model | One token, no SSO, RBAC or per-person audit. | [Decision 0013](decisions/0013-identity-model-single-local-user.md) (settled; reopen on a customer need) |
-| Three bundled bots skip approvals | UxUiDesigner, QAEngineer and Tester are seeded with the policy `None`. Set `Approval:MinimumPolicy` to `CriticalOnly`, or change them in **Settings > Bots**. | [issue 1001](https://github.com/alessiobianchini/Asterly/issues/1001), open |
 | Self-signed releases | SmartScreen warning, manual certificate trust for WDAC, AppLocker and auto-update. | [Issue 589](https://github.com/alessiobianchini/Asterly/issues/589), open |
 | Database not encrypted at rest | No SQLCipher or similar; rely on BitLocker. No open issue tracks encryption. | [Threat model](threat-model.md#residual-risks) |
 | Machine policy limits | Only four HKLM values exist, and three of them restrict something. Other settings in `appsettings.user.json` or the user environment are writable by the account Asterly runs as. | [Configuration](configuration.md#what-configuration-can-enforce) |

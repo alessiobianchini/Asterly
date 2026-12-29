@@ -148,7 +148,7 @@ public static class DbSeeder
                 AvatarIcon = "Palette",
                 AvatarColor = "#ec4899",
                 LlmEndpointId = defaultEndpoint?.Id,
-                ApprovalPolicy = ApprovalPolicy.None
+                ApprovalPolicy = ApprovalPolicy.CriticalOnly
             },
             new()
             {
@@ -167,7 +167,7 @@ public static class DbSeeder
                 AvatarIcon = "CheckSquare",
                 AvatarColor = "#14b8a6",
                 LlmEndpointId = defaultEndpoint?.Id,
-                ApprovalPolicy = ApprovalPolicy.None
+                ApprovalPolicy = ApprovalPolicy.CriticalOnly
             },
             new()
             {
@@ -185,7 +185,7 @@ public static class DbSeeder
                 AvatarIcon = "Bug",
                 AvatarColor = "#f97316",
                 LlmEndpointId = defaultEndpoint?.Id,
-                ApprovalPolicy = ApprovalPolicy.None
+                ApprovalPolicy = ApprovalPolicy.CriticalOnly
             },
             new()
             {
