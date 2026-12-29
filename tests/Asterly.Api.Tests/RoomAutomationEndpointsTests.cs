@@ -14,8 +14,15 @@ namespace Asterly.Api.Tests;
 public class RoomAutomationEndpointsTests
 {
     private static WebApplicationFactory<Program> Factory(params (string Key, string Value)[] settings)
+        => FactoryOn(NewDatabasePath(), settings);
+
+    /// <summary>
+    /// A factory bound to an existing database file. appsettings is not part of that file, so two factories over the
+    /// same database with different "Automation:Rooms" values are the same install before and after an admin edits the
+    /// configuration (issue 1015).
+    /// </summary>
+    private static WebApplicationFactory<Program> FactoryOn(string dbPath, params (string Key, string Value)[] settings)
     {
-        var dbPath = Path.Combine(Path.GetTempPath(), $"asterly-automation-{Guid.NewGuid():N}.db");
         return new WebApplicationFactory<Program>().WithWebHostBuilder(host =>
         {
             host.UseSetting("ConnectionStrings:DefaultConnection", $"Data Source={dbPath}");
@@ -25,6 +32,8 @@ public class RoomAutomationEndpointsTests
             }
         });
     }
+
+    private static string NewDatabasePath() => Path.Combine(Path.GetTempPath(), $"asterly-automation-{Guid.NewGuid():N}.db");
 
     private static async Task<(Guid Id, string Name)> SeedRoomAsync(WebApplicationFactory<Program> factory, string name, bool isDirect = false)
     {
@@ -451,5 +460,74 @@ public class RoomAutomationEndpointsTests
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal(new RoomAutomationView(true, 40, true, 10), await response.Content.ReadFromJsonAsync<RoomAutomationView>());
+    }
+
+    // Issue 1015: the tag names the state the body describes, and that state is appsettings *plus* the override. A tag
+    // computed from the stored row alone lets a tab opened before a config edit write the values it read as an override,
+    // which hides the edit permanently. Two factories over one database are the same install before and after the edit.
+    [Fact]
+    public async Task SavingStateReadBeforeAnAppsettingsEditIsRefusedAndPinsNothing()
+    {
+        var dbPath = NewDatabasePath();
+        using var factoryBefore = FactoryOn(dbPath,
+            ("Automation:Rooms:0:Name", "automation-room"),
+            ("Automation:Rooms:0:HeartbeatMinutes", "30"),
+            ("Automation:Rooms:0:StallMinutes", "10"));
+        var (id, _) = await SeedRoomAsync(factoryBefore, "automation-room");
+        using var tab = factoryBefore.CreateAuthenticatedClient();
+
+        // The tab opens and reads: heartbeat every 30, exactly what appsettings says, no override row.
+        var readBeforeTheEdit = await VersionAsync(tab, id);
+        Assert.Equal(new RoomAutomationView(true, 30, true, 10),
+            await tab.GetFromJsonAsync<RoomAutomationView>($"/api/rooms/{id}/automation"));
+
+        // The admin edits appsettings to 60 and the app restarts; the database, and the tab, are unchanged.
+        using var factoryAfter = FactoryOn(dbPath,
+            ("Automation:Rooms:0:Name", "automation-room"),
+            ("Automation:Rooms:0:HeartbeatMinutes", "60"),
+            ("Automation:Rooms:0:StallMinutes", "10"));
+        using var anotherTab = factoryAfter.CreateAuthenticatedClient();
+        Assert.Equal(new RoomAutomationView(true, 60, true, 10),
+            await anotherTab.GetFromJsonAsync<RoomAutomationView>($"/api/rooms/{id}/automation"));
+
+        // The stale tab saves the whole state it read, changing nothing it knows about.
+        var conflict = await SaveAsync(tab, id, new
+        {
+            heartbeatEnabled = true, heartbeatMinutes = 30, watchdogEnabled = true, stallMinutes = 10,
+        }, readBeforeTheEdit);
+
+        Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
+        Assert.Contains("another", (await conflict.Content.ReadAsStringAsync())!, StringComparison.OrdinalIgnoreCase);
+
+        // Nothing was pinned: the room still follows the edited file, no row was written and no audit entry logged.
+        Assert.Equal(new RoomAutomationView(true, 60, true, 10),
+            await anotherTab.GetFromJsonAsync<RoomAutomationView>($"/api/rooms/{id}/automation"));
+        await using var scope = factoryAfter.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AsterlyDbContext>();
+        Assert.Empty(await db.AppSettings.Where(s => s.Key.StartsWith("automation_override:")).ToListAsync());
+        Assert.Empty(await db.AuditEntries.Where(a => a.Action == "room.automation_changed").ToListAsync());
+    }
+
+    [Fact]
+    public async Task TheTagOfARoomWithNoOverrideFollowsAppsettings()
+    {
+        // Same database, same untouched room, two configurations: the precondition cannot be the same tag, or a save
+        // that read one of them cannot tell the other apart (issue 1015).
+        var dbPath = NewDatabasePath();
+        using var factoryBefore = FactoryOn(dbPath,
+            ("Automation:Rooms:0:Name", "automation-room"),
+            ("Automation:Rooms:0:HeartbeatMinutes", "30"));
+        var (id, _) = await SeedRoomAsync(factoryBefore, "automation-room");
+        using var before = factoryBefore.CreateAuthenticatedClient();
+        using var after = factoryBefore.CreateAuthenticatedClient();
+
+        var tagBefore = await VersionAsync(before, id);
+
+        using var factoryAfter = FactoryOn(dbPath,
+            ("Automation:Rooms:0:Name", "automation-room"),
+            ("Automation:Rooms:0:HeartbeatMinutes", "60"));
+        using var reloaded = factoryAfter.CreateAuthenticatedClient();
+
+        Assert.NotEqual(tagBefore, await VersionAsync(reloaded, id));
     }
 }
