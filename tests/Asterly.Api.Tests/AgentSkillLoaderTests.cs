@@ -176,17 +176,18 @@ public sealed class AgentSkillLoaderTests : IDisposable
         Assert.Equal("The folder is a link that leads outside the room's allowed folders.", Assert.Single(result.Invalid).Reason);
     }
 
-    [Fact]
+    // This is the positive case: it needs the OS to traverse the link, which a sandbox with RedirectionGuard or
+    // without symlink privileges refuses. Creating the link is not enough to prove it, so the capability probe in
+    // JunctionCapableFactAttribute decides whether the case runs, and says why when it does not (#1028).
+    [JunctionCapableFact]
     public void Scan_FollowsALinkedContainerThatStaysInsideTheAllowedFolders()
     {
         var workspace = Path.Combine(_root, "ws");
         var shared = Path.Combine(_root, "shared");
         Directory.CreateDirectory(workspace);
         WriteSkillFile(Path.Combine(shared, "handy"), "handy");
-        if (!RoomFilesystemLinkTests.TryCreateDirectoryLink(Path.Combine(workspace, "skills"), shared))
-        {
-            return;
-        }
+        Assert.True(RoomFilesystemLinkTests.TryCreateDirectoryLink(Path.Combine(workspace, "skills"), shared),
+            "On a machine that can follow links, failing to create one here is the product's problem, not the sandbox's.");
 
         Assert.Equal("handy", Assert.Single(AgentSkillLoader.Scan(null, [workspace, shared]).Skills).Name);
     }
