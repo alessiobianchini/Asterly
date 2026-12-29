@@ -29,6 +29,18 @@ Asterly is designed for one trusted local user; it does not have user roles or p
   every session and invalidates every bearer of the old token. Signing out revokes only that browser's session, not
   bearers or other sessions. The desktop sign-in uses a short-lived, single-use code; the cookie is HTTP-only and same-site strict.
   State-changing cookie requests must pass an origin check; anyone with the token or a live session has full access.
+- **Device tokens:** The key-file token is the owner token. The owner can also create a labelled **device token** per
+  phone, laptop or browser (Settings > General > Devices, `/api/system/access-tokens`; [decision 0024](decisions/0024-per-device-access-tokens.md)).
+  A device token is `asterly_dt_` plus 256 random bits, shown once; only its SHA-256 is stored. It signs in like the owner
+  token and gives full use of the app, except that only the owner credential can create, list or revoke device tokens or
+  rotate the owner token (the server answers 403 to a device, whatever the endpoint). Every session remembers which
+  credential made it. Revoking or expiring a device ends its bearer access and its browser sessions at once and cancels
+  its open requests, streams included; other devices and the owner are untouched. Rotating the owner token revokes every
+  device token as well. The active tokens are loaded into memory at startup, so validating a request never reads the
+  database: a database failure cannot admit a token, and the owner token (a file) keeps working, including in recovery
+  mode, where device tokens are refused. A restart does not bring back a revoked token. A run that is already going
+  continues in the background after its device is revoked. A label names a device, not a verified person, and a device
+  token is not isolation: bots with a terminal run as the owner's Windows account and can read the owner token file.
 - **Browser and request protections:** The API applies a restrictive Content Security Policy and other security
   headers, same-origin checks for cookie-authenticated writes, and per-client-IP rate limits. These controls do not
   make an intentionally remote deployment a multi-user service.

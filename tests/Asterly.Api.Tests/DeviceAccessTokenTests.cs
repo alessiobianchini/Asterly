@@ -643,6 +643,16 @@ public sealed class DeviceAccessTokenTests : IDisposable
     }
 
     [Fact]
+    public void ForwardedAuditEntry_CarriesTheRedactedDeviceLabel_AndNullWithoutOne()
+    {
+        var entry = new AuditEntry { Action = "tool.call", Target = "shell", Outcome = "done", DeviceLabel = "Marco's phone" };
+        Assert.Equal("Marco's phone", AuditLog.Forwardable(entry).Device);
+
+        entry.DeviceLabel = null;
+        Assert.Null(AuditLog.Forwardable(entry).Device);
+    }
+
+    [Fact]
     public void Redactor_MasksADeviceToken_ByItsPrefix()
     {
         var token = DeviceTokenStore.Prefix + "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcde";

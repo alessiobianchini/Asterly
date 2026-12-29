@@ -9,6 +9,7 @@ import {
   updateChatBridgeSettings,
 } from '../../api/client'
 import type { ApprovalPolicy, ChatBridgeSettings, RoomResponse } from '../../types/api'
+import { DevicesCard } from './DevicesCard'
 import { ManagedSettingsCard } from './ManagedSettingsCard'
 
 type LoadSection = 'appSettings' | 'bridge' | 'rooms'
@@ -406,6 +407,7 @@ export function SettingsGeneralTab() {
           </>
         )}
       </section>
+      <DevicesCard />
       <ManagedSettingsCard lockedKeys={lockedKeys} approvalFloor={approvalFloor} />
       {error && <p role="alert" className="mt-3 text-sm text-red-700">{error}</p>}
     </div>

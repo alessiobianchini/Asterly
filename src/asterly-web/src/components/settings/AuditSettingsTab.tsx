@@ -41,7 +41,9 @@ export function AuditSettingsTab() {
         <h2 id="settings-audit-heading" className="text-lg font-semibold text-slate-900">Audit</h2>
         <p className="text-sm text-slate-500">
           Export the append-only audit trail (approvals, tool calls, configuration changes) for compliance review.
-          Secrets are redacted. Leave the filters empty to export everything.
+          Secrets are redacted. Leave the filters empty to export everything. Entries made with a device token carry
+          the device label in the <code>deviceLabel</code> column; empty means the owner token, background work, or an
+          entry from before device tokens existed.
         </p>
       </div>
       <div className="grid gap-4 sm:grid-cols-3">

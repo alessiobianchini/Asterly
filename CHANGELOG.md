@@ -8,6 +8,15 @@ before 1.17.0, see [GitHub Releases](https://github.com/alessiobianchini/Asterly
 
 ## [Unreleased]
 
+### Added
+
+- Per-device access tokens. In **Settings > General > Devices** the owner creates a labelled token for each phone, laptop
+  or browser, with an optional expiry, and revokes one without signing out the others. A token is shown once and only its
+  hash is stored. Audit entries and approval decisions made with a device token show its label, also in the CSV and JSON
+  export. A label names a device, not a verified person, and a device token still gives full use of the app. Only the
+  owner token can create, list or revoke device tokens or rotate the owner token; rotating it revokes every device token.
+  See [decision 0024](docs/decisions/0024-per-device-access-tokens.md).
+
 ## [1.17.55] - 2026-12-29
 
 ### Changed
