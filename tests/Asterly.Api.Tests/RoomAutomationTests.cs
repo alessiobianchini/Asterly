@@ -76,6 +76,12 @@ public class RoomAutomationTests
     public void AnEmptyRoomWithOnlyTheWatchdogOnIsLeftAlone() =>
         Assert.Equal(AutomationAction.None, RoomAutomation.Decide(Room(heartbeat: 0, stall: 10), Now, runActive: false, []));
 
+    // Unconfigured rooms (the override base is 0/0) reach this branch every tick; the heartbeat must stay the only
+    // trigger, so a room with both jobs off is never given an LLM run just because it has no history.
+    [Fact]
+    public void AnEmptyRoomWithBothJobsOffIsLeftAlone() =>
+        Assert.Equal(AutomationAction.None, RoomAutomation.Decide(Room(heartbeat: 0, stall: 0), Now, runActive: false, []));
+
     [Fact]
     public void AnEmptyRoomWithARunningRunIsLeftAlone() =>
         Assert.Equal(AutomationAction.None, RoomAutomation.Decide(Room(heartbeat: 30), Now, runActive: true, []));
