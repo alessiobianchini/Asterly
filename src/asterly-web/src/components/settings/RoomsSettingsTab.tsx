@@ -719,8 +719,6 @@ export function RoomsSettingsTab({
             onRetry={retryAutomation}
           />
 
-
-
           <div>
             <span className="block text-sm font-medium text-slate-700">Assigned Bots</span>
             {bots.length === 0 ? (
