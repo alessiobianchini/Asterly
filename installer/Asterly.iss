@@ -19,6 +19,10 @@ SolidCompression=yes
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
+; Issue #1041: publish our presence so the watchdog skips its turn instead of starting the old build while this Setup
+; holds {app}\Asterly.exe (that race made a silent install exit 5). Both namespaces: a double-click install lands in
+; the session one, a deployment tool running as SYSTEM in the global one. The names are pinned by a Desktop test.
+SetupMutex=Asterly.Setup,Global\Asterly.Setup
 UninstallDisplayIcon={app}\{#MyAppExeName}
 SetupIconFile=..\src\Asterly.Desktop\Assets\asterly.ico
 

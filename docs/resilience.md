@@ -76,6 +76,13 @@ the `running` marker back, logs why, and tells the user the update was not insta
 restarted. If the setup does start and then the app is stopped, only the installer brings it back, because restarting
 automatically would resurrect the previous version over the files the installer is writing.
 
+An installer started by hand or by a deployment tool is the other half of that rule (#1041): Setup publishes the mutexes
+`Asterly.Setup` and `Global\Asterly.Setup` while it holds the program folder (`installer/Asterly.iss`), and a watcher that
+finds either name answers "skipped" instead of restarting — it logs `Auto-restart skipped while Setup is running` and
+records no attempt, so a long install cannot burn the cap. The name is the whole evidence: it dies with Setup, so an
+install that is killed or crashes cannot leave Asterly unwatched, and the next tick restarts as usual. A silent install
+that still exits with code 5 (the executable locked) is retried once Setup's own restart of the app has finished.
+
 The supervisor itself is the same executable run as `Asterly.exe --watch`, from a per-user scheduled
 task (`AsterlyWatchdog`, every minute, registered from an XML definition so it also runs on battery) that the uninstaller removes. Three rules bound it: the task is
 created only for someone who turned on **Start with Windows**, and repaired at startup only when that

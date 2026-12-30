@@ -345,9 +345,104 @@ public sealed class RestartSupervisorTests : IDisposable
         Assert.True(RestartSupervisor.WillRestartAnything(options));
     }
 
+    // ---- #1041: an installer that is still writing must not be raced by the keeper -------------------------------
+
+    [Fact]
+    public void WhileSetupRunsTheTurnIsSkippedAndSaysWhy()
+    {
+        WriteRunningState();
+        var journal = Journal();
+        var started = new List<string>();
+        var lines = new List<string>();
+        var supervisor = SupervisorWithSetup(journal, started, lines.Add, setupIsRunning: () => true);
+
+        supervisor.Tick();
+
+        Assert.Empty(started);
+        Assert.Contains(lines, l => l.Contains(RestartSupervisor.SetupSkipPhrase, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void SkippingTurnsForSetupDoesNotBurnTheRestartCap()
+    {
+        // The point of checking before the decision rather than inside it: a ten-minute install spans ten ticks, and
+        // ticks that consumed an attempt would let the cap decide "give up" over an installer that never crashed.
+        WriteRunningState();
+        var journal = Journal();
+        var started = new List<string>();
+        var supervisor = SupervisorWithSetup(journal, started, _ => { }, setupIsRunning: () => true);
+
+        for (var tick = 0; tick < 6; tick++)
+        {
+            supervisor.Tick();
+        }
+
+        Assert.Empty(started);
+        Assert.Empty(journal.ReadRestartAttempts());
+    }
+
+    [Fact]
+    public void TheRunAfterSetupFinishesRestartsAsUsual()
+    {
+        WriteRunningState();
+        var journal = Journal();
+        var started = new List<string>();
+        var held = true;
+        var supervisor = SupervisorWithSetup(journal, started, _ => { }, setupIsRunning: () => held);
+
+        supervisor.Tick();
+        Assert.Empty(started);
+
+        held = false;
+        supervisor.Tick();
+
+        Assert.Equal([@"C:\app\MAFBot.exe"], started);
+        Assert.Single(journal.ReadRestartAttempts());
+    }
+
+    [Fact]
+    public void WithNoInstallerRunningTheSkipAddsNothingToTheLog()
+    {
+        WriteRunningState();
+        var started = new List<string>();
+        var lines = new List<string>();
+        var supervisor = SupervisorWithSetup(Journal(), started, lines.Add, setupIsRunning: () => false);
+
+        supervisor.Tick();
+
+        Assert.Single(started);
+        Assert.DoesNotContain(lines, l => l.Contains(RestartSupervisor.SetupSkipPhrase, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void TheInstallerPublishesTheMutexNamesTheWatchdogChecks()
+    {
+        // Two halves of one contract in two languages. A drifted name on either side would leave the fix inert with
+        // every test green, so both namespaces the guard probes are asserted against the script that hands them to
+        // Windows: the session one a double-click install lands in, the global one a deployment tool running as SYSTEM.
+        var scriptPath = Path.GetFullPath(Path.Combine(
+            AppContext.BaseDirectory, "..", "..", "..", "..", "..", "installer", "Asterly.iss"));
+        var script = File.ReadAllText(scriptPath);
+
+        Assert.Contains(
+            "SetupMutex=" + Program.SetupMutexName + "," + Program.GlobalSetupMutexName,
+            script,
+            StringComparison.Ordinal);
+    }
+
+    private RestartSupervisor SupervisorWithSetup(
+        SessionJournal journal,
+        List<string> started,
+        Action<string> log,
+        Func<bool> setupIsRunning) =>
+        new(journal, Options(), @"C:\app\MAFBot.exe", log,
+            timeProvider: new FixedTimeProvider(Now), isAlive: _ => false, startProcess: started.Add,
+            setupIsRunning: setupIsRunning);
+
     private RestartSupervisor NewSupervisor(SessionJournal journal, List<string> started, Func<int, bool> isAlive) =>
         new(journal, Options(), @"C:\app\MAFBot.exe", NullLog,
-            timeProvider: new FixedTimeProvider(Now), isAlive: isAlive, startProcess: started.Add);
+            timeProvider: new FixedTimeProvider(Now), isAlive: isAlive, startProcess: started.Add,
+            setupIsRunning: () => false);
 
     private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
     {

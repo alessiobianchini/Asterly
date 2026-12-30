@@ -19,6 +19,19 @@ internal static class Program
     /// <summary>Name used before the rename (issue 433), taken together with <see cref="WatchdogMutexName"/>.</summary>
     internal const string LegacyWatchdogMutexName = @"Local\MAFBot.Desktop.Watchdog";
 
+    /// <summary>
+    /// Published by Setup while it replaces the executable, in the session that started it. One of the two names in
+    /// <c>SetupMutex</c> in <c>installer/Asterly.iss</c>; a test pins the script entry to these constants so a drifted
+    /// name cannot leave the #1041 guard inert with every test green. Read by <see cref="SetupGuard.IsRunning"/>.
+    /// </summary>
+    internal const string SetupMutexName = "Asterly.Setup";
+
+    /// <summary>
+    /// The same name in the global namespace, where a Setup started by a deployment service as SYSTEM lands. The
+    /// app-wide mutex above is session-local by nature and would be invisible to that install.
+    /// </summary>
+    internal const string GlobalSetupMutexName = @"Global\Asterly.Setup";
+
     internal const string WatchArgument = "--watch";
 
     internal const string UnregisterArgument = "--unregister-watchdog";
