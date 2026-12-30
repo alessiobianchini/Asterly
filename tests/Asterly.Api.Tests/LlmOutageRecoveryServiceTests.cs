@@ -43,6 +43,23 @@ public partial class GroupChatOrchestratorTests
     }
 
     [Fact]
+    public async Task OutageGiveUp_StoresASystemNoteInTheRoom()
+    {
+        var (db, conn) = await CreateSqliteDbAsync();
+        await using var _ = conn;
+        await using var __ = db;
+        var endpoint = CreateDefaultEndpoint();
+        var room = await SeedRoomAsync(db, endpoint, 1, CreateBot("BotA", endpoint));
+
+        await CreateOutageService(db, new FlakyChatClient()).RecordGiveUpAsync(room.Id, "Automatic recovery stopped.", CancellationToken.None);
+
+        // Role "system" is what keeps the note out of the model's context (issue 413).
+        var note = Assert.Single(await db.ChatMessages.AsNoTracking().Where(m => m.ChatRoomId == room.Id && m.Role == "system").ToListAsync());
+        Assert.Equal("Asterly", note.SenderName);
+        Assert.Equal("Automatic recovery stopped.", note.Content);
+    }
+
+    [Fact]
     public async Task OutageProbe_EndpointStillFailing_ReportsRoomDown()
     {
         var (db, conn) = await CreateSqliteDbAsync();

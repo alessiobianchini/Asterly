@@ -73,21 +73,43 @@ public static class LlmOutageRecovery
     public const string ResumeMessage =
         "The LLM endpoint is available again after an outage. Continue the work that was interrupted, from where you stopped.";
 
+    /// <summary>What the room says when recovery stops (issue 1069): why, and what the user can do.</summary>
+    private static string GiveUpMessage(LlmOutageRecoveryOptions options, bool waitedTooLong)
+    {
+        var reason = waitedTooLong
+            ? $"the limit of {options.MaxWait.TotalMinutes:0} minutes since the first failure was reached"
+            : $"the limit on automatic resumes ({options.MaxResumes}) was reached";
+        return $"Automatic recovery from the LLM outage stopped: {reason}. " +
+            "Asterly will not resume the interrupted work. Send a message to continue.";
+    }
+
+    /// <param name="giveUp">Tells the room that recovery stopped for good; the text says why.</param>
     public static async Task TickAsync(
         LlmOutageRegistry registry,
         LlmOutageRecoveryOptions options,
         TimeProvider time,
         Func<Guid, CancellationToken, Task<bool>> probe,
         Func<Guid, CancellationToken, Task> resume,
+        Func<Guid, string, CancellationToken, Task> giveUp,
         ILogger logger,
         CancellationToken ct)
     {
         foreach (var pending in registry.Snapshot())
         {
-            if (time.GetUtcNow() - pending.FirstFailureAt > options.MaxWait || pending.Resumes >= options.MaxResumes)
+            var waitedTooLong = time.GetUtcNow() - pending.FirstFailureAt > options.MaxWait;
+            if (waitedTooLong || pending.Resumes >= options.MaxResumes)
             {
                 registry.Remove(pending.RoomId);
                 logger.LogWarning("Giving up automatic recovery for room {RoomId} (resumes {Resumes}).", pending.RoomId, pending.Resumes);
+                try
+                {
+                    await giveUp(pending.RoomId, GiveUpMessage(options, waitedTooLong), ct);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger.LogWarning(ex, "Room {RoomId} could not be told that automatic recovery stopped.", pending.RoomId);
+                }
+
                 continue;
             }
 
@@ -150,7 +172,7 @@ public sealed class LlmOutageRecoveryService(
         using var timer = new PeriodicTimer(options.ProbeInterval, _time);
         while (await timer.WaitForNextTickAsync(stoppingToken))
         {
-            await LlmOutageRecovery.TickAsync(registry, options, _time, ProbeRoomAsync, ResumeRoomAsync, logger, stoppingToken);
+            await LlmOutageRecovery.TickAsync(registry, options, _time, ProbeRoomAsync, ResumeRoomAsync, RecordGiveUpAsync, logger, stoppingToken);
         }
     }
 
@@ -207,6 +229,23 @@ public sealed class LlmOutageRecoveryService(
         }
 
         return true;
+    }
+
+    /// <summary>Role "system" entries are shown to the user but never fed to the model, like the error note of issue 413.</summary>
+    internal async Task RecordGiveUpAsync(Guid roomId, string message, CancellationToken ct)
+    {
+        await using var scope = scopeFactory.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AsterlyDbContext>();
+        db.ChatMessages.Add(new Data.ChatMessage
+        {
+            Id = Guid.NewGuid(),
+            ChatRoomId = roomId,
+            Role = "system",
+            SenderName = "Asterly",
+            Content = message,
+            CreatedAt = _time.GetUtcNow()
+        });
+        await db.SaveChangesAsync(ct);
     }
 
     internal async Task ResumeRoomAsync(Guid roomId, CancellationToken ct)
