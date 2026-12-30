@@ -135,9 +135,20 @@ public static class RoomAutomation
         IReadOnlyList<AutomationMessage> newestFirst,
         bool endpointUnavailable = false)
     {
-        if (runActive || newestFirst.Count == 0)
+        if (runActive)
         {
             return AutomationAction.None;
+        }
+
+        // Issue #1061: a room created with the heartbeat switched on has no history at all, and the settings page
+        // promises the job "runs without waiting for a message". An empty transcript is not "nothing to do", so the
+        // first heartbeat is due on the next tick. The watchdog still stays silent: with no messages there is no
+        // unfinished work to nudge, and no bot reply that could be blocked or idling.
+        if (newestFirst.Count == 0)
+        {
+            return room.HeartbeatMinutes > 0 && !endpointUnavailable
+                ? AutomationAction.Heartbeat
+                : AutomationAction.None;
         }
 
         var last = newestFirst[0];

@@ -65,6 +65,26 @@ public class RoomAutomationTests
         Assert.Equal(AutomationAction.None, RoomAutomation.Decide(
             Room(heartbeat: 30), Now, false, [Msg("assistant", "IDLE: nothing", 5), Msg("user", "[heartbeat] check", 10)]));
 
+    // Issue #1061: a room created with the heartbeat on has no history to wait for, and the settings page promises it
+    // "runs without waiting for a message". An empty transcript must not be read as "nothing to do".
+    [Fact]
+    public void AnEmptyRoomWithTheHeartbeatOnHeartbeats() =>
+        Assert.Equal(AutomationAction.Heartbeat, RoomAutomation.Decide(Room(heartbeat: 30), Now, runActive: false, []));
+
+    // The watchdog nags about unfinished work; with no messages there is none, so an empty room is left alone.
+    [Fact]
+    public void AnEmptyRoomWithOnlyTheWatchdogOnIsLeftAlone() =>
+        Assert.Equal(AutomationAction.None, RoomAutomation.Decide(Room(heartbeat: 0, stall: 10), Now, runActive: false, []));
+
+    [Fact]
+    public void AnEmptyRoomWithARunningRunIsLeftAlone() =>
+        Assert.Equal(AutomationAction.None, RoomAutomation.Decide(Room(heartbeat: 30), Now, runActive: true, []));
+
+    [Fact]
+    public void AnEmptyRoomDuringAnOutageIsLeftAlone() =>
+        Assert.Equal(AutomationAction.None, RoomAutomation.Decide(
+            Room(heartbeat: 30), Now, runActive: false, [], endpointUnavailable: true));
+
     [Fact]
     public void OptionsReadRoomsAndDefaults()
     {
