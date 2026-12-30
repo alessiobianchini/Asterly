@@ -91,7 +91,20 @@ public static class LlmOutageRecovery
                 continue;
             }
 
-            if (!await probe(pending.RoomId, ct))
+            bool isAvailable;
+            try
+            {
+                isAvailable = await probe(pending.RoomId, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // A probe that cannot answer (a locked database, for instance) must not stop the host:
+                // the room stays pending and is probed again on the next tick.
+                logger.LogWarning(ex, "Probing room {RoomId} for automatic recovery failed.", pending.RoomId);
+                continue;
+            }
+
+            if (!isAvailable)
             {
                 continue;
             }
