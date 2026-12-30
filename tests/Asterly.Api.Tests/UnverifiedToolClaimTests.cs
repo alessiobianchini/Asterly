@@ -87,6 +87,26 @@ public class UnverifiedToolClaimTests
     }
 
     [Theory]
+    [InlineData("Both issues filed.")]
+    [InlineData("Two new issues have been created.")]
+    [InlineData("IDLE: audit done; created #1066 (sev-high) and #1067.")]
+    [InlineData("**Filed #1028** so the flaky test is tracked.")]
+    [InlineData("- **Issue created: #1063** `fix(audit): title`")]
+    public void Issue_claims_by_number_or_count_need_a_tool_that_can_create_one(string content)
+    {
+        Assert.NotNull(GroupChatOrchestrator.UnverifiedToolClaimNotice(content, []));
+        // Reading files does not create an issue; "gh issue create" through the gated terminal does.
+        Assert.NotNull(GroupChatOrchestrator.UnverifiedToolClaimNotice(content, [new TurnToolCall("c1", "terminal_exec", "done", null)]));
+        Assert.Null(GroupChatOrchestrator.UnverifiedToolClaimNotice(content, [new TurnToolCall("c1", "github_create_issue", "done", null)]));
+        Assert.Null(GroupChatOrchestrator.UnverifiedToolClaimNotice(content, [new TurnToolCall("c1", "terminal_exec_critical", "done", null)]));
+    }
+
+    [Theory]
+    [InlineData("No issues filed.")]
+    [InlineData("0 issues created, nothing to report.")]
+    [InlineData("Take the issues filed by the audit room first.")]
+    [InlineData("Fixed #1063 and opened the PR for review.")]
+    [InlineData("See #1066 and #1067.")]
     [InlineData("See PROJ-42 for the background.")]
     [InlineData("I ran into a problem with the config.")]
     [InlineData("You could send a notification once it is merged.")]
