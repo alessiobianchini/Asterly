@@ -11,6 +11,7 @@ namespace Asterly.Api.Tests;
 /// </summary>
 public sealed class FakeCliLedger : IDisposable
 {
+    private static readonly TimeSpan SurvivorGrace = TimeSpan.FromSeconds(5);
     private readonly object _gate = new();
     private readonly List<string> _failedDeletes = [];
 
@@ -35,12 +36,49 @@ public sealed class FakeCliLedger : IDisposable
     }
 
     /// <summary>
+    /// Tries the recorded paths again and returns those still on disk. A test gives up after 250 ms, which on a busy
+    /// machine can be less than Windows needs to release the handles of a process that has just exited, so a recorded
+    /// failure alone is not yet a leak.
+    /// </summary>
+    internal IReadOnlyList<string> RemoveSurvivors()
+    {
+        var deadline = DateTime.UtcNow + SurvivorGrace;
+        while (true)
+        {
+            var survivors = FailedDeletes.Where(path => !IsGone(path)).ToArray();
+            if (survivors.Length == 0 || DateTime.UtcNow >= deadline)
+            {
+                return survivors;
+            }
+
+            Thread.Sleep(100);
+        }
+    }
+
+    private static bool IsGone(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path))
+            {
+                Directory.Delete(path, recursive: true);
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Still held: the check below reports it.
+        }
+
+        return !Directory.Exists(path);
+    }
+
+    /// <summary>
     /// Runs after the last test in the collection. Throwing here is the loud half of #915: an undeleted
     /// directory is reported instead of returning silently.
     /// </summary>
     public void Dispose()
     {
-        var leaked = FailedDeletes;
+        var leaked = RemoveSurvivors();
         if (leaked.Count > 0)
         {
             throw new InvalidOperationException(
