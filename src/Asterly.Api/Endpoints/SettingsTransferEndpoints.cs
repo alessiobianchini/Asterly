@@ -129,7 +129,8 @@ public static partial class SettingsTransferEndpoints
                 outcome: "exported",
                 detail: $"includeSecrets: {(exportSecrets ? "true" : "false")}; endpoints: {endpoints.Count}; plugins: {plugins.Count}; bots: {bots.Count}; rooms: {rooms.Count}",
                 clientIp: httpContext.Connection.RemoteIpAddress?.ToString()));
-            await db.SaveChangesAsync(ct);
+            // Not ct: a client that hangs up after the bundle is built must still leave the trace of the read.
+            await db.SaveChangesAsync(CancellationToken.None);
 
             return Results.Ok(bundle);
         });

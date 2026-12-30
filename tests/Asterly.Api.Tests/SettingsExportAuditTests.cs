@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Asterly.Api.Data;
@@ -89,6 +90,28 @@ public class SettingsExportAuditTests : IAsyncDisposable
 
         // AC1 tail: the entry records that a credential left the machine, never the credential itself.
         Assert.DoesNotContain(secret, entry.Detail, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The export names the device that read the bundle. Attribution is not done in the handler: the
+    /// DeviceAttributionInterceptor stamps DeviceLabel on every entry saved in a device-credential request, so a
+    /// device export must carry its label and the owner's must not.
+    /// </summary>
+    [Fact]
+    public async Task SettingsExport_WithADeviceToken_CarriesThatDeviceLabel()
+    {
+        const string label = "export-audit-laptop";
+        using var owner = Client();
+        var minted = await owner.PostAsJsonAsync("/api/system/access-tokens", new { label });
+        minted.EnsureSuccessStatusCode();
+        var deviceToken = (await minted.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("token").GetString()!;
+
+        using var device = _factory.CreateClient();
+        device.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", deviceToken);
+        (await device.GetAsync("/api/settings/export")).EnsureSuccessStatusCode();
+
+        var entry = Assert.Single(await EntriesAsync("settings.exported"));
+        Assert.Equal(label, entry.DeviceLabel);
     }
 
     /// <summary>AC3: an export and an import in one session stay two distinguishable entries.</summary>
