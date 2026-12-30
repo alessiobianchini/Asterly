@@ -93,6 +93,8 @@ The [quick start](docs/quick-start.md) walks through the same steps with more de
 
 ### Release signing
 
+Who may sign a release, and how: [Code signing policy](docs/code-signing-policy.md).
+
 Releases are signed with a self-signed certificate, not one from a public authority. In practice:
 
 - SmartScreen shows an unknown-publisher warning when you run the installer.
@@ -160,6 +162,7 @@ Read these before you choose Asterly.
 - [Administrator guide](docs/admin-guide.md) and [Operations](docs/operations.md)
 - [Architecture and security](docs/architecture-security.md) and [Threat model](docs/threat-model.md)
 - [Development](docs/development.md) and [Releasing](docs/releasing.md)
+- [Code signing policy](docs/code-signing-policy.md)
 - [Changelog](CHANGELOG.md)
 
 ## Build from source
