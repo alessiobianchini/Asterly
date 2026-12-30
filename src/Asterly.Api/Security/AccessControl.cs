@@ -258,6 +258,7 @@ public static class AccessControl
             // device could otherwise mint itself a second token or rotate the owner's.
             if (!credential.IsOwner && RequiresOwner(context.Request.Path))
             {
+                await AuditOwnerOnlyDenialAsync(context, devices, credential);
                 await WriteErrorAsync(
                     context,
                     StatusCodes.Status403Forbidden,
@@ -307,9 +308,41 @@ public static class AccessControl
     /// A revoked or expired device token was presented. One audit entry a minute per token (never the token or its
     /// hash); a database failure here must not change the 401.
     /// </summary>
-    private static async Task AuditRejectedDeviceTokenAsync(HttpContext context, DeviceTokenStore devices, DeviceAuthResult result)
+    private static Task AuditRejectedDeviceTokenAsync(HttpContext context, DeviceTokenStore devices, DeviceAuthResult result) =>
+        result.Status is DeviceAuthStatus.Revoked or DeviceAuthStatus.Expired
+            ? AuditDeviceRefusalAsync(
+                context,
+                devices,
+                "auth.device_token_rejected",
+                result.Id,
+                deviceLabel: null,
+                $"A {result.Status.ToString().ToLowerInvariant()} device token was refused (label '{result.Label}'). The token value is never logged.")
+            : Task.CompletedTask;
+
+    /// <summary>
+    /// A working device token called an owner-only path: what a stolen device does to mint itself a second token. One
+    /// audit entry a minute per device; the request path is not recorded because the caller chooses its text.
+    /// </summary>
+    private static Task AuditOwnerOnlyDenialAsync(HttpContext context, DeviceTokenStore devices, RequestCredential credential) =>
+        credential.DeviceId is { } deviceId
+            ? AuditDeviceRefusalAsync(
+                context,
+                devices,
+                "auth.owner_only_denied",
+                deviceId,
+                credential.DeviceLabel,
+                "A device token was refused by an endpoint that manages access tokens and is reserved to the owner.")
+            : Task.CompletedTask;
+
+    private static async Task AuditDeviceRefusalAsync(
+        HttpContext context,
+        DeviceTokenStore devices,
+        string action,
+        Guid deviceId,
+        string? deviceLabel,
+        string detail)
     {
-        if (result.Status is not (DeviceAuthStatus.Revoked or DeviceAuthStatus.Expired) || !devices.ShouldAuditRejection(result.Id))
+        if (!devices.ShouldAuditRejection(deviceId, action))
         {
             return;
         }
@@ -318,20 +351,22 @@ public static class AccessControl
         {
             await using var scope = context.RequestServices.GetRequiredService<IServiceScopeFactory>().CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<AsterlyDbContext>();
-            db.AuditEntries.Add(AuditLog.Create(
-                "auth.device_token_rejected",
+            var entry = AuditLog.Create(
+                action,
                 roomId: null,
                 botName: null,
-                target: $"device-token:{result.Id}",
+                target: $"device-token:{deviceId}",
                 outcome: "denied",
-                detail: $"A {result.Status.ToString().ToLowerInvariant()} device token was refused (label '{result.Label}'). The token value is never logged.",
-                clientIp: context.Connection.RemoteIpAddress?.ToString()));
+                detail: detail,
+                clientIp: context.Connection.RemoteIpAddress?.ToString());
+            entry.DeviceLabel = deviceLabel;
+            db.AuditEntries.Add(entry);
             await db.SaveChangesAsync(CancellationToken.None);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(AccessControl).FullName!)
-                .LogWarning(ex, "A refused device token could not be audited.");
+                .LogWarning(ex, "A refused device request could not be audited ({Action}).", action);
         }
     }
 

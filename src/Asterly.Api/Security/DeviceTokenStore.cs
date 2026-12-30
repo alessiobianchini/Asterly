@@ -76,7 +76,7 @@ public sealed class DeviceTokenStore(
     private sealed record RevokedEntry(Guid Id, string Label, byte[] Hash);
 
     private readonly SemaphoreSlim _mutation = new(1, 1);
-    private readonly ConcurrentDictionary<Guid, long> _lastRejectionAudit = new();
+    private readonly ConcurrentDictionary<(Guid Id, string Action), long> _lastRejectionAudit = new();
     private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<CancellationTokenSource, byte>> _requests = new();
     private volatile Entry[] _active = [];
     private volatile RevokedEntry[] _revoked = [];
@@ -229,16 +229,16 @@ public sealed class DeviceTokenStore(
     }
 
     /// <summary>
-    /// True at most once per minute per revoked or expired token, so a client retrying a dead token in a loop writes one
-    /// audit entry a minute instead of one per request.
+    /// True at most once per minute per token and audit action, so a client retrying a refused call in a loop writes one
+    /// audit entry a minute instead of one per request, and one kind of refusal never hides another.
     /// </summary>
-    public bool ShouldAuditRejection(Guid id)
+    public bool ShouldAuditRejection(Guid id, string action)
     {
         var now = time.GetUtcNow().UtcTicks;
         var due = now - RejectionAuditInterval.Ticks;
         var allowed = false;
         _lastRejectionAudit.AddOrUpdate(
-            id,
+            (id, action),
             _ => { allowed = true; return now; },
             (_, last) =>
             {
