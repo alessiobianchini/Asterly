@@ -1,5 +1,7 @@
 using Asterly.Api.Orchestration;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Asterly.Api.Tests;
@@ -201,6 +203,93 @@ public class LlmOutageRecoveryTests
         await Tick(registry, time, (_, _) => Task.FromResult(true), (_, _) => throw new InvalidOperationException("boom"));
 
         Assert.True(true);
+    }
+
+    // Issue 1068: one failing probe must not take the host down with it.
+    [Fact]
+    public async Task Tick_ProbeThrows_LogsAWarningAndStillProbesTheOtherRooms()
+    {
+        var time = new ManualTimeProvider();
+        var registry = new LlmOutageRegistry(time);
+        var logger = new RecordingLogger();
+        var brokenRoom = Guid.NewGuid();
+        var waitingRoom = Guid.NewGuid();
+        registry.RecordFailure(brokenRoom);
+        registry.RecordFailure(waitingRoom);
+        var probed = new List<Guid>();
+        var resumed = new List<Guid>();
+
+        await LlmOutageRecovery.TickAsync(
+            registry,
+            Options,
+            time,
+            (roomId, _) =>
+            {
+                probed.Add(roomId);
+                return roomId == brokenRoom
+                    ? throw new InvalidOperationException("database is locked")
+                    : Task.FromResult(false);
+            },
+            (roomId, _) =>
+            {
+                resumed.Add(roomId);
+                return Task.CompletedTask;
+            },
+            logger,
+            CancellationToken.None);
+
+        Assert.Contains(brokenRoom, probed);
+        Assert.Contains(waitingRoom, probed);
+        Assert.Empty(resumed);
+        // Both rooms stay pending: the failed probe neither resumed nor gave up on its room.
+        var stillWaiting = registry.Snapshot();
+        Assert.Equal(2, stillWaiting.Count);
+        Assert.Contains(stillWaiting, p => p.RoomId == brokenRoom);
+        Assert.Contains(stillWaiting, p => p.RoomId == waitingRoom);
+        Assert.Contains(logger.Entries, e => e.Level == LogLevel.Warning);
+    }
+
+    [Fact]
+    public async Task Service_CancelledWhileWaiting_EndsWithoutLoggingAFailure()
+    {
+        var logger = new RecordingLogger();
+        var provider = new ServiceCollection().BuildServiceProvider();
+        // Default options: enabled, so the loop really starts, with a 60 s interval no test waits for.
+        var service = new LlmOutageRecoveryService(
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            new LlmOutageRegistry(),
+            new ConfigurationBuilder().Build(),
+            new ListLoggerAdapter(logger));
+        using var stopping = new CancellationTokenSource();
+
+        await service.StartAsync(stopping.Token);
+        stopping.Cancel();
+        await service.StopAsync(CancellationToken.None);
+
+        Assert.DoesNotContain(logger.Entries, e => e.Level >= LogLevel.Warning);
+    }
+
+    /// <summary>Keeps the level and exception, so a test need not match the wording of a log message.</summary>
+    private sealed class RecordingLogger : ILogger
+    {
+        public List<(LogLevel Level, string Message, Exception? Exception)> Entries { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Entries.Add((logLevel, formatter(state, exception), exception));
+    }
+
+    private sealed class ListLoggerAdapter(RecordingLogger inner) : ILogger<LlmOutageRecoveryService>
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => inner.BeginScope(state);
+
+        public bool IsEnabled(LogLevel logLevel) => inner.IsEnabled(logLevel);
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            inner.Log(logLevel, eventId, state, exception, formatter);
     }
 
     [Fact]
