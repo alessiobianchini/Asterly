@@ -34,6 +34,12 @@ internal sealed class RestartSupervisor
     /// <summary>Phrase that marks the "we stopped trying" line in desktop.log; the tests pin it, so keep them in step.</summary>
     internal const string GiveUpPhrase = "Restart cap reached";
 
+    /// <summary>
+    /// Phrase that marks the #1041 skip in desktop.log. Pinned by tests on both sides: the line has to be there while an
+    /// installer runs, and must not appear when none is.
+    /// </summary>
+    internal const string SetupSkipPhrase = "Auto-restart skipped while Setup is running";
+
     /// <summary>Minutes between two evaluations when the keeper runs from the task instead of from a test.</summary>
     internal static readonly TimeSpan TickInterval = TimeSpan.FromMinutes(1);
 
@@ -45,6 +51,7 @@ internal sealed class RestartSupervisor
     private readonly string _exePath;
     private readonly TimeProvider _time;
     private readonly Func<int, bool> _isAlive;
+    private readonly Func<bool> _setupIsRunning;
     private readonly Action<string>? _startProcess;
     private readonly Action<string> _log;
 
@@ -54,6 +61,11 @@ internal sealed class RestartSupervisor
     /// "Access to the path … is denied" from a simulated unwritable file - to the machine's own desktop.log.
     /// Production call sites pass that method explicitly.
     /// </param>
+    /// <param name="setupIsRunning">
+    /// Whether an installer holds the executable right now (#1041). Optional with the real probe as default, exactly
+    /// like <paramref name="isAlive"/>: tests inject an answer so they never touch a machine-global named object,
+    /// production gets <see cref="SetupGuard.IsRunning"/>.
+    /// </param>
     public RestartSupervisor(
         SessionJournal journal,
         RestartPolicyOptions options,
@@ -61,13 +73,15 @@ internal sealed class RestartSupervisor
         Action<string> log,
         TimeProvider? timeProvider = null,
         Func<int, bool>? isAlive = null,
-        Action<string>? startProcess = null)
+        Action<string>? startProcess = null,
+        Func<bool>? setupIsRunning = null)
     {
         _journal = journal;
         _options = options;
         _exePath = exePath;
         _time = timeProvider ?? TimeProvider.System;
         _isAlive = isAlive ?? ProcessLiveness.IsAlive;
+        _setupIsRunning = setupIsRunning ?? SetupGuard.IsRunning;
         _startProcess = startProcess;
         _log = log;
     }
@@ -128,6 +142,16 @@ internal sealed class RestartSupervisor
 
         if (_isAlive(pid.Value))
         {
+            return;
+        }
+
+        // #1041, and before the cap is consulted on purpose: a ten-minute install spans ten ticks, and ticks that
+        // recorded an attempt would let the cap answer "give up" over an installer that never crashed. The run is known
+        // to be down here, so this line appears only when a restart was actually due - not once a minute during an
+        // install of a healthy app.
+        if (_setupIsRunning())
+        {
+            _log(SetupSkipPhrase + ": the executable is being replaced, so this turn is skipped and retried next tick.");
             return;
         }
 

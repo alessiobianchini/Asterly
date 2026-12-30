@@ -11,6 +11,8 @@ before 1.17.0, see [GitHub Releases](https://github.com/alessiobianchini/Asterly
 ### Fixed
 
 - If the chat fails to show one event of a run, the run still ends on screen, and the browser console names the event type.
+- A silent install no longer fails because the watchdog starts the old build while Setup is replacing it. The keeper skips
+  its turn while Setup publishes its mutex, and restarts on the next tick.
 
 ## [1.18.2] - 2026-12-29
 
