@@ -29,6 +29,7 @@ knowledge for the bots) is a different feature.
 - [Performance](performance.md): the long-chat baseline, what each measurement covers and how to re-run it.
 - [Development](development.md): repository layout, prerequisites, running from source, verification and CI.
 - [Releasing](releasing.md): the release workflow, signing, and how the updater verifies a download.
+- [Code signing policy](code-signing-policy.md): who may sign a release, what is signed, and the privacy statement.
 - [Decision notes](decisions/README.md): why non-obvious choices were made.
 - [Brand guide](brand.md): name, descriptions, tone, logo usage, palette, typography and the image assets.
 
