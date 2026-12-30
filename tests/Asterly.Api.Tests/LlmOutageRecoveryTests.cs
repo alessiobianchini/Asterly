@@ -112,8 +112,10 @@ public class LlmOutageRecoveryTests
         LlmOutageRegistry registry,
         ManualTimeProvider time,
         Func<Guid, CancellationToken, Task<bool>> probe,
-        Func<Guid, CancellationToken, Task> resume) =>
-        LlmOutageRecovery.TickAsync(registry, Options, time, probe, resume, NullLogger.Instance, CancellationToken.None);
+        Func<Guid, CancellationToken, Task> resume,
+        Func<Guid, string, CancellationToken, Task>? giveUp = null) =>
+        LlmOutageRecovery.TickAsync(
+            registry, Options, time, probe, resume, giveUp ?? ((_, _, _) => Task.CompletedTask), NullLogger.Instance, CancellationToken.None);
 
     [Fact]
     public async Task Tick_EndpointStillDown_KeepsWaitingWithoutResuming()
@@ -172,9 +174,41 @@ public class LlmOutageRecoveryTests
         }
 
         var resumed = 0;
-        await Tick(registry, time, (_, _) => Task.FromResult(true), (_, _) => { resumed++; return Task.CompletedTask; });
+        var notes = new List<(Guid Room, string Text)>();
+        await Tick(
+            registry,
+            time,
+            (_, _) => Task.FromResult(true),
+            (_, _) => { resumed++; return Task.CompletedTask; },
+            (id, text, _) => { notes.Add((id, text)); return Task.CompletedTask; });
 
         Assert.Equal(0, resumed);
+        Assert.Empty(registry.Snapshot());
+        // Issue 1069: the room is told once, with the limit that was reached and what to do.
+        var note = Assert.Single(notes);
+        Assert.Equal(room, note.Room);
+        Assert.Contains("automatic resumes (3)", note.Text);
+        Assert.Contains("Send a message", note.Text);
+    }
+
+    [Fact]
+    public async Task Tick_GiveUpNoteCannotBeSaved_StillHandlesTheOtherRooms()
+    {
+        var time = new ManualTimeProvider();
+        var registry = new LlmOutageRegistry(time);
+        registry.RecordFailure(Guid.NewGuid());
+        registry.RecordFailure(Guid.NewGuid());
+        time.Advance(TimeSpan.FromHours(7));
+        var attempts = 0;
+
+        await Tick(
+            registry,
+            time,
+            (_, _) => Task.FromResult(false),
+            (_, _) => Task.CompletedTask,
+            (_, _, _) => { attempts++; throw new InvalidOperationException("database is locked"); });
+
+        Assert.Equal(2, attempts);
         Assert.Empty(registry.Snapshot());
     }
 
@@ -186,11 +220,18 @@ public class LlmOutageRecoveryTests
         registry.RecordFailure(Guid.NewGuid());
         time.Advance(TimeSpan.FromHours(7));
         var probes = 0;
+        var notes = new List<string>();
 
-        await Tick(registry, time, (_, _) => { probes++; return Task.FromResult(true); }, (_, _) => Task.CompletedTask);
+        await Tick(
+            registry,
+            time,
+            (_, _) => { probes++; return Task.FromResult(true); },
+            (_, _) => Task.CompletedTask,
+            (_, text, _) => { notes.Add(text); return Task.CompletedTask; });
 
         Assert.Equal(0, probes);
         Assert.Empty(registry.Snapshot());
+        Assert.Contains("360 minutes", Assert.Single(notes));
     }
 
     [Fact]
@@ -235,6 +276,7 @@ public class LlmOutageRecoveryTests
                 resumed.Add(roomId);
                 return Task.CompletedTask;
             },
+            (_, _, _) => Task.CompletedTask,
             logger,
             CancellationToken.None);
 

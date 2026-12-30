@@ -60,8 +60,8 @@ changes are outside the approved scope of this change.
 | `Resilience:StreamIdleTimeoutSeconds` | `300` | Maximum idle wait between streamed response updates. |
 | `Resilience:OutageRecovery:Enabled` | `true` | Whether a run that failed because the endpoint stayed down is probed and resumed automatically. |
 | `Resilience:OutageRecovery:ProbeIntervalSeconds` | `60` | How often a pending outage is probed. |
-| `Resilience:OutageRecovery:MaxWaitMinutes` | `360` | How long an outage may last before the room is left stopped instead of resumed. |
-| `Resilience:OutageRecovery:MaxResumes` | `3` | Outage resumes allowed for one pending outage before giving up. |
+| `Resilience:OutageRecovery:MaxWaitMinutes` | `360` | How long an outage may last before the room is left stopped instead of resumed. A note in the room says so. |
+| `Resilience:OutageRecovery:MaxResumes` | `3` | Outage resumes allowed for one pending outage before giving up. A note in the room says so. |
 | `Watchdog:MaxResumes` | `2` | Stalls one run may auto-resume through the in-run watchdog; `0` disables it. Distinct from the `AsterlyWatchdog` scheduled task controlled by `Resilience:AutoRestart:*`. |
 | `Resilience:AutoRestart:Enabled` | `true` | Whether a run may start again after an exit the user did not ask for. `false` also removes the `AsterlyWatchdog` scheduled task. See [unexpected exits](resilience.md#unexpected-exits). |
 | `Resilience:AutoRestart:MaxRestarts` | `3` | Restarts allowed inside the window before the app stays stopped; `0` turns them off, keeps the exit logging and removes the `AsterlyWatchdog` scheduled task. |
