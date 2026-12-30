@@ -431,6 +431,39 @@ public sealed class DeviceAccessTokenTests : IDisposable
     }
 
     [Fact]
+    public async Task ActiveDevice_RefusedByAnOwnerOnlyEndpoint_IsAuditedOnceAMinute_AndDoesNotHideItsLaterRejection()
+    {
+        await using var factory = CreateHost();
+        using var client = NewClient(factory);
+        var owner = factory.Services.GetRequiredService<AccessGate>().Token;
+        var device = await CreateTokenAsync(client, owner, "Stolen");
+
+        for (var i = 0; i < 5; i++)
+        {
+            using var mint = Request(HttpMethod.Post, "/api/system/access-tokens", device.Token, body: new { label = "Second" });
+            using var refused = await client.SendAsync(mint);
+            Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        }
+
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AsterlyDbContext>();
+        var denied = Assert.Single(await db.AuditEntries.AsNoTracking().Where(a => a.Action == "auth.owner_only_denied").ToListAsync());
+        Assert.Equal("denied", denied.Outcome);
+        Assert.Equal($"device-token:{device.Id}", denied.Target);
+        Assert.Equal("Stolen", denied.DeviceLabel);
+        Assert.DoesNotContain(device.Token, denied.Detail + denied.Target);
+
+        // The two kinds of refusal are limited separately: revoking the device within the minute must still show it in use.
+        await RevokeAsync(client, owner, device.Id);
+        Assert.Equal(HttpStatusCode.Unauthorized, await StatusAsync(client, "/api/rooms", bearer: device.Token));
+        Assert.Equal(1, await db.AuditEntries.CountAsync(a => a.Action == "auth.device_token_rejected"));
+
+        // The owner's own calls are not refusals.
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(client, "/api/system/access-tokens", bearer: owner));
+        Assert.Equal(1, await db.AuditEntries.CountAsync(a => a.Action == "auth.owner_only_denied"));
+    }
+
+    [Fact]
     public async Task CreateAndRevoke_AreAudited_WithoutTheTokenOrItsHash_AndARetryLoopIsRateLimited()
     {
         await using var factory = CreateHost();

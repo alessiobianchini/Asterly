@@ -77,7 +77,8 @@ Another machine can reach Asterly only when remote access is on (`Access:AllowRe
 - The audit log, its CSV and JSON export and the Windows event forwarding show the device label of entries made with a
   device token (`deviceLabel`; empty means the owner token, background work, or an entry from before the feature).
   Using a revoked or expired token is audited as `auth.device_token_rejected`, at most once a minute per token, never
-  with the token or its hash.
+  with the token or its hash. A working device token refused by one of the owner-only calls above is audited as
+  `auth.owner_only_denied`, with the same limit.
 - In database recovery mode device tokens are refused; the owner token still signs in. A run keeps going in the
   background after its device is revoked. Two Asterly hosts sharing one database file do not see each other's revocations
   until restart.
