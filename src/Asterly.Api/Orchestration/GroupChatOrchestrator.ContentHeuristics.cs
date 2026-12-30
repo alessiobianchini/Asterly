@@ -126,9 +126,14 @@ public sealed partial class GroupChatOrchestrator
             ClaimRegex(
                 @"issue\s+(numero\s+)?#?\d+\s+(creata|aperta)|creata\s+(la\s+)?issue(\s+numero\s+\d+)?|ho\s+creato\s+(la\s+|una\s+)?(issue|ticket)" +
                 @"|\b(created|opened|filed)\s+(?:(?:a|an|the|new|jira|github|azure|devops)\s+){0,3}(issue|ticket|work\s+item|bug)\b" +
-                @"|\b(created|opened|filed)\b[^.\n]{0,40}(?-i:\b[A-Z][A-Z0-9]+-\d+\b)"),
+                @"|\b(created|opened|filed)\b[^.\n]{0,40}(?-i:\b[A-Z][A-Z0-9]+-\d+\b)" +
+                // By number or by count: "created #12", "Issue created: #12", "both issues filed". Not "opened #12", which
+                // is as often a pull request, and not "no issues filed".
+                @"|\b(?:created|filed)\s+(?:new\s+)?(?:issues?\s+)?\**#\d+|\bissues?\s+(?:created|filed)\s*:?\s*\**#\d+" +
+                @"|\b(?:both|two|three|[1-9]\d*)\s+(?:new\s+)?issues\s+(?:(?:were|are|have\s+been)\s+)?(?:now\s+)?(?:filed|created)\b"),
             ["github_create_issue", "github_list_issues", "jira_create_issue", "jira_get_issue", "jira_search_issues",
-             "devops_create_work_item", "devops_get_work_item", "devops_query_work_items"]),
+             "devops_create_work_item", "devops_get_work_item", "devops_query_work_items",
+             "terminal_exec_critical", "cli_run_agent"]),
         new("a sent notification",
             ClaimRegex(
                 @"\b(sent|posted|delivered)\s+(?:(?:a|an|the)\s+)?(notification|webhook|alert)\b|\bho\s+inviato\s+(la\s+|una\s+)?notifica"),
