@@ -118,8 +118,9 @@ public sealed class FakeCliTeardownTests
     public void Nothing_LeakedIntoTheCollectionLedgerDuringThisRun()
     {
         // The consumers dispose through the tracked overload, so anything still open at their teardown lands
-        // here. Asserting against the live fixture catches a consumer that stopped reporting.
-        Assert.Empty(_ledger.FailedDeletes);
+        // here. Asserting against the live fixture catches a consumer that stopped reporting. A directory that was
+        // only released late is removed here and is not a leak.
+        Assert.Empty(_ledger.RemoveSurvivors());
     }
 
     [Fact]
@@ -127,12 +128,35 @@ public sealed class FakeCliTeardownTests
     {
         // The loud half of #915: a counted leak has to end the run, otherwise detection exists but nobody sees it.
         var ledger = new FakeCliLedger();
-        var leaked = Path.Combine(Path.GetTempPath(), $"{FakeCli.DirectoryPrefix}leaked-{Guid.NewGuid():N}");
-        ledger.RecordFailedDelete(leaked);
+        var leaked = Directory.CreateTempSubdirectory($"{FakeCli.DirectoryPrefix}leaked-").FullName;
+        try
+        {
+            // An open handle keeps the directory in place for the whole grace period, like a process nobody reaped.
+            using var held = new FileStream(Path.Combine(leaked, "held.bat"), FileMode.Create, FileAccess.Write, FileShare.None);
+            ledger.RecordFailedDelete(leaked);
 
-        var error = Assert.Throws<InvalidOperationException>(ledger.Dispose);
+            var error = Assert.Throws<InvalidOperationException>(ledger.Dispose);
 
-        Assert.Contains(leaked, error.Message, StringComparison.Ordinal);
+            Assert.Contains(leaked, error.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(leaked, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Ledger_Disposal_RemovesADirectoryThatWasOnlyReleasedLate()
+    {
+        // The process that held the script directory was reaped after the test's own retries gave up: not a leak.
+        var ledger = new FakeCliLedger();
+        var late = Directory.CreateTempSubdirectory($"{FakeCli.DirectoryPrefix}late-").FullName;
+        File.WriteAllText(Path.Combine(late, "fake.bat"), "@echo off");
+        ledger.RecordFailedDelete(late);
+
+        ledger.Dispose();
+
+        Assert.False(Directory.Exists(late));
     }
 
     [Fact]
