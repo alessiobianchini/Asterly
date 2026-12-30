@@ -11,8 +11,6 @@ namespace Asterly.Api.Endpoints;
 /// </summary>
 public static class RoomsEndpoints
 {
-    private const int MaxMessagePageSize = 1000;
-
     public static IEndpointRouteBuilder MapRoomsEndpoints(this IEndpointRouteBuilder routes)
     {
         var group = routes.MapGroup("/api/rooms");
@@ -537,101 +535,7 @@ public static class RoomsEndpoints
             return Results.Ok(ToResponse(updated!, configuration));
         });
 
-        group.MapGet("/{id:guid}/messages", async (Guid id, int? limit, string? before, AsterlyDbContext db, CancellationToken ct) =>
-        {
-            // Optional paging (#305): the newest `limit` messages, optionally only those older than `before`, oldest first.
-            // Without `limit` the whole history is returned, as before.
-            if (limit is < 1)
-            {
-                return Results.BadRequest(new { error = "limit must be at least 1." });
-            }
-
-            DateTimeOffset? beforeInstant = null;
-            if (before is not null)
-            {
-                if (!DateTimeOffset.TryParse(before, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var parsedBefore))
-                {
-                    return Results.BadRequest(new { error = "before must be an ISO 8601 timestamp." });
-                }
-
-                beforeInstant = parsedBefore;
-            }
-
-            var roomExists = await db.ChatRooms.AnyAsync(r => r.Id == id, ct);
-            if (!roomExists)
-            {
-                return Results.NotFound();
-            }
-
-            var query = db.ChatMessages.AsNoTracking().Where(m => m.ChatRoomId == id);
-            if (beforeInstant is { } cursor)
-            {
-                query = query.Where(m => m.CreatedAt < cursor);
-            }
-
-            if (limit is { } pageSize)
-            {
-                query = query.OrderByDescending(m => m.CreatedAt).Take(Math.Min(pageSize, MaxMessagePageSize));
-            }
-
-            var messages = await query
-                .OrderBy(m => m.CreatedAt)
-                .Select(m => new ChatMessageResponse(
-                    m.Id,
-                    m.ChatRoomId,
-                    m.Role,
-                    m.BotDefinitionId,
-                    m.SenderName,
-                    m.Content,
-                    m.ToolCallsJson,
-                    m.CreatedAt))
-                .ToListAsync(ct);
-
-            return Results.Ok(messages);
-        });
-
-        group.MapDelete("/{id:guid}/messages", async (
-            Guid id,
-            AsterlyDbContext db,
-            InMemoryRunRegistry runRegistry,
-            HttpContext httpContext,
-            CancellationToken ct) =>
-        {
-            var room = await db.ChatRooms.FirstOrDefaultAsync(r => r.Id == id, ct);
-            if (room is null)
-            {
-                return Results.NotFound();
-            }
-
-            var backupCopyNames = await ReadBackupCopyNamesAsync(httpContext, ct);
-            if (backupCopyNames is null)
-            {
-                return Results.BadRequest(new { error = "The backup copy list is not a valid JSON array of file names." });
-            }
-
-            // Cancel first and wait: the run's own cleanup would otherwise race the deletion below.
-            var cancelledRunId = await CancelActiveRunAndWaitAsync(runRegistry, id, ct);
-            var messages = await db.ChatMessages.Where(m => m.ChatRoomId == id).ToListAsync(ct);
-            var approvals = await db.PendingApprovals.Where(a => a.ChatRoomId == id).ToListAsync(ct);
-            db.ChatMessages.RemoveRange(messages);
-            db.PendingApprovals.RemoveRange(approvals);
-            db.RoomMemoryChunks.RemoveRange(await db.RoomMemoryChunks.Where(c => c.ChatRoomId == id).ToListAsync(ct));
-            room.MemorySummary = string.Empty;
-            room.CompactedThroughCreatedAt = null;
-            room.MemoryUpdatedAt = null;
-            db.AuditEntries.Add(AuditLog.Create(
-                "room.history.cleared",
-                id,
-                botName: null,
-                target: room.Name,
-                outcome: cancelledRunId is null ? "cleared" : "cancelled_active_run",
-                detail: $"Cleared {messages.Count} messages and {approvals.Count} approvals and reset room memory.",
-                clientIp: httpContext.Connection.RemoteIpAddress?.ToString(),
-                runId: cancelledRunId));
-            await db.SaveChangesAsync(ct);
-            await EraseAfterDeleteAsync(db, id, room.Name, backupCopyNames, httpContext, ct);
-            return Results.NoContent();
-        });
+        group.MapRoomMessageEndpoints();
 
         // What the delete confirmation must tell the user about existing backups (#598): how many copies still hold
         // the content, when the newest was written, and their file names - names only, never content, and never a
@@ -675,7 +579,7 @@ public static class RoomsEndpoints
     /// was sent but could not be read as the expected list, so a malformed opt-in is a 400 before anything is erased;
     /// a request with no body means "keep every backup", which is the default the owner approved.
     /// </summary>
-    private static async Task<IReadOnlyList<string>?> ReadBackupCopyNamesAsync(HttpContext httpContext, CancellationToken ct)
+    internal static async Task<IReadOnlyList<string>?> ReadBackupCopyNamesAsync(HttpContext httpContext, CancellationToken ct)
     {
         if (!httpContext.Request.HasJsonContentType())
         {
@@ -702,7 +606,7 @@ public static class RoomsEndpoints
     /// removed, because a backup is the one place the content survives. Failures are audited rather than thrown so a
     /// completed delete is not turned into a failed request.
     /// </summary>
-    private static async Task EraseAfterDeleteAsync(
+    internal static async Task EraseAfterDeleteAsync(
         AsterlyDbContext db,
         Guid roomId,
         string roomName,
