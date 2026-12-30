@@ -90,7 +90,7 @@ public static class DefaultSkillCatalog
         CreateOwn("asterly-conventions", "Asterly conventions",
             "Project commands, commit and PR rules, and off-limits areas.",
             """
-            Stack: .NET backend in src/Asterly.Api (tests in tests/Asterly.Api.Tests, run with dotnet test) and a React frontend in src/asterly-web, whose checks run only in the hoisted form AGENTS.md's web-lane bullet documents (`pnpm --config.verifyDepsBeforeRun=false ...`), never plain pnpm calls. Work only in your assigned worktree under asterly-work, never on main.
+            Stack: .NET backend in src/Asterly.Api (tests in tests/Asterly.Api.Tests, run with dotnet test) and a React frontend in src/asterly-web, whose checks are the pnpm commands in AGENTS.md's web-lane bullet. Work only in your assigned worktree under asterly-work, never on main.
             Commits use Conventional Commits (type(scope): description) on a short-lived branch type/slug. Never add Co-Authored-By or other AI trailers. Keep PRs small and focused on one issue.
             Before asking for a merge, confirm CI is green on the PR's current head SHA. Bots never merge: the supervisor verifies CI and merges, so run a merge only after the supervisor names this PR number and head SHA (AGENTS.md "Merging by bots", decision 0021). Never merge your own PR, push to main or force-push.
             Off limits: EF migrations and the schema code (issue #113) unless the task explicitly assigns it. Do not add dependencies without asking.

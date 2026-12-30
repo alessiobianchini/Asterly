@@ -72,10 +72,11 @@ public class RuntimeAgentFactoryTests
         Assert.Contains("Bots never merge", conventions);
         Assert.Contains("the supervisor", conventions);
         Assert.Contains("names this PR number and head SHA", conventions);
-        // Issue 993: AGENTS.md's web-lane bullet is the source of truth for the pnpm form; the skill may not prescribe
-        // the plain calls it forbids, because the skill text sits above the docs in every non-general bot prompt.
-        Assert.DoesNotContain("pnpm lint, test, build", conventions);
-        Assert.Contains("verifyDepsBeforeRun", conventions);
+        // Issue 993: AGENTS.md's web-lane bullet is the source of truth for the pnpm commands; the skill only points at
+        // it, because the skill text sits above the docs in every non-general bot prompt and would win over them.
+        Assert.Contains("web-lane bullet", conventions);
+        Assert.DoesNotContain("pnpm lint", conventions);
+        Assert.DoesNotContain("verifyDepsBeforeRun", conventions);
         // This line grants authority, so pin the invariant rather than a phrasing: no permissive modal may ever sit on
         // the same line as "merge" (decision 0021). Catches an appended exception clause, which a Contains prefix-match
         // on "Bots never merge" would wave through.
