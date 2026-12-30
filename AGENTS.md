@@ -176,10 +176,14 @@ Say only what a command in this session showed.
 - ProductOwner runs `gh issue list --state open --json number,title,labels` and assigns the highest-priority
   unclaimed issue: security, then bugs, then UX and enterprise, then features. Skip #113 and any issue with a claim
   or an open PR.
-- If the backlog is empty or blocked, ProductOwner, Architect, SecurityEngineer, UxUiDesigner and QAEngineer review
-  code and UX and file at most 3 new issues each round with `gh issue create`. Search first to avoid duplicates.
-  Title in Conventional Commit style, a label, and a 3-6 line body: problem, evidence `file:line`, acceptance
-  criteria.
+- Periodic audits belong to the separate `Asterly-Audit` room. It audits one area of the code per day, never changes the
+  code, and files or updates issues whose body ends with `Found by the periodic audit`. Take them like any other issue:
+  check the evidence on `origin/main` first, and comment on the issue if it does not hold instead of forcing a fix.
+- If the backlog is empty or blocked, reply `IDLE:` and do not start an audit of your own. A defect you hit while working
+  still gets an issue: search first to avoid duplicates; title in Conventional Commit style, a label, and a 3-6 line
+  body: problem, evidence `file:line`, acceptance criteria.
+- The repository is public: an exploitable vulnerability never goes into an issue or a comment. Report it in the room
+  with `NEEDS-USER:`; see `SECURITY.md`.
 
 ## Security
 
