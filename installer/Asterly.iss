@@ -1,5 +1,8 @@
 #define MyAppName "Asterly"
-#define MyAppVersion "1.8.0"
+; The build passes /DMyAppVersion; the fallback only marks a script compiled by hand.
+#ifndef MyAppVersion
+#define MyAppVersion "0.0.0"
+#endif
 #define MyAppPublisher "Asterly"
 #define MyAppExeName "Asterly.exe"
 

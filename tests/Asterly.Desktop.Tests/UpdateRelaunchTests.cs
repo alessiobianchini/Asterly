@@ -135,6 +135,19 @@ public sealed class UpdateRelaunchTests : IDisposable
     }
 
     [Fact]
+    public void TheInstallerKeepsTheVersionTheBuildPassesIn()
+    {
+        // Issue 1045: an unconditional #define replaced /DMyAppVersion, so Windows listed every install as 1.8.0.
+        var lines = File.ReadAllLines(InstallerScript()).Select(l => l.Trim()).ToArray();
+        var define = Assert.Single(lines, l => l.StartsWith("#define MyAppVersion", StringComparison.Ordinal));
+        var at = Array.IndexOf(lines, define);
+
+        Assert.Equal("#ifndef MyAppVersion", lines[at - 1]);
+        Assert.Equal("#endif", lines[at + 1]);
+        Assert.Contains("AppVersion={#MyAppVersion}", lines);
+    }
+
+    [Fact]
     public void TheSilentInstallerIsToldToLaunchTheApp()
     {
         var launchLine = File.ReadLines(InstallerScript())
