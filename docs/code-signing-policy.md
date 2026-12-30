@@ -4,17 +4,10 @@ Who may sign Asterly, what gets signed, and how a signed release is built.
 
 ## Status
 
-Asterly is preparing an application to the [SignPath Foundation](https://signpath.org/) for a free open source
-code signing certificate. It has **not** been accepted, and no release is signed by the foundation. Current releases
-carry a self-signed certificate, which Windows does not trust by default; see
-[Releasing](releasing.md#release-signing-and-update-verification).
-
-If the application is accepted, this statement applies to the releases signed that way:
-
-> Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by
-> [SignPath Foundation](https://signpath.org/).
-
-Windows would then show SignPath Foundation as the publisher.
+Asterly has no publicly trusted code signing certificate yet. Current releases carry a self-signed certificate, which
+Windows does not trust by default; see [Releasing](releasing.md#release-signing-and-update-verification) for what that
+means for installing and updating. A publicly trusted certificate is tracked in
+[issue 589](https://github.com/alessiobianchini/Asterly/issues/589).
 
 ## Team roles
 
@@ -24,7 +17,7 @@ Windows would then show SignPath Foundation as the publisher.
 | Reviewers (review every change from anyone else) | [@alessiobianchini](https://github.com/alessiobianchini) |
 | Approvers (approve each signing request) | [@alessiobianchini](https://github.com/alessiobianchini) |
 
-Every member must use multi-factor authentication for GitHub and for SignPath.
+Every member must use multi-factor authentication for GitHub.
 
 ## What is signed
 
@@ -33,8 +26,6 @@ Every member must use multi-factor authentication for GitHub and for SignPath.
 - Only builds of a version tag that points to `main`, made by the
   [release workflow](../.github/workflows/release-desktop.yml) on GitHub-hosted runners after the required checks pass.
 - Never a build made on a developer's machine.
-
-Under the SignPath program, each release also needs a manual approval before it is signed.
 
 ## Privacy policy
 
