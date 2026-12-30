@@ -358,14 +358,14 @@ public sealed class AgentsMdCommandDocTests
     public void ChecksBulletDoesNotDuplicateTheWebLaneCommands()
     {
         var bullet = DocumentedChecksBullet();
-        var duplicated = DocumentedTokens(bullet).Where(t => t.Contains("verifyDepsBeforeRun", StringComparison.Ordinal)).ToArray();
+        var duplicated = DocumentedTokens(bullet).Where(t => t.StartsWith("pnpm ", StringComparison.Ordinal)).ToArray();
         Assert.True(duplicated.Length == 0,
             "The web-lane commands are listed in both the Checks bullet and the Web-lane bullet; the Checks bullet must only point, "
             + "otherwise the two copies can drift again (#984). Duplicated: " + string.Join(" | ", duplicated));
     }
 
     [Fact]
-    public void WebLaneBulletStillListsEveryHoistedSafeCheck()
+    public void WebLaneBulletStillListsEveryCheck()
     {
         // Expected set written out here on purpose, not parsed out of AGENTS.md: an edit that drops a command from the
         // doc must go red rather than move the expectation along with it.
@@ -377,12 +377,9 @@ public sealed class AgentsMdCommandDocTests
         Assert.True(end > start, "The Web-lane bullet no longer ends before the next pitfall bullet, so its commands cannot be parsed.");
         var bullet = text[start..end];
 
-        foreach (var expected in new[] { "exec tsc -b", "run lint", "run audit:tokens", "exec vitest run" })
+        foreach (var expected in new[] { "pnpm install --frozen-lockfile", "pnpm exec tsc -b", "pnpm lint", "pnpm audit:tokens", "pnpm exec vitest run --maxWorkers=2" })
         {
             Assert.Contains(expected, bullet, StringComparison.Ordinal);
-            var withoutFlag = bullet.Split(expected).Length - 1;
-            var withFlag = bullet.Split("verifyDepsBeforeRun=false " + expected).Length - 1;
-            Assert.Equal(withoutFlag, withFlag);
         }
     }
 }

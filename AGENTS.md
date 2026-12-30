@@ -12,7 +12,7 @@ the team, not a way to widen permissions: platform rules, approvals and run limi
   `src/Asterly.Desktop`. Web app: React 19 + Vite + Tailwind in `src/asterly-web` (use `pnpm`, not `npm`).
 - Checks: `dotnet test Asterly.sln` (API and Desktop tests, Windows only; the Desktop projects joined the solution
   in issue 641). For the web lane there is one source of truth: the "Web lane in the bots' terminal channel." bullet
-  below - run exactly those commands, never plain `pnpm exec`/`pnpm lint`. CI runs both lanes on every PR, including
+  below - run exactly those commands. CI runs both lanes on every PR, including
   `audit:tokens`: it flags color-like literals, so an issue reference such as `#282` in a component comment fails it
   (write `issue 282`).
 - Off limits unless the issue says so: `src/Asterly.Api/Data/**` and schema upgrade code (#113), CI/CD workflows,
@@ -218,23 +218,13 @@ Facts that cost the team time before. Check the source of truth if one looks out
   tracked in #257; report a new flaky test as an issue instead of retrying it silently.
 - **Tests must not touch real user data.** Desktop tests never write to `%LOCALAPPDATA%\MAFBot` (the real
   `desktop.log`, journal or wiki): inject the path or the log sink, as `RestartSupervisor` and `Program.AppendToLog` do.
-- **Web lane in the bots' terminal channel.** `pnpm install --frozen-lockfile` fails there with
-  `ERR_PNPM_CMD_SHIM_READ_MANIFEST ... untrusted mount point. (os error 448)` on a fresh worktree and on one that
-  already has `node_modules`. Cause (#1029, observed): an app started by its installer up to 1.18.1 carries Windows'
-  RedirectionGuard, every bot terminal inherits it, and it refuses junctions created without administrator rights. An
-  app started by a Windows sign-in or from the Start menu does not have it. `--package-import-method=copy` alone
-  does not help. What works in both cases (all observed): once per worktree, run `pnpm install --frozen-lockfile --node-linker=hoisted
-  --package-import-method=copy` (exit 0, **~75 s from scratch**, not the ~8 s an earlier version of this file claimed),
-  then run every check with the pre-script deps check off —
-  `pnpm --config.verifyDepsBeforeRun=false exec vitest run --maxWorkers=2`,
-  `pnpm --config.verifyDepsBeforeRun=false exec tsc -b`,
-  `pnpm --config.verifyDepsBeforeRun=false run lint`,
-  `pnpm --config.verifyDepsBeforeRun=false run audit:tokens`.
-  Never use plain `pnpm exec`/`pnpm lint` after that install: its pre-script install rewrites `node_modules` back to
-  the symlinked layout and breaks the links again. The flag is needed on *every* invocation, not only on install — one
-  plain call re-triggers the rewrite. Note also that a fully green `vitest run` can still hand back shell exit 1: it
-  writes jsdom's `Not implemented: navigation` to stderr and PowerShell turns that into a `NativeCommandError`. Read
-  the `Tests N passed` line, not the exit code. Tracked in #809 (the original #268 is closed).
+- **Web lane in the bots' terminal channel.** From `src/asterly-web`, once per worktree `pnpm install --frozen-lockfile`,
+  then `pnpm exec tsc -b`, `pnpm lint`, `pnpm audit:tokens` and `pnpm exec vitest run --maxWorkers=2`. Observed with
+  1.18.2 from a fresh worktree: install in 4 s, 701 tests passed. No layout flags: the hoisted workaround is gone. If
+  `untrusted mount point. (os error 448)` appears, the app was started by an installer up to 1.18.1 and your terminal
+  inherited a Windows protection (#1029): post `BLOCKED: restart Asterly` instead of working around it. A fully green
+  `vitest run` can still hand back shell exit 1: it writes jsdom's `Not implemented: navigation` to stderr and
+  PowerShell turns that into a `NativeCommandError`. Read the `Tests N passed` line, not the exit code.
 - **LLM endpoint down.** The internal endpoint is reached over a VPN that drops. On connect timeouts do not loop:
   the platform pauses nudges and resumes the room when the endpoint is back. Post one `BLOCKED` line if you are mid-task.
 - **Memory.** Room memory is compacted only at the start of a run. Durable facts belong in room messages (decision,
