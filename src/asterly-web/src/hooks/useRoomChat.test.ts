@@ -638,6 +638,30 @@ describe('useRoomChat resilience', () => {
     expect(vi.mocked(fetchRoomApprovals).mock.calls.length).toBeGreaterThan(approvalCalls)
   })
 
+  it('does not show the room just opened as running when the stream of the previous room is cut (issue 1037)', async () => {
+    let controller!: ReadableStreamDefaultController<Uint8Array>
+    vi.mocked(openRoomChatStream).mockResolvedValue(
+      new Response(new ReadableStream<Uint8Array>({ start(c) { controller = c } })),
+    )
+    const { result, rerender } = renderHook(({ room }) => useRoomChat(room), { initialProps: { room: 'room-1' } })
+    await waitFor(() => expect(fetchRoomMessages).toHaveBeenCalled())
+
+    let sending!: Promise<unknown>
+    act(() => {
+      sending = result.current.sendMessage('go')
+    })
+    await waitFor(() => expect(openRoomChatStream).toHaveBeenCalled())
+    rerender({ room: 'room-2' })
+    await waitFor(() => expect(vi.mocked(fetchRoomMessages).mock.calls.some(([room]) => room === 'room-2')).toBe(true))
+    await act(async () => {
+      controller.close()
+      await sending
+    })
+
+    expect(result.current.isStreaming).toBe(false)
+    expect(result.current.connectionLost).toBe(false)
+  })
+
   it('reattaches to a run in progress after a reload: shows the active agent and its partial output', async () => {
     vi.useFakeTimers()
     const activeTurn = {

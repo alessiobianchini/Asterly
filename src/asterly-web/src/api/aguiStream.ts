@@ -48,12 +48,21 @@ export async function readAguiEvents(
           continue
         }
 
+        let parsed: AguiEvent
         try {
-          const parsed = JSON.parse(rawJson) as AguiEvent
-          onEvent(parsed)
-          runEnded ||= parsed.type === 'RUN_FINISHED' || parsed.type === 'RUN_ERROR'
+          parsed = JSON.parse(rawJson) as AguiEvent
         } catch {
           // Skip malformed SSE frame without aborting the stream.
+          continue
+        }
+
+        // Before the handler: the server ended the run even if showing that fails.
+        runEnded ||= parsed.type === 'RUN_FINISHED' || parsed.type === 'RUN_ERROR'
+        try {
+          onEvent(parsed)
+        } catch {
+          // Only the type: the event and the error can carry chat text (issue 1038).
+          console.error(`Could not handle the stream event ${parsed.type}.`)
         }
       }
 
