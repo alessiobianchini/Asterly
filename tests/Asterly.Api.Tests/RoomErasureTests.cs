@@ -251,6 +251,121 @@ public sealed class RoomErasureTests
         Assert.True(File.Exists(newer));
     }
 
+    /// <summary>
+    /// Issue #1071 AC1/AC3 (red before the fix): a listed copy that another program holds open is skipped by
+    /// <c>DeleteBackupCopies</c>, which returns only the number removed. Today the delete answers 204 with nothing
+    /// about it, and the audit says "none_found" as if there had never been a copy. Proposed contract, agreed with
+    /// @Developer: a 200 with <c>backupCopiesKept</c> when at least one copy survived, and the outcome vocabulary
+    /// "all_deleted" / "some_kept" / "none_found".
+    /// </summary>
+    [Fact]
+    public async Task DeletingARoomReportsACopyThatCouldNotBeDeletedAndAuditsItAsSomeKept()
+    {
+        var (folder, factory) = Host();
+        using var _ = folder;
+        using var __ = factory;
+        var client = factory.CreateAuthenticatedClient();
+        var (roomId, _) = await SeedRoomAsync(factory, "erase-locked");
+        var listed = WriteBackupCopy(factory, "locked");
+        var unlisted = WriteBackupCopy(factory, "unlisted");
+
+        // The antivirus/sync-client stand-in: an exclusive handle, so File.Delete fails with a sharing violation.
+        using (File.Open(listed, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            var request = new HttpRequestMessage(HttpMethod.Delete, $"/api/rooms/{roomId}")
+            {
+                Content = JsonContent.Create(new RoomsEndpoints.EraseBackupCopiesRequest([Path.GetFileName(listed)])),
+            };
+            var response = await client.SendAsync(request);
+
+            // AC1: the delete itself still succeeds - the user must not be told to retry a completed erasure - and
+            // the body says what survived. Red before the fix: the endpoint answers 204 with no body at all.
+            Assert.True(
+                response.StatusCode is HttpStatusCode.OK or HttpStatusCode.NoContent,
+                $"Expected 200 or 204, got {(int)response.StatusCode} {response.StatusCode}.");
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal(1, body.GetProperty("backupCopiesKept").GetInt32());
+        }
+
+        var audit = await SingleAuditAsync(factory, "room.backups.deleted");
+        Assert.Equal("some_kept", audit.GetProperty("outcome").GetString());
+
+        // Only what the user agreed to lose is touched; the untouched copy of course stays.
+        Assert.True(File.Exists(unlisted));
+    }
+
+    [Fact]
+    public async Task DeletingEveryListedCopyStillAnswersNoContentAndAuditsAllDeleted()
+    {
+        var (folder, factory) = Host();
+        using var _ = folder;
+        using var __ = factory;
+        var client = factory.CreateAuthenticatedClient();
+        var (roomId, _) = await SeedRoomAsync(factory, "erase-all-deleted");
+        var listed = WriteBackupCopy(factory, "deleted");
+
+        var request = new HttpRequestMessage(HttpMethod.Delete, $"/api/rooms/{roomId}")
+        {
+            Content = JsonContent.Create(new RoomsEndpoints.EraseBackupCopiesRequest([Path.GetFileName(listed)])),
+        };
+        var response = await client.SendAsync(request);
+
+        // AC4: the happy path is byte-for-byte unchanged - no body, no warning in the UI.
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        Assert.False(File.Exists(listed));
+        Assert.Equal("all_deleted", (await SingleAuditAsync(factory, "room.backups.deleted")).GetProperty("outcome").GetString());
+    }
+
+    [Fact]
+    public async Task AListedCopyThatWasAlreadyGoneAuditsNoneFound()
+    {
+        var (folder, factory) = Host();
+        using var _ = folder;
+        using var __ = factory;
+        var client = factory.CreateAuthenticatedClient();
+        var (roomId, _) = await SeedRoomAsync(factory, "erase-vanished");
+        var listed = WriteBackupCopy(factory, "removed-before-request");
+        File.Delete(listed);
+
+        var request = new HttpRequestMessage(HttpMethod.Delete, $"/api/rooms/{roomId}/messages")
+        {
+            Content = JsonContent.Create(new RoomsEndpoints.EraseBackupCopiesRequest([Path.GetFileName(listed)])),
+        };
+        await client.SendAsync(request);
+
+        // "none_found" must keep meaning "there was nothing to remove", never "every copy was locked".
+        Assert.Equal("none_found", (await SingleAuditAsync(factory, "room.backups.deleted")).GetProperty("outcome").GetString());
+    }
+
+    [Fact]
+    public async Task ClearingHistoryReportsACopyThatCouldNotBeDeletedAndAuditsItAsSomeKept()
+    {
+        // AC1 names both entry points, and they are two different handlers: the history clear ends in its own
+        // Results.NoContent() (RoomMessageEndpoints.cs:110), so it must change too.
+        var (folder, factory) = Host();
+        using var _ = folder;
+        using var __ = factory;
+        var client = factory.CreateAuthenticatedClient();
+        var (roomId, _) = await SeedRoomAsync(factory, "erase-locked-history");
+        var listed = WriteBackupCopy(factory, "locked-history");
+
+        using (File.Open(listed, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            var request = new HttpRequestMessage(HttpMethod.Delete, $"/api/rooms/{roomId}/messages")
+            {
+                Content = JsonContent.Create(new RoomsEndpoints.EraseBackupCopiesRequest([Path.GetFileName(listed)])),
+            };
+            var response = await client.SendAsync(request);
+
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal(1, body.GetProperty("backupCopiesKept").GetInt32());
+        }
+
+        Assert.Equal("some_kept", (await SingleAuditAsync(factory, "room.backups.deleted")).GetProperty("outcome").GetString());
+    }
+
     [Fact]
     public async Task ANameOutsideTheBackupFolderCannotBeUsedToEraseOtherFiles()
     {
