@@ -220,8 +220,10 @@ Facts that cost the team time before. Check the source of truth if one looks out
   `desktop.log`, journal or wiki): inject the path or the log sink, as `RestartSupervisor` and `Program.AppendToLog` do.
 - **Web lane in the bots' terminal channel.** `pnpm install --frozen-lockfile` fails there with
   `ERR_PNPM_CMD_SHIM_READ_MANIFEST ... untrusted mount point. (os error 448)` on a fresh worktree and on one that
-  already has `node_modules`: the channel cannot traverse the store's hardlinks. `--package-import-method=copy` alone
-  does not help. What works (all observed): once per worktree, run `pnpm install --frozen-lockfile --node-linker=hoisted
+  already has `node_modules`. Cause (#1029, observed): an app started by its installer up to 1.18.1 carries Windows'
+  RedirectionGuard, every bot terminal inherits it, and it refuses junctions created without administrator rights. An
+  app started by a Windows sign-in or from the Start menu does not have it. `--package-import-method=copy` alone
+  does not help. What works in both cases (all observed): once per worktree, run `pnpm install --frozen-lockfile --node-linker=hoisted
   --package-import-method=copy` (exit 0, **~75 s from scratch**, not the ~8 s an earlier version of this file claimed),
   then run every check with the pre-script deps check off —
   `pnpm --config.verifyDepsBeforeRun=false exec vitest run --maxWorkers=2`,
