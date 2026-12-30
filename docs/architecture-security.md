@@ -187,9 +187,11 @@ There is no API to edit or delete audit entries.
 Configuration changes are audited too: `bot.created`, `bot.updated` and `bot.deleted` for bot definitions,
 `plugin.created`, `plugin.updated` and `plugin.deleted` for plugins, `endpoint.created`, `endpoint.updated` and
 `endpoint.deleted` for LLM endpoints (a `demoted_default` outcome also records an endpoint that lost the default flag
-because another one took it), `appsettings.updated` for the app settings page, and `settings.imported` for a bundle
-restored through the settings import. Each successful mutating request records one entry naming the fields that
-changed with their old and new values. Key fields are named but never valued (`apikeyoverride: changed`, not the key),
+because another one took it), `appsettings.updated` for the app settings page, `settings.imported` for a bundle
+restored through the settings import and `settings.exported` for a bundle read through the settings export (issue 1063:
+the read hands back decrypted credentials when `includeSecrets` is on, so the entry names that flag and the counts of
+rows exported, never a name or a value from the bundle). Each successful mutating request records one entry naming
+the fields that changed with their old and new values. Key fields are named but never valued (`apikeyoverride: changed`, not the key),
 and a URL or command line is reduced to scheme, host and path, because either can carry a credential.
 Tool arguments are redacted using secret-like key names and audit details are truncated at 4,000 characters;
 approval comments are not necessarily secret-redacted. Entries include timestamps and may include the room/run, bot,

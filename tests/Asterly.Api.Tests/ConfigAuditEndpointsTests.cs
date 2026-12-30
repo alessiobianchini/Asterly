@@ -245,7 +245,7 @@ public class ConfigAuditEndpointsTests : IAsyncDisposable
             "bot.created", "bot.updated", "bot.deleted",
             "plugin.created", "plugin.updated", "plugin.deleted",
             "endpoint.created", "endpoint.updated", "endpoint.deleted",
-            "appsettings.updated", "settings.imported",
+            "appsettings.updated", "settings.imported", "settings.exported",
         })
         {
             Assert.Contains(action, doc, StringComparison.Ordinal);

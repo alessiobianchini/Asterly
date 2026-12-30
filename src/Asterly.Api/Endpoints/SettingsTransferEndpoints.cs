@@ -25,6 +25,7 @@ public static partial class SettingsTransferEndpoints
         group.MapGet("/export", async (
             bool? includeSecrets,
             AsterlyDbContext db,
+            HttpContext httpContext,
             CancellationToken ct) =>
         {
             var exportSecrets = includeSecrets ?? false;
@@ -115,6 +116,20 @@ public static partial class SettingsTransferEndpoints
                     r.RoomBots
                         .Where(rb => rb.ModelIdOverride is not null && botNameById.ContainsKey(rb.BotDefinitionId))
                         .ToDictionary(rb => botNameById[rb.BotDefinitionId], rb => rb.ModelIdOverride!))).ToList());
+
+            // Issue 1063: this read hands back the whole bundle, decrypted credentials included when includeSecrets
+            // is on, so it leaves the same kind of trace as the actions around it. Flag and counts only: no name and
+            // no value from the bundle reaches the detail. Writing it before the response goes out means a failure to
+            // record the read fails the read, rather than letting credentials leave untraced.
+            db.AuditEntries.Add(AuditLog.Create(
+                "settings.exported",
+                roomId: null,
+                botName: null,
+                target: "settings",
+                outcome: "exported",
+                detail: $"includeSecrets: {(exportSecrets ? "true" : "false")}; endpoints: {endpoints.Count}; plugins: {plugins.Count}; bots: {bots.Count}; rooms: {rooms.Count}",
+                clientIp: httpContext.Connection.RemoteIpAddress?.ToString()));
+            await db.SaveChangesAsync(ct);
 
             return Results.Ok(bundle);
         });
