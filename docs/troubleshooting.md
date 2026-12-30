@@ -81,6 +81,14 @@ a recognized inspection command, and redirection, substitution, script blocks, u
 refused. See the local terminal section of [Architecture and security](architecture-security.md#local-terminal).
 Fix: use a read-only form of the command, or have a human approve the critical variant (`terminal_exec_critical`).
 
+## "Untrusted mount point" (os error 448) in a bot's terminal
+
+Cause: an installer up to 1.18.1 starts Asterly with a Windows protection, RedirectionGuard, that every program Asterly
+starts inherits. It refuses to follow junctions created without administrator rights, which pnpm's default
+`node_modules` layout and some linked folders use.
+Fix: exit Asterly from the tray icon and start it again from the Start menu, or sign out of Windows and in again. Exit
+stops the bots' runs in progress. Source: [issue 1029](https://github.com/alessiobianchini/Asterly/issues/1029).
+
 ## The LLM endpoint is unreachable
 
 Cause: the endpoint is down or behind a VPN that dropped. Asterly retries and then stops the run with a visible
