@@ -30,6 +30,11 @@ the team, not a way to widen permissions: platform rules, approvals and run limi
    `gh pr list --repo alessiobianchini/Asterly --state merged --json number,mergeCommit --limit 5` and compare those
    `mergeCommit` OIDs with `git -C <worktree> log --oneline -5`. Never conclude "already on main" from `origin/main`
    alone: it is a remote-tracking ref in the shared clone and only moves when someone fetches (#555).
+   Never build, test or run anything from the root of `asterly-work`: it is a checkout of an old `main` (477 commits
+   behind on 2026-12-30), so a green line there proves nothing. Work only in a `<n>-<slug>` worktree. After the fetch
+   run `git -C <worktree> log --oneline HEAD..origin/main` first: every commit it lists is missing from what you are
+   about to test (`status -sb` compares a pushed branch with itself, so it does not show this). Keep notes in the issue
+   thread or in that worktree, never in the root (#654).
 4. **Test first** for behavior changes: the Tester writes the failing test (red), hands over with `@Developer`, then
    re-runs the full suite after the fix and reports the summary line. Docs, config and renames need no new tests but
    must still run the existing build and tests.
