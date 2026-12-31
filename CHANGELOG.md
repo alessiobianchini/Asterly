@@ -12,6 +12,7 @@ before 1.17.0, see [GitHub Releases](https://github.com/alessiobianchini/Asterly
 
 - The warning about a backup copy that could not be deleted no longer stays on screen after another action, and it is
   not lost when the confirmation is closed early.
+- A run that stops because the network drops in the middle of an answer resumes by itself once the LLM endpoint is back.
 
 ### Removed
 

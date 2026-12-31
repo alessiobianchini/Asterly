@@ -68,6 +68,9 @@ public static class LlmResilience
             case HttpRequestException { StatusCode: { } status }:
                 return ByStatus((int)status, retryAfter);
             case HttpRequestException:
+            // Issue 1084: a connection lost while the response body is read. Any other I/O error is not the network's.
+            case HttpIOException:
+            case IOException { InnerException: System.Net.Sockets.SocketException }:
                 return new LlmFailure("unreachable", null, null);
             case ClientResultException result:
                 var response = result.GetRawResponse();

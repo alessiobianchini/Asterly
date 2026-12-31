@@ -20,6 +20,53 @@ public partial class GroupChatOrchestratorTests
         Assert.Contains("resume this room automatically", Assert.Single(events.OfType<RunErrorEvent>()).Error);
     }
 
+    /// <summary>Issue 1084: what reading a response body throws when the network drops, unlike a refused connection.</summary>
+    public static TheoryData<string> LostConnections => ["socket", "ended"];
+
+    private static IOException LostConnection(string kind) => kind == "socket"
+        ? new IOException(
+            "Unable to read data from the transport connection: aborted.",
+            new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.ConnectionAborted))
+        : new HttpIOException(HttpRequestError.ResponseEnded, "The response ended prematurely.");
+
+    [Theory]
+    [MemberData(nameof(LostConnections))]
+    public async Task RunRoomTurnAsync_ConnectionLostWhileStreaming_RecordsOutageWithoutRetrying(string kind)
+    {
+        var registry = new LlmOutageRegistry();
+        var client = new FlakyChatClient(FlakyChatClient.TextThenFail("Partial answer", LostConnection(kind)), FlakyChatClient.Text("never"));
+
+        var (events, room) = await RunFlakyAsync(client, ResilienceConfig(maxAttempts: 3), outageRegistry: registry);
+
+        Assert.Equal(1, client.StreamingCalls);
+        Assert.Equal(room.Id, Assert.Single(registry.Snapshot()).RoomId);
+        Assert.Contains("resume this room automatically", Assert.Single(events.OfType<RunErrorEvent>()).Error);
+    }
+
+    [Theory]
+    [MemberData(nameof(LostConnections))]
+    public async Task RunRoomTurnAsync_ConnectionLostBeforeTheFirstToken_IsRetried(string kind)
+    {
+        var client = new FlakyChatClient(FlakyChatClient.Fail(LostConnection(kind)), FlakyChatClient.Text("ok"));
+
+        var (events, _) = await RunFlakyAsync(client, ResilienceConfig(maxAttempts: 3));
+
+        Assert.Equal(2, client.StreamingCalls);
+        Assert.Empty(events.OfType<RunErrorEvent>());
+    }
+
+    [Fact]
+    public async Task RunRoomTurnAsync_IoErrorThatIsNotTheNetwork_IsNotAnOutage()
+    {
+        var registry = new LlmOutageRegistry();
+        var client = new FlakyChatClient(FlakyChatClient.Fail(new IOException("The file is in use by another process.")), FlakyChatClient.Text("never"));
+
+        await RunFlakyAsync(client, ResilienceConfig(maxAttempts: 3), outageRegistry: registry);
+
+        Assert.Equal(1, client.StreamingCalls);
+        Assert.Empty(registry.Snapshot());
+    }
+
     [Fact]
     public async Task RunRoomTurnAsync_FailedRun_LeavesASystemEntryThatNeverReachesTheModelHistory()
     {
