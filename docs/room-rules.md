@@ -38,7 +38,7 @@ Measured with `BuildMeaiMessages` on a two-bot room with one user message, count
 
 The difference is the rules text plus a fixed 627 characters (~157 tokens: precedence line, block explanation and
 tags). It is paid on **every bot turn**, because the prompt is rebuilt per turn: about 6,950 tokens for a run of
-6 turns (the default for a new room), about 57,850 at the global cap of 50 turns (`Limits:MaxTurnsPerRun`). The run
+6 turns, about 57,850 for 50 turns, the default for a new room and the global cap (`Limits:MaxTurnsPerRun`). The run
 token budget (room, endpoint or `Limits:MaxTokensPerRun`, default 5,000,000; see `configuration.md`) uses the provider's total usage, which includes input tokens,
 so full-length rules make a run reach the token limit sooner.
 
