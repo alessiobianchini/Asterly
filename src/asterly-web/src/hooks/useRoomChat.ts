@@ -14,7 +14,7 @@ import {
   resolveApproval,
   stopRoomRun,
 } from '../api/client'
-import type { ActiveTurn, QueuedMessageConflictReason, RoomRunStatus } from '../api/client'
+import type { ActiveTurn, QueuedMessageConflictReason, RoomErasureResult, RoomRunStatus } from '../api/client'
 import type {
   AguiEvent,
   ChatMessageResponse,
@@ -121,9 +121,10 @@ export interface UseRoomChatResult {
   /**
    * Deletes the room's messages, approvals and derived memory. `backupCopyNames` is the
    * snapshot from the confirmation dialog (#598): only those copies are removed, and
-   * omitting it keeps every backup, which is the default.
+   * omitting it keeps every backup, which is the default. It hands back what the server
+   * could not erase (#1071): a kept count means the deleted text is still readable there.
    */
-  clearMessages: (backupCopyNames?: string[]) => Promise<void>
+  clearMessages: (backupCopyNames?: string[]) => Promise<RoomErasureResult | undefined>
 }
 
 export interface DeferredMessage {
@@ -925,13 +926,16 @@ export function useRoomChat(roomId: string | null): UseRoomChatResult {
 
   const clearMessages = useCallback(async (backupCopyNames?: string[]) => {
     const targetRoomId = roomId
-    if (!targetRoomId) return
-    await clearRoomMessages(targetRoomId, backupCopyNames)
+    if (!targetRoomId) return undefined
+    const result = await clearRoomMessages(targetRoomId, backupCopyNames)
     if (activeRoomIdRef.current === targetRoomId) {
       setMessages([])
       setHasOlder(false)
       setApprovals([])
     }
+    // A failed erasure never stops the clear: the messages are gone, and the caller reports
+    // what survived (#1071).
+    return result
   }, [roomId])
 
   const loadOlder = useCallback(async () => {

@@ -106,8 +106,9 @@ internal static class RoomMessageEndpoints
                 clientIp: httpContext.Connection.RemoteIpAddress?.ToString(),
                 runId: cancelledRunId));
             await db.SaveChangesAsync(ct);
-            await RoomsEndpoints.EraseAfterDeleteAsync(db, id, room.Name, backupCopyNames, httpContext, ct);
-            return Results.NoContent();
+            var backupCopiesKept = await RoomsEndpoints.EraseAfterDeleteAsync(db, id, room.Name, backupCopyNames, httpContext, ct);
+            // Same contract as the room delete (#1071): 204 when nothing survived, 200 with the count when something did.
+            return backupCopiesKept > 0 ? Results.Ok(new { backupCopiesKept }) : Results.NoContent();
         });
     }
 }

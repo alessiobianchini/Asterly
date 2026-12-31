@@ -456,8 +456,9 @@ public static class RoomsEndpoints
                 runId: cancelledRunId));
             db.ChatRooms.Remove(room);
             await db.SaveChangesAsync(ct);
-            await EraseAfterDeleteAsync(db, id, room.Name, backupCopyNames, httpContext, ct);
-            return Results.NoContent();
+            var backupCopiesKept = await EraseAfterDeleteAsync(db, id, room.Name, backupCopyNames, httpContext, ct);
+            // A copy that survived the erasure is reported, not hidden: the erased text is still readable in it (#1071).
+            return backupCopiesKept > 0 ? Results.Ok(new { backupCopiesKept }) : Results.NoContent();
         });
 
         group.MapPut("/{id:guid}/bots", async (
@@ -604,9 +605,10 @@ public static class RoomsEndpoints
     /// Finishes an erasure (#598) after the rows are committed: the WAL is checkpointed so nothing deleted stays
     /// readable in <c>-wal</c>, and, only when the user opted in on the confirmation, the listed backup copies are
     /// removed, because a backup is the one place the content survives. Failures are audited rather than thrown so a
-    /// completed delete is not turned into a failed request.
+    /// completed delete is not turned into a failed request. It returns the number of listed copies that are still on
+    /// disk (#1071): a copy that survived holds the erased text in readable form, so the caller has to say so.
     /// </summary>
-    internal static async Task EraseAfterDeleteAsync(
+    internal static async Task<int> EraseAfterDeleteAsync(
         AsterlyDbContext db,
         Guid roomId,
         string roomName,
@@ -621,16 +623,28 @@ public static class RoomsEndpoints
         if (backupCopyNames.Count > 0)
         {
             var removed = DatabaseMaintenance.DeleteBackupCopies(conn, backupCopyNames);
+            // What is still in the folder after the removal. DeleteBackupCopies skips a copy another program holds
+            // open without reporting it, so the listed names are compared against the folder itself - which keeps
+            // the counting out of the Data layer (#1071).
+            var survivors = DatabaseMaintenance.ListBackupCopies(conn).Names;
+            var kept = backupCopyNames.Count(
+                n => survivors.Contains(Path.GetFileName(n), StringComparer.OrdinalIgnoreCase));
             db.AuditEntries.Add(AuditLog.Create(
                 "room.backups.deleted",
                 roomId,
                 botName: null,
                 target: roomName,
-                outcome: removed > 0 ? "succeeded" : "none_found",
-                detail: $"{removed} of {backupCopyNames.Count} backup copies listed at confirmation were deleted.",
+                outcome: kept > 0 ? "some_kept" : removed > 0 ? "all_deleted" : "none_found",
+                detail: kept > 0
+                    ? $"{removed} of {backupCopyNames.Count} backup copies listed at confirmation were deleted; "
+                        + $"{kept} could not be deleted and still {(kept == 1 ? "contains" : "contain")} the erased content."
+                    : $"{removed} of {backupCopyNames.Count} backup copies listed at confirmation were deleted.",
                 clientIp: httpContext.Connection.RemoteIpAddress?.ToString()));
             await db.SaveChangesAsync(ct);
+            return kept;
         }
+
+        return 0;
     }
 
     private static Task<List<PendingApprovalResponse>> ListApprovalsAsync(

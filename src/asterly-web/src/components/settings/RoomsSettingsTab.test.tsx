@@ -857,4 +857,38 @@ describe('room delete against a list refreshed while the dialog is open (issue 7
     // The 717 guarantee: the write-back is the current list minus the deleted room.
     expect(onRoomsChange).toHaveBeenCalledWith([expect.objectContaining({ id: 'r-2' })])
   })
+
+  // Issue 1071: the delete succeeded, so the list has to refresh either way - but a backup copy
+  // the server could not remove stays readable, and that must be said here rather than swallowed.
+  it('warns that the deleted text is still readable when a backup copy survived the delete', async () => {
+    vi.mocked(deleteRoom).mockResolvedValue({ backupCopiesKept: 1 })
+    const onRoomsChange = vi.fn()
+    render(tab([room('r-1', 'release'), room('r-2', 'archive')], onRoomsChange))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete release' }))
+    const dialog = await screen.findByRole('alertdialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete room' }))
+
+    // The dialog shows its own "Working…" status while the delete runs, so the warning is read
+    // after it closes rather than grabbed from whichever role="status" node is on screen first.
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    const notice = screen.getByRole('status')
+    expect(notice).toHaveTextContent(
+      '1 backup copy could not be deleted. What you deleted is still readable in it.',
+    )
+    expect(onRoomsChange).toHaveBeenCalledWith([expect.objectContaining({ id: 'r-2' })])
+  })
+
+  // The normal answer (#1071 AC4): nothing survived, so no new line appears in the settings.
+  it('stays silent when the delete erased every backup copy it was asked to', async () => {
+    vi.mocked(deleteRoom).mockResolvedValue({ backupCopiesKept: 0 })
+    render(tab([room('r-1', 'release'), room('r-2', 'archive')], vi.fn()))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete release' }))
+    const dialog = await screen.findByRole('alertdialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete room' }))
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
 })
