@@ -44,7 +44,7 @@ statement and not legal advice.
 
 | # | Question | Answer | Detail and evidence |
 |---|---|---|---|
-| 18 | Is data encrypted in transit? | Partly | Browser to API traffic is plain HTTP on loopback by default. TLS to LLM and plugin hosts depends on the URL you configure: `http://` endpoints are accepted (`src/Asterly.Api/Endpoints/LlmEndpointsApi.cs:175`). Remote access requires HTTPS. |
+| 18 | Is data encrypted in transit? | Partly | Browser to API traffic is plain HTTP on loopback by default. TLS to LLM and plugin hosts depends on the URL you configure: `http://` endpoints are accepted (`src/Asterly.Api/Endpoints/LlmEndpointsApi.cs`). Remote access requires HTTPS. |
 | 19 | Is data encrypted at rest? | No | The SQLite database is plain text: chat, prompts, memory, audit ([threat model: data at rest](threat-model.md#data-at-rest)). Use BitLocker. |
 | 20 | Are secrets encrypted at rest? | Yes | LLM keys and secret plugin settings use ASP.NET Core Data Protection with DPAPI, bound to the Windows user (`src/Asterly.Api/Data/SecretProtectionInterceptor.cs`). Any process running as that user can decrypt them. Some plugin endpoints are stored in plain text ([architecture](architecture-security.md#security-model)). |
 | 21 | Is certificate pinning used for outbound connections? | No | The system trust store applies. The updater pins the release signer's public key and subject ([administrator guide](admin-guide.md#upgrades)). |
@@ -90,4 +90,4 @@ statement and not legal advice.
 | 41 | Is there human oversight of AI actions? | Yes | Tool calls above Tier 0 need approval in normal mode, with `Always` and an administrator floor available. Turbo Mode disables approvals, and an administrator can forbid it by policy ([approval classification](../APPROVAL_CLASSIFICATION.md)). |
 | 42 | Can the model take harmful actions on the machine? | Partly | An approved terminal or MCP command runs with the user's permissions. There is no operating-system sandbox ([architecture](architecture-security.md#local-terminal)). |
 | 43 | Are AI usage limits enforced? | Yes | Per-run turn and token limits, per-IP rate limits. The token budget is a soft guard and a run can overshoot ([decision 0011](decisions/0011-token-budget-is-a-soft-guard.md)). |
-| 44 | Is telemetry collected by the vendor? | No | No telemetry upload. OpenTelemetry export happens only if you set `OTEL_EXPORTER_OTLP_ENDPOINT` (`src/Asterly.ServiceDefaults/Extensions.cs:86`). The update check contacts GitHub ([data handling](data-handling.md#telemetry-and-update-checks)). |
+| 44 | Is telemetry collected by the vendor? | No | No telemetry upload. OpenTelemetry export happens only if you set `OTEL_EXPORTER_OTLP_ENDPOINT` (`src/Asterly.ServiceDefaults/Extensions.cs`). The update check contacts GitHub ([data handling](data-handling.md#telemetry-and-update-checks)). |
