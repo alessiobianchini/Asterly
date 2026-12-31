@@ -25,7 +25,7 @@ full table with source lines is in the [administrator guide](admin-guide.md#wher
 | Approval requests and decisions | `mafbot.db` | No | Kept with the database |
 | Audit entries (approvals, tool calls, configuration changes) | `mafbot.db` | No | 180 days by default (`Audit:RetentionDays`, `0` keeps all); survive room deletion |
 | LLM keys, secret plugin settings, Telegram bot token | `mafbot.db` | Yes, Data Protection with DPAPI for the current Windows user | Until changed or deleted |
-| Key ring and access token | `mafbot.db.keys` | Key ring protected by DPAPI; the `access-token` file is plain text with an ACL that admits only the current Windows user (`src/Asterly.Api/Security/AccessGate.cs:126-130`) | Until rotated or deleted |
+| Key ring and access token | `mafbot.db.keys` | Key ring protected by DPAPI; the `access-token` file is plain text with an ACL that admits only the current Windows user (`src/Asterly.Api/Security/AccessGate.cs`) | Until rotated or deleted |
 | Backups | `mafbot.db.backups` | No | Newest 10 per label (manual and scheduled backups are counted per label) |
 | Logs | `logs\desktop.log` (1 MiB plus one archive), `api.log` | Not applicable | Capped by size; secrets redacted by pattern |
 | Workspace wiki pages | `wiki` | No | Until deleted |
