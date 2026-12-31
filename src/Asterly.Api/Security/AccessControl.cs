@@ -431,7 +431,6 @@ public static class AccessControl
             // working until its session is dropped (issue 586).
             gate.RevokeSession(SessionCookieValue(context));
             context.Response.Cookies.Delete(AccessGate.CookieName, new CookieOptions { Path = "/" });
-            context.Response.Cookies.Delete(AccessGate.LegacyCookieName, new CookieOptions { Path = "/" });
             return Results.NoContent();
         });
     }
@@ -509,21 +508,18 @@ public static class AccessControl
     /// </summary>
     private static bool TryGetSessionCredential(HttpRequest request, AccessGate gate, DeviceTokenStore devices, out RequestCredential? credential)
     {
-        foreach (var name in new[] { AccessGate.CookieName, AccessGate.LegacyCookieName })
+        if (request.Cookies.TryGetValue(AccessGate.CookieName, out var value) && gate.TryGetSession(value, out var deviceId))
         {
-            if (request.Cookies.TryGetValue(name, out var value) && gate.TryGetSession(value, out var deviceId))
+            if (deviceId is null)
             {
-                if (deviceId is null)
-                {
-                    credential = RequestCredential.Owner;
-                    return true;
-                }
+                credential = RequestCredential.Owner;
+                return true;
+            }
 
-                if (devices.TryGetActive(deviceId.Value, out var label, out _))
-                {
-                    credential = new RequestCredential(deviceId, label);
-                    return true;
-                }
+            if (devices.TryGetActive(deviceId.Value, out var label, out _))
+            {
+                credential = new RequestCredential(deviceId, label);
+                return true;
             }
         }
 
@@ -532,8 +528,7 @@ public static class AccessControl
     }
 
     private static string? SessionCookieValue(HttpContext context) =>
-        context.Request.Cookies.TryGetValue(AccessGate.CookieName, out var current) ? current :
-        context.Request.Cookies.TryGetValue(AccessGate.LegacyCookieName, out var legacy) ? legacy : null;
+        context.Request.Cookies.TryGetValue(AccessGate.CookieName, out var current) ? current : null;
 
     private static void AppendSessionCookie(HttpContext context, AccessGate gate, Guid? deviceId = null) =>
         context.Response.Cookies.Append(AccessGate.CookieName, gate.IssueSession(deviceId), new CookieOptions

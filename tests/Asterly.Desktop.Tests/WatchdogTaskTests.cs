@@ -7,7 +7,7 @@ namespace Asterly.Desktop.Tests;
 /// </summary>
 public sealed class WatchdogTaskTests
 {
-    private const string Exe = @"C:\Users\test\AppData\Local\Programs\Asterly\MAFBot.exe";
+    private const string Exe = @"C:\Users\test\AppData\Local\Programs\Asterly\Asterly.exe";
 
     /// <summary>
     /// Sink for the cases that do not assert on the lines. Required rather than defaulted (#234): <c>KeepRegistered</c>
@@ -65,9 +65,9 @@ public sealed class WatchdogTaskTests
     [Fact]
     public void ThePathIsXmlEscapedSoItCannotInjectElements()
     {
-        var xml = WatchdogTask.BuildTaskXml(@"C:\R&D <x>\MAFBot.exe", Boundary);
+        var xml = WatchdogTask.BuildTaskXml(@"C:\R&D <x>\Asterly.exe", Boundary);
 
-        Assert.Contains(@"<Command>C:\R&amp;D &lt;x&gt;\MAFBot.exe</Command>", xml, StringComparison.Ordinal);
+        Assert.Contains(@"<Command>C:\R&amp;D &lt;x&gt;\Asterly.exe</Command>", xml, StringComparison.Ordinal);
         Assert.DoesNotContain("<x>", xml, StringComparison.Ordinal);
     }
 
@@ -120,8 +120,8 @@ public sealed class WatchdogTaskTests
 
     [Theory]
     [InlineData(Exe, true)]
-    [InlineData(@"C:\Program Files\Asterly\MAFBot.exe", true)]           // spaces are fine, quoting handles them
-    [InlineData(@"C:\a""b\MAFBot.exe", false)]                           // would close schtasks' own quote
+    [InlineData(@"C:\Program Files\Asterly\Asterly.exe", true)]           // spaces are fine, quoting handles them
+    [InlineData(@"C:\a""b\Asterly.exe", false)]                           // would close schtasks' own quote
     [InlineData("C:\\new\rline.exe", false)]                             // a split command line
     [InlineData("C:\\ta\tb.exe", false)]
     [InlineData("", false)]
@@ -144,7 +144,7 @@ public sealed class WatchdogTaskTests
     {
         var lines = new List<string>();
 
-        Assert.False(WatchdogTask.Register(@"C:\evil""path\MAFBot.exe", lines.Add));
+        Assert.False(WatchdogTask.Register(@"C:\evil""path\Asterly.exe", lines.Add));
 
         // "no watchdog" must be a visible outcome, and the log line must not echo the command it refused to build.
         Assert.Single(lines);

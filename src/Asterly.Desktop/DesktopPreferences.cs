@@ -12,23 +12,12 @@ internal static class DesktopPreferences
 {
     internal const string StartupRunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
     internal const string StartupAppName = "Asterly";
-    internal const string LegacyStartupAppName = "MAFBot";
     internal const string SettingsKeyPath = @"Software\Asterly";
-    internal const string LegacySettingsKeyPath = @"Software\MAFBot";
     internal const string NotificationsValueName = "DesktopNotifications";
 
-    public static bool AreNotificationsEnabled(IPreferenceStore? store = null)
-    {
-        foreach (var path in new[] { SettingsKeyPath, LegacySettingsKeyPath })
-        {
-            if ((store ?? RegistryPreferenceStore.Shared).ReadValue(path, NotificationsValueName) is int value)
-            {
-                return value != 0;
-            }
-        }
-
-        return true;
-    }
+    public static bool AreNotificationsEnabled(IPreferenceStore? store = null) =>
+        (store ?? RegistryPreferenceStore.Shared).ReadValue(SettingsKeyPath, NotificationsValueName) is not int value
+        || value != 0;
 
     public static void SetNotificationsEnabled(
         bool enable, Action<string, Exception> logError, IPreferenceStore? store = null)
@@ -44,35 +33,8 @@ internal static class DesktopPreferences
         }
     }
 
-    public static bool IsAutoStartEnabled(IPreferenceStore? store = null)
-    {
-        var root = store ?? RegistryPreferenceStore.Shared;
-        return HasValue(root.ReadValue(StartupRunKeyPath, StartupAppName))
-            || HasValue(root.ReadValue(StartupRunKeyPath, LegacyStartupAppName));
-    }
-
-    /// <summary>
-    /// Issue 433: a build from before the rename registered sign-in start as "MAFBot" and pointed it at MAFBot.exe,
-    /// which the installer removes. Re-point the entry at this executable under the new name and drop the old one, so
-    /// the user's choice survives the upgrade. A machine that never opted in has no old value and gets nothing.
-    /// </summary>
-    /// <param name="exePath">This executable; defaults to <see cref="Environment.ProcessPath"/>. Injectable so a test
-    /// can exercise the "no path to point at" branch without launching anything (#1010).</param>
-    public static void MigrateLegacyAutoStart(Action<string> log, IPreferenceStore? store = null, string? exePath = null)
-    {
-        var root = store ?? RegistryPreferenceStore.Shared;
-        if (!HasValue(root.ReadValue(StartupRunKeyPath, LegacyStartupAppName)))
-        {
-            return;
-        }
-
-        if ((exePath ?? Environment.ProcessPath) is { Length: > 0 } path)
-        {
-            root.WriteString(StartupRunKeyPath, StartupAppName, $"\"{path}\"");
-            root.RemoveValue(StartupRunKeyPath, LegacyStartupAppName);
-            log("Moved the sign-in start entry from the name MAFBot to Asterly.");
-        }
-    }
+    public static bool IsAutoStartEnabled(IPreferenceStore? store = null) =>
+        HasValue((store ?? RegistryPreferenceStore.Shared).ReadValue(StartupRunKeyPath, StartupAppName));
 
     /// <param name="keepRegistered">
     /// The scheduled-task half of the opt-in, defaulting to <see cref="WatchdogTask.KeepRegistered"/>. Injectable for
@@ -119,7 +81,6 @@ internal static class DesktopPreferences
             else
             {
                 root.RemoveValue(StartupRunKeyPath, StartupAppName);
-                root.RemoveValue(StartupRunKeyPath, LegacyStartupAppName);
                 if (unregister is { } injected)
                 {
                     injected();

@@ -40,7 +40,7 @@ public sealed class UpdateRelaunchTests : IDisposable
 
         GitHubUpdateService.RelaunchViaInstaller(
             journal,
-            setupPath: Path.Combine(_dir, "MAFBot-Setup.exe"),
+            setupPath: Path.Combine(_dir, "Asterly-Setup.exe"),
             latestTag: "v9.9.9",
             log: NullLog,
             launchInstaller: _ =>
@@ -64,7 +64,7 @@ public sealed class UpdateRelaunchTests : IDisposable
 
         var started = GitHubUpdateService.RelaunchViaInstaller(
             journal,
-            setupPath: Path.Combine(_dir, "MAFBot-Setup.exe"),
+            setupPath: Path.Combine(_dir, "Asterly-Setup.exe"),
             latestTag: "v9.9.9",
             log: lines.Add,
             launchInstaller: _ => throw new InvalidOperationException("blocked by antivirus"));
@@ -95,7 +95,7 @@ public sealed class UpdateRelaunchTests : IDisposable
 
         GitHubUpdateService.RelaunchViaInstaller(
             Journal(),
-            setupPath: Path.Combine(_dir, "MAFBot-Setup.exe"),
+            setupPath: Path.Combine(_dir, "Asterly-Setup.exe"),
             latestTag: "v9.9.9",
             log: lines.Add,
             launchInstaller: _ => { });
@@ -122,7 +122,7 @@ public sealed class UpdateRelaunchTests : IDisposable
         try
         {
             var launchedSetup = GitHubUpdateService.RelaunchViaInstaller(
-                Journal(), Path.Combine(_dir, "MAFBot-Setup.exe"), "v9.9.9", lines.Add, _ => launched++);
+                Journal(), Path.Combine(_dir, "Asterly-Setup.exe"), "v9.9.9", lines.Add, _ => launched++);
 
             Assert.False(launchedSetup);
             Assert.Equal(0, launched);

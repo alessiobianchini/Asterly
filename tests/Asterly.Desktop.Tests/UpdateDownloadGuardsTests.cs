@@ -12,7 +12,7 @@ namespace Asterly.Desktop.Tests;
 /// </summary>
 public sealed class UpdateDownloadGuardsTests : IDisposable
 {
-    private readonly string _previousToken = Environment.GetEnvironmentVariable("MAFBOT_GITHUB_TOKEN") ?? string.Empty;
+    private readonly string _previousToken = Environment.GetEnvironmentVariable("ASTERLY_GITHUB_TOKEN") ?? string.Empty;
 
     // Issue #672: every installer this file downloads goes here instead of the real updates folder, so the suite can
     // neither collide with a live app's .part file nor delete a setup.exe the user is about to run.
@@ -21,12 +21,12 @@ public sealed class UpdateDownloadGuardsTests : IDisposable
     public UpdateDownloadGuardsTests()
     {
         // Keeps ResolveGitHubTokenAsync from shelling out to `gh` (3s per call, and a real token on a dev machine).
-        Environment.SetEnvironmentVariable("MAFBOT_GITHUB_TOKEN", "test-token");
+        Environment.SetEnvironmentVariable("ASTERLY_GITHUB_TOKEN", "test-token");
     }
 
     public void Dispose()
     {
-        Environment.SetEnvironmentVariable("MAFBOT_GITHUB_TOKEN", _previousToken);
+        Environment.SetEnvironmentVariable("ASTERLY_GITHUB_TOKEN", _previousToken);
         try { Directory.Delete(_updatesDir, recursive: true); }
         catch (IOException) { }      // a lingering handle must not fail the run: the OS reclaims %TEMP%
         catch (UnauthorizedAccessException) { }
@@ -62,10 +62,9 @@ public sealed class UpdateDownloadGuardsTests : IDisposable
             $"{{\"name\":\"{n}\",\"url\":\"https://api.github.com/assets/{n}\",\"browser_download_url\":\"https://github.com/x/{n}\"}}")) + "]}";
 
     [Fact]
-    public async Task TheReleaseCheckPrefersTheAsterlySetupAsset()
+    public async Task TheReleaseCheckTakesTheAsterlySetupAsset()
     {
-        // Issue 433: releases publish both names with identical bytes; a new build takes the new one.
-        using var client = new HttpClient(new RecordingHandler(new StringContent(ReleaseJson("MAFBot-Setup.exe", "Asterly-Setup.exe", "SHA256SUMS"))));
+        using var client = new HttpClient(new RecordingHandler(new StringContent(ReleaseJson("Other.exe", "Asterly-Setup.exe", "SHA256SUMS"))));
 
         var result = await GitHubUpdateService.CheckForUpdateAsync(client, new Version(1, 0, 0), CancellationToken.None);
 
@@ -73,13 +72,14 @@ public sealed class UpdateDownloadGuardsTests : IDisposable
     }
 
     [Fact]
-    public async Task TheReleaseCheckFallsBackToTheOldSetupAssetName()
+    public async Task TheReleaseCheckIgnoresTheOldSetupAssetName()
     {
+        // Issue 433: only builds from before the rename look for the old name.
         using var client = new HttpClient(new RecordingHandler(new StringContent(ReleaseJson("MAFBot-Setup.exe", "SHA256SUMS"))));
 
         var result = await GitHubUpdateService.CheckForUpdateAsync(client, new Version(1, 0, 0), CancellationToken.None);
 
-        Assert.EndsWith("MAFBot-Setup.exe", result!.SetupDownloadUrl, StringComparison.Ordinal);
+        Assert.Null(result!.SetupDownloadUrl);
     }
 
     [Fact]
@@ -196,7 +196,7 @@ public sealed class UpdateDownloadGuardsTests : IDisposable
         var handler = new InstallerHandler(
             checksumsBody: ChecksumsLine(new string('a', 64)),
             body: new byte[64],
-            redirectTo: "http://127.0.0.1:11434/MAFBot-Setup.exe");
+            redirectTo: "http://127.0.0.1:11434/Asterly-Setup.exe");
         using var client = new HttpClient(handler);
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => DownloadAsync(client, maxBytes: 1 << 20));
@@ -329,7 +329,7 @@ public sealed class UpdateDownloadGuardsTests : IDisposable
         Assert.Contains(Path.GetFileName(stuck), line, StringComparison.Ordinal);
     }
 
-    private static string ChecksumsLine(string sha) => $"{sha}  MAFBot-Setup.exe\n";
+    private static string ChecksumsLine(string sha) => $"{sha}  Asterly-Setup.exe\n";
 
     /// <summary>
     /// The sink the production call site would pass (<c>Program.AppendLog</c>). Never the real one: #818 makes the prune
@@ -364,7 +364,7 @@ public sealed class UpdateDownloadGuardsTests : IDisposable
         Action<string>? log = null) =>
         GitHubUpdateService.DownloadSetupAsync(
             client,
-            "https://github.com/alessiobianchini/Asterly/releases/download/v9.9.9/MAFBot-Setup.exe",
+            "https://github.com/alessiobianchini/Asterly/releases/download/v9.9.9/Asterly-Setup.exe",
             "https://github.com/alessiobianchini/Asterly/releases/download/v9.9.9/SHA256SUMS",
             "v9.9.9",
             log ?? ThrowawayLog,

@@ -39,12 +39,6 @@ Name: "startup"; Description: "Start {#MyAppName} when I sign in to Windows (kee
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Asterly"; ValueData: """{app}\{#MyAppExeName}"""; Flags: uninsdeletevalue; Tasks: startup
-; Issue 433: the entry of a build from before the rename pointed at MAFBot.exe, which is removed below.
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "MAFBot"; Flags: deletevalue; Tasks: startup
-
-[InstallDelete]
-; Issue 433: an upgrade over a build from before the rename leaves the old executable beside the new one.
-Type: files; Name: "{app}\MAFBot.exe"
 
 [Files]
 Source: "..\publish\Asterly-win-x64\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs

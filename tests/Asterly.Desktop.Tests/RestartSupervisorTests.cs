@@ -129,7 +129,7 @@ public sealed class RestartSupervisorTests : IDisposable
 
         supervisor.Tick();
 
-        Assert.Equal([@"C:\app\MAFBot.exe"], started);
+        Assert.Equal([@"C:\app\Asterly.exe"], started);
         Assert.Single(journal.ReadRestartAttempts());
     }
 
@@ -177,7 +177,7 @@ public sealed class RestartSupervisorTests : IDisposable
     {
         WriteRunningState(pid: 4242);
         var seen = new List<int>();
-        var supervisor = new RestartSupervisor(Journal(), Options(), @"C:\app\MAFBot.exe",
+        var supervisor = new RestartSupervisor(Journal(), Options(), @"C:\app\Asterly.exe",
             timeProvider: new FixedTimeProvider(Now), isAlive: pid => { seen.Add(pid); return true; }, log: NullLog);
 
         supervisor.Tick();
@@ -210,7 +210,7 @@ public sealed class RestartSupervisorTests : IDisposable
         }
 
         var lines = new List<string>();
-        var supervisor = new RestartSupervisor(journal, Options(), @"C:\app\MAFBot.exe",
+        var supervisor = new RestartSupervisor(journal, Options(), @"C:\app\Asterly.exe",
             timeProvider: new FixedTimeProvider(Now), isAlive: _ => false, log: lines.Add);
 
         supervisor.Tick();
@@ -228,7 +228,7 @@ public sealed class RestartSupervisorTests : IDisposable
         WriteRunningState();
         var journal = Journal();
         var lines = new List<string>();
-        var supervisor = new RestartSupervisor(journal, Options(), @"C:\app\MAFBot.exe",
+        var supervisor = new RestartSupervisor(journal, Options(), @"C:\app\Asterly.exe",
             timeProvider: new FixedTimeProvider(Now), isAlive: _ => false, log: lines.Add);
 
         WriteAttempts(InsideTheWindow());
@@ -249,7 +249,7 @@ public sealed class RestartSupervisorTests : IDisposable
         var lines = new List<string>();
         // startProcess is injected on purpose: a test that left it out would run Process.Start on a path that does
         // not exist and log "Could not start Asterly" as a second line, which is what this assertion counts.
-        var supervisor = new RestartSupervisor(journal, Options(), @"C:\app\MAFBot.exe",
+        var supervisor = new RestartSupervisor(journal, Options(), @"C:\app\Asterly.exe",
             timeProvider: new FixedTimeProvider(Now), isAlive: _ => false,
             startProcess: _ => { }, log: lines.Add);
 
@@ -269,7 +269,7 @@ public sealed class RestartSupervisorTests : IDisposable
         WriteRunningState();
         var journal = new SessionJournal(_dir, NullLog, new FixedTimeProvider(Now));
         var started = new List<string>();
-        var supervisor = new RestartSupervisor(journal, Options(), @"C:\app\MAFBot.exe",
+        var supervisor = new RestartSupervisor(journal, Options(), @"C:\app\Asterly.exe",
             timeProvider: new FixedTimeProvider(Now), isAlive: _ => false, startProcess: started.Add, log: _ => { });
 
         for (var tick = 0; tick < 6; tick++)
@@ -290,7 +290,7 @@ public sealed class RestartSupervisorTests : IDisposable
         WriteRunningState();
         var journal = new SessionJournal(_dir, NullLog, new FixedTimeProvider(Now));
         var lines = new List<string>();
-        var supervisor = new RestartSupervisor(journal, Options(), @"C:\app\MAFBot.exe",
+        var supervisor = new RestartSupervisor(journal, Options(), @"C:\app\Asterly.exe",
             timeProvider: new FixedTimeProvider(Now), isAlive: _ => false,
             startProcess: _ => { }, log: lines.Add);
 
@@ -310,7 +310,7 @@ public sealed class RestartSupervisorTests : IDisposable
         // criterion is "a --watch run must not keep launching", and the loop is what does the launching.
         WriteRunningState();
         var started = new List<string>();
-        var supervisor = new RestartSupervisor(Journal(), Options(enabled: false), @"C:\app\MAFBot.exe",
+        var supervisor = new RestartSupervisor(Journal(), Options(enabled: false), @"C:\app\Asterly.exe",
             timeProvider: new FixedTimeProvider(Now), isAlive: _ => false, startProcess: started.Add, log: _ => { });
 
         supervisor.Tick();
@@ -396,7 +396,7 @@ public sealed class RestartSupervisorTests : IDisposable
         held = false;
         supervisor.Tick();
 
-        Assert.Equal([@"C:\app\MAFBot.exe"], started);
+        Assert.Equal([@"C:\app\Asterly.exe"], started);
         Assert.Single(journal.ReadRestartAttempts());
     }
 
@@ -435,12 +435,12 @@ public sealed class RestartSupervisorTests : IDisposable
         List<string> started,
         Action<string> log,
         Func<bool> setupIsRunning) =>
-        new(journal, Options(), @"C:\app\MAFBot.exe", log,
+        new(journal, Options(), @"C:\app\Asterly.exe", log,
             timeProvider: new FixedTimeProvider(Now), isAlive: _ => false, startProcess: started.Add,
             setupIsRunning: setupIsRunning);
 
     private RestartSupervisor NewSupervisor(SessionJournal journal, List<string> started, Func<int, bool> isAlive) =>
-        new(journal, Options(), @"C:\app\MAFBot.exe", NullLog,
+        new(journal, Options(), @"C:\app\Asterly.exe", NullLog,
             timeProvider: new FixedTimeProvider(Now), isAlive: isAlive, startProcess: started.Add,
             setupIsRunning: () => false);
 
