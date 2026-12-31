@@ -17,6 +17,7 @@ before 1.17.0, see [GitHub Releases](https://github.com/alessiobianchini/Asterly
 
 - Support for upgrading in place from versions older than 1.17.28, the last ones named MAFBot. From such a version,
   install 1.18.4 first. The data folder keeps its name.
+- Releases no longer include `MAFBot-Setup.exe`, a copy of `Asterly-Setup.exe` under the old name.
 
 ## [1.18.4] - 2026-12-31
 

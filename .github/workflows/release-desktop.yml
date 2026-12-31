@@ -145,10 +145,9 @@ jobs:
         shell: pwsh
         run: |
           # The pin and the signatures come from GITHUB_ENV / the built files, so no secret is read
-          # here. Only the two executables are checked: the zip and SHA256SUMS are not signed.
+          # here. Only the installer is checked: the zip and SHA256SUMS are not signed.
           & ./.github/scripts/Assert-ReleaseSignerPinned.ps1 -FilePaths @(
-            'publish\Asterly-Setup.exe',
-            'publish\MAFBot-Setup.exe'
+            'publish\Asterly-Setup.exe'
           )
 
       - name: Upload workflow artifacts
@@ -157,7 +156,6 @@ jobs:
           name: Asterly-win-x64-setup
           path: |
             publish\Asterly-Setup.exe
-            publish\MAFBot-Setup.exe
             publish\Asterly-win-x64.zip
             publish\THIRD-PARTY-NOTICES.txt
 
@@ -197,7 +195,7 @@ jobs:
         run: |
           Write-Host "Downloaded artifact 'Asterly-win-x64-setup' from build-standalone."
           Write-Host 'SBOM tool: anchore/sbom-action v0.24.4; Syft v1.58.0.'
-          $names = @('Asterly-Setup.exe', 'MAFBot-Setup.exe', 'Asterly-win-x64.zip', 'THIRD-PARTY-NOTICES.txt')
+          $names = @('Asterly-Setup.exe', 'Asterly-win-x64.zip', 'THIRD-PARTY-NOTICES.txt')
           foreach ($name in $names) {
             $path = Join-Path 'publish' $name
             if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Downloaded build artifact is missing '$path'." }
@@ -222,7 +220,7 @@ jobs:
         shell: pwsh
         run: |
           # sha256sum format; the updater refuses an installer whose hash is not listed here.
-          $names = @('Asterly-Setup.exe', 'MAFBot-Setup.exe', 'Asterly-win-x64.zip', 'asterly-sbom.cdx.json', 'THIRD-PARTY-NOTICES.txt')
+          $names = @('Asterly-Setup.exe', 'Asterly-win-x64.zip', 'asterly-sbom.cdx.json', 'THIRD-PARTY-NOTICES.txt')
           $lines = foreach ($name in $names) {
             $path = Join-Path 'publish' $name
             if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Release file '$path' is missing before checksumming." }
@@ -239,7 +237,6 @@ jobs:
           name: Asterly-win-x64-sbom
           path: |
             publish\Asterly-Setup.exe
-            publish\MAFBot-Setup.exe
             publish\Asterly-win-x64.zip
             publish\asterly-sbom.cdx.json
             publish\SHA256SUMS
@@ -304,7 +301,6 @@ jobs:
           name: Asterly-win-x64-attested
           path: |
             publish\Asterly-Setup.exe
-            publish\MAFBot-Setup.exe
             publish\Asterly-win-x64.zip
             publish\asterly-sbom.cdx.json
             publish\SHA256SUMS
@@ -342,7 +338,7 @@ jobs:
           Get-ChildItem artifact-stage -Recurse -File | ForEach-Object {
             Copy-Item $_.FullName -Destination (Join-Path 'publish' $_.Name) -Force
           }
-          foreach ($name in 'Asterly-Setup.exe', 'MAFBot-Setup.exe', 'Asterly-win-x64.zip', 'asterly-sbom.cdx.json', 'THIRD-PARTY-NOTICES.txt', 'SHA256SUMS') {
+          foreach ($name in 'Asterly-Setup.exe', 'Asterly-win-x64.zip', 'asterly-sbom.cdx.json', 'THIRD-PARTY-NOTICES.txt', 'SHA256SUMS') {
             $file = Get-Item (Join-Path 'publish' $name) -ErrorAction SilentlyContinue
             if (-not $file -or $file.Length -eq 0) { throw "Release file '$name' is missing or empty after the artifact download." }
             Write-Host "${name}: $($file.Length) bytes"
@@ -353,7 +349,6 @@ jobs:
         with:
           files: |
             publish\Asterly-Setup.exe
-            publish\MAFBot-Setup.exe
             publish\Asterly-win-x64.zip
             publish\asterly-sbom.cdx.json
             publish\THIRD-PARTY-NOTICES.txt

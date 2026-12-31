@@ -2,13 +2,12 @@ param(
     [string]$Runtime = "win-x64",
     [string]$Configuration = "Release",
     [string]$Version = "",
-    # Optional PFX used to Authenticode-sign Asterly.exe and the setup; its password is read from ASTERLY_SIGNING_CERT_PASSWORD (the old name MAFBOT_SIGNING_CERT_PASSWORD still works).
+    # Optional PFX used to Authenticode-sign Asterly.exe and the setup; its password is read from ASTERLY_SIGNING_CERT_PASSWORD.
     [string]$SigningCertificatePath = ""
 )
 
 $ErrorActionPreference = "Stop"
-# ASTERLY_SIGNING_CERT_PASSWORD wins; the pre-rename name still works (issue 433).
-$SigningPassword = if ($env:ASTERLY_SIGNING_CERT_PASSWORD) { $env:ASTERLY_SIGNING_CERT_PASSWORD } else { $env:MAFBOT_SIGNING_CERT_PASSWORD }
+$SigningPassword = $env:ASTERLY_SIGNING_CERT_PASSWORD
 $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
 if ([string]::IsNullOrWhiteSpace($Version)) {
     $versionNode = Select-Xml -Path (Join-Path $RepoRoot "Directory.Build.props") -XPath "/Project/PropertyGroup/Version" |
@@ -103,9 +102,6 @@ if ($iscc) {
     & $iscc.Source "/DMyAppVersion=$Version" (Join-Path $PSScriptRoot "Asterly.iss")
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     Invoke-CodeSigning (Join-Path $RepoRoot "publish\Asterly-Setup.exe")
-    # Issue 433: builds from before the rename look for this asset name. Same bytes, copied after signing, so the
-    # signature and the SHA-256 are identical. Dropped after two releases (docs/decisions/0012).
-    Copy-Item (Join-Path $RepoRoot "publish\Asterly-Setup.exe") (Join-Path $RepoRoot "publish\MAFBot-Setup.exe") -Force
     Write-Host "==> Installer ready in: $(Join-Path $RepoRoot 'publish')" -ForegroundColor Green
 } else {
     Write-Host "==> Inno Setup (ISCC.exe) not found. Install Inno Setup 6 and run: iscc installer\Asterly.iss" -ForegroundColor Yellow
