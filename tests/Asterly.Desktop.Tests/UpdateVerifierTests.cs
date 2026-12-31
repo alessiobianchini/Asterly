@@ -14,11 +14,11 @@ public sealed class UpdateVerifierTests : IDisposable
     public void FindChecksum_ReadsSha256SumFormat()
     {
         var hash = new string('a', 64);
-        var sums = $"{new string('b', 64)}  Asterly-win-x64.zip\r\n{hash.ToUpperInvariant()} *MAFBot-Setup.exe\n";
+        var sums = $"{new string('b', 64)}  Asterly-win-x64.zip\r\n{hash.ToUpperInvariant()} *Asterly-Setup.exe\n";
 
-        Assert.Equal(hash, UpdateVerifier.FindChecksum(sums, "MAFBot-Setup.exe"));
+        Assert.Equal(hash, UpdateVerifier.FindChecksum(sums, "Asterly-Setup.exe"));
         Assert.Null(UpdateVerifier.FindChecksum(sums, "Other.exe"));
-        Assert.Null(UpdateVerifier.FindChecksum("not-a-hash  MAFBot-Setup.exe", "MAFBot-Setup.exe"));
+        Assert.Null(UpdateVerifier.FindChecksum("not-a-hash  Asterly-Setup.exe", "Asterly-Setup.exe"));
     }
 
     [Fact]
@@ -104,7 +104,7 @@ public sealed class UpdateVerifierTests : IDisposable
 
     private string WriteUnsignedExe()
     {
-        var path = Path.Combine(_dir, "MAFBot-Setup.exe");
+        var path = Path.Combine(_dir, "Asterly-Setup.exe");
         File.WriteAllBytes(path, [0x4D, 0x5A, 1, 2, 3, 4]);
         return path;
     }

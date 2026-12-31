@@ -114,7 +114,7 @@ internal static class WatchdogTask
     /// <remarks>
     /// <paramref name="log"/> is required, unlike the old optional parameter that fell back to
     /// <see cref="Program.AppendLog"/>: the supervisor's own failure paths log, and a unit test that omitted the sink
-    /// used to append real lines ("Auto-restart ... C:\app\MAFBot.exe", "Access to the path ... is denied") to the
+    /// used to append real lines ("Auto-restart ... C:\app\Asterly.exe", "Access to the path ... is denied") to the
     /// desktop.log of whoever ran the suite. A test now has to say where its lines go. <paramref name="run"/> exists so
     /// the outcome handling - including #235's exit-code rule - is testable without ever reaching schtasks.exe.
     /// </remarks>

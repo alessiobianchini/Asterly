@@ -267,7 +267,6 @@ internal sealed class TrayApplicationContext : ApplicationContext
             {
                 try
                 {
-                    DesktopPreferences.MigrateLegacyAutoStart(Program.AppendLog);
                     if (DesktopPreferences.IsAutoStartEnabled())
                     {
                         WatchdogTask.KeepRegistered(

@@ -26,9 +26,6 @@ internal static class GitHubUpdateService
     private const string ReleasePageUrl = "https://github.com/" + RepoSlug + "/releases";
     private const string SetupAssetName = "Asterly-Setup.exe";
 
-    /// <summary>Asset name before the rename (issue 433). Releases publish both names with identical bytes, so a build that only knows this one keeps updating.</summary>
-    private const string LegacySetupAssetName = "MAFBot-Setup.exe";
-
     /// <summary>Ceiling for a downloaded installer, well above the current ~120 MB build. Issue #302.</summary>
     internal const long MaxInstallerBytes = 512L * 1024 * 1024;
 
@@ -180,7 +177,6 @@ internal static class GitHubUpdateService
         }
 
         string? setupUrl = null;
-        string? legacySetupUrl = null;
         string? checksumsUrl = null;
         if (root.TryGetProperty("assets", out var assetsEl) && assetsEl.ValueKind == JsonValueKind.Array)
         {
@@ -190,10 +186,6 @@ internal static class GitHubUpdateService
                 if (string.Equals(name, SetupAssetName, StringComparison.OrdinalIgnoreCase))
                 {
                     setupUrl ??= GetAssetDownloadUrl(asset, token);
-                }
-                else if (string.Equals(name, LegacySetupAssetName, StringComparison.OrdinalIgnoreCase))
-                {
-                    legacySetupUrl ??= GetAssetDownloadUrl(asset, token);
                 }
                 else if (string.Equals(name, UpdateVerifier.ChecksumsAssetName, StringComparison.OrdinalIgnoreCase))
                 {
@@ -207,7 +199,7 @@ internal static class GitHubUpdateService
             UpdateAvailable: latestVersion > normalizedCurrent,
             LatestTag: tag,
             ReleaseUrl: htmlUrl,
-            SetupDownloadUrl: setupUrl ?? legacySetupUrl,
+            SetupDownloadUrl: setupUrl,
             ChecksumsDownloadUrl: checksumsUrl);
     }
 
@@ -263,8 +255,7 @@ internal static class GitHubUpdateService
             // because a header is attacker-controlled while the body is what fills the disk.
             checksums = await ReadBoundedAsStringAsync(checksumsResponse, MaxChecksumsBytes, UpdateVerifier.ChecksumsAssetName, bounded);
         }
-        var expectedSha256 = UpdateVerifier.FindChecksum(checksums, SetupAssetName)
-            ?? UpdateVerifier.FindChecksum(checksums, LegacySetupAssetName);
+        var expectedSha256 = UpdateVerifier.FindChecksum(checksums, SetupAssetName);
 
         var safeTag = new string(tag.Where(c => char.IsLetterOrDigit(c) || c == '.' || c == '-').ToArray());
         var updatesDir = string.IsNullOrWhiteSpace(updatesDirectory) ? UpdatesDirectory : updatesDirectory;
@@ -587,9 +578,10 @@ internal static class GitHubUpdateService
 
     private static async Task<string?> ResolveGitHubTokenAsync(CancellationToken ct)
     {
-        var envToken = EnvironmentNames.Read("ASTERLY_GITHUB_TOKEN", "MAFBOT_GITHUB_TOKEN", Program.AppendLog)
-            ?? Environment.GetEnvironmentVariable("GITHUB_TOKEN")
-            ?? Environment.GetEnvironmentVariable("GH_TOKEN");
+        var envToken = Environment.GetEnvironmentVariable("ASTERLY_GITHUB_TOKEN") is { Length: > 0 } ownToken
+            ? ownToken
+            : Environment.GetEnvironmentVariable("GITHUB_TOKEN")
+                ?? Environment.GetEnvironmentVariable("GH_TOKEN");
         if (!string.IsNullOrWhiteSpace(envToken))
         {
             return envToken.Trim();

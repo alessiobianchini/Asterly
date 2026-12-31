@@ -503,8 +503,6 @@ public sealed class AccessControlTests : IDisposable
 
         Assert.Equal(HttpStatusCode.NoContent, logout.StatusCode);
         var allCleared = logout.Headers.GetValues("Set-Cookie").ToList();
-        // The old cookie name is cleared too, so a session from before the rename cannot outlive the logout.
-        Assert.Contains(allCleared, c => c.StartsWith($"{AccessGate.LegacyCookieName}=", StringComparison.Ordinal));
         var cleared = Assert.Single(allCleared, c => c.StartsWith($"{AccessGate.CookieName}=", StringComparison.Ordinal));
         Assert.Equal(string.Empty, cleared.Split(';')[0].Split('=')[1]);
         Assert.Contains("expires=thu, 01 jan 1970", cleared, StringComparison.OrdinalIgnoreCase);
@@ -529,19 +527,16 @@ public sealed class AccessControlTests : IDisposable
     }
 
     [Fact]
-    public async Task ACookieIssuedBeforeTheRename_StillSignsIn()
+    public async Task ACookieUnderThePreRenameName_IsNotACredential()
     {
+        // Issue 433: the old name was accepted during the rename only. A live session id under it must not sign in.
         await using var factory = CreateHost();
         using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
         var session = factory.Services.GetRequiredService<AccessGate>().IssueSession();
 
         using var request = new HttpRequestMessage(HttpMethod.Get, "/api/rooms");
-        request.Headers.Add("Cookie", $"{AccessGate.LegacyCookieName}={session}");
-        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(request)).StatusCode);
-
-        using var wrong = new HttpRequestMessage(HttpMethod.Get, "/api/rooms");
-        wrong.Headers.Add("Cookie", $"{AccessGate.LegacyCookieName}=not-a-session");
-        Assert.Equal(HttpStatusCode.Unauthorized, (await client.SendAsync(wrong)).StatusCode);
+        request.Headers.Add("Cookie", $"mafbot_access={session}");
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.SendAsync(request)).StatusCode);
     }
 
     [Fact]
@@ -552,12 +547,9 @@ public sealed class AccessControlTests : IDisposable
         var token = factory.Services.GetRequiredService<AccessGate>().Token;
 
         // Upgrade note (issue 586): cookies that held the token stop working, and the tray signs the user in again.
-        foreach (var name in new[] { AccessGate.CookieName, AccessGate.LegacyCookieName })
-        {
-            using var replay = new HttpRequestMessage(HttpMethod.Get, "/api/rooms");
-            replay.Headers.Add("Cookie", $"{name}={token}");
-            Assert.Equal(HttpStatusCode.Unauthorized, (await client.SendAsync(replay)).StatusCode);
-        }
+        using var replay = new HttpRequestMessage(HttpMethod.Get, "/api/rooms");
+        replay.Headers.Add("Cookie", $"{AccessGate.CookieName}={token}");
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.SendAsync(replay)).StatusCode);
 
         // The token itself still works as a bearer credential, so hosts and scripts are unaffected.
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);

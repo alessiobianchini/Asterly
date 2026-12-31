@@ -8,6 +8,16 @@ before 1.17.0, see [GitHub Releases](https://github.com/alessiobianchini/Asterly
 
 ## [Unreleased]
 
+### Fixed
+
+- The warning about a backup copy that could not be deleted no longer stays on screen after another action, and it is
+  not lost when the confirmation is closed early.
+
+### Removed
+
+- Support for upgrading in place from versions older than 1.17.28, the last ones named MAFBot. From such a version,
+  install 1.18.4 first. The data folder keeps its name.
+
 ## [1.18.4] - 2026-12-31
 
 ### Fixed

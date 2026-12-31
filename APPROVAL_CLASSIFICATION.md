@@ -57,7 +57,7 @@ A custom or MCP tool whose name matches a low-risk classified tool from another 
 
 Each runtime tool is wrapped with `mafbot.approval` metadata containing its effective tier, whether its classification is context-sensitive, and the classification source (`built-in`, `override`, `built-in+override`, or `fail-closed`). The metadata reflects the same registry used by approval decisions; it does not let an untrusted tool provider lower its own tier.
 
-The `mafbot.run.approval_requests` histogram records the number of human approval prompts requested for each run, tagged by normal or Turbo mode. This provides a baseline for comparing approval friction; demonstrating a 50% reduction still requires collecting and comparing production data.
+The `asterly.run.approval_requests` histogram records the number of human approval prompts requested for each run, tagged by normal or Turbo mode. This provides a baseline for comparing approval friction; demonstrating a 50% reduction still requires collecting and comparing production data.
 
 Automated tests cover the tier/mode matrix and approval flows, but not the complete browser-based edit -> test -> commit workflow in both modes.
 

@@ -28,9 +28,7 @@ public sealed class DesktopPreferencesTests : IDisposable
     {
         Assert.Equal(@"Software\Microsoft\Windows\CurrentVersion\Run", DesktopPreferences.StartupRunKeyPath);
         Assert.Equal("Asterly", DesktopPreferences.StartupAppName);
-        Assert.Equal("MAFBot", DesktopPreferences.LegacyStartupAppName);
         Assert.Equal(@"Software\Asterly", DesktopPreferences.SettingsKeyPath);
-        Assert.Equal(@"Software\MAFBot", DesktopPreferences.LegacySettingsKeyPath);
         Assert.Equal("DesktopNotifications", DesktopPreferences.NotificationsValueName);
     }
 
@@ -53,29 +51,6 @@ public sealed class DesktopPreferencesTests : IDisposable
         store.Numbers[(DesktopPreferences.SettingsKeyPath, DesktopPreferences.NotificationsValueName)] = stored;
 
         Assert.Equal(expected, DesktopPreferences.AreNotificationsEnabled(store));
-    }
-
-    /// <summary>
-    /// The rename fallback: an install upgraded from MAFBot has its choice under <c>Software\MAFBot</c> and none under
-    /// <c>Software\Asterly</c>. Without the second probe the tray would silently switch notifications back on.
-    /// </summary>
-    [Fact]
-    public void ALegacyInstallReadsTheLegacyKey()
-    {
-        var store = new FakePreferenceStore();
-        store.Numbers[(DesktopPreferences.LegacySettingsKeyPath, DesktopPreferences.NotificationsValueName)] = 0;
-
-        Assert.False(DesktopPreferences.AreNotificationsEnabled(store));
-    }
-
-    [Fact]
-    public void TheCurrentKeyWinsOverTheLegacyOne()
-    {
-        var store = new FakePreferenceStore();
-        store.Numbers[(DesktopPreferences.LegacySettingsKeyPath, DesktopPreferences.NotificationsValueName)] = 0;
-        store.Numbers[(DesktopPreferences.SettingsKeyPath, DesktopPreferences.NotificationsValueName)] = 1;
-
-        Assert.True(DesktopPreferences.AreNotificationsEnabled(store));
     }
 
     /// <summary>A leftover that is not a DWORD (a string written by hand) must not throw out of the tray constructor.</summary>
@@ -130,17 +105,6 @@ public sealed class DesktopPreferencesTests : IDisposable
         Assert.True(DesktopPreferences.IsAutoStartEnabled(store));
     }
 
-    /// <summary>#433: a pre-rename machine still starts at sign-in, so the checkbox must not read as "off".</summary>
-    [Fact]
-    public void AutoStartIsOnWhenOnlyTheLegacyEntryExists()
-    {
-        var store = new FakePreferenceStore();
-        store.Strings[(DesktopPreferences.StartupRunKeyPath, DesktopPreferences.LegacyStartupAppName)] =
-            @"C:\Program Files\MAFBot\MAFBot.exe";
-
-        Assert.True(DesktopPreferences.IsAutoStartEnabled(store));
-    }
-
     [Theory]
     [InlineData(null)]
     [InlineData("")]
@@ -154,54 +118,6 @@ public sealed class DesktopPreferencesTests : IDisposable
         }
 
         Assert.False(DesktopPreferences.IsAutoStartEnabled(store));
-    }
-
-    /// <summary>The migration must be a no-op for the majority of machines: nobody opted in, nobody gets a Run key.</summary>
-    [Fact]
-    public void TheLegacyMigrationDoesNothingWithoutALegacyEntry()
-    {
-        var store = new FakePreferenceStore();
-        var logged = new List<string>();
-
-        DesktopPreferences.MigrateLegacyAutoStart(logged.Add, store, @"C:\Asterly\Asterly.exe");
-
-        Assert.Empty(logged);
-        Assert.Empty(store.Writes);
-        Assert.Empty(store.Removals);
-    }
-
-    [Fact]
-    public void TheLegacyMigrationRePointsTheEntryAndDropsTheOldName()
-    {
-        var store = new FakePreferenceStore();
-        store.Strings[(DesktopPreferences.StartupRunKeyPath, DesktopPreferences.LegacyStartupAppName)] =
-            @"C:\Program Files\MAFBot\MAFBot.exe";
-        var logged = new List<string>();
-
-        DesktopPreferences.MigrateLegacyAutoStart(logged.Add, store, @"C:\Asterly\Asterly.exe");
-
-        Assert.Equal(@"""C:\Asterly\Asterly.exe""",
-            store.Strings[(DesktopPreferences.StartupRunKeyPath, DesktopPreferences.StartupAppName)]);
-        Assert.Equal([DesktopPreferences.LegacyStartupAppName], store.Removals);
-        Assert.Equal(["Moved the sign-in start entry from the name MAFBot to Asterly."], logged);
-    }
-
-    /// <summary>
-    /// The branch the extraction could not reach before #1010: with no executable path the entry is left alone, because
-    /// a Run key pointing at nothing would break sign-in start instead of repairing it.
-    /// </summary>
-    [Fact]
-    public void TheLegacyMigrationWritesNothingWithoutAnExecutablePath()
-    {
-        var store = new FakePreferenceStore();
-        store.Strings[(DesktopPreferences.StartupRunKeyPath, DesktopPreferences.LegacyStartupAppName)] = "old";
-        var logged = new List<string>();
-
-        DesktopPreferences.MigrateLegacyAutoStart(logged.Add, store, exePath: "");
-
-        Assert.Empty(logged);
-        Assert.Empty(store.Writes);
-        Assert.Empty(store.Removals);
     }
 
     [Fact]
@@ -238,7 +154,7 @@ public sealed class DesktopPreferencesTests : IDisposable
     }
 
     [Fact]
-    public void DisablingAutoStartRemovesBothNamesAndTheTask()
+    public void DisablingAutoStartRemovesTheEntryAndTheTask()
     {
         var store = new FakePreferenceStore();
         var taskRemoved = 0;
@@ -251,9 +167,7 @@ public sealed class DesktopPreferencesTests : IDisposable
                 return true;
             });
 
-        Assert.Equal(
-            [DesktopPreferences.StartupAppName, DesktopPreferences.LegacyStartupAppName],
-            store.Removals);
+        Assert.Equal([DesktopPreferences.StartupAppName], store.Removals);
         Assert.Equal(1, taskRemoved);
         Assert.DoesNotContain(store.Writes, w => w.Key == DesktopPreferences.StartupRunKeyPath);
     }
