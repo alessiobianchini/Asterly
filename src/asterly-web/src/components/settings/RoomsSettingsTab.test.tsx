@@ -969,4 +969,45 @@ describe('room delete against a list refreshed while the dialog is open (issue 7
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
     expect(screen.getByRole('status')).toBeEmptyDOMElement()
   })
+
+  // Issue 1076, found in @UxUiDesigner's review: the list's region is not rendered while the editor form is
+  // open, and neither openCreateForm nor openEditForm cleared the warning - so it came back untouched when the
+  // form closed and read as "the edit erased a backup copy", for an action the user never took.
+  it('drops the backup warning when the user opens the room editor', async () => {
+    vi.mocked(deleteRoom).mockResolvedValue({ backupCopiesKept: 1 })
+    render(tab([room('r-1', 'release'), room('r-2', 'archive')], vi.fn()))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete release' }))
+    const dialog = await screen.findByRole('alertdialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete room' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    const warning = screen.getByRole('status', { name: 'Room action results' }).textContent ?? ''
+    expect(warning).toContain('backup copy could not be deleted')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit release' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByLabelText(/room name/i)).not.toBeInTheDocument())
+
+    expect(screen.getByRole('status', { name: 'Room action results' })).toBeEmptyDOMElement()
+  })
+
+  // Same for a new room: opening the blank form is not a delete, so it must not inherit the last one's warning.
+  it('drops the backup warning when the user starts a new room', async () => {
+    vi.mocked(deleteRoom).mockResolvedValue({ backupCopiesKept: 2 })
+    render(tab([room('r-1', 'release'), room('r-2', 'archive')], vi.fn()))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete release' }))
+    const dialog = await screen.findByRole('alertdialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete room' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(screen.getByRole('status', { name: 'Room action results' })).toHaveTextContent(
+      '2 backup copies could not be deleted. What you deleted is still readable in them.',
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'New Room' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByLabelText(/room name/i)).not.toBeInTheDocument())
+
+    expect(screen.getByRole('status', { name: 'Room action results' })).toBeEmptyDOMElement()
+  })
 })

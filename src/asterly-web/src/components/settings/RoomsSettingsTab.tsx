@@ -186,6 +186,9 @@ export function RoomsSettingsTab({
     setAutomationBaseline(null)
     setAutomationError(null)
     setError(null)
+    // Issue 1076: the list's warning region is hidden while the form is open, so an old warning would come
+    // back when the form closes and read as something this action did. Clearing it here keeps that from lying.
+    setDeleteNotice(null)
     setIsFormOpen(true)
   }
 
@@ -197,6 +200,9 @@ export function RoomsSettingsTab({
     setAutomationBaseline(null)
     setAutomationError(null)
     setError(null)
+    // Issue 1076: same reason as in openCreateForm - the list's warning region is not rendered while the
+    // editor form is open, so a stale warning would resurface when the form closes.
+    setDeleteNotice(null)
     if (parsePluginBindings(room.allowedFoldersJson).length > 0) {
       void getRoomIndexStatus(room.id)
         .then(setIndexStatus)
@@ -485,6 +491,7 @@ export function RoomsSettingsTab({
       {!isFormOpen && (
         <div
           role="status"
+          aria-label="Room action results"
           className={
             deleteNotice
               ? 'rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-800'
