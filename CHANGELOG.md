@@ -8,6 +8,27 @@ before 1.17.0, see [GitHub Releases](https://github.com/alessiobianchini/Asterly
 
 ## [Unreleased]
 
+## [1.18.4] - 2026-12-31
+
+### Fixed
+
+- A database error while Asterly checks whether an unreachable LLM endpoint is back no longer stops the backend.
+- When automatic recovery from an LLM outage gives up, the room says so, why, and how to continue.
+- Deleting a room or its history now warns when a backup copy could not be deleted and the text is still readable in it.
+- The heartbeat also starts in a room that has no messages yet.
+- A bot that says it filed issues ("both issues filed", "created #12") without a tool call that can do it gets the
+  "not verified" notice.
+
+### Security
+
+- Exporting the settings writes an audit entry (`settings.exported`) that says whether the secrets were included.
+- A device token refused by an endpoint reserved to the owner is audited as `auth.owner_only_denied`.
+
+### Changed
+
+- The `room.backups.deleted` audit entry has the outcome `all_deleted`, `some_kept` or `none_found`; `succeeded` is no
+  longer used.
+
 ## [1.18.3] - 2026-12-30
 
 ### Fixed
@@ -133,7 +154,8 @@ between the `v1.16.0` and `v1.17.54` tags.
   approval buttons unique names.
 - Telegram: editing the chat-ID list now reports a conflict instead of overwriting a pairing.
 
-[Unreleased]: https://github.com/alessiobianchini/Asterly/compare/v1.18.3...HEAD
+[Unreleased]: https://github.com/alessiobianchini/Asterly/compare/v1.18.4...HEAD
+[1.18.4]: https://github.com/alessiobianchini/Asterly/compare/v1.18.3...v1.18.4
 [1.18.3]: https://github.com/alessiobianchini/Asterly/compare/v1.18.2...v1.18.3
 [1.18.2]: https://github.com/alessiobianchini/Asterly/compare/v1.18.1...v1.18.2
 [1.18.1]: https://github.com/alessiobianchini/Asterly/compare/v1.18.0...v1.18.1
