@@ -122,6 +122,38 @@ jobs:
         if: steps.suites.outputs.desktop == 'true'
         run: dotnet test tests/Asterly.Desktop.Tests/Asterly.Desktop.Tests.csproj --configuration Release -p:RestoreLockedMode=true
 
+      # Issue 1081: the release's own packaging script, without a certificate, so a break shows here and not on a tag.
+      - name: Setup pnpm for packaging
+        if: steps.suites.outputs.package == 'true'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11
+
+      - name: Setup Node.js for packaging
+        if: steps.suites.outputs.package == 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+          cache-dependency-path: 'src/asterly-web/pnpm-lock.yaml'
+
+      - name: Ensure Inno Setup 6
+        if: steps.suites.outputs.package == 'true'
+        shell: pwsh
+        run: ./.github/scripts/Install-InnoSetup.ps1
+
+      - name: Build the installer unsigned
+        if: steps.suites.outputs.package == 'true'
+        shell: pwsh
+        run: |
+          & ./installer/build-standalone.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # The script only warns when the Inno Setup compiler is missing, so the files are checked too.
+          foreach ($file in 'publish/Asterly-win-x64/Asterly.exe', 'publish/Asterly-Setup.exe') {
+            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "The packaging script did not produce $file." }
+            Write-Host "$file $([math]::Round((Get-Item -LiteralPath $file).Length / 1MB)) MB"
+          }
+
       - name: Report Desktop build skipped
         if: steps.suites.outputs.desktop != 'true'
         run: echo "The Desktop build was not selected; see the suite-selection summary."
