@@ -8,6 +8,8 @@ before 1.17.0, see [GitHub Releases](https://github.com/alessiobianchini/Asterly
 
 ## [Unreleased]
 
+## [1.18.5] - 2026-12-31
+
 ### Fixed
 
 - The warning about a backup copy that could not be deleted no longer stays on screen after another action, and it is
@@ -166,7 +168,8 @@ between the `v1.16.0` and `v1.17.54` tags.
   approval buttons unique names.
 - Telegram: editing the chat-ID list now reports a conflict instead of overwriting a pairing.
 
-[Unreleased]: https://github.com/alessiobianchini/Asterly/compare/v1.18.4...HEAD
+[Unreleased]: https://github.com/alessiobianchini/Asterly/compare/v1.18.5...HEAD
+[1.18.5]: https://github.com/alessiobianchini/Asterly/compare/v1.18.4...v1.18.5
 [1.18.4]: https://github.com/alessiobianchini/Asterly/compare/v1.18.3...v1.18.4
 [1.18.3]: https://github.com/alessiobianchini/Asterly/compare/v1.18.2...v1.18.3
 [1.18.2]: https://github.com/alessiobianchini/Asterly/compare/v1.18.1...v1.18.2
