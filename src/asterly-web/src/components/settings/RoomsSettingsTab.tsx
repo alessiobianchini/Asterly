@@ -390,6 +390,13 @@ export function RoomsSettingsTab({
   }
 
   async function handleDelete(room: RoomResponse) {
+    // Held in an object because the write happens inside the action callback. The notice is shown once
+    // the dialog is gone: while it is up its own "Working…" status is the live region that changes, so a
+    // second change in the same commit is not reliably announced (issue 1076 AC3).
+    // `closed` says whether the dialog was dismissed while the delete was still running: ConfirmDialog
+    // settles confirm() early in that case (ConfirmDialog.tsx cancel()), so the code below would otherwise
+    // read a notice that is still null and the warning would be lost.
+    const answer: { notice: string | null; closed: boolean } = { notice: null, closed: false }
     await confirm({
       title: `Delete the room ${room.name}?`,
       message: 'The room and its message history are removed.',
@@ -408,12 +415,19 @@ export function RoomsSettingsTab({
           }
           // The room is deleted either way, so the list is refreshed first; a copy the server
           // could not remove only adds the warning the user has to see (#1071).
-          setDeleteNotice(backupCopiesKeptNotice(erasure?.backupCopiesKept ?? 0))
+          const notice = backupCopiesKeptNotice(erasure?.backupCopiesKept ?? 0)
+          answer.notice = notice
+          // The dialog is already gone, so nothing after `await confirm` will show this any more.
+          if (answer.closed) setDeleteNotice(notice)
         } catch (err) {
           setError(err instanceof Error ? err.message : 'Failed to delete room.')
         }
       },
     })
+    answer.closed = true
+    // Written only when there is something to say: the action clears the previous warning itself, so a
+    // cancelled delete must leave a warning that is still on screen standing (#1076).
+    if (answer.notice) setDeleteNotice(answer.notice)
   }
 
   async function handleArchive(room: RoomResponse) {
@@ -464,12 +478,20 @@ export function RoomsSettingsTab({
         </div>
       )}
 
-      {!isFormOpen && deleteNotice && (
+      {/* Issue 1076: mounted all the time and empty by default, so the warning arrives as a text change in
+          a live region instead of as a node inserted with its text, which is announced unreliably. It is the
+          list's own region, so it is not rendered while the editor form is open - that view has its own
+          status regions, and two polite live regions appearing together announce worse than one. */}
+      {!isFormOpen && (
         <div
           role="status"
-          className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-800"
+          className={
+            deleteNotice
+              ? 'rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-800'
+              : 'sr-only'
+          }
         >
-          {deleteNotice}
+          {deleteNotice ?? ''}
         </div>
       )}
 

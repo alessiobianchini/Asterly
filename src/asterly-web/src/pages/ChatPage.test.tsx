@@ -158,6 +158,13 @@ function setupDefaultFetchMock(overrides?: {
   automationEnabled?: boolean
   /** Configuration keys the install reports as administrator-managed (#918); empty means nothing is locked. */
   lockedKeys?: string[]
+  /**
+   * Answers the erasure request behind a room delete or a history delete, per room id (#1076). Unset keeps
+   * the silent answer - nothing survived - so only tests that care about a kept copy see a warning.
+   */
+  onErase?: (roomId: string) => { backupCopiesKept: number }
+  /** Holds the erasure request open so a test can answer it after the dialog is gone (#1076). */
+  erasePending?: Promise<void>
   /** Replaces the whole app-settings answer, e.g. to hold the managed-settings read pending or fail it (#918). */
   appSettings?: () => Response | Promise<Response>
 }) {
@@ -285,6 +292,13 @@ function setupDefaultFetchMock(overrides?: {
     if (url.includes(`/api/rooms/${ROOM_ID}/stop`) && method === 'POST') {
       overrides?.onStop?.(url, init)
       return jsonResponse({ cancelled: true })
+    }
+    // DELETE for a room or its history: the body is the surviving-copy count (#1071), so a test can
+    // make one action keep a copy and the next one erase everything (#1076).
+    const erasure = url.match(/\/api\/rooms\/([^/?]+)(\/messages)?$/)
+    if (erasure && method === 'DELETE') {
+      await overrides?.erasePending
+      return jsonResponse(overrides?.onErase?.(erasure[1]) ?? { backupCopiesKept: 0 })
     }
 
     return jsonResponse({ error: `Unhandled mock request: ${method} ${url}` }, 404)
@@ -615,6 +629,127 @@ describe('ChatPage', () => {
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
 
     expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining('/messages'), expect.objectContaining({ method: 'DELETE' }))
+  })
+
+  // Issue 1076 AC1: a room action that erased everything must take #1071's warning line back down.
+  // runRoomAction only writes `if (notice)`, so a silent success used to leave whatever the previous
+  // action had shown - here, the amber warning of the delete before it.
+  it('removes an earlier backup warning when the next room action erases everything', async () => {
+    let kept = 1
+    setupDefaultFetchMock({ approvals: [], onErase: () => ({ backupCopiesKept: kept }) })
+    renderChatPage()
+
+    const clear = await screen.findByRole('button', { name: /^clear$/i })
+    await waitFor(() => expect(clear).toBeEnabled())
+    fireEvent.click(clear)
+    await answerConfirm('Delete history')
+
+    const warning = await screen.findByText(
+      '1 backup copy could not be deleted. What you deleted is still readable in it.',
+    )
+    // AC3's mechanism, same surface: the warning arrives inside a live region that was already there.
+    const region = screen.getByRole('status', { name: 'Room action results' })
+    expect(region).toHaveTextContent(warning.textContent ?? '')
+
+    // Clear is disabled in an empty room, so the transcript needs one message back before the second
+    // action can be taken; the reply is streamed by the default mock.
+    const input = await screen.findByPlaceholderText(/message #generale/i)
+    fireEvent.change(input, { target: { value: 'Anything new?' } })
+    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' })
+    await screen.findByText('Streamed reply from Researcher.')
+
+    kept = 0
+    const clearAgain = screen.getByRole('button', { name: /^clear$/i })
+    await waitFor(() => expect(clearAgain).toBeEnabled())
+    fireEvent.click(clearAgain)
+    await answerConfirm('Delete history')
+
+    await waitFor(() => expect(region).toBeEmptyDOMElement())
+    expect(screen.queryByText(/backup cop(y|ies) could not be deleted/)).not.toBeInTheDocument()
+  })
+
+  // Issue 1076 AC2: the warning names no room, and nothing reset it on a room change, so it could be
+  // read against the room that was switched to - the one it was never about.
+  it('drops the backup warning when the user switches rooms', async () => {
+    setupDefaultFetchMock({
+      approvals: [],
+      rooms: [seededRooms[0], { ...seededRooms[0], id: ROOM_OPS_ID, name: '#ops' }],
+      otherRoomMessages: [{ ...seededMessages[0], id: 'ops-msg-1', chatRoomId: ROOM_OPS_ID, content: 'Ops room history message.' }],
+      onErase: () => ({ backupCopiesKept: 1 }),
+    })
+    renderChatPage()
+
+    const clear = await screen.findByRole('button', { name: /^clear$/i })
+    await waitFor(() => expect(clear).toBeEnabled())
+    fireEvent.click(clear)
+    await answerConfirm('Delete history')
+    expect(await screen.findByText(/backup copy could not be deleted/)).toBeInTheDocument()
+
+    fireEvent.click(await screen.findByRole('button', { name: /^#ops/i }))
+    expect(await screen.findByText('Ops room history message.')).toBeInTheDocument()
+
+    expect(screen.getByRole('status', { name: 'Room action results' })).toBeEmptyDOMElement()
+    expect(screen.queryByText(/backup cop(y|ies) could not be deleted/)).not.toBeInTheDocument()
+  })
+
+  // Issue 1076 (supervisor's defect 1): ConfirmDialog resolves confirm() as soon as the user closes it
+  // while the request is still in flight (ConfirmDialog.tsx cancel()), so the code after `await confirm`
+  // read a notice that was still null and the warning was never shown at all.
+  it('shows the backup warning when the dialog is closed before the request answers', async () => {
+    let releaseErase = () => {}
+    setupDefaultFetchMock({
+      approvals: [],
+      erasePending: new Promise<void>((resolve) => { releaseErase = resolve }),
+      onErase: () => ({ backupCopiesKept: 1 }),
+    })
+    renderChatPage()
+
+    const clear = await screen.findByRole('button', { name: /^clear$/i })
+    await waitFor(() => expect(clear).toBeEnabled())
+    fireEvent.click(clear)
+    const dialog = await screen.findByRole('alertdialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete history' }))
+    // The dialog offers Close, not Cancel, once the action is running; clicking it settles the confirm.
+    fireEvent.click(await screen.findByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+
+    releaseErase()
+    const warning = await screen.findByText(
+      '1 backup copy could not be deleted. What you deleted is still readable in it.',
+    )
+    expect(screen.getByRole('status', { name: 'Room action results' })).toHaveTextContent(
+      warning.textContent ?? '',
+    )
+  })
+
+  // Issue 1076 AC2, as corrected: deleting the room that is open switches activeRoomId in the same step
+  // that sets the warning, so a reset driven by an effect on activeRoomId would wipe #1071's warning on
+  // the most common path. The clearing belongs to the user's selection, not to the id changing.
+  it('keeps the backup warning when the room on screen is the one deleted', async () => {
+    setupDefaultFetchMock({
+      approvals: [],
+      rooms: [seededRooms[0], { ...seededRooms[0], id: ROOM_OPS_ID, name: '#ops' }],
+      otherRoomMessages: [{ ...seededMessages[0], id: 'ops-msg-1', chatRoomId: ROOM_OPS_ID, content: 'Ops room history message.' }],
+      onErase: () => ({ backupCopiesKept: 1 }),
+    })
+    renderChatPage()
+
+    const clear = await screen.findByRole('button', { name: /^clear$/i })
+    await waitFor(() => expect(clear).toBeEnabled())
+    fireEvent.click(clear)
+    await answerConfirm('Delete history')
+    const warning = await screen.findByText(/backup copy could not be deleted/)
+
+    // Deleting #generale, which is the active room: the fallback becomes active in the same step.
+    fireEvent.click(await screen.findByRole('button', { name: 'Room actions for #generale' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete room' }))
+    await answerConfirm('Delete room')
+
+    await waitFor(() => expect(screen.getByText('Ops room history message.')).toBeInTheDocument())
+    expect(warning).toBeInTheDocument()
+    expect(screen.getByRole('status', { name: 'Room action results' })).toHaveTextContent(
+      warning.textContent ?? '',
+    )
   })
 
   it('lets the composer row wrap on a narrow screen so the message field never collapses (issue 395)', async () => {

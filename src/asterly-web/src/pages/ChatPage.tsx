@@ -274,15 +274,21 @@ export function ChatPage() {
     }
   }
 
+  /**
+   * Runs a room action and hands back the line it answers with: the warning when a backup copy survived
+   * (#1071), or null. The caller decides *when* to show it, because a write made while the confirm dialog
+   * is still open is not reliably announced (issue 1076).
+   */
   async function runRoomAction(action: () => Promise<RoomErasureResult | undefined>, fallbackMessage: string) {
     setPageError(null)
+    // Cleared before the request, so an action that erased everything takes the previous warning back
+    // down instead of leaving it standing as if a copy had survived (issue 1076 AC1).
+    setRoomActionNotice(null)
     try {
-      const notice = erasureNotice(await action())
-      // A room action that removed everything answers as it did before: only a surviving backup
-      // adds a line (#1071).
-      if (notice) setRoomActionNotice(notice)
+      return erasureNotice(await action())
     } catch (err: unknown) {
       setPageError(err instanceof Error ? err.message : fallbackMessage)
+      return null
     }
   }
 
@@ -329,8 +335,16 @@ export function ChatPage() {
     return () => window.removeEventListener('keydown', handleTurboShortcut)
   }, [activeRoom, handleToggleTurboMode])
 
+  // Opening another room is a context change: the line about what a delete left in a backup belongs to
+  // the room it was said in, so it must not be readable here (issue 1076 AC2).
+  function handleSelectRoom(roomId: string) {
+    setRoomActionNotice(null)
+    setActiveRoomId(roomId)
+  }
+
   async function handleSelectBot(botId: string) {
     setPageError(null)
+    setRoomActionNotice(null)
     try {
       const directRoom = await openDirectRoom(botId)
       setRooms((prev) => {
@@ -400,6 +414,13 @@ export function ChatPage() {
 
   async function handleClearRoom() {
     if (!activeRoom) return
+    // Held in an object because the write happens inside the action callback: the notice is shown
+    // once the dialog is gone - writing it while the dialog is still up, with its own "Working…"
+    // status, is a live-region change the screen reader may never announce (1076 AC3).
+    // `closed` says whether the dialog was dismissed while the request was still running: ConfirmDialog
+    // settles confirm() early in that case (ConfirmDialog.tsx cancel()), so the code below would otherwise
+    // read a notice that is still null and the warning would be lost.
+    const answer: { notice: { text: string; tone: 'success' | 'warning' } | null; closed: boolean } = { notice: null, closed: false }
     await confirm({
       title: `Delete the history of ${activeRoom.name}?`,
       message: 'It cannot be undone.',
@@ -413,9 +434,14 @@ export function ChatPage() {
       // before the request: the names are the snapshot the server may remove (#598).
       action: async () => {
         const backupCopyNames = await askAboutBackupCopies()
-        await runRoomAction(() => clearMessages(backupCopyNames), 'Failed to clear room messages.')
+        const notice = await runRoomAction(() => clearMessages(backupCopyNames), 'Failed to clear room messages.')
+        answer.notice = notice
+        // The dialog is already gone, so nothing after `await confirm` will show this any more.
+        if (answer.closed) setRoomActionNotice(notice)
       },
     })
+    answer.closed = true
+    if (answer.notice) setRoomActionNotice(answer.notice)
   }
 
   // A search is a jump, so it reads the whole loaded history; the plain transcript shows a window of it.
@@ -508,7 +534,7 @@ export function ChatPage() {
         rooms={rooms}
         activeRoomId={activeRoomId}
         allBots={allBots}
-        onSelectRoom={setActiveRoomId}
+        onSelectRoom={handleSelectRoom}
         onSelectBot={(botId) => void handleSelectBot(botId)}
         onEditRoom={(roomId) => navigate(`/settings?tab=rooms&editRoomId=${encodeURIComponent(roomId)}`)}
         onArchiveRoom={(roomId, isArchived) => void handleArchiveRoom(roomId, isArchived)}
@@ -716,18 +742,22 @@ export function ChatPage() {
               )}
             </div>
           )}
-          {roomActionNotice && (
-            <div
-              role="status"
-              className={
-                roomActionNotice.tone === 'warning'
+          {/* Issue 1076: mounted all the time and empty by default, because a node inserted *with* its
+              text is not reliably announced; changing the text of an existing live region is. It carries
+              no styling while there is nothing to say, so the transcript looks exactly as it did. */}
+          <p
+            role="status"
+            aria-label="Room action results"
+            className={
+              roomActionNotice
+                ? roomActionNotice.tone === 'warning'
                   ? 'rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-800'
                   : 'rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs text-emerald-800'
-              }
-            >
-              {roomActionNotice.text}
-            </div>
-          )}
+                : 'sr-only'
+            }
+          >
+            {roomActionNotice?.text ?? ''}
+          </p>
 
           {runNotice && (
             <div
