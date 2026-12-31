@@ -9,171 +9,174 @@ BUNDLED NUGET DEPENDENCIES
 Dependency: NuGet Google.Protobuf@3.30.2 (transitive)
   License: BSD-3-Clause
   Copyright: Copyright 2015, Google Inc.
-Dependency: NuGet Microsoft.Agents.AI@1.28.0 (direct)
+Dependency: NuGet Microsoft.Agents.AI@1.29.0 (direct)
   License: MIT
   Copyright: © Microsoft Corporation. All rights reserved.
-Dependency: NuGet Microsoft.Agents.AI.Abstractions@1.28.0 (transitive)
+Dependency: NuGet Microsoft.Agents.AI.Abstractions@1.29.0 (transitive)
   License: MIT
   Copyright: © Microsoft Corporation. All rights reserved.
-Dependency: NuGet Microsoft.Agents.AI.OpenAI@1.28.0 (direct)
+Dependency: NuGet Microsoft.Agents.AI.OpenAI@1.29.0 (direct)
   License: MIT
   Copyright: © Microsoft Corporation. All rights reserved.
-Dependency: NuGet Microsoft.Data.Sqlite.Core@11.0.0 (transitive)
+Dependency: NuGet Microsoft.Data.Sqlite.Core@11.0.1 (transitive)
   License: MIT
   Copyright: © Microsoft Corporation. All rights reserved.
-Dependency: NuGet Microsoft.EntityFrameworkCore@11.0.0 (transitive)
+Dependency: NuGet Microsoft.EntityFrameworkCore@11.0.1 (transitive)
   License: MIT
   Copyright: © Microsoft Corporation. All rights reserved.
-Dependency: NuGet Microsoft.EntityFrameworkCore.Abstractions@11.0.0 (transitive)
+Dependency: NuGet Microsoft.EntityFrameworkCore.Abstractions@11.0.1 (transitive)
   License: MIT
   Copyright: © Microsoft Corporation. All rights reserved.
-Dependency: NuGet Microsoft.EntityFrameworkCore.Analyzers@11.0.0 (transitive)
+Dependency: NuGet Microsoft.EntityFrameworkCore.Analyzers@11.0.1 (transitive)
   License: MIT
   Copyright: © Microsoft Corporation. All rights reserved.
-Dependency: NuGet Microsoft.EntityFrameworkCore.Relational@11.0.0 (transitive)
+Dependency: NuGet Microsoft.EntityFrameworkCore.Relational@11.0.1 (transitive)
   License: MIT
   Copyright: © Microsoft Corporation. All rights reserved.
-Dependency: NuGet Microsoft.EntityFrameworkCore.Sqlite@11.0.0 (direct)
+Dependency: NuGet Microsoft.EntityFrameworkCore.Sqlite@11.0.1 (direct)
   License: MIT
   Copyright: © Microsoft Corporation. All rights reserved.
-Dependency: NuGet Microsoft.EntityFrameworkCore.Sqlite.Core@11.0.0 (transitive)
+Dependency: NuGet Microsoft.EntityFrameworkCore.Sqlite.Core@11.0.1 (transitive)
   License: MIT
   Copyright: © Microsoft Corporation. All rights reserved.
-Dependency: NuGet Microsoft.Extensions.AI@10.11.0 (transitive)
+Dependency: NuGet Microsoft.Extensions.AI@11.0.1 (transitive)
   License: MIT
   Copyright: © Microsoft Corporation. All rights reserved.
-Dependency: NuGet Microsoft.Extensions.AI.Abstractions@10.11.0 (transitive)
+Dependency: NuGet Microsoft.Extensions.AI.Abstractions@11.1.0 (transitive)
   License: MIT
   Copyright: © Microsoft Corporation. All rights reserved.
-Dependency: NuGet Microsoft.Extensions.AI.Evaluation@10.11.0 (transitive)
+Dependency: NuGet Microsoft.Extensions.AI.Evaluation@11.0.1 (transitive)
   License: MIT
   Copyright: © Microsoft Corporation. All rights reserved.
-Dependency: NuGet Microsoft.Extensions.AI.OpenAI@10.11.0 (transitive)
+Dependency: NuGet Microsoft.Extensions.AI.OpenAI@11.0.1 (transitive)
   License: MIT
   Copyright: © Microsoft Corporation. All rights reserved.
-Dependency: NuGet Microsoft.Extensions.AmbientMetadata.Application@10.10.0 (transitive)
+Dependency: NuGet Microsoft.Extensions.AmbientMetadata.Application@11.1.0 (transitive)
   License: MIT
   Copyright: © Microsoft Corporation. All rights reserved.
-Dependency: NuGet Microsoft.Extensions.Caching.Memory@11.0.0 (transitive)
+Dependency: NuGet Microsoft.Extensions.Caching.Memory@11.0.1 (transitive)
   License: MIT
   Copyright: © Microsoft Corporation. All rights reserved.
-Dependency: NuGet Microsoft.Extensions.Compliance.Abstractions@10.10.0 (transitive)
+Dependency: NuGet Microsoft.Extensions.Compliance.Abstractions@11.1.0 (transitive)
   License: MIT
   Copyright: © Microsoft Corporation. All rights reserved.
-Dependency: NuGet Microsoft.Extensions.Configuration@10.0.12 (transitive)
+Dependency: NuGet Microsoft.Extensions.Compliance.Redaction@11.1.0 (transitive)
   License: MIT
   Copyright: © Microsoft Corporation. All rights reserved.
-Dependency: NuGet Microsoft.Extensions.Configuration.Binder@10.0.12 (transitive)
+Dependency: NuGet Microsoft.Extensions.Configuration@11.0.1 (transitive)
   License: MIT
   Copyright: © Microsoft Corporation. All rights reserved.
-Dependency: NuGet Microsoft.Extensions.Configuration.EnvironmentVariables@10.0.0 (transitive)
+Dependency: NuGet Microsoft.Extensions.Configuration.Binder@11.0.1 (transitive)
   License: MIT
   Copyright: © Microsoft Corporation. All rights reserved.
-Dependency: NuGet Microsoft.Extensions.DependencyInjection@11.0.0 (transitive)
+Dependency: NuGet Microsoft.Extensions.Configuration.EnvironmentVariables@11.0.0 (transitive)
   License: MIT
   Copyright: © Microsoft Corporation. All rights reserved.
-Dependency: NuGet Microsoft.Extensions.DependencyInjection.AutoActivation@10.10.0 (transitive)
+Dependency: NuGet Microsoft.Extensions.DependencyInjection@11.0.1 (transitive)
   License: MIT
   Copyright: © Microsoft Corporation. All rights reserved.
-Dependency: NuGet Microsoft.Extensions.DependencyModel@11.0.0 (transitive)
+Dependency: NuGet Microsoft.Extensions.DependencyInjection.AutoActivation@11.1.0 (transitive)
   License: MIT
   Copyright: © Microsoft Corporation. All rights reserved.
-Dependency: NuGet Microsoft.Extensions.Diagnostics@10.0.12 (transitive)
+Dependency: NuGet Microsoft.Extensions.DependencyModel@11.0.1 (transitive)
   License: MIT
   Copyright: © Microsoft Corporation. All rights reserved.
-Dependency: NuGet Microsoft.Extensions.Diagnostics.ExceptionSummarization@10.10.0 (transitive)
+Dependency: NuGet Microsoft.Extensions.Diagnostics@11.0.1 (transitive)
   License: MIT
   Copyright: © Microsoft Corporation. All rights reserved.
-Dependency: NuGet Microsoft.Extensions.Features@10.0.12 (transitive)
+Dependency: NuGet Microsoft.Extensions.Diagnostics.ExceptionSummarization@11.1.0 (transitive)
   License: MIT
   Copyright: © Microsoft Corporation. All rights reserved.
-Dependency: NuGet Microsoft.Extensions.FileSystemGlobbing@10.0.12 (transitive)
+Dependency: NuGet Microsoft.Extensions.Features@11.0.1 (transitive)
   License: MIT
   Copyright: © Microsoft Corporation. All rights reserved.
-Dependency: NuGet Microsoft.Extensions.Http@10.0.12 (transitive)
+Dependency: NuGet Microsoft.Extensions.FileSystemGlobbing@11.0.0 (transitive)
   License: MIT
   Copyright: © Microsoft Corporation. All rights reserved.
-Dependency: NuGet Microsoft.Extensions.Http.Diagnostics@10.10.0 (transitive)
+Dependency: NuGet Microsoft.Extensions.Http@11.0.1 (transitive)
   License: MIT
   Copyright: © Microsoft Corporation. All rights reserved.
-Dependency: NuGet Microsoft.Extensions.Http.Resilience@10.10.0 (direct)
+Dependency: NuGet Microsoft.Extensions.Http.Diagnostics@11.1.0 (transitive)
   License: MIT
   Copyright: © Microsoft Corporation. All rights reserved.
-Dependency: NuGet Microsoft.Extensions.Logging@11.0.0 (transitive)
+Dependency: NuGet Microsoft.Extensions.Http.Resilience@11.1.0 (direct)
   License: MIT
   Copyright: © Microsoft Corporation. All rights reserved.
-Dependency: NuGet Microsoft.Extensions.Logging.Configuration@10.0.12 (transitive)
+Dependency: NuGet Microsoft.Extensions.Logging@11.0.1 (transitive)
   License: MIT
   Copyright: © Microsoft Corporation. All rights reserved.
-Dependency: NuGet Microsoft.Extensions.ObjectPool@10.0.12 (transitive)
+Dependency: NuGet Microsoft.Extensions.Logging.Configuration@11.0.1 (transitive)
   License: MIT
   Copyright: © Microsoft Corporation. All rights reserved.
-Dependency: NuGet Microsoft.Extensions.Options.ConfigurationExtensions@10.0.12 (transitive)
+Dependency: NuGet Microsoft.Extensions.ObjectPool@11.0.1 (transitive)
   License: MIT
   Copyright: © Microsoft Corporation. All rights reserved.
-Dependency: NuGet Microsoft.Extensions.Resilience@10.10.0 (transitive)
+Dependency: NuGet Microsoft.Extensions.Options.ConfigurationExtensions@11.0.1 (transitive)
   License: MIT
   Copyright: © Microsoft Corporation. All rights reserved.
-Dependency: NuGet Microsoft.Extensions.ServiceDiscovery@10.10.0 (direct)
+Dependency: NuGet Microsoft.Extensions.Resilience@11.1.0 (transitive)
   License: MIT
   Copyright: © Microsoft Corporation. All rights reserved.
-Dependency: NuGet Microsoft.Extensions.ServiceDiscovery.Abstractions@10.10.0 (transitive)
+Dependency: NuGet Microsoft.Extensions.ServiceDiscovery@11.1.0 (direct)
   License: MIT
   Copyright: © Microsoft Corporation. All rights reserved.
-Dependency: NuGet Microsoft.Extensions.Telemetry@10.10.0 (transitive)
+Dependency: NuGet Microsoft.Extensions.ServiceDiscovery.Abstractions@11.1.0 (transitive)
   License: MIT
   Copyright: © Microsoft Corporation. All rights reserved.
-Dependency: NuGet Microsoft.Extensions.Telemetry.Abstractions@10.10.0 (transitive)
+Dependency: NuGet Microsoft.Extensions.Telemetry@11.1.0 (transitive)
   License: MIT
   Copyright: © Microsoft Corporation. All rights reserved.
-Dependency: NuGet Microsoft.Extensions.VectorData.Abstractions@10.10.0 (transitive)
+Dependency: NuGet Microsoft.Extensions.Telemetry.Abstractions@11.1.0 (transitive)
+  License: MIT
+  Copyright: © Microsoft Corporation. All rights reserved.
+Dependency: NuGet Microsoft.Extensions.VectorData.Abstractions@11.0.1 (transitive)
   License: MIT
   Copyright: © Microsoft Corporation. All rights reserved.
 Dependency: NuGet Microsoft.ML.Tokenizers@2.0.0 (transitive)
   License: MIT
   Copyright: © Microsoft Corporation. All rights reserved.
-Dependency: NuGet ModelContextProtocol@2.4.0 (direct)
+Dependency: NuGet ModelContextProtocol@2.5.0 (direct)
   License: Apache-2.0
   Copyright: © Model Context Protocol a Series of LF Projects, LLC.
-Dependency: NuGet ModelContextProtocol.Core@2.4.0 (transitive)
+Dependency: NuGet ModelContextProtocol.Core@2.5.0 (transitive)
   License: Apache-2.0
   Copyright: © Model Context Protocol a Series of LF Projects, LLC.
-Dependency: NuGet OpenAI@2.14.0 (transitive)
+Dependency: NuGet OpenAI@2.15.0 (transitive)
   License: MIT
   Copyright: Copyright (c) 2026 OpenAI (https://openai.com)
-Dependency: NuGet OpenTelemetry@1.18.0 (transitive)
+Dependency: NuGet OpenTelemetry@1.22.0 (transitive)
   License: Apache-2.0
   Copyright: Copyright The OpenTelemetry Authors
-Dependency: NuGet OpenTelemetry.Api@1.18.0 (transitive)
+Dependency: NuGet OpenTelemetry.Api@1.22.0 (transitive)
   License: Apache-2.0
   Copyright: Copyright The OpenTelemetry Authors
-Dependency: NuGet OpenTelemetry.Api.ProviderBuilderExtensions@1.18.0 (transitive)
+Dependency: NuGet OpenTelemetry.Api.ProviderBuilderExtensions@1.22.0 (transitive)
   License: Apache-2.0
   Copyright: Copyright The OpenTelemetry Authors
 Dependency: NuGet OpenTelemetry.Exporter.OpenTelemetryProtocol@1.18.0 (direct)
   License: Apache-2.0
   Copyright: Copyright The OpenTelemetry Authors
-Dependency: NuGet OpenTelemetry.Extensions.Hosting@1.18.0 (direct)
+Dependency: NuGet OpenTelemetry.Extensions.Hosting@1.22.0 (direct)
   License: Apache-2.0
   Copyright: Copyright The OpenTelemetry Authors
 Dependency: NuGet OpenTelemetry.Instrumentation.AspNetCore@1.18.0 (direct)
   License: Apache-2.0
   Copyright: Copyright The OpenTelemetry Authors
-Dependency: NuGet OpenTelemetry.Instrumentation.Http@1.18.0 (direct)
+Dependency: NuGet OpenTelemetry.Instrumentation.Http@1.22.0 (direct)
   License: Apache-2.0
   Copyright: Copyright The OpenTelemetry Authors
 Dependency: NuGet OpenTelemetry.Instrumentation.Runtime@1.18.0 (direct)
   License: Apache-2.0
   Copyright: Copyright The OpenTelemetry Authors
-Dependency: NuGet Polly.Core@8.4.2 (transitive)
+Dependency: NuGet Polly.Core@8.7.0 (transitive)
   License: BSD-3-Clause
-  Copyright: Copyright (c) 2024, App vNext
-Dependency: NuGet Polly.Extensions@8.4.2 (transitive)
+  Copyright: Copyright (c) 2015-2026, App vNext
+Dependency: NuGet Polly.Extensions@8.7.0 (transitive)
   License: BSD-3-Clause
-  Copyright: Copyright (c) 2024, App vNext
-Dependency: NuGet Polly.RateLimiting@8.4.2 (transitive)
+  Copyright: Copyright (c) 2015-2026, App vNext
+Dependency: NuGet Polly.RateLimiting@8.7.0 (transitive)
   License: BSD-3-Clause
-  Copyright: Copyright (c) 2024, App vNext
+  Copyright: Copyright (c) 2015-2026, App vNext
 Dependency: NuGet SQLite@3.53.4 (transitive)
   License: LICENSE.txt
   Copyright: Copyright 2014-2026 SourceGear, LLC
@@ -190,13 +193,13 @@ Dependency: NuGet SQLitePCLRaw.core@3.0.5 (transitive)
 Dependency: NuGet SQLitePCLRaw.provider.e_sqlite3@3.0.5 (transitive)
   License: Apache-2.0
   Copyright: Copyright 2014-2025 SourceGear, LLC
-Dependency: NuGet System.ClientModel@1.16.0 (transitive)
+Dependency: NuGet System.ClientModel@1.17.0 (transitive)
   License: MIT
   Copyright: © Microsoft Corporation. All rights reserved.
 Dependency: NuGet System.Memory.Data@10.0.10 (transitive)
   License: MIT
   Copyright: © Microsoft Corporation. All rights reserved.
-Dependency: NuGet System.Numerics.Tensors@10.0.13 (transitive)
+Dependency: NuGet System.Numerics.Tensors@11.0.0 (transitive)
   License: MIT
   Copyright: © Microsoft Corporation. All rights reserved.
 Dependency: NuGet System.Threading.RateLimiting@8.0.0 (transitive)
@@ -220,10 +223,10 @@ Dependency: npm @jridgewell/sourcemap-codec@1.6.0 (transitive)
 Dependency: npm @jridgewell/trace-mapping@0.3.31 (transitive)
   License: MIT
   Copyright: Copyright 2024 Justin Ridgewell <justin@ridgewell.name>
-Dependency: npm @oxc-project/types@0.161.0 (transitive)
+Dependency: npm @oxc-project/types@0.163.0 (transitive)
   License: MIT
   Copyright: Copyright (c) 2023 Boshen; Copyright (c) 2024-present VoidZero Inc. & Contributors
-Dependency: npm @rolldown/binding-win32-x64-msvc@1.4.0 (transitive)
+Dependency: npm @rolldown/binding-win32-x64-msvc@1.5.1 (transitive)
   License: MIT
   Copyright: No explicit copyright notice was supplied.
 Dependency: npm @rolldown/pluginutils@1.1.1 (transitive)
@@ -244,18 +247,9 @@ Dependency: npm @tailwindcss/oxide-win32-x64-msvc@4.3.5 (transitive)
 Dependency: npm @tailwindcss/vite@4.3.5 (direct)
   License: MIT
   Copyright: Copyright (c) Tailwind Labs, Inc.
-Dependency: npm @types/node@26.6.12 (transitive)
-  License: MIT
-  Copyright: Copyright (c) Microsoft Corporation.
-Dependency: npm @types/react@19.3.4 (transitive)
-  License: MIT
-  Copyright: Copyright (c) Microsoft Corporation.
 Dependency: npm cookie@1.1.1 (transitive)
   License: MIT
   Copyright: Copyright (c) 2012-2014 Roman Shtylman <shtylman@gmail.com>; Copyright (c) 2015 Douglas Christopher Wilson <doug@somethingdoug.com>
-Dependency: npm csstype@3.2.4 (transitive)
-  License: MIT
-  Copyright: Copyright (c) 2017-2018 Fredrik Nicol
 Dependency: npm detect-libc@2.1.2 (transitive)
   License: Apache-2.0
   Copyright: Copyright {yyyy} {name of copyright owner}
@@ -277,7 +271,7 @@ Dependency: npm lightningcss@1.33.0 (transitive)
 Dependency: npm lightningcss-win32-x64-msvc@1.33.0 (transitive)
   License: MPL-2.0
   Copyright: No explicit copyright notice was supplied.
-Dependency: npm lucide-react@1.91.0 (direct)
+Dependency: npm lucide-react@1.94.0 (direct)
   License: ISC
   Copyright: Copyright (c) 2013-present Cole Bemis; Copyright (c) 2026 Lucide Icons and Contributors
 Dependency: npm magic-string@1.4.5 (transitive)
@@ -304,13 +298,13 @@ Dependency: npm react@19.3.1 (direct)
 Dependency: npm react-dom@19.3.1 (direct)
   License: MIT
   Copyright: Copyright (c) Meta Platforms, Inc. and affiliates.
-Dependency: npm react-router@7.18.7 (transitive)
+Dependency: npm react-router@7.18.8 (transitive)
   License: MIT
   Copyright: Copyright (c) React Training LLC 2015-2019; Copyright (c) Remix Software Inc. 2020-2021; Copyright (c) Shopify Inc. 2022-2023
-Dependency: npm react-router-dom@7.18.7 (direct)
+Dependency: npm react-router-dom@7.18.8 (direct)
   License: MIT
   Copyright: Copyright (c) React Training LLC 2015-2019; Copyright (c) Remix Software Inc. 2020-2021; Copyright (c) Shopify Inc. 2022-2023
-Dependency: npm rolldown@1.4.0 (transitive)
+Dependency: npm rolldown@1.5.1 (transitive)
   License: MIT
   Copyright: Copyright (c) 2024-present VoidZero Inc. & Contributors
 Dependency: npm scheduler@0.28.0 (transitive)
@@ -333,11 +327,8 @@ Dependency: npm tapable@2.3.4 (transitive)
   Copyright: Copyright JS Foundation and other contributors
 Dependency: npm tinyglobby@0.2.17 (transitive)
   License: MIT
-  Copyright: Copyright (c) 2024 Madeline GurriarÃ¡n
-Dependency: npm undici-types@8.9.0 (transitive)
-  License: MIT
-  Copyright: Copyright (c) Matteo Collina and Undici contributors
-Dependency: npm vite@8.4.3 (transitive)
+  Copyright: Copyright (c) 2024 Madeline Gurriarán
+Dependency: npm vite@8.4.5 (transitive)
   License: MIT
   Copyright: Copyright (c) 2019-present, VoidZero Inc. and Vite contributors
 
@@ -642,7 +633,7 @@ CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-SPDX ISC (text from npm lucide-react 1.91.0 (LICENSE))
+SPDX ISC (text from npm lucide-react 1.94.0 (LICENSE))
 ========================================================================
 ISC License
 
@@ -1537,7 +1528,7 @@ License notice for Unicode data
 
 https://www.unicode.org/license.html
 
-Copyright Â© 1991-2024 Unicode, Inc. All rights reserved.
+Copyright © 1991-2024 Unicode, Inc. All rights reserved.
 Distributed under the Terms of Use in https://www.unicode.org/copyright.html.
 
 Permission is hereby granted, free of charge, to any person obtaining a
@@ -1826,7 +1817,7 @@ By obtaining and/or copying this work, you (the licensee) agree that you have re
 Permission to copy, modify, and distribute this work, with or without modification, for any purpose and without fee or royalty is hereby granted, provided that you include the following on ALL copies of the work or portions thereof, including modifications:
 The full text of this NOTICE in a location viewable to users of the redistributed or derivative work.
 Any pre-existing intellectual property disclaimers, notices, or terms and conditions. If none exist, the W3C Software and Document Short Notice should be included.
-Notice of any changes or modifications, through a copyright statement on the new code or document such as "This software or document includes material copied from or derived from [title and URI of the W3C document]. Copyright Â© [YEAR] W3CÂ® (MIT, ERCIM, Keio, Beihang)."
+Notice of any changes or modifications, through a copyright statement on the new code or document such as "This software or document includes material copied from or derived from [title and URI of the W3C document]. Copyright © [YEAR] W3C® (MIT, ERCIM, Keio, Beihang)."
 Disclaimers
 THIS WORK IS PROVIDED "AS IS," AND COPYRIGHT HOLDERS MAKE NO REPRESENTATIONS OR WARRANTIES, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO, WARRANTIES OF MERCHANTABILITY OR FITNESS FOR ANY PARTICULAR PURPOSE OR THAT THE USE OF THE SOFTWARE OR DOCUMENT WILL NOT INFRINGE ANY THIRD PARTY PATENTS, COPYRIGHTS, TRADEMARKS OR OTHER RIGHTS.
 COPYRIGHT HOLDERS WILL NOT BE LIABLE FOR ANY DIRECT, INDIRECT, SPECIAL OR CONSEQUENTIAL DAMAGES ARISING OUT OF ANY USE OF THE SOFTWARE OR DOCUMENT.
@@ -1841,8 +1832,8 @@ By Sean Eron Anderson
 seander@cs.stanford.edu
 
 Individually, the code snippets here are in the public domain (unless otherwise
-noted) â€” feel free to use them however you please. The aggregate collection and
-descriptions are Â© 1997-2005 Sean Eron Anderson. The code and descriptions are
+noted) — feel free to use them however you please. The aggregate collection and
+descriptions are © 1997-2005 Sean Eron Anderson. The code and descriptions are
 distributed in the hope that they will be useful, but WITHOUT ANY WARRANTY and
 without even the implied warranty of merchantability or fitness for a particular
 purpose.
@@ -2542,7 +2533,7 @@ License notice for musl
 
 musl as a whole is licensed under the following standard MIT license:
 
-Copyright Â© 2005-2020 Rich Felker, et al.
+Copyright © 2005-2020 Rich Felker, et al.
 
 Permission is hereby granted, free of charge, to any person obtaining
 a copy of this software and associated documentation files (the
@@ -2949,7 +2940,7 @@ THE SOFTWARE.
 License notice for Avx512Vbmi base64 encoding / decoding
 --------------------------------------------------------
 
-Copyright (c) 2015-2018, Wojciech MuÅ‚a
+Copyright (c) 2015-2018, Wojciech Muła
 All rights reserved.
 
 Redistribution and use in source and binary forms, with or without
@@ -2978,7 +2969,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 --------------------------------------------------------
 
 Aspects of base64 encoding / decoding are based on algorithm described in "Base64 encoding and decoding at almost the speed of a memory
-copy", Wojciech MuÅ‚a and Daniel Lemire. https://arxiv.org/pdf/1910.05109.pdf
+copy", Wojciech Muła and Daniel Lemire. https://arxiv.org/pdf/1910.05109.pdf
 
 License for FormatJS Intl.Segmenter grapheme segmentation algorithm
 --------------------------------------------------------------------------
