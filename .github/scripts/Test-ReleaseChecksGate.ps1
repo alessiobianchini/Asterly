@@ -140,4 +140,42 @@ foreach ($name in $jobNames) {
     if ($required -cnotcontains $name) { throw "The ci.yml job '$name' is not required by the release gate; add it to RequiredChecks in Assert-ReleaseChecksGreen.ps1 and here." }
 }
 
-Write-Output 'Release CI gate tests passed: green proceeds; failed, missing, pending, queued, non-success and not-green newest attempts block; the required set must equal the ci.yml job set.'
+# Issue 1080: a tested gate is worth nothing if the release no longer calls it, so read the call site too.
+# Every rule is also run on a copy of the workflow with that line removed, commented out or changed.
+function Get-ReleaseGateCallSiteFailures {
+    param([string]$Workflow)
+    $text = $Workflow -replace '\r\n', "`n"
+    if ($text -notmatch '(?m)^permissions:\n(?:  .*\n)*?  checks: read[ \t]*$') {
+        "the workflow permissions lack 'checks: read', which the gate needs to read the check runs"
+    }
+    $steps = @([regex]::Split($text, '(?m)^(?=      - )'))
+    $gate = -1
+    $signing = -1
+    for ($i = 0; $i -lt $steps.Count; $i++) {
+        if ($gate -lt 0 -and $steps[$i] -match '(?m)^ +& \./\.github/scripts/Assert-ReleaseChecksGreen\.ps1[ \t]*$') { $gate = $i }
+        if ($signing -lt 0 -and $steps[$i] -match '^      - name: Prepare code signing[ \t]*\n') { $signing = $i }
+    }
+    if ($gate -lt 0) { 'no step calls Assert-ReleaseChecksGreen.ps1'; return }
+    if ($steps[$gate] -notmatch "(?m)^        if: startsWith\(github\.ref, 'refs/tags/v'\)[ \t]*$") { 'the gate step does not run on every v* tag' }
+    if ($steps[$gate] -match '(?m)^        continue-on-error:') { 'the gate step ignores its own failure' }
+    if ($signing -lt 0) { "no 'Prepare code signing' step was found to compare the order with" }
+    elseif ($signing -lt $gate) { 'the gate runs after the signing certificate is loaded' }
+}
+
+$releaseWorkflow = Get-Content -Raw ([IO.Path]::Combine($PSScriptRoot, '..', 'workflows', 'release-desktop.yml'))
+$callSiteFailures = @(Get-ReleaseGateCallSiteFailures -Workflow $releaseWorkflow)
+if ($callSiteFailures.Count -gt 0) { throw "release-desktop.yml must run the release gate: $($callSiteFailures -join '; ')" }
+foreach ($mutation in @(
+    @{ Name = 'gate call removed'; Pattern = '(?m)^\s*& \./\.github/scripts/Assert-ReleaseChecksGreen\.ps1.*$'; Replacement = '' },
+    @{ Name = 'gate call commented out'; Pattern = '& \./\.github/scripts/Assert-ReleaseChecksGreen\.ps1'; Replacement = '# $0' },
+    @{ Name = 'checks permission removed'; Pattern = '(?m)^  checks: read.*$'; Replacement = '' },
+    @{ Name = 'gate no longer runs on tags'; Pattern = "(?m)^(      - name: Require green CI on the tagged commit\r?\n        if: ).*$"; Replacement = '$1false' },
+    @{ Name = 'gate failure ignored'; Pattern = "(?m)^(      - name: Require green CI on the tagged commit\r?\n)"; Replacement = "`$1        continue-on-error: true`n" },
+    @{ Name = 'gate after the signing certificate'; Pattern = '(?m)^      - name: Require green CI on the tagged commit'; Replacement = "      - name: Prepare code signing`n        run: echo early`n`n`$0" }
+)) {
+    $mutated = [regex]::Replace($releaseWorkflow, $mutation.Pattern, $mutation.Replacement)
+    if ($mutated -ceq $releaseWorkflow) { throw "The '$($mutation.Name)' mutation changed nothing; update this test with the workflow." }
+    if (@(Get-ReleaseGateCallSiteFailures -Workflow $mutated).Count -eq 0) { throw "The call-site check did not notice: $($mutation.Name)." }
+}
+
+Write-Output 'Release CI gate tests passed: green proceeds; failed, missing, pending, queued, non-success and not-green newest attempts block; the required set must equal the ci.yml job set; release-desktop.yml runs the gate on tags, before signing.'
