@@ -23,6 +23,7 @@ import type {
   RoomResponse,
 } from '../../types/api'
 import { BotAvatar } from '../BotAvatar'
+import { backupCopiesKeptNotice } from '../../backupErasureNotice'
 import { useBackupErasureOption } from '../../hooks/useBackupErasureOption'
 import { SlideOver } from '../ui/SlideOver/SlideOver'
 import { SettingsFormDialog } from './SettingsFormDialog'
@@ -145,6 +146,9 @@ export function RoomsSettingsTab({
     setFolderBrowser(null)
   }
   const [error, setError] = useState<string | null>(null)
+  // A room delete that succeeded but could not erase every backup copy (#1071): not an error,
+  // because the room is gone, but something the user has to be told.
+  const [deleteNotice, setDeleteNotice] = useState<string | null>(null)
 
   const groupRooms = rooms.filter((r) => !r.isDirect)
   const editingRoom = editingId ? groupRooms.find((r) => r.id === editingId) ?? null : null
@@ -392,15 +396,19 @@ export function RoomsSettingsTab({
       confirmLabel: 'Delete room',
       action: async () => {
         setError(null)
+        setDeleteNotice(null)
         try {
           // Asked after the delete was confirmed and before the request, so a failed delete
           // never cost the user a restore point; the names are the snapshot the server may remove (#598).
           const backupCopyNames = await askAboutBackupCopies()
-          await deleteRoom(room.id, backupCopyNames)
+          const erasure = await deleteRoom(room.id, backupCopyNames)
           onRoomsChange(roomsRef.current.filter((r) => r.id !== room.id))
           if (editingId === room.id) {
             closeForm()
           }
+          // The room is deleted either way, so the list is refreshed first; a copy the server
+          // could not remove only adds the warning the user has to see (#1071).
+          setDeleteNotice(backupCopiesKeptNotice(erasure?.backupCopiesKept ?? 0))
         } catch (err) {
           setError(err instanceof Error ? err.message : 'Failed to delete room.')
         }
@@ -453,6 +461,15 @@ export function RoomsSettingsTab({
           className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700"
         >
           {error}
+        </div>
+      )}
+
+      {!isFormOpen && deleteNotice && (
+        <div
+          role="status"
+          className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-800"
+        >
+          {deleteNotice}
         </div>
       )}
 

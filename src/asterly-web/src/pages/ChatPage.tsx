@@ -9,6 +9,7 @@ import {
   archiveRoom,
   deleteRoom,
   openDirectRoom,
+  type RoomErasureResult,
 } from '../api/client'
 import { ApprovalCard } from '../components/ApprovalCard'
 import { AgentActivityBar } from '../components/AgentActivityBar'
@@ -31,6 +32,7 @@ import { useChatAnnouncements } from '../hooks/useChatAnnouncements'
 import { useChatAutoScroll } from '../hooks/useChatAutoScroll'
 import { useDocumentTitle } from '../hooks/useDocumentTitle'
 import { useTurboAuditLog } from '../hooks/useTurboAuditLog'
+import { backupCopiesKeptNotice } from '../backupErasureNotice'
 import type { BotResponse, RoomResponse } from '../types/api'
 
 /** Same rule as the server (SpeakerSelector.ExtractMentionedBots): "@Name", case-insensitive, not inside a word. */
@@ -64,7 +66,9 @@ export function ChatPage() {
   const [highlightedMentionIndex, setHighlightedMentionIndex] = useState(0)
   const [mentionHint, setMentionHint] = useState<string | null>(null)
   const [pageError, setPageError] = useState<string | null>(null)
-  const [roomActionNotice, setRoomActionNotice] = useState<string | null>(null)
+  // The one place a room action answers with text: 'success' is the emerald line, 'warning' the
+  // amber one used when a delete succeeded but a backup copy still holds what was erased (#1071).
+  const [roomActionNotice, setRoomActionNotice] = useState<{ text: string; tone: 'success' | 'warning' } | null>(null)
   const {
     turboAuditEntries,
     turboAuditError,
@@ -270,13 +274,22 @@ export function ChatPage() {
     }
   }
 
-  async function runRoomAction(action: () => Promise<void>, fallbackMessage: string) {
+  async function runRoomAction(action: () => Promise<RoomErasureResult | undefined>, fallbackMessage: string) {
     setPageError(null)
     try {
-      await action()
+      const notice = erasureNotice(await action())
+      // A room action that removed everything answers as it did before: only a surviving backup
+      // adds a line (#1071).
+      if (notice) setRoomActionNotice(notice)
     } catch (err: unknown) {
       setPageError(err instanceof Error ? err.message : fallbackMessage)
     }
+  }
+
+  /** The warning a delete that could not erase every backup copy has to show, or null for the normal answer. */
+  function erasureNotice(erasure: RoomErasureResult | undefined) {
+    const keptNotice = backupCopiesKeptNotice(erasure?.backupCopiesKept ?? 0)
+    return keptNotice ? { text: keptNotice, tone: 'warning' as const } : null
   }
 
   const turbo = useTurboMode({ activeRoom, setRooms, setPageError })
@@ -338,7 +351,7 @@ export function ChatPage() {
     try {
       const updated = await archiveRoom(roomId, isArchived)
       setRooms((previous) => previous.map((room) => room.id === updated.id ? updated : room))
-      setRoomActionNotice(`Room "${updated.name}" ${isArchived ? 'archived' : 'unarchived'}.`)
+      setRoomActionNotice({ text: `Room "${updated.name}" ${isArchived ? 'archived' : 'unarchived'}.`, tone: 'success' })
     } catch (err: unknown) {
       setPageError(err instanceof Error ? err.message : 'Failed to update room archive status.')
     }
@@ -353,7 +366,7 @@ export function ChatPage() {
       // Asked before the request: the names are the snapshot the server is allowed to remove,
       // and a delete that never happens must not have cost the user a restore point (#598).
       const backupCopyNames = await askAboutBackupCopies()
-      await deleteRoom(roomId, backupCopyNames)
+      const erasure = await deleteRoom(roomId, backupCopyNames)
       const remainingRooms = rooms.filter((room) => room.id !== roomId)
       const fallbackRoom =
         remainingRooms.find((room) => !room.isDirect && !room.isArchived) ??
@@ -361,7 +374,9 @@ export function ChatPage() {
         remainingRooms[0]
       setRooms(remainingRooms)
       setActiveRoomId((current) => current === roomId ? fallbackRoom?.id ?? null : current)
-      setRoomActionNotice('Room deleted.')
+      // The room is gone, so the list is refreshed either way; a surviving backup only adds the
+      // warning the user has to see (#1071).
+      setRoomActionNotice(erasureNotice(erasure) ?? { text: 'Room deleted.', tone: 'success' })
     } catch (err: unknown) {
       setPageError(err instanceof Error ? err.message : 'Failed to delete room.')
     }
@@ -702,8 +717,15 @@ export function ChatPage() {
             </div>
           )}
           {roomActionNotice && (
-            <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs text-emerald-800">
-              {roomActionNotice}
+            <div
+              role="status"
+              className={
+                roomActionNotice.tone === 'warning'
+                  ? 'rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-800'
+                  : 'rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs text-emerald-800'
+              }
+            >
+              {roomActionNotice.text}
             </div>
           )}
 

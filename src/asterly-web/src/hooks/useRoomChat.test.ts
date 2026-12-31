@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { describeOrchestratorStatus, useRoomChat } from './useRoomChat'
 import {
+  clearRoomMessages,
   fetchRoomApprovals,
   fetchRoomMessages,
   fetchRoomRunStatus,
@@ -9,6 +10,7 @@ import {
   queueRoomMessage,
   stopRoomRun,
 } from '../api/client'
+import type { RoomErasureResult } from '../api/client'
 import type { PendingApprovalResponse } from '../types/api'
 
 vi.mock('../api/client', async (importOriginal) => ({
@@ -813,6 +815,58 @@ describe('useRoomChat history paging', () => {
 
     await waitFor(() => expect(result.current.messages).toHaveLength(5))
     expect(result.current.hasOlder).toBe(false)
+  })
+})
+
+// Issue 1071: a clear that could not erase every backup copy must hand the kept count back to the
+// page that renders the warning, and must never let the erasure block clearing the messages.
+describe('useRoomChat clearMessages', () => {
+  const kept = {
+    id: 'kept-1',
+    chatRoomId: 'room-1',
+    role: 'assistant',
+    botDefinitionId: 'bot-1',
+    senderName: 'Dev',
+    content: 'Still on the server.',
+    createdAt: '2026-11-30T10:00:00Z',
+  }
+
+  it('hands back what the server could not erase and still clears the transcript', async () => {
+    vi.mocked(fetchRoomMessages).mockResolvedValue([kept])
+    vi.mocked(clearRoomMessages).mockResolvedValue({ backupCopiesKept: 3 })
+    const { result } = renderHook(() => useRoomChat('room-1'))
+    await waitFor(() => expect(result.current.messages.length).toBeGreaterThan(0))
+
+    let erasure: RoomErasureResult | undefined
+    await act(async () => {
+      erasure = await result.current.clearMessages()
+    })
+
+    expect(erasure).toEqual({ backupCopiesKept: 3 })
+    expect(result.current.messages).toEqual([])
+  })
+
+  it('returns undefined for the normal 204 answer, meaning nothing was kept', async () => {
+    vi.mocked(fetchRoomMessages).mockResolvedValue([kept])
+    vi.mocked(clearRoomMessages).mockResolvedValue(undefined)
+    const { result } = renderHook(() => useRoomChat('room-1'))
+    await waitFor(() => expect(result.current.messages.length).toBeGreaterThan(0))
+
+    let erasure: RoomErasureResult | undefined
+    await act(async () => {
+      erasure = await result.current.clearMessages()
+    })
+
+    expect(erasure).toBeUndefined()
+    expect(result.current.messages).toEqual([])
+  })
+
+  it('does nothing without a room', async () => {
+    const { result } = renderHook(() => useRoomChat(null))
+    await act(async () => {
+      expect(await result.current.clearMessages()).toBeUndefined()
+    })
+    expect(clearRoomMessages).not.toHaveBeenCalled()
   })
 })
 

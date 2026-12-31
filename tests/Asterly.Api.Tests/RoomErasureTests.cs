@@ -224,7 +224,10 @@ public sealed class RoomErasureTests
 
         Assert.False(File.Exists(listed));
         var audit = await SingleAuditAsync(factory, "room.backups.deleted");
-        Assert.Equal("succeeded", audit.GetProperty("outcome").GetString());
+        // AC3 of #1071: the outcome vocabulary tells apart all deleted, some kept and none found, so the old
+        // "succeeded" - which a locked copy also produced - becomes "all_deleted" here. Nothing else about this
+        // opt-in-and-everything-deleted case changes (AC4).
+        Assert.Equal("all_deleted", audit.GetProperty("outcome").GetString());
         Assert.Equal(auditBefore + 1, await CountAuditAsync(factory, "room.backups.deleted"));
     }
 

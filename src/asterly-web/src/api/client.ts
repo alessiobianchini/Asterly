@@ -206,15 +206,24 @@ export function fetchAuditEntries(roomId: string): Promise<AuditEntryResponse[]>
   return requestJson<AuditEntryResponse[]>(`/api/audit?roomId=${encodeURIComponent(roomId)}&limit=200`)
 }
 
-export function deleteRoom(roomId: string, backupCopyNames?: string[]): Promise<void> {
-  return requestJson<void>(`/api/rooms/${roomId}`, {
+/**
+ * What an erasure could not remove (#1071): the delete itself succeeded, but a backup copy
+ * another program holds open still contains the erased text, so the UI has to say so. `undefined`
+ * is the 204 answer - no listed copy survived, which is the normal case.
+ */
+export interface RoomErasureResult {
+  backupCopiesKept: number
+}
+
+export function deleteRoom(roomId: string, backupCopyNames?: string[]): Promise<RoomErasureResult | undefined> {
+  return requestJson<RoomErasureResult | undefined>(`/api/rooms/${roomId}`, {
     method: 'DELETE',
     ...(backupCopyNames?.length ? { body: JSON.stringify({ backupCopyNames }) } : {}),
   })
 }
 
-export function clearRoomMessages(roomId: string, backupCopyNames?: string[]): Promise<void> {
-  return requestJson<void>(`/api/rooms/${roomId}/messages`, {
+export function clearRoomMessages(roomId: string, backupCopyNames?: string[]): Promise<RoomErasureResult | undefined> {
+  return requestJson<RoomErasureResult | undefined>(`/api/rooms/${roomId}/messages`, {
     method: 'DELETE',
     ...(backupCopyNames?.length ? { body: JSON.stringify({ backupCopyNames }) } : {}),
   })
