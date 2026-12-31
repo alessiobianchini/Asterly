@@ -14,11 +14,13 @@ function Get-CiSuiteSelection {
     $e2e = $false
     $uiAudit = $false
     $desktop = $false
+    $package = $false
     $runAll = $false
     $reasons = [System.Collections.Generic.List[string]]::new()
 
     if ($null -eq $Paths -or $Paths.Count -eq 0) {
         $runAll = $true
+        $package = $true
         $reasons.Add('No changed paths were available; running every CI suite.')
     }
 
@@ -30,6 +32,16 @@ function Get-CiSuiteSelection {
         }
 
         $path = $originalPath.Trim().Replace('\', '/') -replace '^\./', ''
+
+        # Issue 1081: the files that decide how the installer is built. Everything else is packaged by the weekly
+        # full run, so an ordinary pull request does not pay for it.
+        if ($path -match '^installer/' -or
+            $path -match '^src/Asterly\.Desktop/[^/]+\.csproj$' -or
+            $path -match '^\.github/workflows/(?:ci|release-desktop)\.yml$' -or
+            $path -match '^\.github/scripts/Install-InnoSetup\.ps1$') {
+            $package = $true
+            $reasons.Add("Packaging path '$path'; building the installer.")
+        }
 
         if ($path -match '^\.github/' -or
             $path -match '^eng/' -or
@@ -140,6 +152,7 @@ function Get-CiSuiteSelection {
         E2E = $e2e
         UiAudit = $uiAudit
         Desktop = $desktop
+        Package = $package
         RunAll = $runAll
         Reasons = @($reasons | Select-Object -Unique)
     }

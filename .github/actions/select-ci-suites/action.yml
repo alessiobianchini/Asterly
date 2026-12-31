@@ -31,6 +31,9 @@ outputs:
   desktop:
     description: Whether to build the Windows Desktop tray host.
     value: ${{ steps.select.outputs.desktop }}
+  package:
+    description: Whether to build the Windows installer, unsigned, with the release's own script.
+    value: ${{ steps.select.outputs.package }}
 runs:
   using: composite
   steps:
@@ -88,6 +91,7 @@ runs:
         "e2e=$($selection.E2E.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
         "uiAudit=$($selection.UiAudit.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
         "desktop=$($selection.Desktop.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+        "package=$($selection.Package.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
 
         $reasons = $selection.Reasons -join ' '
         $backendStatus = if ($selection.Backend) { 'Run' } else { 'Skipped: no changed paths affect backend tests.' }
@@ -95,6 +99,7 @@ runs:
         $e2eStatus = if ($selection.E2E) { 'Run' } else { 'Skipped: no changed paths affect end-to-end checks.' }
         $uiStatus = if ($selection.UiAudit) { 'Run' } else { 'Skipped: no changed paths affect UI audit checks.' }
         $desktopStatus = if ($selection.Desktop) { 'Run' } else { 'Skipped: no changed paths affect the Desktop build.' }
+        $packageStatus = if ($selection.Package) { 'Run' } else { 'Skipped: no changed paths affect packaging.' }
         @"
         ## CI suite selection
 
@@ -107,6 +112,7 @@ runs:
         | End-to-end | $e2eStatus |
         | UI accessibility and visual regression | $uiStatus |
         | Desktop build | $desktopStatus |
+        | Windows installer (unsigned) | $packageStatus |
 
         Selection reason: $reasons
 

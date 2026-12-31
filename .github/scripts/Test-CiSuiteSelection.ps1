@@ -6,7 +6,8 @@ function Assert-SuiteSelection {
         [string]$Name,
         [string[]]$Paths,
         [string[]]$ExpectedSuites,
-        [bool]$ExpectedFull = $false
+        [bool]$ExpectedFull = $false,
+        [bool]$ExpectedPackage = $false
     )
 
     $selection = Get-CiSuiteSelection -Paths $Paths
@@ -18,6 +19,9 @@ function Assert-SuiteSelection {
     }
     if ($selection.RunAll -ne $ExpectedFull) {
         throw "$Name RunAll was '$($selection.RunAll)'; expected '$ExpectedFull'."
+    }
+    if ($selection.Package -ne $ExpectedPackage) {
+        throw "$Name Package was '$($selection.Package)'; expected '$ExpectedPackage'."
     }
 }
 
@@ -35,12 +39,21 @@ Assert-SuiteSelection 'Service defaults change' @('src/Asterly.ServiceDefaults/E
 Assert-SuiteSelection 'Desktop change' @('src/Asterly.Desktop/TrayApplicationContext.cs') @('backend', 'web', 'e2e', 'uiAudit', 'desktop') -ExpectedFull $true
 Assert-SuiteSelection 'Desktop test change' @('tests/Asterly.Desktop.Tests/UpdateVerifierTests.cs') @('desktop')
 Assert-SuiteSelection 'Backend test change' @('tests/Asterly.Api.Tests/RoomsTests.cs') @('backend')
-Assert-SuiteSelection 'Installer change' @('installer/build-standalone.ps1') @('backend', 'web', 'e2e', 'uiAudit', 'desktop') -ExpectedFull $true
-Assert-SuiteSelection 'Shared workflow change' @('.github/workflows/ci.yml') @('backend', 'web', 'e2e', 'uiAudit', 'desktop') -ExpectedFull $true
-Assert-SuiteSelection 'Release workflow change' @('.github/workflows/release-desktop.yml') @('backend', 'web', 'e2e', 'uiAudit', 'desktop') -ExpectedFull $true
+Assert-SuiteSelection 'Installer change' @('installer/build-standalone.ps1') @('backend', 'web', 'e2e', 'uiAudit', 'desktop') -ExpectedFull $true -ExpectedPackage $true
+Assert-SuiteSelection 'Shared workflow change' @('.github/workflows/ci.yml') @('backend', 'web', 'e2e', 'uiAudit', 'desktop') -ExpectedFull $true -ExpectedPackage $true
+Assert-SuiteSelection 'Release workflow change' @('.github/workflows/release-desktop.yml') @('backend', 'web', 'e2e', 'uiAudit', 'desktop') -ExpectedFull $true -ExpectedPackage $true
 Assert-SuiteSelection 'Lockfile change' @('src/asterly-web/pnpm-lock.yaml') @('backend', 'web', 'e2e', 'uiAudit', 'desktop') -ExpectedFull $true
+Assert-SuiteSelection 'Desktop project change' @('src/Asterly.Desktop/Asterly.Desktop.csproj') @('backend', 'web', 'e2e', 'uiAudit', 'desktop') -ExpectedFull $true -ExpectedPackage $true
+Assert-SuiteSelection 'Inno Setup install change' @('.github/scripts/Install-InnoSetup.ps1') @('backend', 'web', 'e2e', 'uiAudit', 'desktop') -ExpectedFull $true -ExpectedPackage $true
+Assert-SuiteSelection 'Installer change after another path' @('src/asterly-web/src/pages/ChatPage.tsx', 'installer/Asterly.iss') @('backend', 'web', 'e2e', 'uiAudit', 'desktop') -ExpectedFull $true -ExpectedPackage $true
 Assert-SuiteSelection 'Unknown path' @('misc/new-tooling/config.bin') @('backend', 'web', 'e2e', 'uiAudit', 'desktop') -ExpectedFull $true
-Assert-SuiteSelection 'Empty diff' @() @('backend', 'web', 'e2e', 'uiAudit', 'desktop') -ExpectedFull $true
+Assert-SuiteSelection 'Empty diff' @() @('backend', 'web', 'e2e', 'uiAudit', 'desktop') -ExpectedFull $true -ExpectedPackage $true
+
+# Issue 1081: selecting the packaging suite only helps while a CI step acts on it.
+$ciWorkflowText = Get-Content -Raw (Join-Path $PSScriptRoot '../workflows/ci.yml')
+if ($ciWorkflowText -notmatch "(?m)^        if: steps\.suites\.outputs\.package == 'true'\r?\n        shell: pwsh\r?\n        run: \|\r?\n(?:          .*\r?\n)*?          & \./installer/build-standalone\.ps1\b") {
+    throw 'ci.yml no longer runs installer/build-standalone.ps1 when the packaging suite is selected.'
+}
 
 # Every browser spec must be collected by a suite this selector actually runs. Issue 783 was a spec that
 # matched only the audit config while the selector routed its path to the end-to-end job, which collects
