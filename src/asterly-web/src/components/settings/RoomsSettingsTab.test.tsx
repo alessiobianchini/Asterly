@@ -879,7 +879,85 @@ describe('room delete against a list refreshed while the dialog is open (issue 7
     expect(onRoomsChange).toHaveBeenCalledWith([expect.objectContaining({ id: 'r-2' })])
   })
 
-  // The normal answer (#1071 AC4): nothing survived, so no new line appears in the settings.
+  // Issue 1076 AC3: the row that was deleted disappears in the same commit as the warning, so the
+  // live region is the only surviving trace of the failure - and a region inserted *with* its text is
+  // not announced reliably. This asserts the mechanism: a region that is already in the DOM changes text.
+  it('announces the kept backup copy by changing an already-mounted status region', async () => {
+    vi.mocked(deleteRoom).mockResolvedValue({ backupCopiesKept: 1 })
+    render(tab([room('r-1', 'release'), room('r-2', 'archive')], vi.fn()))
+
+    const region = screen.getByRole('status')
+    expect(region).toBeEmptyDOMElement()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete release' }))
+    const dialog = await screen.findByRole('alertdialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete room' }))
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(screen.getByRole('status')).toBe(region)
+    expect(region).toHaveTextContent(
+      '1 backup copy could not be deleted. What you deleted is still readable in it.',
+    )
+  })
+
+  // Issue 1076 (supervisor's defect 1): ConfirmDialog resolves confirm() as soon as the user closes it
+  // while the delete is in flight, so `setDeleteNotice(answer.notice)` after the await read null and the
+  // warning was lost - worse than before the fix, because the user sees a plain success.
+  it('shows the backup warning when the dialog is closed before the delete answers', async () => {
+    let releaseDelete!: () => void
+    vi.mocked(deleteRoom).mockReturnValue(
+      new Promise<{ backupCopiesKept: number }>((resolve) => {
+        releaseDelete = () => resolve({ backupCopiesKept: 1 })
+      }),
+    )
+    const onRoomsChange = vi.fn()
+    render(tab([room('r-1', 'release'), room('r-2', 'archive')], onRoomsChange))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete release' }))
+    const dialog = await screen.findByRole('alertdialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete room' }))
+    // While the request runs the dismiss button is labelled Close; clicking it settles the confirm.
+    fireEvent.click(await screen.findByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+
+    releaseDelete()
+    expect(await screen.findByText(
+      '1 backup copy could not be deleted. What you deleted is still readable in it.',
+    )).toBeInTheDocument()
+  })
+
+  // Issue 1076 (supervisor's defect 2): handleDelete wrote answer.notice unconditionally, so cancelling a
+  // second delete wiped a warning that was still on screen. The action clears the old one; a cancel must not.
+  it('keeps the warning on screen when the user cancels the next delete', async () => {
+    vi.mocked(deleteRoom)
+      .mockResolvedValueOnce({ backupCopiesKept: 1 })
+      .mockResolvedValue({ backupCopiesKept: 0 })
+    render(tab([room('r-1', 'release'), room('r-2', 'archive')], vi.fn()))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete release' }))
+    const firstDialog = await screen.findByRole('alertdialog')
+    fireEvent.click(within(firstDialog).getByRole('button', { name: 'Delete room' }))
+    const warning = await screen.findByText(/backup copy could not be deleted/)
+    // The exact text, read now: `warning` is the live region itself, so reading it again after the
+    // second delete would compare an emptied node with its own emptied value.
+    const warningText = warning.textContent ?? ''
+    expect(warningText).toContain('backup copy could not be deleted')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete archive' }))
+    // Named query: the first dialog must already be gone, otherwise this would silently click Cancel on it.
+    const secondDialog = await screen.findByRole('alertdialog', { name: /Delete the room archive/i })
+    fireEvent.click(within(secondDialog).getByRole('button', { name: 'Cancel' }))
+    // A macrotask boundary: the write that wipes the notice happens in the continuation of `await confirm`.
+    await new Promise<void>((resolve) => { setTimeout(resolve, 0) })
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+
+    expect(screen.getByRole('status')).toHaveTextContent(warningText)
+    expect(deleteRoom).toHaveBeenCalledTimes(1)
+  })
+
+  // The normal answer (#1071 AC4 / #1076 AC4): nothing survived, so the region stays empty. It is now
+  // mounted all the time, which is what makes it a live region - so silence is asserted as empty text
+  // rather than as an absent node.
   it('stays silent when the delete erased every backup copy it was asked to', async () => {
     vi.mocked(deleteRoom).mockResolvedValue({ backupCopiesKept: 0 })
     render(tab([room('r-1', 'release'), room('r-2', 'archive')], vi.fn()))
@@ -889,6 +967,47 @@ describe('room delete against a list refreshed while the dialog is open (issue 7
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete room' }))
 
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
-    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
+  })
+
+  // Issue 1076, found in @UxUiDesigner's review: the list's region is not rendered while the editor form is
+  // open, and neither openCreateForm nor openEditForm cleared the warning - so it came back untouched when the
+  // form closed and read as "the edit erased a backup copy", for an action the user never took.
+  it('drops the backup warning when the user opens the room editor', async () => {
+    vi.mocked(deleteRoom).mockResolvedValue({ backupCopiesKept: 1 })
+    render(tab([room('r-1', 'release'), room('r-2', 'archive')], vi.fn()))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete release' }))
+    const dialog = await screen.findByRole('alertdialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete room' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    const warning = screen.getByRole('status', { name: 'Room action results' }).textContent ?? ''
+    expect(warning).toContain('backup copy could not be deleted')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit release' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByLabelText(/room name/i)).not.toBeInTheDocument())
+
+    expect(screen.getByRole('status', { name: 'Room action results' })).toBeEmptyDOMElement()
+  })
+
+  // Same for a new room: opening the blank form is not a delete, so it must not inherit the last one's warning.
+  it('drops the backup warning when the user starts a new room', async () => {
+    vi.mocked(deleteRoom).mockResolvedValue({ backupCopiesKept: 2 })
+    render(tab([room('r-1', 'release'), room('r-2', 'archive')], vi.fn()))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete release' }))
+    const dialog = await screen.findByRole('alertdialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete room' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(screen.getByRole('status', { name: 'Room action results' })).toHaveTextContent(
+      '2 backup copies could not be deleted. What you deleted is still readable in them.',
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'New Room' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByLabelText(/room name/i)).not.toBeInTheDocument())
+
+    expect(screen.getByRole('status', { name: 'Room action results' })).toBeEmptyDOMElement()
   })
 })
