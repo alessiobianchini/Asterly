@@ -452,10 +452,10 @@
       },
       "OpenTelemetry.Instrumentation.Runtime": {
         "type": "Transitive",
-        "resolved": "1.18.0",
-        "contentHash": "McuXGjBJDL/Cown2PxfUQysK98MZG7ZDjO/IKUtaAx8t1m0PB0d+QtJC79RFTVipMhRIwjJiULNOp0OGfZbvwg==",
+        "resolved": "1.22.0",
+        "contentHash": "fHlOPP0ySrwQHKFtFC42j32z3CwkTXxDTpxLAQn6wN/SO+6rivh5SOgsJdqAFFIm1HpDFuI0VSSh/E+veighKA==",
         "dependencies": {
-          "OpenTelemetry.Api": "[1.18.0, 2.0.0)"
+          "OpenTelemetry.Api": "[1.22.0, 2.0.0)"
         }
       },
       "Polly.Core": {
@@ -541,7 +541,7 @@
       "asterly.api": {
         "type": "Project",
         "dependencies": {
-          "Asterly.ServiceDefaults": "[1.17.51, )",
+          "Asterly.ServiceDefaults": "[1.18.5, )",
           "Microsoft.Agents.AI": "[1.29.0, )",
           "Microsoft.Agents.AI.OpenAI": "[1.29.0, )",
           "Microsoft.EntityFrameworkCore.Sqlite": "[11.0.1, )",
@@ -557,7 +557,7 @@
           "OpenTelemetry.Extensions.Hosting": "[1.22.0, )",
           "OpenTelemetry.Instrumentation.AspNetCore": "[1.18.0, )",
           "OpenTelemetry.Instrumentation.Http": "[1.22.0, )",
-          "OpenTelemetry.Instrumentation.Runtime": "[1.18.0, )"
+          "OpenTelemetry.Instrumentation.Runtime": "[1.22.0, )"
         }
       }
     },
