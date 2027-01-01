@@ -70,12 +70,12 @@
       },
       "Aspire.Hosting.JavaScript": {
         "type": "Direct",
-        "requested": "[17.0.0, )",
-        "resolved": "17.0.0",
-        "contentHash": "BrT2uEYrHswROz+XwGJ7EGCNs8MilkHov7K+jYW39c4DuKsBzTfVQS5RxVY+aG7DgKOpEKZoLbAsOFjvLYpYQw==",
+        "requested": "[17.0.2, )",
+        "resolved": "17.0.2",
+        "contentHash": "oCSOQ+D3XHbd+6ZYJR/S2MPnwwdwyacb4EIpFb907PjlXTkzfbD7FZzPDxi3hOUYZSua7GYP+cElRoWblD1GSQ==",
         "dependencies": {
           "AspNetCore.HealthChecks.Uris": "9.0.0",
-          "Aspire.Hosting": "17.0.0",
+          "Aspire.Hosting": "17.0.2",
           "Google.Protobuf": "3.36.1",
           "Grpc.AspNetCore": "2.83.0",
           "Grpc.Net.ClientFactory": "2.83.0",
@@ -109,8 +109,8 @@
       },
       "Aspire.Hosting": {
         "type": "Transitive",
-        "resolved": "17.0.0",
-        "contentHash": "Yk+rWXPLZ195FQFs2OWrGLBdvtzKiG6Y6HYlE2pxppLaoKdbv+GZe18Ez/1L0YbSRzAcuYI5342+CG5mYFirPg==",
+        "resolved": "17.0.2",
+        "contentHash": "vmQe+EiHLXlGOE99gzJApgR/Z6XrZNq4hFiMAkRvFPlkDRVnCpal/ENHrHP7bL8+eXrqYC6MSNzdAl4hsrEJHA==",
         "dependencies": {
           "AspNetCore.HealthChecks.Uris": "9.0.0",
           "Google.Protobuf": "3.36.1",
@@ -988,7 +988,7 @@
       "asterly.api": {
         "type": "Project",
         "dependencies": {
-          "Asterly.ServiceDefaults": "[1.17.51, )",
+          "Asterly.ServiceDefaults": "[1.18.5, )",
           "Microsoft.Agents.AI": "[1.29.0, )",
           "Microsoft.Agents.AI.OpenAI": "[1.29.0, )",
           "Microsoft.EntityFrameworkCore.Sqlite": "[11.0.1, )",
