@@ -335,6 +335,33 @@ public sealed class ChatBridgeRevisionTests
         Assert.Contains("Room runs are disabled for Telegram.", provider.Messages);
     }
 
+    [Theory]
+    [InlineData("NEEDS-USER: approve the release")]
+    [InlineData("Checked the backlog first.\n\nNEEDS-USER: approve the release")]
+    [InlineData("Checked the backlog first.\n\nneeds-user: approve the release")]
+    public async Task ReplyThatStopsTheRoomAutomation_IsAlwaysNotified(string reply)
+    {
+        var roomId = Guid.NewGuid();
+        Assert.Equal(AutomationAction.Blocked, RoomAutomation.Decide(
+            new RoomAutomationRoom("room", 30, "check", 10, 6, 6), DateTimeOffset.UtcNow, runActive: false,
+            [new AutomationMessage("assistant", reply, DateTimeOffset.UtcNow.AddHours(-1))]));
+
+        var item = new BotMessageEndEvent(
+            roomId, Guid.NewGuid(), Guid.NewGuid(), "bot", reply, null, null, DateTimeOffset.UtcNow);
+        var published = new List<OrchestratorEvent>();
+        var feed = new RunNotificationFeed();
+        feed.Published += published.Add;
+        feed.Publish(item);
+        var provider = new RecordingProvider();
+        await new ChatBridgeNotificationForwarder(
+            new MemoryConfigStore(new ChatBridgeConfig(true, [42], roomId, "token")),
+            provider,
+            NullLogger<ChatBridgeNotificationForwarder>.Instance).ForwardAsync(item, CancellationToken.None);
+
+        Assert.Equal([item], published);
+        Assert.Equal([reply], provider.Messages);
+    }
+
     [Fact]
     public async Task ReadOnlyNotificationPathForwardsNeedsUserApprovalsAndFailures()
     {

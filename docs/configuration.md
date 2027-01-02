@@ -288,8 +288,9 @@ drops a marker the conventions below depend on (`IDLE:` for the heartbeat, `IDLE
 or exceeds 4000 characters.
 
 Bots follow two conventions: a reply starting with `IDLE:` means nothing is left to do (no more nudges until the next
-heartbeat), and one starting with `NEEDS-USER:` means only the human can unblock the work (nothing is sent; a warning
-is logged once). Nothing is added to the database: the state is derived from the room's messages.
+heartbeat), and one containing `NEEDS-USER:` means only the human can unblock the work: the heartbeat and the watchdog
+stay silent until someone writes in the room, and the request is shown as a tray notification, and on Telegram if the
+bridge is bound to the room. Nothing is added to the database: the state is derived from the room's messages.
 
 ## Scheduled backups
 

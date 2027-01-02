@@ -63,7 +63,7 @@ also audited, limited to one refusal entry per chat per hour.
 ## Replies and failures
 
 Bot final replies and selected notifications are sent from this machine to Telegram in provider-sized pieces.
-Tool-call noise is omitted; pending approvals and failed runs point the user back to Asterly, and replies that start
-with `NEEDS-USER:` are sent as human-action notifications. Telegram redaction masks known secrets only; it is not a
+Tool-call noise is omitted; pending approvals and failed runs point the user back to Asterly, and replies that contain
+`NEEDS-USER:` are sent as human-action notifications. Telegram redaction masks known secrets only; it is not a
 general data-loss-prevention filter. Anything sent is disclosed to Telegram, so review room content and tools before
 enabling this integration. Telegram connection failures use backoff and are logged once at outage start and recovery.

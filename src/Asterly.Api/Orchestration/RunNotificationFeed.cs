@@ -12,7 +12,7 @@ public sealed class RunNotificationFeed
     {
         var shouldPublish = item is ApprovalRequiredEvent or RunFinishedEvent or RunErrorEvent ||
                             item is BotMessageEndEvent botMessage &&
-                            botMessage.Content.StartsWith("NEEDS-USER:", StringComparison.Ordinal);
+                            RoomAutomation.NeedsUser(botMessage.Content);
         if (!shouldPublish || Published is not { } handlers)
         {
             return;
