@@ -10,7 +10,7 @@ internal static class RunNotificationText
         ApprovalRequiredEvent approval => ($"Approval needed: {roomName}", $"{approval.BotName}: {approval.Title}", true),
         // The feed publishes a bot reply only when it asks for the user, and that reply also pauses the room's automation.
         BotMessageEndEvent reply => ($"Your input is needed: {roomName}", $"{reply.BotName}: {RoomAutomation.NeedsUserRequest(reply.Content)}", true),
-        RunErrorEvent failed => ($"Run stopped: {roomName}", failed.Message, true),
+        RunErrorEvent failed => ($"Run stopped: {roomName}", failed.Error, true),
         RunFinishedEvent finished => ($"Run finished: {roomName}", finished.Reason, false),
         _ => null
     };
