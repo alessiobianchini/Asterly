@@ -15,6 +15,12 @@ public static class DefaultSkillCatalog
 {
     public const string AgentSkillAssignmentsKey = "agentSkills";
     private const int MaxAgentSkillAssignments = 128;
+    public const int MaxInstructionsLength = 4000;
+    /// <summary>
+    /// Bounds the JSON before it is parsed. It is above every payload that respects the limits per item, even with
+    /// each character written as a six-character escape, so a form whose boxes are all valid can be saved (issue 1092).
+    /// </summary>
+    public const int MaxOverridesJsonLength = 250_000;
     public const string SourceRoot = "https://github.com/obra/superpowers/blob/22f0b463e7a5e579904dd6211a520321035526f7";
     public const string OwnSourceRoot = "https://github.com/alessiobianchini/Asterly/blob/main/docs/default-skills.md#";
     public const string OwnLicenseUrl = "https://github.com/alessiobianchini/Asterly/blob/main/LICENSE";
@@ -125,9 +131,9 @@ public static class DefaultSkillCatalog
         {
             return null;
         }
-        if (overridesJson.Length > 24000)
+        if (overridesJson.Length > MaxOverridesJsonLength)
         {
-            return "SkillOverridesJson cannot exceed 24000 characters.";
+            return $"SkillOverridesJson cannot exceed {MaxOverridesJsonLength} characters.";
         }
         try
         {
@@ -171,9 +177,9 @@ public static class DefaultSkillCatalog
                 }
                 if (item.Value.ValueKind != JsonValueKind.Null &&
                     (item.Value.ValueKind != JsonValueKind.String ||
-                     string.IsNullOrWhiteSpace(item.Value.GetString()) || item.Value.GetString()!.Length > 4000))
+                     string.IsNullOrWhiteSpace(item.Value.GetString()) || item.Value.GetString()!.Length > MaxInstructionsLength))
                 {
-                    return "Skill overrides must be non-blank instruction strings up to 4000 characters, or null to disable.";
+                    return $"The instructions for skill '{item.Name}' must be non-blank and up to {MaxInstructionsLength} characters, or null to disable it.";
                 }
             }
         }

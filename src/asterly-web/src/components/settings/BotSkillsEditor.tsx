@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { fetchAgentSkills, fetchBotSkills } from '../../api/client'
 import type { AgentSkillsResponse, BotSkillCatalog, BotSkillPreferences } from '../../types/api'
+import { LimitedTextarea } from './LimitedTextarea'
+import { SKILL_INSTRUCTIONS_MAX_LENGTH } from './textLimits'
 
 const agentSkillsKey = 'agentSkills'
 const maxAgentSkillAssignments = 128
@@ -132,13 +134,16 @@ export function BotSkillsEditor({ botName, value, onChange }: BotSkillsEditorPro
                     <a href={skill.sourceUrl} target="_blank" rel="noreferrer">Source: {skill.name}</a>
                     <a href={skill.licenseUrl} target="_blank" rel="noreferrer">{skill.license} license</a>
                   </p>
-                  <label className="block text-xs text-slate-600">
-                    Instructions: {skill.name}
-                    <textarea rows={4} required={enabled} maxLength={4000} disabled={!enabled}
+                  <div>
+                    <label htmlFor={`skill-instructions-${skill.id}`} className="block text-xs text-slate-600">
+                      Instructions: {skill.name}
+                    </label>
+                    <LimitedTextarea id={`skill-instructions-${skill.id}`} rows={4} required={enabled}
+                      limit={SKILL_INSTRUCTIONS_MAX_LENGTH} disabled={!enabled}
                       className="mt-1 block w-full rounded-lg border border-slate-300 p-2 text-sm text-slate-900"
                       value={typeof skillOverride === 'string' ? skillOverride : skill.instructions}
                       onChange={(e) => setOverride(skill.id, e.target.value)} />
-                  </label>
+                  </div>
                   <button type="button" className="text-xs text-indigo-600"
                     onClick={() => setOverride(skill.id, undefined)}>
                     Restore bundled {skill.name}

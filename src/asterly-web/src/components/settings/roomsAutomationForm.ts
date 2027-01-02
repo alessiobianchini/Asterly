@@ -50,9 +50,6 @@ export function automationForCreate(state: RoomAutomationState): RoomAutomationR
   return request
 }
 
-/** Ceiling mirrored from RoomAutomationOverride.MaxTextLength; the server rejects a longer text with 400. */
-export const AUTOMATION_TEXT_MAX_LENGTH = 4000
-
 /**
  * The automation write for an existing room (issue 581). The switches always go, because the form shows the
  * effective state; a text goes only if it actually moved - omitting the key keeps what is stored, so a field the
