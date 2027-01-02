@@ -153,7 +153,7 @@ Dependency: NuGet OpenTelemetry.Api@1.22.0 (transitive)
 Dependency: NuGet OpenTelemetry.Api.ProviderBuilderExtensions@1.22.0 (transitive)
   License: Apache-2.0
   Copyright: Copyright The OpenTelemetry Authors
-Dependency: NuGet OpenTelemetry.Exporter.OpenTelemetryProtocol@1.18.0 (direct)
+Dependency: NuGet OpenTelemetry.Exporter.OpenTelemetryProtocol@1.22.0 (direct)
   License: Apache-2.0
   Copyright: Copyright The OpenTelemetry Authors
 Dependency: NuGet OpenTelemetry.Extensions.Hosting@1.22.0 (direct)
@@ -165,7 +165,7 @@ Dependency: NuGet OpenTelemetry.Instrumentation.AspNetCore@1.18.0 (direct)
 Dependency: NuGet OpenTelemetry.Instrumentation.Http@1.22.0 (direct)
   License: Apache-2.0
   Copyright: Copyright The OpenTelemetry Authors
-Dependency: NuGet OpenTelemetry.Instrumentation.Runtime@1.18.0 (direct)
+Dependency: NuGet OpenTelemetry.Instrumentation.Runtime@1.22.0 (direct)
   License: Apache-2.0
   Copyright: Copyright The OpenTelemetry Authors
 Dependency: NuGet Polly.Core@8.7.0 (transitive)
@@ -223,13 +223,13 @@ Dependency: npm @jridgewell/sourcemap-codec@1.6.0 (transitive)
 Dependency: npm @jridgewell/trace-mapping@0.3.31 (transitive)
   License: MIT
   Copyright: Copyright 2024 Justin Ridgewell <justin@ridgewell.name>
-Dependency: npm @oxc-project/types@0.163.0 (transitive)
+Dependency: npm @oxc-project/types@0.164.0 (transitive)
   License: MIT
   Copyright: Copyright (c) 2023 Boshen; Copyright (c) 2024-present VoidZero Inc. & Contributors
-Dependency: npm @rolldown/binding-win32-x64-msvc@1.5.1 (transitive)
+Dependency: npm @rolldown/binding-win32-x64-msvc@1.6.0 (transitive)
   License: MIT
-  Copyright: No explicit copyright notice was supplied.
-Dependency: npm @rolldown/pluginutils@1.1.1 (transitive)
+  Copyright: Copyright (c) 2024-present VoidZero Inc. & Contributors
+Dependency: npm @rolldown/pluginutils@1.1.2 (transitive)
   License: MIT
   Copyright: Copyright (c) 2026-present, rolldown/plugins repository contributors
 Dependency: npm @tailwindcss/node@4.3.5 (transitive)
@@ -271,7 +271,7 @@ Dependency: npm lightningcss@1.33.0 (transitive)
 Dependency: npm lightningcss-win32-x64-msvc@1.33.0 (transitive)
   License: MPL-2.0
   Copyright: No explicit copyright notice was supplied.
-Dependency: npm lucide-react@1.94.0 (direct)
+Dependency: npm lucide-react@1.96.0 (direct)
   License: ISC
   Copyright: Copyright (c) 2013-present Cole Bemis; Copyright (c) 2026 Lucide Icons and Contributors
 Dependency: npm magic-string@1.4.5 (transitive)
@@ -304,7 +304,7 @@ Dependency: npm react-router@7.18.8 (transitive)
 Dependency: npm react-router-dom@7.18.8 (direct)
   License: MIT
   Copyright: Copyright (c) React Training LLC 2015-2019; Copyright (c) Remix Software Inc. 2020-2021; Copyright (c) Shopify Inc. 2022-2023
-Dependency: npm rolldown@1.5.1 (transitive)
+Dependency: npm rolldown@1.6.0 (transitive)
   License: MIT
   Copyright: Copyright (c) 2024-present VoidZero Inc. & Contributors
 Dependency: npm scheduler@0.28.0 (transitive)
@@ -328,7 +328,7 @@ Dependency: npm tapable@2.3.4 (transitive)
 Dependency: npm tinyglobby@0.2.17 (transitive)
   License: MIT
   Copyright: Copyright (c) 2024 Madeline Gurriarán
-Dependency: npm vite@8.4.5 (transitive)
+Dependency: npm vite@8.4.6 (transitive)
   License: MIT
   Copyright: Copyright (c) 2019-present, VoidZero Inc. and Vite contributors
 
@@ -633,7 +633,7 @@ CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-SPDX ISC (text from npm lucide-react 1.94.0 (LICENSE))
+SPDX ISC (text from npm lucide-react 1.96.0 (LICENSE))
 ========================================================================
 ISC License
 

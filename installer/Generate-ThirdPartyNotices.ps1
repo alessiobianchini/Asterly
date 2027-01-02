@@ -5,6 +5,8 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+# Windows PowerShell 5.1 otherwise reads files without a BOM as ANSI and garbles accented names.
+$PSDefaultParameterValues = @{ "Get-Content:Encoding" = "UTF8" }
 $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
 $OutputPath = if ([string]::IsNullOrWhiteSpace($OutputPath)) {
     Join-Path $RepoRoot "THIRD-PARTY-NOTICES.txt"
