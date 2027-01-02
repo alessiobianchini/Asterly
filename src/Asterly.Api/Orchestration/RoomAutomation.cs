@@ -153,7 +153,7 @@ public static class RoomAutomation
 
         var last = newestFirst[0];
         var fromBot = IsBot(last);
-        if (fromBot && last.Content.Contains(NeedsUserMarker, StringComparison.OrdinalIgnoreCase))
+        if (fromBot && NeedsUser(last.Content))
         {
             return AutomationAction.Blocked;
         }
@@ -187,6 +187,16 @@ public static class RoomAutomation
 
         return AutomationAction.None;
     }
+
+    /// <summary>
+    /// Whether a bot reply asks for the user. Bots often write a line before the marker, so its position does not
+    /// matter. The same answer pauses the room and notifies the user: a room must never stop without saying so.
+    /// </summary>
+    public static bool NeedsUser(string content) => content.Contains(NeedsUserMarker, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The request itself: the text after the marker.</summary>
+    public static string NeedsUserRequest(string content) =>
+        content[(content.IndexOf(NeedsUserMarker, StringComparison.OrdinalIgnoreCase) + NeedsUserMarker.Length)..].Trim();
 
     private static bool IsBot(AutomationMessage message) =>
         string.Equals(message.Role, "assistant", StringComparison.OrdinalIgnoreCase);

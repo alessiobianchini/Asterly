@@ -8,6 +8,12 @@ before 1.17.0, see [GitHub Releases](https://github.com/alessiobianchini/Asterly
 
 ## [Unreleased]
 
+### Fixed
+
+- A bot reply that asks for you with `NEEDS-USER:` now shows a Windows notification. Before, the room's automation
+  paused without one, and Telegram was told only when the reply started with the marker.
+- A run that stops on an error also shows a Windows notification, with the reason.
+
 ## [1.18.6] - 2027-01-02
 
 ### Fixed

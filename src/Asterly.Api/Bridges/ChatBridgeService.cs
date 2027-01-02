@@ -152,7 +152,7 @@ public sealed class ChatBridgeService(
             else if (item is BotMessageEndEvent botEnd)
             {
                 sentFinal = true;
-                if (!botEnd.Content.StartsWith("NEEDS-USER:", StringComparison.Ordinal))
+                if (!RoomAutomation.NeedsUser(botEnd.Content))
                 {
                     await SendTextAsync(provider, chatId, botEnd.Content, ct);
                 }

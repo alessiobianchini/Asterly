@@ -15,7 +15,7 @@ public sealed class ChatBridgeNotificationForwarder(
         {
             ApprovalRequiredEvent => "A room is waiting for tool approval. Open Asterly to review; Telegram cannot approve tool calls.",
             RunErrorEvent => "A room run failed. Open Asterly to review the error.",
-            BotMessageEndEvent bot when bot.Content.StartsWith("NEEDS-USER:", StringComparison.Ordinal) =>
+            BotMessageEndEvent bot when RoomAutomation.NeedsUser(bot.Content) =>
                 bot.Content,
             _ => null,
         };

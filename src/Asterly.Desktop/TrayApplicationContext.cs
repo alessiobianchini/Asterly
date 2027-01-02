@@ -647,13 +647,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             try
             {
                 var roomName = await GetRoomNameAsync(item.RoomId) ?? "Asterly";
-                var (title, text) = item switch
-                {
-                    ApprovalRequiredEvent approval => ($"Approval needed: {roomName}", $"{approval.BotName}: {approval.Title}"),
-                    RunFinishedEvent finished => ($"Run finished: {roomName}", finished.Reason),
-                    _ => (string.Empty, string.Empty)
-                };
-                if (title.Length == 0)
+                if (RunNotificationText.For(item, roomName) is not var (title, text, needsAction))
                 {
                     return;
                 }
@@ -665,7 +659,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
                         5000,
                         Clip(title, 63),
                         Clip(string.IsNullOrWhiteSpace(text) ? "Click to open the room." : text, 255),
-                        item is ApprovalRequiredEvent ? ToolTipIcon.Warning : ToolTipIcon.Info);
+                        needsAction ? ToolTipIcon.Warning : ToolTipIcon.Info);
                 }, null);
             }
             catch (Exception ex)
