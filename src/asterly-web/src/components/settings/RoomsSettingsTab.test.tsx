@@ -110,6 +110,18 @@ describe('RoomsSettingsTab run limits', () => {
     expect(createRoom).toHaveBeenCalledWith(expect.objectContaining({ rules: 'Answer in Italian.' }))
   })
 
+  it('keeps rules over the limit whole and does not save them', () => {
+    openNewRoomForm()
+    const rules = screen.getByLabelText<HTMLTextAreaElement>(/room rules/i)
+
+    fireEvent.change(rules, { target: { value: 'a'.repeat(6000) } })
+    fireEvent.click(screen.getByRole('button', { name: /create room/i }))
+
+    expect(rules.value).toHaveLength(6000)
+    expect(screen.getByText('6000 of 4000 characters')).toBeTruthy()
+    expect(createRoom).not.toHaveBeenCalled()
+  })
+
   it('sends room-scoped project context', async () => {
     const created: RoomResponse = {
       id: 'room-3', name: 'budgeted', maxConsecutiveTurns: 6, createdAt: '2026-11-30T10:00:00Z', bots: [], projectContext: 'Stack: .NET 11.', turboModeEnabled: false,

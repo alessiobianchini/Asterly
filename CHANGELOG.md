@@ -8,6 +8,13 @@ before 1.17.0, see [GitHub Releases](https://github.com/alessiobianchini/Asterly
 
 ## [Unreleased]
 
+### Fixed
+
+- Text pasted into the room rules, project context, automation or skill boxes is no longer cut at 4,000 characters
+  without a word. The form keeps it whole, shows the count and cannot be saved until it fits.
+- A bot whose skill instructions are each within their limit can always be saved and imported. An instruction that is
+  too long is named in the error.
+
 ## [1.18.5] - 2026-12-31
 
 ### Fixed

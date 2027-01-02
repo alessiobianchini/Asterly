@@ -122,7 +122,7 @@ omitting it or using an empty array leaves folder skills unavailable to that bot
 be assigned. Agent Skill assignments are independent of the bundled-skill profile and do not change tools or
 approvals. Unknown profiles, unknown/duplicate bundled skill IDs, malformed or duplicate Agent Skill names,
 non-string/non-null bundled values, blank instructions, instructions over 4,000 characters, and override JSON over
-24,000 characters return `400` on writes and imports. Corrupt stored configuration fails explicitly at runtime
+250,000 characters return `400` on writes and imports. Corrupt stored configuration fails explicitly at runtime
 rather than silently ignoring edits.
 
 Omitted fields on PUT preserve existing preferences. New bots default to `auto`, enabled, `{}`. Startup adds

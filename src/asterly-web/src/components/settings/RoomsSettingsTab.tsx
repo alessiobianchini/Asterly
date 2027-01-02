@@ -30,6 +30,8 @@ import { SettingsFormDialog } from './SettingsFormDialog'
 import { serializeForm } from './settingsFormDirty'
 import { findDuplicateName, getDuplicateNameIds } from './settingsValidation'
 import { automationForCreate, automationPayload, unsetAutomation } from './roomsAutomationForm'
+import { LimitedTextarea } from './LimitedTextarea'
+import { ROOM_PROJECT_CONTEXT_MAX_LENGTH, ROOM_RULES_MAX_LENGTH } from './textLimits'
 import { RoomAutomationFields } from './RoomAutomationFields'
 import { emptyRoomForm, parsePluginBindings, roomToForm, type RoomFormState } from './roomForm'
 import { useConfirm } from '../ui/ConfirmDialog/useConfirm'
@@ -586,10 +588,10 @@ export function RoomsSettingsTab({
             <label htmlFor="room-rules" className="block text-sm font-medium text-slate-700">
               Room rules / instructions (optional)
             </label>
-            <textarea
+            <LimitedTextarea
               id="room-rules"
               rows={4}
-              maxLength={4000}
+              limit={ROOM_RULES_MAX_LENGTH}
               value={form.rules}
               onChange={(e) => setForm((f) => ({ ...f, rules: e.target.value }))}
               placeholder="e.g. Answer in Italian. Changes to production always need approval."
@@ -604,10 +606,10 @@ export function RoomsSettingsTab({
             <label htmlFor="room-project-context" className="block text-sm font-medium text-slate-700">
               Project context (optional)
             </label>
-            <textarea
+            <LimitedTextarea
               id="room-project-context"
               rows={4}
-              maxLength={4000}
+              limit={ROOM_PROJECT_CONTEXT_MAX_LENGTH}
               value={form.projectContext}
               onChange={(e) => setForm((f) => ({ ...f, projectContext: e.target.value }))}
               placeholder="e.g. .NET 11 API and React client. Prefer focused changes; validate backend with dotnet test."

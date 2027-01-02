@@ -1,6 +1,8 @@
 import type { Dispatch, SetStateAction } from 'react'
 import type { RoomAutomationState } from '../../types/api'
-import { AUTOMATION_TEXT_MAX_LENGTH, clampInterval, intervalFor } from './roomsAutomationForm'
+import { LimitedTextarea } from './LimitedTextarea'
+import { clampInterval, intervalFor } from './roomsAutomationForm'
+import { AUTOMATION_TEXT_MAX_LENGTH } from './textLimits'
 
 /**
  * The automation section of the room form (issues 559/581/635): which jobs run without a message, how often, and
@@ -92,10 +94,10 @@ export function RoomAutomationFields({
                   <label htmlFor="heartbeat-prompt" className="block text-xs text-slate-600">
                     Heartbeat prompt text
                   </label>
-                  <textarea
+                  <LimitedTextarea
                     id="heartbeat-prompt"
                     rows={3}
-                    maxLength={AUTOMATION_TEXT_MAX_LENGTH}
+                    limit={AUTOMATION_TEXT_MAX_LENGTH}
                     value={automation.heartbeatPrompt ?? ''}
                     onChange={(e) => setAutomation((a) => (a ? { ...a, heartbeatPrompt: e.target.value } : a))}
                     placeholder="What the room is asked when nothing is happening. Must contain 'IDLE:'."
@@ -137,10 +139,10 @@ export function RoomAutomationFields({
                   <label htmlFor="watchdog-message" className="block text-xs text-slate-600">
                     Stall watchdog message text
                   </label>
-                  <textarea
+                  <LimitedTextarea
                     id="watchdog-message"
                     rows={3}
-                    maxLength={AUTOMATION_TEXT_MAX_LENGTH}
+                    limit={AUTOMATION_TEXT_MAX_LENGTH}
                     value={automation.watchdogMessage ?? ''}
                     onChange={(e) => setAutomation((a) => (a ? { ...a, watchdogMessage: e.target.value } : a))}
                     placeholder="What an idle room is nudged with. Must contain 'IDLE:' and 'NEEDS-USER:'."

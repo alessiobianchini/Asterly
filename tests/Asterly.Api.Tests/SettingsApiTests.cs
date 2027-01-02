@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using Asterly.Api.Agents;
 using Asterly.Api.Data;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
@@ -96,7 +97,7 @@ public partial class SettingsApiTests
     [Theory]
     [InlineData(4000, 0, HttpStatusCode.Created)]
     [InlineData(4001, 0, HttpStatusCode.BadRequest)]
-    [InlineData(20, 24000, HttpStatusCode.BadRequest)]
+    [InlineData(20, DefaultSkillCatalog.MaxOverridesJsonLength, HttpStatusCode.BadRequest)]
     public async Task Bots_EnforceSkillInstructionAndJsonLimits(int textLength, int paddingLength, HttpStatusCode expected)
     {
         await using var fixture = CreateFixture();
@@ -110,6 +111,44 @@ public partial class SettingsApiTests
             }) + new string(' ', paddingLength)
         });
         Assert.Equal(expected, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Bots_AcceptEverySkillAtItsOwnLimit()
+    {
+        await using var fixture = CreateFixture();
+        using var client = fixture.CreateClient();
+        // A quote is one character to the user and six in the JSON this serializer writes (issue 1092).
+        var overrides = DefaultSkillCatalog.Skills.ToDictionary(
+            skill => skill.Id, object (_) => new string('"', DefaultSkillCatalog.MaxInstructionsLength));
+        overrides["agentSkills"] = Enumerable.Range(0, 128).Select(index => $"{new string('a', 60)}-{index:D3}").ToArray();
+
+        var response = await client.PostAsJsonAsync("/api/bots", new
+        {
+            name = "FullSkills",
+            skillOverridesJson = JsonSerializer.Serialize(overrides)
+        });
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Bots_NameTheSkillWhoseInstructionsAreTooLong()
+    {
+        await using var fixture = CreateFixture();
+        using var client = fixture.CreateClient();
+
+        var response = await client.PostAsJsonAsync("/api/bots", new
+        {
+            name = "LongSkill",
+            skillOverridesJson = JsonSerializer.Serialize(new Dictionary<string, string>
+            {
+                ["writing-plans"] = new('a', DefaultSkillCatalog.MaxInstructionsLength + 1)
+            })
+        });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("'writing-plans'", await response.Content.ReadAsStringAsync());
     }
 
     [Fact]
