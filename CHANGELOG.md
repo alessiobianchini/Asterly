@@ -8,6 +8,8 @@ before 1.17.0, see [GitHub Releases](https://github.com/alessiobianchini/Asterly
 
 ## [Unreleased]
 
+## [1.18.6] - 2027-01-02
+
 ### Fixed
 
 - Text pasted into the room rules, project context, automation or skill boxes is no longer cut at 4,000 characters
@@ -175,7 +177,8 @@ between the `v1.16.0` and `v1.17.54` tags.
   approval buttons unique names.
 - Telegram: editing the chat-ID list now reports a conflict instead of overwriting a pairing.
 
-[Unreleased]: https://github.com/alessiobianchini/Asterly/compare/v1.18.5...HEAD
+[Unreleased]: https://github.com/alessiobianchini/Asterly/compare/v1.18.6...HEAD
+[1.18.6]: https://github.com/alessiobianchini/Asterly/compare/v1.18.5...v1.18.6
 [1.18.5]: https://github.com/alessiobianchini/Asterly/compare/v1.18.4...v1.18.5
 [1.18.4]: https://github.com/alessiobianchini/Asterly/compare/v1.18.3...v1.18.4
 [1.18.3]: https://github.com/alessiobianchini/Asterly/compare/v1.18.2...v1.18.3
